@@ -11,6 +11,7 @@ import {
 	formatShares,
 	formatTable,
 	formFields,
+	formValues,
 	LINE_MIB,
 	MIB,
 	newDemand,
@@ -73,6 +74,15 @@ describe('reading a stats body', () => {
 		expect(s.growthEntries).toBe(2);
 		expect(s.demand).toHaveLength(1);
 		expect(s.limitTally).toEqual({ 'memory-limit': 1 });
+	});
+
+	it('keeps every part of isolateBytes the object reported', () => {
+		const s = parseSnapshot({
+			isolateBytes: { linear: 90, mount: 5, index: 4, resident: 3, total: 102, ceiling: 7 }
+		});
+		expect(s.isolateBytes).toEqual({ linear: 90, mount: 5, index: 4, resident: 3, total: 102 });
+		expect(parseSnapshot({ isolateBytes: { linear: 'x' } }).isolateBytes).toBeUndefined();
+		expect(parseSnapshot({}).isolateBytes).toBeUndefined();
 	});
 
 	it('reads a malformed body as empty and never as zero', () => {
@@ -481,7 +491,25 @@ describe('the command line', () => {
 		});
 		expect(
 			responseHeadOf(reply(503, new Headers({ 'x-cfw-object-reset': '1' }), 'x'.repeat(199)))
-		).toEqual({ reset: '1', bodyBytes: 199, head: 'x'.repeat(120) });
+		).toEqual({
+			reset: '1',
+			bodyBytes: 199,
+			head: 'x'.repeat(120),
+			headers: { 'x-cfw-object-reset': '1' }
+		});
+		expect(
+			responseHeadOf(
+				reply(
+					503,
+					new Headers({
+						'retry-after': '2',
+						'x-cfw-growth-refused': '1',
+						'content-type': 'text/html'
+					}),
+					''
+				)
+			)?.headers
+		).toEqual({ 'retry-after': '2', 'x-cfw-growth-refused': '1' });
 		expect(responseHeadOf(reply(0, undefined, ''))).toEqual({ bodyBytes: 0, head: '' });
 		expect(responseHeadOf(reply(200, new Headers(), 'ok'))).toBeUndefined();
 		expect(responseHeadOf(reply(302, new Headers(), ''))).toBeUndefined();
@@ -496,6 +524,14 @@ describe('the command line', () => {
 	it('refuses an unknown route id', () => {
 		expect(() => routesFor('drupal', ['nope'])).toThrow(/unknown route nope/);
 		expect(routesFor('wordpress', ['front']).map((r) => r.id)).toEqual(['front']);
+	});
+
+	it('drives the routes in the order --routes names them', () => {
+		expect(routesFor('drupal', ['cron', 'front', 'admin']).map((r) => r.id)).toEqual([
+			'cron',
+			'front',
+			'admin'
+		]);
 	});
 
 	it('names the routes the roadmap lists for each CMS', () => {
@@ -554,6 +590,131 @@ describe('reading pages', () => {
 		);
 		expect(activationLink('<a href="plugins.php?action=deactivate">x</a>')).toBeUndefined();
 	});
+});
+
+describe('the form a browser would send', () => {
+	const page = `<form id="f" action="/x"><input type="hidden" name="form_build_id" value="b1" /><input type="text" name="site_name" value="A &amp; B" /><input name="plain" value="p" /><input type="checkbox" name="on" value="1" checked="checked" /><input type="checkbox" name="off" value="1" /><input type="radio" name="r" value="a" /><input type="radio" name="r" value="b" checked /><input type="password" name="pw" value="x" /><input type="submit" name="op" value="Save" /><textarea name="body" rows="3">line &lt;1&gt;</textarea><select name="fmt"><option value="basic">B</option><option value="full" selected="selected">F</option></select><select name="first"><option value="one">1</option><option value="two">2</option></select></form><form id="g"><input name="other" value="o" /></form>`;
+
+	it('reads text inputs, checked boxes, textareas and selects, and leaves buttons out', () => {
+		expect(formValues(page, 'f')).toEqual({
+			form_build_id: 'b1',
+			site_name: 'A & B',
+			plain: 'p',
+			on: '1',
+			r: 'b',
+			body: 'line <1>',
+			fmt: 'full',
+			first: 'one'
+		});
+	});
+
+	it('reads the named form only, and nothing from a page without it', () => {
+		expect(formValues(page, 'g')).toEqual({ other: 'o' });
+		expect(formValues(page, 'absent')).toEqual({});
+	});
+});
+
+describe('the varbase routes', () => {
+	const forms = [
+		'<form id="user-login-form"><input type="hidden" name="form_build_id" value="b-login" /></form>',
+		'<form id="node-page-form"><input type="hidden" name="form_build_id" value="b-node" /><input name="title[0][value]" value="" /><input name="path[0][alias]" value="" /></form>',
+		'<form id="system-site-information-settings"><input type="hidden" name="form_build_id" value="b-site" /><input name="site_name" value="Site" /><input name="site_slogan" value="old" /></form>',
+		'<form id="system-clear-cache"><input type="hidden" name="form_build_id" value="b-clear" /></form>',
+		'<form id="system-cron-settings"><input type="hidden" name="form_build_id" value="b-cron" /></form>',
+		'<form id="config-single-import-form"><input type="hidden" name="form_build_id" value="b-import" /></form>',
+		'<textarea name="export" rows="9">name: Site&#039;s\nslogan: old\n</textarea>'
+	].join('');
+	const session = (html = forms) =>
+		newSession(
+			'https://site.example',
+			'drupal',
+			{ CENSUS_OWNER_TOKEN: 'owner-secret', CENSUS_ADMIN_PASS: 'pw' },
+			[],
+			(async () => new Response(html)) as unknown as typeof fetch
+		);
+	const ready = async (id: string, html?: string) => {
+		const route = DRUPAL_ROUTES.find((r) => r.id === id);
+		return (await route?.prepare(session(html), 0)) as Record<string, any>;
+	};
+
+	it.each([
+		['admin-modules', '/admin/modules'],
+		['node-add', '/node/add'],
+		['node-add-page', '/node/add/page'],
+		['site-info', '/admin/config/system/site-information'],
+		['media-add', '/media/add/image'],
+		['dblog', '/admin/reports/dblog'],
+		['status-report', '/admin/reports/status'],
+		['admin-config', '/admin/config'],
+		['performance', '/admin/config/development/performance'],
+		[
+			'config-export',
+			'/admin/config/development/configuration/single/export/system.simple/system.site'
+		],
+		['updates-check', '/admin/reports/updates/check']
+	])('%s is one signed-in GET of %s', async (id, path) => {
+		expect(await ready(id)).toMatchObject({ method: 'GET', path, cookie: true });
+	});
+
+	it('login-post sends the admin name and password with no cookie', async () => {
+		const r = await ready('login-post');
+		expect(r).toMatchObject({ method: 'POST', path: '/user/login', cookie: false });
+		expect(r['body']).toContain('form_build_id=b-login');
+		expect(r['body']).toContain('pass=pw');
+		expect(r['body']).toContain('op=Log%20in');
+	});
+
+	it('node-create posts the rendered page form with a title and body', async () => {
+		const r = await ready('node-create');
+		expect(r).toMatchObject({ method: 'POST', path: '/node/add/page', cookie: true });
+		expect(r['body']).toContain('form_build_id=b-node');
+		expect(r['body']).toContain('title%5B0%5D%5Bvalue%5D=route%20census');
+		expect(r['body']).toContain('body%5B0%5D%5Bvalue%5D=route%20census');
+		expect(r['body']).toContain('op=Save');
+	});
+
+	it('site-info-save keeps the rendered site name and replaces the slogan', async () => {
+		const r = await ready('site-info-save');
+		expect(r).toMatchObject({ method: 'POST', cookie: true });
+		expect(r['body']).toContain('site_name=Site');
+		expect(r['body']).toContain('site_slogan=route%20census');
+		expect(r['body']).toContain('op=Save%20configuration');
+	});
+
+	it('cache-clear and cron post their own form with its button', async () => {
+		const clear = await ready('cache-clear');
+		expect(clear['body']).toContain('form_build_id=b-clear');
+		expect(clear['body']).toContain('op=Clear%20all%20caches');
+		expect((await ready('cron'))['body']).toContain('op=Run%20cron');
+	});
+
+	it('config-import posts the exported item with the slogan changed', async () => {
+		const r = await ready('config-import');
+		expect(r).toMatchObject({
+			method: 'POST',
+			path: '/admin/config/development/configuration/single/import'
+		});
+		const body = decodeURIComponent(r['body']);
+		expect(body).toContain('config_name=system.site');
+		expect(body).toContain("slogan: 'route census'");
+		expect(body).toContain("name: Site's");
+		expect(body).toContain('op=Import');
+	});
+
+	it.each(['updb-prepare', 'updb-drain'])('%s is an owner POST with no cookie', async (id) => {
+		const r = await ready(id);
+		expect(r).toMatchObject({ method: 'POST', cookie: false });
+		expect(r['path']).toContain(`action=${id.slice(5)}`);
+		expect(r['headers']).toEqual({ authorization: 'Bearer owner-secret' });
+	});
+
+	it.each(['login-post', 'node-create', 'site-info-save', 'cache-clear', 'config-import'])(
+		'%s skips with the status it saw when the page holds no form',
+		async (id) => {
+			const r = await ready(id, 'Try Again');
+			expect(r['skip']).toMatch(/answered 200/);
+		}
+	);
 });
 
 describe('the platform meter and cpuTime', () => {

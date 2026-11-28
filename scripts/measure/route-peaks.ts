@@ -82,6 +82,9 @@ export const INCARNATION_COUNTERS = [
 	'trappedRuns'
 ] as const;
 
+/** the parts of the object's isolate estimate */
+export const ISOLATE_FIELDS = ['linear', 'mount', 'index', 'resident', 'total'] as const;
+
 /** the response headers a drive keeps */
 export const KEPT_HEADERS = ['x-worker-ms', 'x-cfw-inline-boot', 'x-cfw-php-booted'] as const;
 
@@ -108,6 +111,8 @@ export type Snapshot = {
 	linearBytes?: number;
 	/** the object's own estimate of the isolate: linear, mounted files, index and resident files */
 	isolateTotalBytes?: number;
+	/** every field of `isolateBytes` the object reported */
+	isolateBytes?: Partial<Record<(typeof ISOLATE_FIELDS)[number], number>>;
 	counters: Partial<Record<(typeof INCARNATION_COUNTERS)[number], number>>;
 	demand: DemandEntry[];
 	growthEntries?: number;
@@ -153,6 +158,12 @@ export function parseSnapshot(stats: unknown): Snapshot {
 	if (linear !== undefined) out.linearBytes = linear;
 	const total = num(s.isolateBytes?.total);
 	if (total !== undefined) out.isolateTotalBytes = total;
+	const parts: NonNullable<Snapshot['isolateBytes']> = {};
+	for (const k of ISOLATE_FIELDS) {
+		const v = num(s.isolateBytes?.[k]);
+		if (v !== undefined) parts[k] = v;
+	}
+	if (Object.keys(parts).length > 0) out.isolateBytes = parts;
 	if (Array.isArray(s.growth)) out.growthEntries = s.growth.length;
 	const exitAt = num(s.lastExit?.at);
 	if (exitAt !== undefined) {
@@ -309,7 +320,13 @@ export type Drive = {
 	meterShared?: boolean;
 	cpuMs?: number;
 	note?: string;
-	responseHead?: { reset?: string; bodyBytes: number; head: string };
+	responseHead?: {
+		reset?: string;
+		bodyBytes: number;
+		head: string;
+		/** the `x-cfw-*` headers and `retry-after` of the reply */
+		headers?: Record<string, string>;
+	};
 };
 
 /** the demand entries the census's own stats and recycle reads leave behind; they are not the route */
@@ -1032,6 +1049,67 @@ function drupalForm(page: string, formId: string, op: string): RouteSpec['prepar
 	};
 }
 
+/**
+ * What a browser would send for the form with this id attribute: hidden and text-like inputs, each
+ * checked box or radio, each textarea and each select's selected (else first) option, decoded.
+ */
+export function formValues(html: string, formId: string): Record<string, string> {
+	const start = new RegExp(`<form[^>]*\\bid="${formId}"[^>]*>`).exec(html);
+	if (!start) return {};
+	const rest = html.slice(start.index + start[0].length);
+	const end = rest.indexOf('</form>');
+	const body = end === -1 ? rest : rest.slice(0, end);
+	const out: Record<string, string> = {};
+	for (const tag of body.match(/<input\b[^>]*>/g) ?? []) {
+		const name = /\sname="([^"]*)"/.exec(tag)?.[1];
+		const type = (/\stype="([^"]*)"/.exec(tag)?.[1] ?? 'text').toLowerCase();
+		if (!name || ['submit', 'button', 'file', 'image', 'reset', 'password'].includes(type))
+			continue;
+		if ((type === 'checkbox' || type === 'radio') && !/\schecked\b/.test(tag)) continue;
+		out[name] = decode(/\svalue="([^"]*)"/.exec(tag)?.[1] ?? (type === 'checkbox' ? 'on' : ''));
+	}
+	for (const m of body.matchAll(
+		/<textarea\b[^>]*\sname="([^"]*)"[^>]*>([\s\S]*?)<\/textarea>/g
+	)) {
+		out[m[1] as string] = decode(m[2] as string);
+	}
+	for (const m of body.matchAll(/<select\b[^>]*\sname="([^"]*)"[^>]*>([\s\S]*?)<\/select>/g)) {
+		const options = m[2]?.match(/<option\b[^>]*>/g) ?? [];
+		const pick = options.find((o) => /\sselected\b/.test(o)) ?? options[0];
+		const value = pick === undefined ? undefined : /\svalue="([^"]*)"/.exec(pick)?.[1];
+		if (value !== undefined) out[m[1] as string] = decode(value);
+	}
+	return out;
+}
+
+/** a Drupal form posted with the values the page rendered, some replaced, and one of its buttons */
+function drupalFormWith(
+	page: string,
+	formId: string,
+	op: string,
+	replace: Record<string, string>
+): RouteSpec['prepare'] {
+	return async (s) => {
+		const got = await send(s, 'GET', page, { cookie: true });
+		const fields = formValues(got.text, formId);
+		if (!('form_build_id' in fields)) {
+			return { skip: `${page} answered ${got.status} and held no ${formId} form` };
+		}
+		return {
+			method: 'POST',
+			path: page,
+			cookie: true,
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			body: encodeForm({ ...fields, ...replace, op })
+		};
+	};
+}
+
+/** the single-export page for `system.site`, and the form that imports it */
+const CONFIG_EXPORT =
+	'/admin/config/development/configuration/single/export/system.simple/system.site';
+const CONFIG_IMPORT = '/admin/config/development/configuration/single/import';
+
 /** the Drupal route set */
 export const DRUPAL_ROUTES: readonly RouteSpec[] = [
 	{ id: 'front', label: 'anonymous front page', cms: 'drupal', prepare: plain('/') },
@@ -1086,6 +1164,170 @@ export const DRUPAL_ROUTES: readonly RouteSpec[] = [
 		pending:
 			'a fresh site has no update pending, so a drive would run a no-op and read a low peak; needs a site with an update owed',
 		prepare: async () => ({ skip: 'pending' })
+	},
+	{
+		id: 'login-post',
+		label: 'POST /user/login (a new session, no cookie sent)',
+		cms: 'drupal',
+		prepare: async (s) => {
+			const got = await send(s, 'GET', '/user/login');
+			const fields = formFields(got.text, 'user-login-form');
+			if (!('form_build_id' in fields)) {
+				return { skip: `/user/login answered ${got.status} and held no login form` };
+			}
+			return {
+				method: 'POST',
+				path: '/user/login',
+				cookie: false,
+				headers: { 'content-type': 'application/x-www-form-urlencoded' },
+				body: encodeForm({ ...fields, name: s.adminUser, pass: s.adminPass, op: 'Log in' })
+			};
+		}
+	},
+	{
+		id: 'admin-modules',
+		label: '/admin/modules',
+		cms: 'drupal',
+		prepare: plain('/admin/modules', true)
+	},
+	{ id: 'node-add', label: '/node/add', cms: 'drupal', prepare: plain('/node/add', true) },
+	{
+		id: 'node-add-page',
+		label: '/node/add/page',
+		cms: 'drupal',
+		prepare: plain('/node/add/page', true)
+	},
+	{
+		id: 'node-create',
+		label: 'node create (POST /node/add/page with the rendered form)',
+		cms: 'drupal',
+		prepare: drupalFormWith('/node/add/page', 'node-page-form', 'Save', {
+			'title[0][value]': 'route census',
+			'body[0][value]': 'route census'
+		})
+	},
+	{
+		id: 'site-info',
+		label: '/admin/config/system/site-information',
+		cms: 'drupal',
+		prepare: plain('/admin/config/system/site-information', true)
+	},
+	{
+		id: 'site-info-save',
+		label: 'site information save (POST with the rendered form)',
+		cms: 'drupal',
+		prepare: drupalFormWith(
+			'/admin/config/system/site-information',
+			'system-site-information-settings',
+			'Save configuration',
+			{ site_slogan: 'route census' }
+		)
+	},
+	{
+		id: 'media-add',
+		label: '/media/add/image',
+		cms: 'drupal',
+		prepare: plain('/media/add/image', true)
+	},
+	{
+		id: 'dblog',
+		label: '/admin/reports/dblog',
+		cms: 'drupal',
+		prepare: plain('/admin/reports/dblog', true)
+	},
+	{
+		id: 'status-report',
+		label: '/admin/reports/status',
+		cms: 'drupal',
+		prepare: plain('/admin/reports/status', true)
+	},
+	{
+		id: 'admin-config',
+		label: '/admin/config',
+		cms: 'drupal',
+		prepare: plain('/admin/config', true)
+	},
+	{
+		id: 'performance',
+		label: '/admin/config/development/performance',
+		cms: 'drupal',
+		prepare: plain('/admin/config/development/performance', true)
+	},
+	{
+		id: 'cache-clear',
+		label: 'clear all caches (the system-clear-cache form on the performance page)',
+		cms: 'drupal',
+		prepare: drupalForm(
+			'/admin/config/development/performance',
+			'system-clear-cache',
+			'Clear all caches'
+		)
+	},
+	{
+		id: 'config-export',
+		label: 'single config export (system.site)',
+		cms: 'drupal',
+		prepare: plain(CONFIG_EXPORT, true)
+	},
+	{
+		id: 'config-import',
+		label: 'single config import, first step (system.site with a changed slogan)',
+		cms: 'drupal',
+		prepare: async (s) => {
+			const exported = await send(s, 'GET', CONFIG_EXPORT, { cookie: true });
+			const yaml = /<textarea[^>]*name="export"[^>]*>([\s\S]*?)<\/textarea>/.exec(
+				exported.text
+			)?.[1];
+			if (yaml === undefined) {
+				return { skip: `${CONFIG_EXPORT} answered ${exported.status} without the item` };
+			}
+			const form = await send(s, 'GET', CONFIG_IMPORT, { cookie: true });
+			const fields = formFields(form.text, 'config-single-import-form');
+			if (!('form_build_id' in fields)) {
+				return { skip: `${CONFIG_IMPORT} answered ${form.status} and held no import form` };
+			}
+			return {
+				method: 'POST',
+				path: CONFIG_IMPORT,
+				cookie: true,
+				headers: { 'content-type': 'application/x-www-form-urlencoded' },
+				body: encodeForm({
+					...fields,
+					config_type: 'system.simple',
+					config_name: 'system.site',
+					import: decode(yaml).replace(/^slogan:.*$/m, "slogan: 'route census'"),
+					op: 'Import'
+				})
+			};
+		}
+	},
+	{
+		id: 'updates-check',
+		label: '/admin/reports/updates/check',
+		cms: 'drupal',
+		prepare: plain('/admin/reports/updates/check', true)
+	},
+	{
+		id: 'updb-prepare',
+		label: 'database update, prepare (owner route)',
+		cms: 'drupal',
+		prepare: async (s) => ({
+			method: 'POST',
+			path: '/updb?action=prepare',
+			cookie: false,
+			headers: ownerHeaders(s)
+		})
+	},
+	{
+		id: 'updb-drain',
+		label: 'database update, one drain call (owner route)',
+		cms: 'drupal',
+		prepare: async (s) => ({
+			method: 'POST',
+			path: '/updb?action=drain',
+			cookie: false,
+			headers: ownerHeaders(s)
+		})
 	}
 ];
 
@@ -1096,7 +1338,7 @@ export function routesFor(cms: 'wordpress' | 'drupal', only?: readonly string[])
 	const known = new Set(all.map((r) => r.id));
 	for (const id of only)
 		if (!known.has(id)) throw new Error(`unknown route ${id}; known: ${[...known].join(', ')}`);
-	return all.filter((r) => only.includes(r.id));
+	return only.map((id) => all.find((r) => r.id === id) as RouteSpec);
 }
 
 // #endregion
@@ -1232,14 +1474,19 @@ export type RunOptions = {
 	gapMs: number;
 };
 
-/** the reset header, body length and first 120 bytes of a reply that is not 2xx or 3xx; none otherwise */
+/** the reset header, cfw headers, body length and first 120 bytes of a reply that is not 2xx or 3xx; none otherwise */
 export function responseHeadOf(r: Reply): Drive['responseHead'] {
 	if (r.status >= 200 && r.status < 400) return undefined;
 	const bytes = new TextEncoder().encode(r.text);
+	const headers: Record<string, string> = {};
+	r.headers?.forEach((v, k) => {
+		if (k.startsWith('x-cfw-') || k === 'retry-after') headers[k] = v;
+	});
 	return {
 		reset: r.headers?.get('x-cfw-object-reset') ?? undefined,
 		bodyBytes: bytes.length,
-		head: new TextDecoder().decode(bytes.subarray(0, 120))
+		head: new TextDecoder().decode(bytes.subarray(0, 120)),
+		...(Object.keys(headers).length > 0 ? { headers } : {})
 	};
 }
 
@@ -1814,7 +2061,7 @@ if (import.meta.main) {
 		const startedAt = Date.now();
 		const run = await runCensus(s, routes, {
 			...runOpts,
-			gapMs: creds !== undefined && opts.cold === 'recycle' ? METER_GAP_MS : 0
+			gapMs: creds !== undefined ? METER_GAP_MS : 0
 		});
 		const endedAt = Date.now();
 		let rep: CensusReport;

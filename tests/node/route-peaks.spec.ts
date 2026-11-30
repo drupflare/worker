@@ -12,6 +12,7 @@ import {
 	formatTable,
 	formFields,
 	formValues,
+	keptHeadersOf,
 	LINE_MIB,
 	MIB,
 	newDemand,
@@ -74,6 +75,13 @@ describe('reading a stats body', () => {
 		expect(s.growthEntries).toBe(2);
 		expect(s.demand).toHaveLength(1);
 		expect(s.limitTally).toEqual({ 'memory-limit': 1 });
+	});
+
+	it('keeps spareMemoryBytes when reported, including zero, and leaves it absent otherwise', () => {
+		expect(parseSnapshot({ spareMemoryBytes: 4096 }).spareMemoryBytes).toBe(4096);
+		expect(parseSnapshot({ spareMemoryBytes: 0 }).spareMemoryBytes).toBe(0);
+		expect(parseSnapshot({ spareMemoryBytes: 'x' }).spareMemoryBytes).toBeUndefined();
+		expect(parseSnapshot({}).spareMemoryBytes).toBeUndefined();
 	});
 
 	it('keeps every part of isolateBytes the object reported', () => {
@@ -513,6 +521,28 @@ describe('the command line', () => {
 		expect(responseHeadOf(reply(0, undefined, ''))).toEqual({ bodyBytes: 0, head: '' });
 		expect(responseHeadOf(reply(200, new Headers(), 'ok'))).toBeUndefined();
 		expect(responseHeadOf(reply(302, new Headers(), ''))).toBeUndefined();
+	});
+
+	it('keeps the zend and cache headers of a reply whatever its status, and none when absent', () => {
+		const reply = (status: number, headers: Headers | undefined): Reply => ({
+			status,
+			headers,
+			text: '',
+			ms: 0
+		});
+		expect(
+			keptHeadersOf(
+				reply(
+					200,
+					new Headers({ 'x-zend-usage': '2097152', 'x-zend-peak': '4194304', etag: 'a' })
+				)
+			)
+		).toEqual({ 'x-zend-usage': '2097152', 'x-zend-peak': '4194304' });
+		expect(keptHeadersOf(reply(503, new Headers({ 'x-cfw-cache': 'HIT' })))).toEqual({
+			'x-cfw-cache': 'HIT'
+		});
+		expect(keptHeadersOf(reply(503, new Headers()))).toBeUndefined();
+		expect(keptHeadersOf(reply(0, undefined))).toBeUndefined();
 	});
 
 	it('plans without a network and names a pending route', () => {

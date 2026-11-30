@@ -86,7 +86,14 @@ export const INCARNATION_COUNTERS = [
 export const ISOLATE_FIELDS = ['linear', 'mount', 'index', 'resident', 'total'] as const;
 
 /** the response headers a drive keeps */
-export const KEPT_HEADERS = ['x-worker-ms', 'x-cfw-inline-boot', 'x-cfw-php-booted'] as const;
+export const KEPT_HEADERS = [
+	'x-worker-ms',
+	'x-cfw-inline-boot',
+	'x-cfw-php-booted',
+	'x-cfw-cache',
+	'x-zend-usage',
+	'x-zend-peak'
+] as const;
 
 // #endregion
 
@@ -111,6 +118,8 @@ export type Snapshot = {
 	linearBytes?: number;
 	/** the object's own estimate of the isolate: linear, mounted files, index and resident files */
 	isolateTotalBytes?: number;
+	/** bytes of a dropped interpreter's memory the object still holds weakly, as `spareMemoryBytes` reports them */
+	spareMemoryBytes?: number;
 	/** every field of `isolateBytes` the object reported */
 	isolateBytes?: Partial<Record<(typeof ISOLATE_FIELDS)[number], number>>;
 	counters: Partial<Record<(typeof INCARNATION_COUNTERS)[number], number>>;
@@ -164,6 +173,8 @@ export function parseSnapshot(stats: unknown): Snapshot {
 		if (v !== undefined) parts[k] = v;
 	}
 	if (Object.keys(parts).length > 0) out.isolateBytes = parts;
+	const spare = num(s.spareMemoryBytes);
+	if (spare !== undefined) out.spareMemoryBytes = spare;
 	if (Array.isArray(s.growth)) out.growthEntries = s.growth.length;
 	const exitAt = num(s.lastExit?.at);
 	if (exitAt !== undefined) {
@@ -320,6 +331,8 @@ export type Drive = {
 	meterShared?: boolean;
 	cpuMs?: number;
 	note?: string;
+	/** the `KEPT_HEADERS` the route's first reply carried */
+	kept?: Record<string, string>;
 	responseHead?: {
 		reset?: string;
 		bodyBytes: number;
@@ -1474,6 +1487,16 @@ export type RunOptions = {
 	gapMs: number;
 };
 
+/** the `KEPT_HEADERS` a reply carried, whatever its status; undefined when it carried none */
+export function keptHeadersOf(r: Reply): Drive['kept'] {
+	const kept: Record<string, string> = {};
+	for (const k of KEPT_HEADERS) {
+		const v = r.headers?.get(k);
+		if (v !== null && v !== undefined) kept[k] = v;
+	}
+	return Object.keys(kept).length > 0 ? kept : undefined;
+}
+
 /** the reset header, cfw headers, body length and first 120 bytes of a reply that is not 2xx or 3xx; none otherwise */
 export function responseHeadOf(r: Reply): Drive['responseHead'] {
 	if (r.status >= 200 && r.status < 400) return undefined;
@@ -1555,6 +1578,7 @@ export async function driveRoute(s: Session, route: RouteSpec, o: RunOptions): P
 			}
 		}
 		const responseHead = responseHeadOf(r);
+		const kept = keptHeadersOf(r);
 		const d: Drive = {
 			route: route.id,
 			i,
@@ -1576,6 +1600,7 @@ export async function driveRoute(s: Session, route: RouteSpec, o: RunOptions): P
 			...(peak?.reused ? { peakReused: true } : {}),
 			...(replyOk === undefined ? {} : { replyOk }),
 			...(responseHead === undefined ? {} : { responseHead }),
+			...(kept === undefined ? {} : { kept }),
 			...(ready.note === undefined ? {} : { note: ready.note })
 		};
 		drives.push(d);

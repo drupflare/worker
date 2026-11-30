@@ -2,6 +2,10 @@
  * Captures the shared boot images into `assets/bootimage/`.
  *
  *   bun scripts/bake/boot-image.ts [--only=pack|claimed] [--paths=/,/user/login]
+ *   bun scripts/bake/boot-image.ts --cms=wordpress
+ *
+ * The WordPress image is the heap after `wp-settings.php` has run to its first per-site statement, so
+ * it takes no paths and no claim, and holds none of a site's rows, salts or address.
  *
  * Boots the worker locally with `BOOT_IMAGE_BAKE=1`, migrates a throwaway site, renders the paths and
  * reads back every 64 KiB page that differs from the heap at the point a restore writes into. The
@@ -19,15 +23,18 @@ import { join, resolve } from 'node:path';
 import {
 	BOOT_IMAGE_VARIANTS,
 	bootImageDir,
+	WORDPRESS_BOOT_IMAGE_VARIANTS,
 	type BootImageIndex,
 	type BootImageVariant
 } from '../../src/ops/boot-image.ts';
+import { WORDPRESS_BAKE_ORIGIN } from '../../src/wordpress/image.ts';
 import {
 	checkCapture,
 	INTERPRETER_WASM,
 	interpreterDigest,
 	PACK_SQLITE,
-	packConfigDigest
+	packConfigDigest,
+	wordpressTreeDigestOnDisk
 } from '../boot-image-pack';
 import { withWrangler } from './container';
 
@@ -41,10 +48,23 @@ type Capture = { index: BootImageIndex; files: Map<string, Uint8Array> };
 /** the name a claimed bake site carries; an image holds none of it after the restore resets config */
 const CLAIMED_NAME = 'Baked Site';
 
+/** the vars a WordPress bake runs under; the address is the placeholder the heap may keep */
+const WORDPRESS_VARS = [
+	'CMS:wordpress',
+	'SQL_CHUNK_PREFIX:wordpress/sql',
+	'HEAP_SNAPSHOT:0',
+	'BOOT_IMAGE:0',
+	`SITE_ORIGIN:${WORDPRESS_BAKE_ORIGIN}`
+];
+
 async function capture(variant: BootImageVariant, paths: string): Promise<Capture> {
 	const site = `bootimage-bake-${Date.now().toString(36)}`;
 	const host = { Host: `${site}.localhost` };
-	const vars = ['RECONCILE:0', 'BOOT_IMAGE_BAKE:1'];
+	const vars = [
+		'RECONCILE:0',
+		'BOOT_IMAGE_BAKE:1',
+		...(variant === 'wordpress' ? WORDPRESS_VARS : [])
+	];
 	// its own state, or every object an earlier bake left wakes beside this one
 	const state = await mkdtemp(join(tmpdir(), 'bootimage-bake-'));
 	try {
@@ -116,7 +136,11 @@ async function publish(variant: BootImageVariant, { index, files }: Capture): Pr
 	for (const [name, bytes] of files) await writeFile(join(dir, name), bytes);
 	await writeFile(
 		join(dir, 'index.json'),
-		JSON.stringify({ ...index, interpreter: interpreterDigest() })
+		JSON.stringify({
+			...index,
+			interpreter: interpreterDigest(),
+			...(variant === 'wordpress' ? { tree: wordpressTreeDigestOnDisk() } : {})
+		})
 	);
 	const pages = index.chunks.reduce((n, c) => n + c.pages.length, 0);
 	console.log(
@@ -126,13 +150,18 @@ async function publish(variant: BootImageVariant, { index, files }: Capture): Pr
 }
 
 async function main(): Promise<void> {
-	for (const path of [PACK_SQLITE, INTERPRETER_WASM])
+	// `--cms=wordpress` bakes the one WordPress image; the default bakes Drupal's two
+	const wordpress = arg('cms') === 'wordpress';
+	const variants: readonly BootImageVariant[] = wordpress
+		? WORDPRESS_BOOT_IMAGE_VARIANTS
+		: BOOT_IMAGE_VARIANTS;
+	for (const path of wordpress ? [INTERPRETER_WASM] : [PACK_SQLITE, INTERPRETER_WASM])
 		if (!existsSync(path)) throw new Error(`${path} is not on disk`);
 	const only = arg('only');
-	if (only && !(BOOT_IMAGE_VARIANTS as readonly string[]).includes(only))
-		throw new Error(`--only is one of ${BOOT_IMAGE_VARIANTS.join(', ')}`);
-	const packDigest = packConfigDigest();
-	for (const variant of BOOT_IMAGE_VARIANTS) {
+	if (only && !(variants as readonly string[]).includes(only))
+		throw new Error(`--only is one of ${variants.join(', ')}`);
+	const packDigest = wordpress ? '' : packConfigDigest();
+	for (const variant of variants) {
 		if (only && only !== variant) continue;
 		const captured = await capture(variant, arg('paths') ?? '/,/user/login');
 		checkCapture(variant, captured.index, packDigest);

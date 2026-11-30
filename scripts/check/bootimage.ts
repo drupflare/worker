@@ -7,16 +7,20 @@ import {
 	BOOT_IMAGE_VARIANTS,
 	bootImageDir,
 	parseBootImageIndex,
+	WORDPRESS_BOOT_IMAGE_VARIANTS,
 	type BootImageVariant
 } from '../../src/ops/boot-image.ts';
 import { DRIVER_DIGEST } from '../../src/ops/driver-digest.ts';
 import { extensionFingerprint } from '../../src/ops/packed-container.ts';
+import { DRIVER_DIGEST as WORDPRESS_DRIVER_DIGEST } from '../../src/wordpress/driver-digest.ts';
 import {
 	contextConfig,
 	INTERPRETER_WASM,
 	interpreterDigest,
 	PACK_SQLITE,
-	packConfigDigest
+	packConfigDigest,
+	WORDPRESS_TREE_INDEX,
+	wordpressTreeDigestOnDisk
 } from '../boot-image-pack.ts';
 
 const ASSETS = resolve(import.meta.dirname, '../..', 'assets');
@@ -34,6 +38,8 @@ export type BootImageExpected = {
 	packConfig: string;
 	/** sha-256 of the interpreter on disk, or undefined when it is not built here */
 	interpreterSha?: string;
+	/** what the tree computes for the WordPress image, or undefined when no WordPress pack is built */
+	wordpress?: { driver: string; packGeneration: string; tree: string };
 };
 
 /** the part of a context between `key=` and the next top-level `|key=`, or undefined */
@@ -50,7 +56,7 @@ export function contextPart(context: string, key: string): string | undefined {
  */
 export function bootImageDrift(
 	variant: BootImageVariant,
-	index: { context: string; interpreter?: string },
+	index: { context: string; interpreter?: string; tree?: string },
 	expected: BootImageExpected
 ): string[] {
 	const problems: string[] = [];
@@ -58,8 +64,20 @@ export function bootImageDrift(
 		if (recorded !== now)
 			problems.push(`${variant}: ${what} is ${recorded}, the tree has ${now}`);
 	};
-	differs('driver digest', contextPart(index.context, 'driver'), expected.driver);
 	const generation = (contextPart(index.context, 'generation') ?? '').split('|');
+	if (variant === 'wordpress') {
+		const wp = expected.wordpress;
+		if (wp === undefined)
+			return [`${variant}: no WordPress pack is built here to check against`];
+		differs('driver digest', contextPart(index.context, 'driver'), wp.driver);
+		differs('pack generation', generation[0], wp.packGeneration);
+		differs('interpreter identity', generation[2], expected.interpreter);
+		differs('tree digest', index.tree, wp.tree);
+		if (expected.interpreterSha !== undefined)
+			differs('interpreter sha-256', index.interpreter, expected.interpreterSha);
+		return problems;
+	}
+	differs('driver digest', contextPart(index.context, 'driver'), expected.driver);
 	differs('pack generation', generation[0], expected.packGeneration);
 	differs('interpreter identity', generation[2], expected.interpreter);
 	if (variant === 'pack') {
@@ -103,7 +121,21 @@ export function treeExpectation(): BootImageExpected {
 		interpreter: INTERPRETER_IDENTITY,
 		packModules: packModules(),
 		packConfig: packConfigDigest(),
-		interpreterSha: existsSync(INTERPRETER_WASM) ? interpreterDigest() : undefined
+		interpreterSha: existsSync(INTERPRETER_WASM) ? interpreterDigest() : undefined,
+		wordpress: existsSync(WORDPRESS_TREE_INDEX)
+			? {
+					driver: WORDPRESS_DRIVER_DIGEST,
+					packGeneration: (
+						JSON.parse(
+							readFileSync(
+								resolve(ASSETS, 'wordpress', 'sql', 'manifest.json'),
+								'utf8'
+							)
+						) as { generation: string }
+					).generation,
+					tree: wordpressTreeDigestOnDisk()
+				}
+			: undefined
 	};
 }
 
@@ -111,7 +143,7 @@ if (import.meta.main) {
 	const expected = treeExpectation();
 	const problems: string[] = [];
 	let found = 0;
-	for (const variant of BOOT_IMAGE_VARIANTS) {
+	for (const variant of [...BOOT_IMAGE_VARIANTS, ...WORDPRESS_BOOT_IMAGE_VARIANTS]) {
 		const path = resolve(ASSETS, bootImageDir(variant), 'index.json');
 		if (!existsSync(path)) {
 			console.log(`${variant}: no index at ${path}, so nothing is published to check`);
@@ -124,7 +156,11 @@ if (import.meta.main) {
 		}
 		found++;
 		problems.push(
-			...bootImageDrift(variant, parsed as typeof parsed & { interpreter?: string }, expected)
+			...bootImageDrift(
+				variant,
+				parsed as typeof parsed & { interpreter?: string; tree?: string },
+				expected
+			)
 		);
 	}
 	for (const p of problems) console.error(p);

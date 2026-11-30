@@ -9,13 +9,16 @@ import {
 	INTERPRETER_WASM,
 	interpreterDigest,
 	PACK_SQLITE,
-	packConfigDigest
+	packConfigDigest,
+	wordpressConfigDigest,
+	wordpressTreeDigestOnDisk
 } from '../../scripts/boot-image-pack';
 import { bootImageDrift, contextPart, type BootImageExpected } from '../../scripts/check/bootimage';
 import {
 	BOOT_IMAGE_VARIANTS,
 	bootImageDir,
 	parseBootImageIndex,
+	WORDPRESS_BOOT_IMAGE_VARIANTS,
 	type BootImageVariant
 } from '../../src/ops/boot-image';
 
@@ -27,7 +30,7 @@ import {
 
 const ROOT = resolve(import.meta.dirname, '..', '..', 'assets');
 const dirOf = (variant: BootImageVariant) => join(ROOT, bootImageDir(variant));
-const published = BOOT_IMAGE_VARIANTS.filter(
+const published = [...BOOT_IMAGE_VARIANTS, ...WORDPRESS_BOOT_IMAGE_VARIANTS].filter(
 	(v) => existsSync(join(dirOf(v), 'index.json')) && existsSync(INTERPRETER_WASM)
 );
 
@@ -128,6 +131,56 @@ describe('what a capture must be before it is published', () => {
 	});
 });
 
+describe('the WordPress image against the tree', () => {
+	const expected: BootImageExpected = {
+		driver: 'dddd',
+		packGeneration: 'gggg',
+		interpreter: 'iiii:1024',
+		packModules: '',
+		packConfig: '',
+		interpreterSha: 'ssss',
+		wordpress: { driver: 'wwww', packGeneration: 'pppp', tree: 'tttt' }
+	};
+	const context = (over: Record<string, string> = {}) => {
+		const p = { gen: 'pppp', interp: 'iiii:1024', driver: 'wwww', ...over };
+		return `generation=${p.gen}|wordpress|${p.interp}|driver=${p.driver}|config=${wordpressConfigDigest()}|settings=x`;
+	};
+	const index = { interpreter: 'ssss', tree: 'tttt' };
+
+	it('passes an index whose recorded inputs equal the tree', () => {
+		expect(bootImageDrift('wordpress', { context: context(), ...index }, expected)).toEqual([]);
+	});
+
+	it.each([
+		['driver', { driver: 'old' }, {}, /driver digest is old/],
+		['gen', { gen: 'old' }, {}, /pack generation is old/],
+		['interp', { interp: 'old:1024' }, {}, /interpreter identity is old:1024/],
+		['tree', {}, { tree: 'old' }, /tree digest is old/],
+		['sha', {}, { interpreter: 'old' }, /interpreter sha-256 is old/]
+	])('fails an index with a stale %s', (_name, over, patch, message) => {
+		const problems = bootImageDrift(
+			'wordpress',
+			{ context: context(over), ...index, ...patch },
+			expected
+		);
+		expect(problems).toHaveLength(1);
+		expect(problems[0]).toMatch(message);
+	});
+
+	it('refuses to pass when no WordPress pack is built to compare with', () => {
+		const { wordpress: _none, ...bare } = expected;
+		expect(bootImageDrift('wordpress', { context: context(), ...index }, bare)).toHaveLength(1);
+	});
+
+	it('accepts a capture keyed to the WordPress digest and refuses another', () => {
+		const handles = [{ id: 1, name: '@globalThis' }];
+		expect(() => checkCapture('wordpress', { context: context(), handles }, '')).not.toThrow();
+		expect(() => checkCapture('wordpress', { context: 'x|config=ab|y', handles }, '')).toThrow(
+			/digest is ab/
+		);
+	});
+});
+
 describe('the digest of the packed database', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'boot-image-agrees-'));
 	afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -183,7 +236,10 @@ describe.each(published)('the published %s boot image', (variant) => {
 	it('is keyed the way its variant is', () => {
 		if (variant === 'pack')
 			expect(contextConfig(index.context)).toBe(packConfigDigest(PACK_SQLITE));
-		else expect(index.context).toContain('config=reset');
+		else if (variant === 'wordpress') {
+			expect(contextConfig(index.context)).toBe(wordpressConfigDigest());
+			expect(index.tree).toBe(wordpressTreeDigestOnDisk());
+		} else expect(index.context).toContain('config=reset');
 	});
 
 	it('has every file the index lists at its declared size, and no other', () => {

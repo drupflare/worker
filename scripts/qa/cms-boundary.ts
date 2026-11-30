@@ -256,6 +256,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	// header and redirect rules the front worker applies
 	'src/ops/edge-rules.ts': 'host',
 	'src/ops/error-probe.ts': 'host',
+	'src/ops/extent.ts': 'host',
 	'src/ops/fanout.ts': 'host',
 	'src/ops/fleet.ts': 'host',
 	'src/ops/forwarded-headers.ts': 'host',

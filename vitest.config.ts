@@ -12,7 +12,7 @@ import {
 	type Abi
 } from './scripts/measure/growth-glue.js';
 import {
-	INITIAL_PAGES,
+	MINIMUM_PAGES,
 	PRISTINE_WASM,
 	TUNED_WASM,
 	emitTunedWasm,
@@ -46,7 +46,7 @@ const PRISTINE_WASM_PATH = PRISTINE_WASM;
 const SHIPPING_WASM = TUNED_WASM;
 // and when it predates the imported memory or the page count, since the host builds the memory it imports
 const shippingStale = (bytes: Uint8Array) =>
-	!importsMemory(bytes) || readMemorySection(bytes).minPages !== INITIAL_PAGES;
+	!importsMemory(bytes) || readMemorySection(bytes).minPages !== MINIMUM_PAGES;
 if (
 	existsSync(PRISTINE_WASM_PATH) &&
 	(!existsSync(SHIPPING_WASM) || shippingStale(new Uint8Array(readFileSync(SHIPPING_WASM))))

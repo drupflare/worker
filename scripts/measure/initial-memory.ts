@@ -1,6 +1,12 @@
+import { lowerMemoryMinimum } from '@gmitch215/folio/derived';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { INITIAL_PAGES, WASM_PAGE as PAGE, PRISTINE_PAGES } from './initial-pages.ts';
+import {
+	INITIAL_PAGES,
+	MINIMUM_PAGES,
+	WASM_PAGE as PAGE,
+	PRISTINE_PAGES
+} from './initial-pages.ts';
 
 /**
  * The interpreter's INITIAL_MEMORY, set on the binary because nothing else can reach it.
@@ -45,7 +51,7 @@ import { INITIAL_PAGES, WASM_PAGE as PAGE, PRISTINE_PAGES } from './initial-page
  * at 64 against 135.5 at 80 (163.8 on a placement whose baseline was 36 MB), and `/php` alone 112.3
  * against 125.2. Boot CPU did not move. A warm object grows past either start, so it gains nothing.
  */
-export { INITIAL_PAGES, PRISTINE_PAGES } from './initial-pages.ts';
+export { INITIAL_PAGES, MINIMUM_PAGES, PRISTINE_PAGES } from './initial-pages.ts';
 
 export const PRISTINE_WASM = '.interp/php8.5.wasm';
 
@@ -217,8 +223,9 @@ export function withInitialPages(bytes: Uint8Array, pages: number): Uint8Array {
 }
 
 /**
- * Emits the tuned binary beside the pristine one: the initial pages above, and the memory
- * imported rather than defined ({@link withImportedMemory}).
+ * Emits the tuned binary beside the pristine one: the memory imported rather than defined
+ * ({@link withImportedMemory}), declaring `MINIMUM_PAGES` as its minimum so an extent restore can
+ * run in fewer pages than a plain boot, which still passes `INITIAL_PAGES`.
  *
  * BESIDE rather than over, for the reason `emitTunedGlue()` gives: `restore-artifacts.ts` verifies
  * the download against `cdn-manifest.json`, and a hash that covers a file this repo edits guarantees
@@ -236,7 +243,10 @@ export function emitTunedWasm(root = process.cwd(), pages = INITIAL_PAGES): stri
 		);
 	}
 	const out = resolve(root, TUNED_WASM);
-	writeFileSync(out, withImportedMemory(withInitialPages(pristine, pages)));
+	writeFileSync(
+		out,
+		lowerMemoryMinimum(withImportedMemory(withInitialPages(pristine, pages)), MINIMUM_PAGES)
+	);
 	return out;
 }
 

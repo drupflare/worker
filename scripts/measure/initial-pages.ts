@@ -9,6 +9,12 @@
  */
 export const INITIAL_PAGES = 1024;
 
+/**
+ * The minimum the tuned binary's memory import declares. The host still passes `INITIAL_PAGES`
+ * for a plain boot; the lower declaration lets a restore run in a smaller memory.
+ */
+export const MINIMUM_PAGES = 1;
+
 /** the WebAssembly page size, which is what a module's memory section counts in */
 export const WASM_PAGE = 65536;
 

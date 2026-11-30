@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	importsMemory,
 	INITIAL_PAGES,
+	MINIMUM_PAGES,
 	PRISTINE_PAGES,
 	PRISTINE_WASM,
 	readMemorySection,
@@ -11,6 +12,7 @@ import {
 	withImportedMemory,
 	withInitialPages
 } from '../../scripts/measure/initial-memory.ts';
+import { INTERPRETER_MINIMUM_PAGES } from '../../src/ops/extent';
 import { sourceOf } from '../helpers/source';
 import { artifactGate } from './helpers/artifact-gate';
 
@@ -111,18 +113,19 @@ describe.skipIf(artifactGate([PRISTINE_WASM]))('the binaries on disk', () => {
 		expect(pagesIn(PRISTINE_WASM)).toBe(PRISTINE_PAGES);
 	});
 
-	it('emits a tuned binary carrying the lower figure', () => {
+	it('emits a tuned binary declaring the minimum an extent restore needs', () => {
 		expect(existsSync(resolve(ROOT, TUNED_WASM)), `${TUNED_WASM} was never emitted`).toBe(true);
-		expect(pagesIn(TUNED_WASM)).toBe(INITIAL_PAGES);
+		expect(pagesIn(TUNED_WASM)).toBe(MINIMUM_PAGES);
+		expect(INTERPRETER_MINIMUM_PAGES).toBe(MINIMUM_PAGES);
 		expect(importsMemory(new Uint8Array(readFileSync(resolve(ROOT, TUNED_WASM))))).toBe(true);
 	});
 
-	// the host builds the memory the binary imports, so the two figures disagreeing is a LinkError on every boot
+	// the host builds the memory the binary imports, so a host figure below the declared minimum is a LinkError on every boot
 	it('matches the memory the host creates for a boot', () => {
 		const host = sourceOf('src/do/isolate.ts');
 		const initial = /INTERPRETER_MEMORY = \{ initial: (\d+),/.exec(host)?.[1];
 		expect(Number(initial)).toBe(INITIAL_PAGES);
-		expect(pagesIn(TUNED_WASM)).toBe(Number(initial));
+		expect(pagesIn(TUNED_WASM)).toBeLessThanOrEqual(Number(initial));
 	});
 
 	it('is what the shipping seam imports, not the pristine one', () => {

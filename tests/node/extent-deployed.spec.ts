@@ -13,7 +13,10 @@ const boot = (index: number, over: Partial<Boot> = {}): Boot => ({
 	status: 200,
 	secondStatus: 200,
 	clientMs: 900,
+	secondMs: 900,
 	startedAt: index * 65_000,
+	firstEndedAt: index * 65_000 + 5_000,
+	secondStartedAt: index * 65_000 + 15_000,
 	endedAt: index * 65_000 + 20_000,
 	...over
 });

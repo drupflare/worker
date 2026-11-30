@@ -135,6 +135,12 @@ export async function heap(
 				.filter(Boolean))
 				rendered.push({ path, ...(await site.fillOne(path)) });
 		}
+		// the extent bake boots again for its baseline, so a rig that wants the session the heap held
+		// asks for it here, from the interpreter the image is taken from
+		const held =
+			url.searchParams.get('sid') === '1'
+				? await site.runJson(phpScript('echo json_encode(["sid" => session_id()]);'))
+				: undefined;
 		const capture = takeBootCapture(site, binary, {
 			reset: url.searchParams.get('scope') === 'reset',
 			context
@@ -171,6 +177,7 @@ export async function heap(
 			rendered,
 			index,
 			extent: extent ?? null,
+			...(held ? { sid: held.sid } : {}),
 			bootImage: site.bootImage ?? null
 		});
 	}

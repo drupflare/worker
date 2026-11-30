@@ -44,8 +44,13 @@ async function migrated(stub: DurableObjectStub, env: Record<string, unknown> = 
 async function bake(): Promise<Captured> {
 	const stub = freshSite();
 	await migrated(stub, { BOOT_IMAGE_BAKE: '1' });
-	const res = await stub.fetch('https://do.local/__heap?op=bootimage', { headers: OWNER });
-	const body = (await res.json()) as { index: Record<string, any>; error?: string };
+	const res = await stub.fetch(
+		'https://do.local/__heap?op=bootimage&paths=%2F%2C%2Fuser%2Flogin&sid=1',
+		{
+			headers: OWNER
+		}
+	);
+	const body = (await res.json()) as { index: Record<string, any>; sid?: string; error?: string };
 	expect(res.status, JSON.stringify(body)).toBe(200);
 	const files = new Map<string, Uint8Array>();
 	for (const chunk of body.index.chunks as { file: string }[]) {
@@ -54,9 +59,8 @@ async function bake(): Promise<Captured> {
 		});
 		files.set(chunk.file, new Uint8Array(await part.arrayBuffer()));
 	}
-	// what the published heap says about a session, read from the interpreter it was taken from
-	const session = await php(stub, 'echo json_encode(["sid" => session_id()]);');
-	return { variant: 'pack', index: body.index, files, sid: String(session.sid) };
+	// what the published heap says about a session, read by the route from the interpreter it was taken from
+	return { variant: 'pack', index: body.index, files, sid: String(body.sid ?? '') };
 }
 
 let baked: Promise<Captured> | undefined;
@@ -461,8 +465,10 @@ describe('the shared boot image', () => {
 		async () => {
 			const { index, files } = await image();
 			expect(index.chunks.length).toBeGreaterThan(0);
-			// anonymous captures no longer grow the 64 MiB start (two rebakes read 67,108,864)
-			expect(index.byteLength).toBeGreaterThanOrEqual(1024 * 65_536);
+			// anonymous captures no longer grow the 64 MiB start (two rebakes read 67,108,864); a build
+			// with a layout export plans the heap's extent and the image is exactly that size
+			expect(index.byteLength).toBeGreaterThanOrEqual((index.extent?.pages ?? 1024) * 65_536);
+			if (index.extent) expect(index.byteLength).toBe(index.extent.pages * 65_536);
 			expect(files.size).toBe(index.chunks.length);
 			expect(String(index.context)).toMatch(
 				/^generation=.+\|driver=.+\|config=[0-9a-f]{32}\|settings=/

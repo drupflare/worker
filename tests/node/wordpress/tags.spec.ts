@@ -17,7 +17,7 @@ import {
 	type PageTags,
 	type ScenarioResult,
 	type TagSite
-} from '../../../scripts/wp/tags';
+} from '../../../scripts/wp/tags/run';
 
 /**
  * Real WordPress on the local harness (PHP from PATH, the translator over node:sqlite) with the
@@ -339,7 +339,7 @@ describe.skipIf(skip !== undefined)('wordpress cache tags across site shapes', (
 	const HERE = import.meta.dirname;
 
 	const setup = async (shape: string, extra: Record<string, string> = {}) => {
-		const run = await runPhp(t.site, [join(HERE, '../../../scripts/wp/tags-site.php')], {
+		const run = await runPhp(t.site, [join(HERE, '../../../scripts/wp/tags/site.php')], {
 			SHAPE: shape,
 			CFW_LABEL: `setup:${shape}`,
 			...extra
@@ -357,7 +357,7 @@ describe.skipIf(skip !== undefined)('wordpress cache tags across site shapes', (
 	beforeAll(async () => {
 		t = await startTagSite('wp-shapes-');
 		copyFileSync(
-			join(HERE, '../../../scripts/wp/tags-cpt.php'),
+			join(HERE, '../../../scripts/wp/tags/cpt.php'),
 			join(t.site.www, 'wp-content/mu-plugins/zz-tags-cpt.php')
 		);
 		await setup('posts');
@@ -508,7 +508,7 @@ describe.skipIf(skip !== undefined)('wordpress previous and next links on a real
 	beforeAll(async () => {
 		t = await startTagSite('wp-adjacent-');
 		const HERE = import.meta.dirname;
-		const theme = await runPhp(t.site, [join(HERE, '../../../scripts/wp/tags-site.php')], {
+		const theme = await runPhp(t.site, [join(HERE, '../../../scripts/wp/tags/site.php')], {
 			SHAPE: 'theme',
 			THEME: 'twentytwentyfour',
 			CFW_LABEL: 'setup:adjacent-theme'

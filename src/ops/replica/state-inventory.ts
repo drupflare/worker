@@ -69,6 +69,11 @@ const LOCAL_TABLES: ReadonlySet<string> = new Set([
 	'cfw_http_cache',
 	'cfw_heap_chunk',
 	'cfw_heap_snapshot',
+	// the checkpoint of a step that was cut across invocations; one object's, and pruned when it ends
+	'cfw_contd_rows',
+	'cfw_contd_manifest',
+	'cfw_contp_groups',
+	'cfw_contp_manifest',
 	// the staged Drupal pack: 13 MB each object stages again from its own assets
 	'cfw_pack_chunk',
 	'cfw_pack_root',

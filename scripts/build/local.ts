@@ -363,7 +363,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		title: 'restore the PHP 8.5 interpreter from the public CDN',
 		produces: ['.interp/php8.5.wasm', '.interp/php8.5-worker.mjs'],
 		tools: ['bun'],
-		commands: () => [['bun', 'scripts/restore-artifacts.ts', '--strict']],
+		commands: () => [['bun', 'scripts/cdn/restore-artifacts.ts', '--strict']],
 		fallback: {
 			commands: [['bun', 'run', 'fetch:interp85']],
 			tools: ['bun'],
@@ -380,7 +380,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		// on the edge, so producer and consumer are the same implementation; the wasm zstd decoder
 		// step that used to sit here was the build's only Docker dependency
 		tools: ['bun'],
-		commands: () => [['bun', 'scripts/pack/wasm-brotli.ts', '.interp/php8.5.wasm']]
+		commands: () => [['bun', 'scripts/pack/wasm/brotli.ts', '.interp/php8.5.wasm']]
 	},
 	{
 		id: 'siblings',
@@ -513,7 +513,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 				),
 				'static $cache = NULL;'
 			),
-		commands: () => [['node', 'scripts/patch-drupal.mjs', 'drupal-src']]
+		commands: () => [['node', 'scripts/drupal/patch.mjs', 'drupal-src']]
 	},
 	{
 		id: 'bootstrap',
@@ -888,7 +888,7 @@ export function runLocalBuild(root: string, planned: readonly PlannedStep[]): Lo
 
 		console.log(`\n==> ${step.id}: ${step.title}`);
 		// THE ARTIFACT IS THE ACCEPTANCE CRITERION, NOT THE EXIT CODE, and that distinction was
-		// measured rather than reasoned: `restore-artifacts.ts` exits 0 by design when a fetch fails,
+		// measured rather than reasoned: `cdn/restore-artifacts.ts` exits 0 by design when a fetch fails,
 		// so the interpreter step reported success, produced nothing, and the failure surfaced two
 		// steps later as `frame needs .interp/php8.5.wasm`. A step that trusts an exit code cannot
 		// notice that, and cannot know whether its own fallback is still needed

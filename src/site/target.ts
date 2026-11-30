@@ -1,4 +1,4 @@
-import { defaultCache } from '../ops/cache-api';
+import { defaultCache } from '../ops/cache/api';
 import { sessionCookieValue } from '../ops/meters/auth-budget';
 import {
 	affinityKey,

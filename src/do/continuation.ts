@@ -1,0 +1,491 @@
+import {
+	CheckpointError,
+	loadCheckpoint,
+	saveCheckpoint,
+	sqlCheckpointStore,
+	type CheckpointStore
+} from '@gmitch215/folio/continuation';
+import {
+	createPageCodec,
+	sqlDerivedCheckpointStore,
+	type DerivedCheckpointStore,
+	type PageCodec
+} from '@gmitch215/folio/derived';
+import {
+	captureHandles,
+	captureStreams,
+	replayHandles,
+	replayStreams,
+	WASM_PAGE_BYTES,
+	type HandleRecord,
+	type StreamFS,
+	type StreamRecord
+} from '../db/heap-store';
+import type { SiteEnv } from '../env';
+import { DRIVER_DIGEST } from '../ops/driver-digest';
+import { drivePark, splitControl } from '../ops/park-drive';
+import { FOLIO_CODEC } from '../runtime/folio-codec';
+import type { SitePhpDurableObject } from '../site-do';
+import { INTERPRETER_IDENTITY } from './isolate';
+import { sleepBudgetMs } from './levers';
+
+/** polls of PHP per second on the machine the default was measured on; the deployed rate is unmeasured */
+export const LOCAL_POLLS_PER_SECOND = 3_700_000;
+
+/** the default poll budget is the step budget at the local rate divided by this, for slower hosts */
+export const POLLS_SAFETY = 8;
+
+/** the least a halved budget goes to; a slice shorter than its own checkpoint buys nothing */
+export const MIN_POLLS = 1_000_000;
+
+/** the most a budget may be; the interpreter counts polls in 31 bits */
+export const MAX_POLLS = 2_000_000_000;
+
+/** slices that die in a row before the job ends `failed` */
+export const MAX_LOST_SLICES = 5;
+
+/** the tables a checkpoint store writes, by store; pruned when a job ends */
+const STORE_TABLES = {
+	derived: ['cfw_contd_rows', 'cfw_contd_manifest'],
+	plain: ['cfw_contp_groups', 'cfw_contp_manifest']
+} as const;
+
+/** which checkpoint store a cut writes; `derived` stores about a ninth of the bytes of `plain` */
+export type ContStore = keyof typeof STORE_TABLES;
+
+/** the three facts a checkpoint is only valid under */
+export interface ContIdentity {
+	/** the interpreter that took it */
+	binary: string;
+	/** the packed driver the guest was running */
+	driver: string;
+	/** the pack generation of the tree the guest had loaded */
+	pack: string;
+}
+
+/** what a cut leaves in the job row beside the checkpoint rows */
+export interface ContRecord {
+	/** the epoch the checkpoint committed at */
+	epoch: number;
+	/** the linear memory size to boot at before the memory is loaded */
+	pages: number;
+	/** the working directory, which lives outside linear memory */
+	cwd: string;
+	/** the open descriptors above stdio */
+	streams: StreamRecord[];
+	/** the vrzno handles, by name */
+	handles: HandleRecord[];
+	/** what the checkpoint is valid under */
+	identity: ContIdentity;
+	/** the store the memory was written to */
+	store: ContStore;
+	/** how many cuts this step has taken, this one included */
+	slices: number;
+	/** polls this step has run across its slices */
+	polls: number;
+}
+
+/** an attempt written and flushed before PHP runs; one still present at the next entry means it died */
+export interface ContAttempt {
+	/** the slice number of the attempt */
+	k: number;
+	/** the poll budget it ran with */
+	polls: number;
+	/** attempts in a row that died before this one */
+	lost: number;
+}
+
+/** why a job cannot continue; the value is the `reason` a poll answers with */
+export type ContReason =
+	| 'checkpoint-identity'
+	| 'checkpoint-missing'
+	| 'checkpoint-corrupt'
+	| 'checkpoint-epoch'
+	| 'stream-replay'
+	| 'handle-replay'
+	| 'unnameable-handle'
+	| 'slice-lost';
+
+/** thrown when a job cannot continue and must end `failed`; the step's committed rows stay */
+export class ContinuationFailed extends Error {
+	constructor(
+		readonly reason: ContReason,
+		detail: string
+	) {
+		super(`${reason}: ${detail}`);
+	}
+}
+
+/** thrown from the cut hook when the first slice's park cannot be checkpointed; the slice rolls back */
+export class CutRefused extends Error {
+	constructor(readonly unnameable: string) {
+		super(`a vrzno handle has no name in a fresh interpreter: ${unnameable}`);
+	}
+}
+
+/** what one slice reports in the 202 and in `/serve-stats` */
+export interface SliceReport {
+	/** the cuts this step has taken, this one included */
+	slice: number;
+	/** polls the slice ran, refused retries included */
+	polls: number;
+	/** the budget the slice was armed with */
+	budget: number;
+	/** polls that fired and were refused because a C frame was on the stack */
+	refusals: number;
+	/** linear memory at the cut, in pages */
+	pages: number;
+	/** the checkpoint epoch */
+	epoch: number;
+	/** bytes the checkpoint wrote */
+	bytes: number;
+	/** rows the checkpoint wrote, as the host counted them */
+	rows: number;
+}
+
+/** the totals `/serve-stats` carries, since the object started */
+export interface ContinuationTotals {
+	/** slices that ended in a cut */
+	cuts: number;
+	/** slices that restored a checkpoint before they ran */
+	resumes: number;
+	/** slices that ran a step to its end */
+	finished: number;
+	/** attempts found with no commit after them */
+	lost: number;
+	/** jobs ended `failed` with a named reason */
+	failed: number;
+	/** the last slice */
+	last?: SliceReport & { state: 'cut' | 'finished' };
+}
+
+/** whether stepped steps run under an armed interrupt; on unless `CONTINUATION=0` */
+export function continuationEnabled(env: SiteEnv | undefined): boolean {
+	return String(env?.CONTINUATION ?? '') !== '0';
+}
+
+/**
+ * The polls one invocation may run on a step before it cuts.
+ *
+ * `CONTINUATION_POLLS` names it. Without one it is the step budget at the local rate over
+ * {@link POLLS_SAFETY}, so the default is a conservative guess until a deployed run reads polls per
+ * second of `cpuTime`, and never under {@link MIN_POLLS}.
+ */
+export function continuationPolls(env: SiteEnv | undefined, stepBudgetMs: number): number {
+	const n = Number(env?.CONTINUATION_POLLS);
+	if (Number.isFinite(n) && n >= 1) return Math.min(Math.floor(n), MAX_POLLS);
+	const derived = Math.floor(((stepBudgetMs / 1000) * LOCAL_POLLS_PER_SECOND) / POLLS_SAFETY);
+	return Math.max(MIN_POLLS, derived);
+}
+
+/** which store a cut writes; `derived` unless `CONTINUATION_STORE=plain` */
+export function continuationStore(env: SiteEnv | undefined): ContStore {
+	return String(env?.CONTINUATION_STORE ?? '') === 'plain' ? 'plain' : 'derived';
+}
+
+/** the budget after an attempt died: half, but never under the floor or the configured value */
+export function halvedPolls(polls: number): number {
+	return Math.max(Math.min(MIN_POLLS, polls), Math.floor(polls / 2));
+}
+
+/** what the running binary, driver and pack are; a checkpoint is loaded only under the same */
+export function contIdentity(site: SitePhpDurableObject): ContIdentity {
+	return {
+		binary: INTERPRETER_IDENTITY,
+		driver: DRIVER_DIGEST,
+		pack: site.packGeneration() ?? ''
+	};
+}
+
+/** the first field of the identity that differs, or undefined when they agree */
+export function identityMismatch(held: ContIdentity, now: ContIdentity): string | undefined {
+	for (const key of ['binary', 'driver', 'pack'] as const) {
+		if (held[key] !== now[key]) return `${key} was ${held[key]} and is now ${now[key]}`;
+	}
+	return undefined;
+}
+
+let codec: PageCodec | undefined;
+
+/** the checkpoint store for a kind; the codec is one instance per isolate */
+function openStore(
+	site: SitePhpDurableObject,
+	kind: ContStore,
+	blobBytes?: { n: number }
+): CheckpointStore | DerivedCheckpointStore {
+	// the blob bytes a commit binds are what the database stores, so a commit's cost can be read
+	const sql = blobBytes
+		? {
+				exec(query: string, ...bindings: (string | number | null | ArrayBuffer)[]) {
+					for (const b of bindings)
+						if (b instanceof ArrayBuffer) blobBytes.n += b.byteLength;
+					return site.sql.exec(query, ...bindings);
+				}
+			}
+		: site.sql;
+	if (kind === 'plain') return sqlCheckpointStore(sql, { prefix: 'cfw_contp_' });
+	codec ??= createPageCodec(FOLIO_CODEC);
+	return sqlDerivedCheckpointStore(sql, { prefix: 'cfw_contd_', codec });
+}
+
+/** deletes every checkpoint row of both stores; a table that was never created is skipped */
+export function pruneCheckpoints(site: SitePhpDurableObject): void {
+	for (const table of [...STORE_TABLES.derived, ...STORE_TABLES.plain]) {
+		if (!site.hasTable(table)) continue;
+		site.sql.exec(`DELETE FROM ${table}`);
+	}
+}
+
+/** the interpreter's slice exports, reached through `ccall` */
+type SliceBinary = {
+	ccall(name: string, ret: string, types: string[], args: unknown[]): number;
+	wasmMemory?: WebAssembly.Memory;
+	FS: StreamFS & { cwd(): string; chdir(path: string): void };
+};
+
+/** arms the interrupt to park after `polls` polls; 0 disarms it */
+function arm(binary: SliceBinary, polls: number): void {
+	binary.ccall('zend_wasm_slice_arm', 'number', ['number', 'number'], [polls, 0]);
+}
+
+/** one of the interpreter's slice counters; 6 is the countdown, 8 the refused polls */
+function stat(binary: SliceBinary, which: number): number {
+	return binary.ccall('zend_wasm_slice_stat', 'number', ['number'], [which]) >>> 0;
+}
+
+/** the state a run's control span names, when it names one */
+function stateOf(out: string): string | undefined {
+	const control = splitControl(out).control;
+	if (typeof control !== 'object' || control === null) return undefined;
+	const state = (control as Record<string, unknown>)['state'];
+	return typeof state === 'string' ? state : undefined;
+}
+
+/** what the stepper hands one slice */
+export interface ContinuedStep {
+	/** the PHP of the step, run on a first slice */
+	fragment: string;
+	/** the poll budget of this slice */
+	polls: number;
+	/** the checkpoint to restore first; absent on a first slice */
+	cont?: ContRecord;
+	/** the job's slice number, for the attempt row */
+	attempt: ContAttempt;
+	/** writes the attempt row and flushes it, so a killed slice leaves it behind */
+	markAttempt(attempt: ContAttempt): Promise<void>;
+	/** runs in the slice's transaction when PHP finished; throws to roll the slice back */
+	onFinish(program: string): void;
+	/** runs in the slice's transaction after the checkpoint is written */
+	onCut(cont: ContRecord): void;
+	/** throws the failure a run that ended with no state reports; never returns */
+	onNoState(program: string): never;
+}
+
+/** how a slice ended */
+export type ContinuedResult =
+	| {
+			state: 'finished';
+			report: Omit<SliceReport, 'slice' | 'pages' | 'epoch' | 'bytes' | 'rows'>;
+	  }
+	| { state: 'cut'; report: SliceReport; cont: ContRecord };
+
+/**
+ * Runs one slice of a step under the armed interrupt, or answers undefined when the interpreter
+ * cannot park or holds a handle that has no name; the caller then runs the step as it always did.
+ *
+ * A slice that holds a checkpoint boots a fresh interpreter at its page count, replays the working
+ * directory, descriptors and handles, loads the memory and resumes the parked chain. A park at the
+ * poll writes the checkpoint in the slice's own transaction, so the rows the slice wrote, the job
+ * cursor and the checkpoint commit together or not at all. A trap park (a fetch or a socket) is
+ * answered by the park loop and is never a checkpoint boundary.
+ */
+export async function runContinued(
+	site: SitePhpDurableObject,
+	step: ContinuedStep
+): Promise<ContinuedResult | undefined> {
+	const totals = (site.continuation ??= { cuts: 0, resumes: 0, finished: 0, lost: 0, failed: 0 });
+	const held = step.cont;
+	if (held) {
+		const identity = contIdentity(site);
+		const mismatch = identityMismatch(held.identity, identity);
+		if (mismatch) throw new ContinuationFailed('checkpoint-identity', mismatch);
+		site.dropInterpreter();
+		await site.ensurePhp({ skipRestore: true, memoryPages: held.pages });
+	}
+	const inst = await site.ensurePhp();
+	const binary = inst.binary as unknown as SliceBinary;
+	const park = await site.parkState();
+	const capable =
+		(park.state === 'ready' || park.state === 'installed') &&
+		typeof (binary as unknown as Record<string, unknown>)['_zend_wasm_slice_arm'] ===
+			'function';
+	if (!capable) {
+		if (held)
+			throw new ContinuationFailed(
+				'checkpoint-missing',
+				'the interpreter cannot resume a park'
+			);
+		return undefined;
+	}
+	if (held) {
+		restoreInto(site, binary, held);
+		totals.resumes += 1;
+	} else {
+		const names = captureHandles(site.handleIndex(binary as never) as never, binary as never);
+		if (names.unnameable.length > 0) return undefined;
+	}
+	await step.markAttempt(step.attempt);
+
+	let finished = false;
+	let cut: ContRecord | undefined;
+	let report: Omit<SliceReport, 'slice'> | undefined;
+	const refusalsBefore = stat(binary, 8);
+	const kind = held?.store ?? continuationStore(site.env);
+
+	const hook = (out: string): void => {
+		const state = stateOf(out);
+		if (state === 'DONE') {
+			step.onFinish(splitControl(out).program);
+			finished = true;
+		} else if (state === 'PARKED_INTERRUPT') {
+			arm(binary, 0);
+			const refusals = stat(binary, 8) - refusalsBefore;
+			const captured = captureState(site, binary);
+			const blobs = { n: 0 };
+			const rowsAt = site.rowsSinceFlush ?? 0;
+			const saved = saveCheckpoint(
+				openStore(site, kind, blobs),
+				binary.wasmMemory as WebAssembly.Memory
+			);
+			const pages =
+				(binary.wasmMemory as WebAssembly.Memory).buffer.byteLength / WASM_PAGE_BYTES;
+			cut = {
+				epoch: saved.epoch,
+				pages,
+				cwd: captured.cwd,
+				streams: captured.streams,
+				handles: captured.handles,
+				identity: contIdentity(site),
+				store: kind,
+				slices: (held?.slices ?? 0) + 1,
+				polls: (held?.polls ?? 0) + step.polls + refusals
+			};
+			report = {
+				polls: step.polls + refusals,
+				budget: step.polls,
+				refusals,
+				pages,
+				epoch: saved.epoch,
+				bytes: blobs.n,
+				rows: (site.rowsSinceFlush ?? 0) - rowsAt
+			};
+			step.onCut(cut);
+		}
+	};
+
+	arm(binary, step.polls);
+	let run;
+	let left = 0;
+	let refusalsNow = 0;
+	try {
+		run = await drivePark(
+			{ runText: (c: string) => site.run(c, hook) },
+			site.parkSocketTable(),
+			site.env,
+			held ? '' : step.fragment,
+			site.parkFetchDep ?? fetch,
+			(site.sleepBudget ??= { remainingMs: sleepBudgetMs(site.env, 'request') }),
+			held ? { resume: true } : {}
+		);
+		// before the disarm below, which resets the countdown this reads
+		left = stat(binary, 6);
+		refusalsNow = stat(binary, 8);
+	} finally {
+		// a step that finished leaves its interpreter resident, and a later render must not tick
+		if (site.php?.binary) arm(site.php.binary as unknown as SliceBinary, 0);
+	}
+	if (cut && report) {
+		totals.cuts += 1;
+		const slice: SliceReport = { slice: cut.slices, ...report };
+		totals.last = { ...slice, state: 'cut' };
+		return { state: 'cut', report: slice, cont: cut };
+	}
+	if (finished) {
+		const refusals = refusalsNow - refusalsBefore;
+		const polls = Math.max(0, step.polls - left) + refusals;
+		totals.finished += 1;
+		const done = { polls, budget: step.polls, refusals };
+		totals.last = {
+			slice: (held?.slices ?? 0) + 1,
+			...done,
+			pages: 0,
+			epoch: 0,
+			bytes: 0,
+			rows: 0,
+			state: 'finished'
+		};
+		return { state: 'finished', report: done };
+	}
+	return step.onNoState(run.output);
+}
+
+/** the state a restore needs besides the memory; refuses when a handle has no name */
+function captureState(
+	site: SitePhpDurableObject,
+	binary: SliceBinary
+): { cwd: string; streams: StreamRecord[]; handles: HandleRecord[] } {
+	const streams = captureStreams(binary.FS);
+	const named = captureHandles(site.handleIndex(binary as never) as never, binary as never);
+	if (named.unnameable.length > 0) {
+		throw new CutRefused(named.unnameable.map((u) => `${u.id} ${u.kind}`).join(', '));
+	}
+	return { cwd: binary.FS.cwd(), streams, handles: named.handles };
+}
+
+/** puts a checkpoint's state into a freshly booted interpreter; a half-restored one is dropped */
+function restoreInto(site: SitePhpDurableObject, binary: SliceBinary, held: ContRecord): void {
+	try {
+		binary.FS.chdir(held.cwd);
+		const streams = replayStreams(binary.FS, held.streams);
+		if (streams.failed.length > 0) {
+			throw new ContinuationFailed(
+				'stream-replay',
+				JSON.stringify(streams.failed.slice(0, 2))
+			);
+		}
+		const handles = replayHandles(
+			site.handleIndex(binary as never) as never,
+			binary as never,
+			held.handles
+		);
+		if (handles.failed.length > 0) {
+			throw new ContinuationFailed(
+				'handle-replay',
+				JSON.stringify(handles.failed.slice(0, 2))
+			);
+		}
+		let loaded: ReturnType<typeof loadCheckpoint>;
+		try {
+			loaded = loadCheckpoint(
+				openStore(site, held.store),
+				binary.wasmMemory as WebAssembly.Memory
+			);
+		} catch (e) {
+			if (e instanceof CheckpointError)
+				throw new ContinuationFailed('checkpoint-corrupt', e.message);
+			throw e;
+		}
+		if (!loaded)
+			throw new ContinuationFailed('checkpoint-missing', 'the store holds no checkpoint');
+		if (loaded.epoch !== held.epoch) {
+			throw new ContinuationFailed(
+				'checkpoint-epoch',
+				`the job names ${held.epoch} and the store holds ${loaded.epoch}`
+			);
+		}
+		site.pinHandles(binary as never);
+	} catch (e) {
+		site.dropInterpreter();
+		throw e;
+	}
+}

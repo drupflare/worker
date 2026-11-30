@@ -7,7 +7,7 @@
  * energy per view charges one instrument to both sides: CPU time at the modelled watts per core and
  * PUE, with the opponent's CPU scaled to the deployed render so the two sit on one hardware basis.
  */
-import { model, pageStoreFraction } from '../measure/render-fraction';
+import { model, pageStoreFraction } from '../measure/render/fraction';
 import { TRAFFIC_MIX } from '../measure/verdict-math';
 import {
 	FLOOR_KWH_YEAR,

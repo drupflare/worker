@@ -10,7 +10,7 @@ import {
 	readShippedAssets,
 	uploadMetadata
 } from '../../scripts/build/managed-bundle';
-import { bundleTarballName, managedKeyBase } from '../../scripts/payload-cdn';
+import { bundleTarballName, managedKeyBase } from '../../scripts/cdn/payload';
 import { plan } from '../../scripts/publish/bundle';
 
 const enc = (text: string) => new TextEncoder().encode(text);

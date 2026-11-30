@@ -18,7 +18,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { OBSERVABILITY_INGEST_LAG_MS } from './bench';
+import { OBSERVABILITY_INGEST_LAG_MS } from './bench/index';
 import {
 	queryEventsRaw,
 	redact,
@@ -42,7 +42,7 @@ import {
 	type Drive,
 	type MeterRow,
 	type Session
-} from './route-peaks';
+} from './route/peaks';
 
 export type Arm = 'extent' | 'plain';
 

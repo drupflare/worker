@@ -25,7 +25,7 @@ export function wantsHtml(request: Request): boolean {
 /** what to answer with and how to word it */
 export interface WarmingOptions {
 	/** what the site is doing, in the visitor's words */
-	stage: 'warming' | 'migrating';
+	stage: 'warming' | 'migrating' | 'installing';
 	/** seconds until the page is worth asking for again; drives Retry-After AND the meta refresh */
 	retryAfterSeconds?: number;
 	/** extra response headers, which is where every `x-cfw-*` diagnostic already goes */
@@ -43,6 +43,10 @@ const STAGE_TEXT: Record<WarmingOptions['stage'], { title: string; detail: strin
 	migrating: {
 		title: 'Setting up',
 		detail: 'The site is loading its database for the first time. This happens once.'
+	},
+	installing: {
+		title: 'Updating',
+		detail: 'The site is installing a module and will answer again when it finishes.'
 	}
 };
 

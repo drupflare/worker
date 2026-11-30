@@ -117,7 +117,7 @@ export const ARTIFACT_SPECS = [
 	'tests/integration/plan/amortisation.spec.ts',
 	'tests/integration/plan/coverage.spec.ts',
 	'tests/integration/render/floor-ladder.spec.ts',
-	// and this one imports `scripts/bench/pw-plan-replay.php?raw`, which is UNTRACKED rather than
+	// and this one imports `scripts/bench/pw/plan-replay.php?raw`, which is UNTRACKED rather than
 	// gitignored, so a clean checkout could not COLLECT it either -- the same shape as
 	// `render/buckets.spec.ts` above and equally invisible while the gate never ran the file
 	'tests/integration/render/plan-arms.spec.ts',
@@ -205,5 +205,5 @@ export const ARTIFACT_SPECS = [
  */
 export const PROBE_IMPORTS: Record<string, string> = {
 	'tests/integration/render/buckets.spec.ts': 'assets/probe/pw-probe.php',
-	'tests/integration/render/plan-arms.spec.ts': 'scripts/bench/pw-plan-replay.php'
+	'tests/integration/render/plan-arms.spec.ts': 'scripts/bench/pw/plan-replay.php'
 };

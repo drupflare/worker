@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyTally } from '../../../src/db/write-tally';
+import { emptyTally } from '../../../src/db/write/tally';
 import { renderPage, type RenderRequest } from '../../../src/drupal/php/site';
 import { authoritativeWrites, type AuthoritativeWrite } from '../../../src/ops/replica/policy';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';

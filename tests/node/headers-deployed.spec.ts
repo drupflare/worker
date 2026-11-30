@@ -12,13 +12,13 @@ import {
 	summarize,
 	type CdpEvent,
 	type NavRow
-} from '../../scripts/measure/headers-deployed';
+} from '../../scripts/measure/headers/deployed';
 import {
 	pairedEnergy,
 	perNavByRound,
 	raplReader,
 	type EnergyRow
-} from '../../scripts/measure/headers-energy';
+} from '../../scripts/measure/headers/energy';
 
 const sent = (id: string, url: string): CdpEvent => ({
 	method: 'Network.requestWillBeSent',

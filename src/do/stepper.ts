@@ -2,6 +2,20 @@ import type { SiteEnv } from '../env';
 import { parseJsonReply } from '../ops/json-reply';
 import type { SitePhpDurableObject } from '../site-do';
 import { isModuleName } from '../util/php';
+import {
+	continuationEnabled,
+	ContinuationFailed,
+	continuationPolls,
+	CutRefused,
+	halvedPolls,
+	MAX_LOST_SLICES,
+	pruneCheckpoints,
+	runContinued,
+	type ContAttempt,
+	type ContReason,
+	type ContRecord,
+	type SliceReport
+} from './continuation';
 import { GrowthRefused } from './growth/cap';
 import { STEP_JOB_KEY } from './keys';
 import type { Payload } from './types';
@@ -65,12 +79,27 @@ export interface StepJob {
 	startedAt: number;
 	/** what the committed steps reported as added, so the last body can list them all */
 	added?: string[];
+	/** the checkpoint of the step in flight, present while a cut step has slices left */
+	cont?: ContRecord;
+	/** a slice written before PHP ran; one still here at the next entry means that slice died */
+	attempt?: ContAttempt;
+	/** why the job cannot continue; every poll answers it until the job is abandoned */
+	failure?: { reason: ContReason; detail: string };
+	/** the step that holds a handle with no name, which runs without a cut */
+	plain?: number;
 }
 
 /** how an advance ended */
 export type StepOutcome =
 	| { state: 'done'; job: StepJob; steps: number; reply?: Payload }
-	| { state: 'more'; job: StepJob; steps: number; why: 'budget' | 'memory'; reply?: Payload }
+	| {
+			state: 'more';
+			job: StepJob;
+			steps: number;
+			why: 'budget' | 'memory' | 'continuation';
+			slice?: SliceReport;
+			reply?: Payload;
+	  }
 	| { state: 'failed'; job: StepJob; steps: number; reply: Payload }
 	| { state: 'refused'; job: StepJob; steps: number; step: string; error: GrowthRefused };
 
@@ -125,6 +154,42 @@ export function readStepJob(site: SitePhpDurableObject, name: string): StepJob |
 /** forgets the stored job */
 export function clearStepJob(site: SitePhpDurableObject): void {
 	site.sql.exec('DELETE FROM cfw_meta WHERE k = ?', STEP_JOB_KEY);
+	site.contOpen = false;
+}
+
+/**
+ * Whether a cut step is waiting for its next slice. Read from the job row once per object and
+ * kept; the serve path asks on every request.
+ */
+export function continuationOpen(site: SitePhpDurableObject): boolean {
+	if (site.contOpen !== undefined) return site.contOpen;
+	let open = false;
+	try {
+		const raw = site.metaGet(STEP_JOB_KEY);
+		open = raw !== null && (JSON.parse(raw) as StepJob).cont !== undefined;
+	} catch {
+		open = false;
+	}
+	site.contOpen = open;
+	return open;
+}
+
+/** ends a job the owner has given up on: the job and any checkpoint go, the committed rows stay */
+export function abandonStepJob(site: SitePhpDurableObject): void {
+	site.storage.transactionSync(() => {
+		pruneCheckpoints(site);
+		clearStepJob(site);
+	});
+}
+
+/** the reply a poll gets for a job that ended with a named reason */
+function failureReply(failure: { reason: ContReason; detail: string }): Payload {
+	return {
+		ok: false,
+		error: `the job cannot continue (${failure.reason}): ${failure.detail}`,
+		reason: failure.reason,
+		detail: failure.detail
+	};
 }
 
 /**
@@ -159,7 +224,34 @@ export async function advanceStepJob(
 		job = { name, plan: planned, next: 0, startedAt: site.nowMs() };
 		site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 	}
+	if (job.failure) return { state: 'failed', job, steps: 0, reply: failureReply(job.failure) };
 	const budget = stepBudgetMs(site.env);
+	// an open chain finishes whatever the lever says now; the lever decides only new cuts
+	const armed = continuationEnabled(site.env) || job.cont !== undefined;
+	let polls = continuationPolls(site.env, budget);
+	if (armed && job.attempt) {
+		// the slice that wrote this attempt never committed: it was killed, so the next runs shorter
+		const lost = job.attempt.lost + 1;
+		const totals = (site.continuation ??= {
+			cuts: 0,
+			resumes: 0,
+			finished: 0,
+			lost: 0,
+			failed: 0
+		});
+		totals.lost += 1;
+		if (lost > MAX_LOST_SLICES) {
+			return endFailed(
+				site,
+				job,
+				0,
+				'slice-lost',
+				`${lost - 1} slices in a row did not commit`
+			);
+		}
+		polls = halvedPolls(job.attempt.polls);
+		job = { ...job, attempt: { ...job.attempt, lost } };
+	}
 	let spent = 0;
 	let steps = 0;
 	let last: Payload | undefined;
@@ -168,26 +260,121 @@ export async function advanceStepJob(
 			return { state: 'more', job, steps, why: 'budget', reply: last };
 		if (steps > 0 && site.oversized())
 			return { state: 'more', job, steps, why: 'memory', reply: last };
+		if (steps > 0 && armed && polls <= 0)
+			return { state: 'more', job, steps, why: 'budget', reply: last };
 		const step = job.plan[job.next]!;
 		const index = job.next;
+		const before = job;
+		// the step's reply commits with its cursor; a checkpoint that outlived the step goes with it
+		const finish = (program: string) => {
+			const reply = parseJsonReply(program);
+			if (reply['ok'] !== true) throw new StepFailed(reply);
+			last = reply;
+			const added = Array.isArray(reply['added']) ? (reply['added'] as string[]) : [];
+			if (before.cont) pruneCheckpoints(site);
+			job = {
+				...before,
+				next: index + 1,
+				added: [...(before.added ?? []), ...added],
+				cont: undefined,
+				attempt: undefined
+			};
+			site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
+		};
 		try {
-			await site.run(fragment(step), (out) => {
-				const reply = parseJsonReply(out);
-				if (reply['ok'] !== true) throw new StepFailed(reply);
-				last = reply;
-				const added = Array.isArray(reply['added']) ? (reply['added'] as string[]) : [];
-				job = { ...job!, next: index + 1, added: [...(job!.added ?? []), ...added] };
-				site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
-			});
+			const ran =
+				armed && before.plain !== index
+					? await runContinued(site, {
+							fragment: fragment(step),
+							polls,
+							cont: before.cont,
+							attempt: {
+								k: (before.cont?.slices ?? 0) + 1,
+								polls,
+								lost: before.attempt?.lost ?? 0
+							},
+							markAttempt: async (attempt) => {
+								site.metaSet(STEP_JOB_KEY, JSON.stringify({ ...before, attempt }));
+								await site.storage.sync();
+							},
+							onFinish: finish,
+							onCut: (cont) => {
+								job = { ...before, cont, attempt: undefined };
+								site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
+							},
+							onNoState: (program) => {
+								throw new StepFailed(parseJsonReply(program));
+							}
+						})
+					: undefined;
+			if (ran === undefined) {
+				await site.run(fragment(step), (out) => finish(out));
+			} else if (ran.state === 'cut') {
+				site.contOpen = true;
+				return {
+					state: 'more',
+					job,
+					steps,
+					why: 'continuation',
+					slice: ran.report,
+					reply: last
+				};
+			} else {
+				polls -= ran.report.polls;
+			}
 		} catch (e) {
-			if (e instanceof GrowthRefused) return { state: 'refused', job, steps, step, error: e };
+			site.contOpen = undefined;
+			if (e instanceof GrowthRefused) {
+				leaveJob(site, before);
+				return { state: 'refused', job: before, steps, step, error: e };
+			}
 			// the step rolled back under a live interpreter that did not: it goes
 			site.dropInterpreter();
-			if (e instanceof StepFailed) return { state: 'failed', job, steps, reply: e.reply };
+			if (e instanceof ContinuationFailed)
+				return endFailed(site, before, steps, e.reason, e.message);
+			if (e instanceof CutRefused) {
+				if (before.cont)
+					return endFailed(site, before, steps, 'unnameable-handle', e.message);
+				// the first slice rolled back whole; the step runs to its end, as it did before cuts
+				job = { ...before, plain: index, attempt: undefined };
+				site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
+				return { state: 'more', job, steps, why: 'budget', reply: last };
+			}
+			if (e instanceof StepFailed) {
+				leaveJob(site, before);
+				return { state: 'failed', job: before, steps, reply: e.reply };
+			}
 			throw e;
 		}
+		site.contOpen = false;
 		steps += 1;
 		spent += Math.max(site.php?.php.clock?.runMs() ?? 0, stepFloorMs(site.env));
 	}
 	return { state: 'done', job, steps, reply: last };
+}
+
+/** writes the job back without the attempt, for an invocation that ended by itself and not by a kill */
+function leaveJob(site: SitePhpDurableObject, job: StepJob): void {
+	if (job.attempt === undefined) return;
+	site.metaSet(STEP_JOB_KEY, JSON.stringify({ ...job, attempt: undefined }));
+}
+
+/** ends a job with a named reason: the checkpoint rows go, the rows the finished slices wrote stay */
+function endFailed(
+	site: SitePhpDurableObject,
+	job: StepJob,
+	steps: number,
+	reason: ContReason,
+	detail: string
+): StepOutcome {
+	const failure = { reason, detail };
+	const ended: StepJob = { ...job, cont: undefined, attempt: undefined, failure };
+	site.storage.transactionSync(() => {
+		pruneCheckpoints(site);
+		site.metaSet(STEP_JOB_KEY, JSON.stringify(ended));
+	});
+	site.contOpen = false;
+	const totals = (site.continuation ??= { cuts: 0, resumes: 0, finished: 0, lost: 0, failed: 0 });
+	totals.failed += 1;
+	return { state: 'failed', job: ended, steps, reply: failureReply(failure) };
 }

@@ -1537,7 +1537,7 @@ describe('the navigation top bar, which is stored permanently with no tag naming
 	 * `PageContext::build()` renders the entity label under the `route` context and nothing else,
 	 * and the bar is kept under `navigation:top_bar:[route]=...` with no expiry. A title edit
 	 * invalidates `node:1`, which that row does not carry, so the label kept the first title
-	 * while `<title>` and `<h1>` showed the new one. `scripts/patch-drupal.mjs` adds the tags.
+	 * while `<title>` and `<h1>` showed the new one. `scripts/drupal/patch.mjs` adds the tags.
 	 */
 	it(
 		'shows the title a node has now, not the one it had when the bar was first built',

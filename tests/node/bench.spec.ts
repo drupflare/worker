@@ -7,7 +7,7 @@ import {
 	summarise,
 	type Pair,
 	type Reading
-} from '../../scripts/measure/bench';
+} from '../../scripts/measure/bench/index';
 
 /**
  * The harness that makes RULE 0 mechanical.

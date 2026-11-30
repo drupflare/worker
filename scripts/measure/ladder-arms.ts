@@ -328,9 +328,9 @@ export type Cms = (typeof CMSES)[number];
 /** the admin user name a claim creates, unless `LADDER_ADMIN_USER` names another */
 export const DEFAULT_ADMIN: Record<Cms, string> = { drupal: 'admin', wordpress: 'rigadmin' };
 
-/** the parts of `route-peaks.ts` an arm's prepare step uses, so a spec can hand in the real module */
+/** the parts of `route/peaks.ts` an arm's prepare step uses, so a spec can hand in the real module */
 export type Peaks = Pick<
-	typeof import('./route-peaks'),
+	typeof import('./route/peaks'),
 	'send' | 'prepareSession' | 'DRUPAL_ROUTES'
 >;
 
@@ -443,7 +443,7 @@ if (import.meta.main) {
 		sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 		record
 	};
-	const peaks = await import('./route-peaks');
+	const peaks = await import('./route/peaks');
 	const session = peaks.newSession(
 		options.origin,
 		options.cms,

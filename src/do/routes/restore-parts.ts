@@ -8,7 +8,7 @@ import {
 	uploadStatus,
 	type UploadStatus
 } from '../../db/dump/restore-parts';
-import { MARK_ID, noteRestoreMark } from '../../db/write-mark';
+import { MARK_ID, noteRestoreMark } from '../../db/write/mark';
 import { DEFAULT_MAX_PAGED_RESTORE_BYTES, RESTORE_PART_MAX_BYTES } from '../../ops/body-limit';
 import type { SitePhpDurableObject } from '../../site-do';
 import { errorMessage } from '../../util/errors';

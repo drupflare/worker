@@ -49,9 +49,9 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/db/sql/translate.ts': 'host',
 	'src/db/wide-integers.ts': 'host',
 	// reads the router table's statement count
-	'src/db/write-tally.ts': 'mixed',
+	'src/db/write/tally.ts': 'mixed',
 	// names Drupal's regenerable tables, `sequences` and the node id the re-seed reads
-	'src/db/write-mark.ts': 'mixed',
+	'src/db/write/mark.ts': 'mixed',
 	'src/do/alarm-body.ts': 'mixed',
 	'src/do/alarm.ts': 'host',
 	'src/do/alarm/autoscale.ts': 'host',
@@ -96,6 +96,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/growth/log.ts': 'host',
 	'src/do/growth/retry.ts': 'host',
 	'src/do/slice.ts': 'host',
+	'src/do/continuation.ts': 'host',
 	'src/do/stepper.ts': 'cms',
 	'src/do/health.ts': 'mixed',
 	'src/do/boot/heap-image.ts': 'mixed',
@@ -217,17 +218,17 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/ops/body-limit.ts': 'host',
 	// keys an image on Drupal's `config` rows
 	'src/ops/boot-image.ts': 'mixed',
-	'src/ops/cache-api.ts': 'host',
-	'src/ops/cache-tiers.ts': 'host',
+	'src/ops/cache/api.ts': 'host',
+	'src/ops/cache/tiers.ts': 'host',
 	// probes name drupflare classes and Drupal's stream wrappers
 	'src/ops/capability-contract.ts': 'mixed',
 	'src/ops/catalog.ts': 'cms',
 	'src/ops/owner/cf-oauth.ts': 'host',
 	// the claim's warm steps are Drupal's entity, typed-data, plugin and router caches
 	'src/ops/warm/claim.ts': 'cms',
-	'src/ops/cold-encounter.ts': 'host',
+	'src/ops/cold/encounter.ts': 'host',
 	// serves the Drupal core pack from the object's own storage; refuses any other prefix
-	'src/ops/cold-pack.ts': 'cms',
+	'src/ops/cold/pack.ts': 'cms',
 	'src/ops/composer/constraint.ts': 'host',
 	'src/ops/container-digest.ts': 'host',
 	// the Drupal core version embedded in cache rows
@@ -250,11 +251,11 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/ops/discovery.ts': 'host',
 	// generated: the Drupal pack's routes and permissions
 	'src/ops/driver-digest.ts': 'cms',
-	'src/ops/edge-plan.ts': 'host',
+	'src/ops/edge/plan.ts': 'host',
 	// the rows of Drupal's extension list
 	'src/ops/extensions.ts': 'cms',
 	// header and redirect rules the front worker applies
-	'src/ops/edge-rules.ts': 'host',
+	'src/ops/edge/rules.ts': 'host',
 	'src/ops/error-probe.ts': 'host',
 	'src/ops/extent.ts': 'host',
 	'src/ops/fanout.ts': 'host',
@@ -281,9 +282,9 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/ops/log-level.ts': 'host',
 	// memoizes lookups under the /drupal mount
 	'src/ops/lookup-memo.ts': 'mixed',
-	'src/ops/mail-onboard.ts': 'host',
+	'src/ops/mail/onboard.ts': 'host',
 	// the CfwMail bridge and Drupal's recipient format
-	'src/ops/mail.ts': 'mixed',
+	'src/ops/mail/index.ts': 'mixed',
 	'src/ops/heap-integrity.ts': 'host',
 	'src/ops/module/bytes.ts': 'host',
 	'src/ops/db-console.ts': 'host',
@@ -373,7 +374,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/site-do.ts': 'mixed',
 	'src/site.ts': 'mixed',
 	// drupal/* package search and module upload
-	'src/ui/admin.ts': 'mixed',
+	'src/ui/admin/index.ts': 'mixed',
 	'src/ui/admin/access.ts': 'host',
 	// drush aliases and the `/__ops` operations are Drupal's
 	'src/ui/admin/commands.ts': 'mixed',

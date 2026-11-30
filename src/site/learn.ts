@@ -1,5 +1,5 @@
-import { isCacheTier } from '../ops/cache-tiers';
-import { rememberEdgeGeneration } from '../ops/edge-plan';
+import { isCacheTier } from '../ops/cache/tiers';
+import { rememberEdgeGeneration } from '../ops/edge/plan';
 import { parseAuthSpend } from '../ops/meters/auth-budget';
 import { LANES_EPOCH_HEADER, LANES_HEADER, rememberLanes } from '../ops/replica/routing';
 import { asGeneration, writeGeneration } from './edge/cache';

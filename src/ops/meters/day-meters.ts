@@ -11,7 +11,7 @@ import {
 	parseEncounters,
 	serialiseEncounters,
 	type EncounterCounts
-} from '../cold-encounter';
+} from '../cold/encounter';
 
 /** the packed daily counters; see {@link writeDayMeters} for the wire format */
 export type DayMeters = {

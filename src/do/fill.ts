@@ -26,6 +26,7 @@ import { pageTagList, passThroughHeaders, variesByRequest } from './helpers';
 import { httpDrainEnabled } from './levers';
 import { FILL_BINS } from './limits';
 import { noteOneShotDemand } from './stats';
+import { continuationOpen } from './stepper';
 import type { FillOutcome, Payload, Row } from './types';
 
 /**
@@ -73,6 +74,8 @@ export async function fillOne(
 	request: RenderRequest = {}
 ): Promise<FillOutcome> {
 	site.ensureServeTables();
+	// the queue waits while a cut install is open; the install's own invalidation requeues it after
+	if (targetPath === undefined && continuationOpen(site)) return { filled: null, remaining: 0 };
 	const startedAt = Date.now();
 	// whether this fill also boots the interpreter (a boot-inclusive time must not become the warm
 	// estimate)

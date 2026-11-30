@@ -1,6 +1,6 @@
 import { SELF } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { emptyTally } from '../../../src/db/write-tally';
+import { emptyTally } from '../../../src/db/write/tally';
 import { alarmDelayMs } from '../../../src/do/levers';
 import { saveDebounceMs } from '../../../src/site-do';
 import {

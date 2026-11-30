@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { BUCKET, ORIGIN } from '../backup-cdn';
 import type { BundleManifest } from '../build/managed-bundle';
-import { managedKeyBase } from '../payload-cdn';
+import { BUCKET, ORIGIN } from '../cdn/backup';
+import { managedKeyBase } from '../cdn/payload';
 
 /**
  * Publishes the tree `build/managed-bundle.ts` wrote to the CDN bucket.

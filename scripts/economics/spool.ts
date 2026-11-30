@@ -153,7 +153,7 @@ export interface MatrixPoint {
 /**
  * Worker-class requests per device on the local rig, `measured`: network documents, service-worker
  * page fetches and spool endpoints, static assets excluded, Chromium headless, demo site of nine
- * pages, n=1 per cell, no spread. Source: `scripts/measure/spool-deployed.ts --compare-devices`.
+ * pages, n=1 per cell, no spread. Source: `scripts/measure/spool/deployed.ts --compare-devices`.
  */
 export const MATRIX: readonly MatrixPoint[] = [
 	{ views: 1, off: 1, on: 1, offReturn: 2, onReturn: 2 },

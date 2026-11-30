@@ -23,7 +23,7 @@ import { join } from 'node:path';
  * database no one could rebuild.
  *
  * `scripts/drupal/install-site-db.php` now produces one from nothing in about 4 s, and
- * `scripts/diff-site-db.ts` is the gate that says whether the result matches what ships. A fresh
+ * `scripts/check/diff-site-db.ts` is the gate that says whether the result matches what ships. A fresh
  * install is structurally equivalent to the shipping pack -- identical table set bar six cache bins
  * Drupal creates on first request, identical 169 config objects, identical 40-module set, identical
  * 419 routes -- which is what closes the reproducibility hole. What this script adds on top is the

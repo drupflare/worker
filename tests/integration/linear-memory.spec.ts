@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SHIPPING_STEP } from '../../scripts/measure/growth-glue';
+import { SHIPPING_STEP } from '../../scripts/measure/growth/glue';
 import { renderPage } from '../../src/drupal/php/site';
 import { freshSite, inObject, queuePath, type ServeDo } from '../helpers/serve-do';
 
@@ -30,13 +30,13 @@ const AUTH_PASS = 'cfw-LinearMemory-Pass-4412';
  * **THE INTERVAL IS NOW COLLAPSED, and it took a glue rewrite rather than a rebuild.** The growth
  * policy is NOT a link-only setting: emscripten emits `MEMORY_GROWTH_GEOMETRIC_STEP` into
  * `_emscripten_resize_heap` as the JavaScript literal `.2`, and the `.wasm` carries no growth policy
- * at all. `scripts/measure/growth-glue.ts` re-emits it and `growth-ladder.ts` drives the arms.
+ * at all. `scripts/measure/growth/glue.ts` re-emits it and `growth/ladder.ts` drives the arms.
  *
  * **AND THE STEP IS NO LONGER 0.20, BECAUSE A THIRD WORKLOAD CHANGED THE ANSWER.** The ladder scored
  * an anonymous render and an install and concluded over-reservation was worth about 1%. Adding an
  * AUTHENTICATED render -- the workload the shell work exists to serve, and the one nobody had run --
  * is where the peak actually lives. The full sweep lives in the `SHIPPING_STEP` docblock in
- * `scripts/measure/growth-glue.ts`; the arms that bracket the choice, measured 2026-08-24:
+ * `scripts/measure/growth/glue.ts`; the arms that bracket the choice, measured 2026-08-24:
  *
  * | step | render MiB | install MiB | auth MiB | worst  | headroom to 128 MiB | grow events |
  * | ---- | ---------- | ----------- | -------- | ------ | ------------------- | ----------- |
@@ -51,7 +51,7 @@ const AUTH_PASS = 'cfw-LinearMemory-Pass-4412';
  * asserts the opposite of what it used to. That is opcache: its compile-time working set was
  * roughly 5 MiB of the render peak and 19 MiB of an install, and none of it is spent now.
  *
- * `SHIPPING_STEP` was 0.08 when this table was taken, emitted by `restore-artifacts.ts` after the
+ * `SHIPPING_STEP` was 0.08 when this table was taken, emitted by `cdn/restore-artifacts.ts` after the
  * pristine glue is sha256-verified and imported by `src/runtime/php-binary-85.ts`. It was the lowest
  * step whose FIRST rung cleared the authenticated demand with real margin, so it reached the binding
  * peak in one grow rather than two and still left 24.31 MiB. 0.05 shipped until 2026-08-24 and was dominated on

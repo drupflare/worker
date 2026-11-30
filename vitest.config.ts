@@ -10,7 +10,7 @@ import {
 	glueFor,
 	tunedGlueFor,
 	type Abi
-} from './scripts/measure/growth-glue.js';
+} from './scripts/measure/growth/glue.js';
 import {
 	MINIMUM_PAGES,
 	PRISTINE_WASM,
@@ -18,7 +18,7 @@ import {
 	emitTunedWasm,
 	importsMemory,
 	readMemorySection
-} from './scripts/measure/initial-memory.js';
+} from './scripts/measure/initial/memory.js';
 
 const SHIPPING_CODE = [
 	'src/site.ts',
@@ -97,7 +97,7 @@ const listAll = process.env.DRUPFLARE_LIST_ALL === '1';
 /**
  * A heap-growth arm, selected by env so the ladder runs the SAME binary at a different policy.
  *
- * `scripts/measure/growth-glue.ts` writes the variant; emscripten's growth step lives in the glue
+ * `scripts/measure/growth/glue.ts` writes the variant; emscripten's growth step lives in the glue
  * rather than in the wasm, so an arm costs a file rewrite instead of a phasm rebuild. Unset is the
  * shipping 0.20.
  */
@@ -109,7 +109,7 @@ const growthGlue = growthStep
 if (growthGlue && !existsSync(growthGlue)) {
 	throw new Error(
 		`DRUPFLARE_GROWTH_STEP=${growthStep} but ${growthGlue} is absent; ` +
-			`run \`bun scripts/measure/growth-glue.ts ${growthStep}\` first`
+			`run \`bun scripts/measure/growth/glue.ts ${growthStep}\` first`
 	);
 }
 

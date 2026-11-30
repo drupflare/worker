@@ -26,7 +26,7 @@ import {
 	spread,
 	waitOutWifiDrop,
 	weightedMean
-} from '../../scripts/measure/jview-math';
+} from '../../scripts/measure/jview/math';
 import { TRAFFIC_MIX } from '../../scripts/measure/verdict-math';
 
 describe('jview-math', () => {

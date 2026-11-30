@@ -14,7 +14,6 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { ORIGINS } from '../../scripts/backup-cdn.ts';
 import {
 	assertKnownSteps,
 	LOCAL_STEPS,
@@ -28,17 +27,18 @@ import {
 	type StepId,
 	type ToolId
 } from '../../scripts/build/local.ts';
-import { devBranch, resolvePayloadSource } from '../../scripts/hydrate/run.ts';
-import { PREFILL_PATHS } from '../../scripts/lift/prefill.ts';
-import { readLock } from '../../scripts/lock';
-import { packVersionsHash } from '../../scripts/pack/hash';
+import { ORIGINS } from '../../scripts/cdn/backup.ts';
 import {
 	devKeyBase,
 	devLabel,
 	payloadBaseUrl,
 	readSums,
 	releaseKeyBase
-} from '../../scripts/payload-cdn.ts';
+} from '../../scripts/cdn/payload.ts';
+import { devBranch, resolvePayloadSource } from '../../scripts/hydrate/run.ts';
+import { PREFILL_PATHS } from '../../scripts/lift/prefill.ts';
+import { readLock } from '../../scripts/lock';
+import { packVersionsHash } from '../../scripts/pack/hash';
 import { PAYLOAD_ASSETS, payloadName } from '../../scripts/release/payload.ts';
 
 /**

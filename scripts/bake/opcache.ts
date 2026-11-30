@@ -5,8 +5,8 @@ import { deflateRawSync } from 'node:zlib';
 import { DRIVER_DIGEST } from '../../src/ops/driver-digest.ts';
 import { opcacheSourceKey } from '../../src/runtime/opcache.ts';
 import { readLock } from '../lock.ts';
-import { layerPath, serialiseOpcachePack, systemIdOf } from '../opcache-layer.ts';
 import { withWrangler } from './container.ts';
+import { layerPath, serialiseOpcachePack, systemIdOf } from './opcache-layer.ts';
 
 /**
  * Bakes the opcache file cache the `pack` arm reads, on the interpreter that ships.

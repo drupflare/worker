@@ -99,7 +99,7 @@ export const PARK_TAX_MS = 11.0;
  * SUPERSEDES 368.96 and 55.07, which were single-rate readings at 112 and 474 req/s. A FLOOR in
  * both cases: PSU loss, fans, drives and DRAM sit outside the RAPL domains.
  *
- * `scripts/measure/vps-energy.ts --ladder=2,4,8`, 3-CPU cgroup, generator off-box, n=5 per rung.
+ * `scripts/measure/vps/energy.ts --ladder=2,4,8`, 3-CPU cgroup, generator off-box, n=5 per rung.
  */
 export const MJ_RENDER_VPS = 219.3;
 export const MJ_CACHED_VPS = 59.7;
@@ -122,7 +122,7 @@ export const IDLE_W_VPS_ARM = 18.17;
 /**
  * CPU milliseconds per view, from each arm's cgroup, median of the valid class windows.
  *
- * `measured` on `paisley-park`, 2026-10-01, `scripts/measure/jview-energy.ts`, n=6-7 rounds per cell.
+ * `measured` on `paisley-park`, 2026-10-01, `scripts/measure/jview/energy.ts`, n=6-7 rounds per cell.
  * `vps` is nginx with its cache plus php-fpm, `vpsFpm` is php-fpm with Drupal's page cache alone,
  * and `bastion` is drupflare on a self-hosted node. The 3 CPUs are the cgroup cap of each arm.
  */
@@ -189,7 +189,7 @@ export const REPEAT_NAV_DEPLOYED = {
  * "page copies" an earlier reading counted are the nine distinct pages the session visited.
  *
  * Every field is `measured` with the same instrument unless it says otherwise: the browser rig in
- * `scripts/measure/spool-deployed.ts` counting network documents and the service worker's own page
+ * `scripts/measure/spool/deployed.ts` counting network documents and the service worker's own page
  * fetches, on `wrangler dev` with the free-plan vars, Chromium headless, one run per cell (n=1, no
  * spread), on a demo site of nine pages, at 1, 2, 3, 5, 10, 20 and 100 views. A deployed fixed
  * session on a paid-account worker (21 views) read 12 Worker invocations: 3 network documents and 9

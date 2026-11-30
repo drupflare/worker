@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import edgePlanSource from '../../src/ops/edge-plan.ts?raw';
+import edgePlanSource from '../../src/ops/edge/plan.ts?raw';
 import {
 	EVICT_AFTER_SECONDS,
 	hibernationEligible,
@@ -75,7 +75,7 @@ describe('what the object leaves open when it goes idle', () => {
 	/**
 	 * The front worker is a different lifetime and may use one.
 	 *
-	 * `withDeadline()` in `src/ops/edge-plan.ts` races a KV read against a `setTimeout`, which is
+	 * `withDeadline()` in `src/ops/edge/plan.ts` races a KV read against a `setTimeout`, which is
 	 * correct there: a Worker isolate is not a Durable Object and does not hibernate. Recorded so
 	 * the check above is not later widened to a file it does not apply to.
 	 */

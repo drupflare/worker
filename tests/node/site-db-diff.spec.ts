@@ -1,11 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { compareSiteDbs } from '../../scripts/diff-site-db';
+import { compareSiteDbs } from '../../scripts/check/diff-site-db';
 
 /**
  * The packer's acceptance gate, tested against its own failure modes.
  *
- * `scripts/diff-site-db.ts` is what decides whether a rebuilt `site.sqlite` is equivalent to the one
+ * `scripts/check/diff-site-db.ts` is what decides whether a rebuilt `site.sqlite` is equivalent to the one
  * that ships, so it is the instrument the whole 2.5 claim rests on. This project has moved a
  * free-tier verdict five times and FOUR of those were the instrument rather than the system, so the
  * assertions here are mostly negative: the gate must go red on a database that diverged. A gate that

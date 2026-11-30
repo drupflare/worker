@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { censusPackages } from '../../scripts/census/install';
 import {
 	readModulesConfig,
 	readQuotasConfig,
@@ -9,7 +10,6 @@ import {
 	renderModules,
 	renderWpPackages
 } from '../../scripts/gen/config';
-import { censusPackages } from '../../scripts/install-census';
 import { PREFILL_PATHS } from '../../scripts/lift/prefill';
 import { FREE_QUOTAS } from '../../scripts/measure/free-envelope';
 import { TRAFFIC_MIX } from '../../scripts/measure/verdict-math';
@@ -82,7 +82,7 @@ describe('the generated module config', () => {
 
 	it('reaches the installer, which is what closes the loop to the gate', () => {
 		// a declared module has to reach `drupal-src`, or the contrib lane has no fixture for it and
-		// `contrib-verify.spec.ts` answers with a skip. `install-census.ts` reads the same table.
+		// `contrib-verify.spec.ts` answers with a skip. `census/install.ts` reads the same table.
 		//
 		// no version enters that chain: the installer names packages without constraints, so
 		// composer.lock decides what each resolves to

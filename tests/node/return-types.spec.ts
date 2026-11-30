@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { phpGoldens, type Golden, type GoldenCase } from '../../scripts/gen/return-type-goldens';
-import { anachronCheckout, renderTable } from '../../scripts/gen/return-types';
+import { phpGoldens, type Golden, type GoldenCase } from '../../scripts/gen/return-types/goldens';
+import { anachronCheckout, renderTable } from '../../scripts/gen/return-types/table';
 import { CORE_RETURN_TYPES } from '../../src/ops/generated/core-return-types';
 import { tokenize } from '../../src/ops/php-tokens';
 import {
@@ -32,7 +32,7 @@ import {
  * The install-time return type rewrite, held to anachron's PHP rewriter.
  *
  * `expected.json` is what the PHP class answers for each case in `cases.json`, recorded by
- * `scripts/gen/return-type-goldens.ts`; the TypeScript rewrite has to match it byte for byte and
+ * `scripts/gen/return-types/goldens.ts`; the TypeScript rewrite has to match it byte for byte and
  * refusal for refusal. The specs that read anachron or a Drupal tree skip when the checkout or the
  * tree is absent, so the goldens carry the comparison on a machine without either.
  */

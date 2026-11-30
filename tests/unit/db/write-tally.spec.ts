@@ -12,7 +12,7 @@ import {
 	splitChargedRows,
 	tallyWrite,
 	writeTargetTable
-} from '../../../src/db/write-tally';
+} from '../../../src/db/write/tally';
 
 /**
  * The instrument for the one figure the roadmap now rests on.

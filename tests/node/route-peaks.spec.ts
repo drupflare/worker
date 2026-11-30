@@ -34,7 +34,7 @@ import {
 	type Reply,
 	type RouteSummary,
 	type Snapshot
-} from '../../scripts/measure/route-peaks';
+} from '../../scripts/measure/route/peaks';
 
 const snap = (over: Partial<Snapshot> = {}): Snapshot => ({ counters: {}, demand: [], ...over });
 const entry = (after: number, over: Partial<DemandEntry> = {}): DemandEntry => ({

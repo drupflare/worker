@@ -61,6 +61,15 @@ export interface SiteEnv extends BaseSiteEnv {
 	STEP_BUDGET_MS?: string | number;
 	/** the least ms one step is charged against the budget, so an invocation runs one; default 20000 */
 	STEP_FLOOR_MS?: string | number;
+	/**
+	 * A stepped step runs under an armed interrupt and is cut across invocations when it outruns
+	 * its poll budget; `0` turns that off
+	 */
+	CONTINUATION?: string;
+	/** polls of PHP one invocation may run on a step before it cuts; default derived from `STEP_BUDGET_MS` */
+	CONTINUATION_POLLS?: string | number;
+	/** `plain` writes whole pages at a cut, about eleven times the bytes at a third of the CPU; default `derived` */
+	CONTINUATION_STORE?: string;
 	/** headroom the build holds with the interpreter resident, measured; default 36 MiB */
 	GROWTH_HEADROOM_BYTES?: string | number;
 	/** bytes held back below the headroom; default 4 MiB */
@@ -152,7 +161,7 @@ export interface SiteEnv extends BaseSiteEnv {
 	BOOT_IMAGE?: string;
 	/** lets this object capture its own boot image; only the local bake rig sets it */
 	BOOT_IMAGE_BAKE?: string;
-	/** response header rules for the front worker, as a JSON string or array; see `edge-rules` */
+	/** response header rules for the front worker, as a JSON string or array; see `edge/rules` */
 	RESPONSE_HEADERS?: string | unknown[];
 	/** redirect rules for the front worker, in the same two forms */
 	REDIRECTS?: string | unknown[];

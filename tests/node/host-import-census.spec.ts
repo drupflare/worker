@@ -14,7 +14,7 @@ import {
 	TUNED_WASM,
 	tunedExtras,
 	wasmImports
-} from '../../scripts/import-census';
+} from '../../scripts/census/import';
 import { CROSSING_NAMES } from '../../src/ops/crossings';
 
 /**
@@ -22,7 +22,7 @@ import { CROSSING_NAMES } from '../../src/ops/crossings';
  *
  * `docs/security/controls/index.md` says what a compromised PHP can touch and the module's import table is where
  * that is decided, so a new import, or one nobody classified, fails here by name. Regenerate the
- * file for a new interpreter with `bun scripts/import-census.ts --write`, then classify what it
+ * file for a new interpreter with `bun scripts/census/import.ts --write`, then classify what it
  * marks `unclassified`.
  *
  * SKIPPED WITHOUT THE INTERPRETER: `.interp/` is a build artifact a clean checkout does not have.

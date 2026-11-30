@@ -1,5 +1,5 @@
 import type { SiteEnv } from '../env';
-import type { PlanTier } from '../ops/edge-plan';
+import type { PlanTier } from '../ops/edge/plan';
 import type { FleetDb } from '../ops/fleet';
 import type { PageKv } from '../ops/page/store';
 import type { PlanKv } from '../ops/plan';

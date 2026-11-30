@@ -22,7 +22,7 @@ export type CrossingTally = {
 	bytes?: { in: number; out: number; maxIn: number; maxOut: number; maxName: string };
 };
 
-/** an empty tally (not `emptyTally`, which `write-tally.ts` already exports) */
+/** an empty tally (not `emptyTally`, which `write/tally.ts` already exports) */
 export function emptyCrossings(): CrossingTally {
 	return { total: 0, byName: {} };
 }

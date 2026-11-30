@@ -198,7 +198,7 @@ describe('the interpreter lane', () => {
  * The two lanes that publish a payload to the CDN.
  *
  * WHAT THIS EXISTS TO CATCH IS A PREFIX THAT DRIFTS. The resolver in `scripts/hydrate/run.ts` derives
- * its candidate URLs from `scripts/payload-cdn.ts`; if a workflow ever grows its own
+ * its candidate URLs from `scripts/cdn/payload.ts`; if a workflow ever grows its own
  * `wrangler r2 object put payloads/...` line, the two can disagree and the symptom is a deploy that
  * silently falls through to a source build. So the workflows are asserted to go through the script
  * rather than to spell a key, which is the only form that cannot drift.

@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { OBSERVABILITY_INGEST_LAG_MS } from './bench';
+import { OBSERVABILITY_INGEST_LAG_MS } from './bench/index';
 import { ASSET_PUBLISH } from './free-envelope';
 import {
 	EVENTS_LIMIT,

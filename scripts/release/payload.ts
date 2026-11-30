@@ -35,7 +35,7 @@ import {
 import { join, relative, resolve } from 'node:path';
 import { markHydrating } from '../hydrate/flag';
 import { SIZE_CEILING, measureBundle } from '../measure/bundle-size';
-import { decodeLatin1, readEntry, readPack } from '../scrub-pack-secrets';
+import { decodeLatin1, readEntry, readPack } from '../pack/scrub-secrets';
 
 /** the only two directories a payload may write into; `vendor/` is not one of them */
 export const PAYLOAD_ROOTS = ['assets/', '.interp/'] as const;

@@ -19,7 +19,7 @@
  * Drupal install mints a random hash salt, a UUID per config object, an admin password and
  * per-row timestamps, so two runs of this script differ in thousands of bytes while describing the
  * same site. Reproducibility here means STRUCTURAL -- the same tables, the same module set, the same
- * config keys, and a front page that renders the same bytes. `scripts/diff-site-db.ts` is the
+ * config keys, and a front page that renders the same bytes. `scripts/check/diff-site-db.ts` is the
  * acceptance check and it compares exactly that.
  *
  * The module set is not a guess. The shipping pack's 39 modules are exactly the `standard` profile's
@@ -71,7 +71,10 @@ if ($out === $shipping && !$has('allow-shipping-pack')) {
 		STDERR,
 		"It is tracked BECAUSE nothing regenerated it; build elsewhere and diff first:\n",
 	);
-	fwrite(STDERR, "  bun scripts/diff-site-db.ts assets/drupal/site.sqlite <built.sqlite>\n");
+	fwrite(
+		STDERR,
+		"  bun scripts/check/diff-site-db.ts assets/drupal/site.sqlite <built.sqlite>\n",
+	);
 	exit(2);
 }
 
@@ -502,7 +505,7 @@ echo json_encode(
 		'siteName' => $siteName,
 		'buildSitePath' => $sitePath,
 		'notReproducibleByBytes' => 'hash salt, config UUIDs and timestamps differ per run',
-		'next' => 'bun scripts/diff-site-db.ts assets/drupal/site.sqlite ' . $out,
+		'next' => 'bun scripts/check/diff-site-db.ts assets/drupal/site.sqlite ' . $out,
 	],
 	JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES,
 ),

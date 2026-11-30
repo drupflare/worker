@@ -8,7 +8,7 @@ import {
 	parseResponseHeaders,
 	redirectMatch,
 	ruleDocumentRefusal
-} from '../../../src/ops/edge-rules';
+} from '../../../src/ops/edge/rules';
 import { leverRefusal, writeSettings } from '../../../src/ops/plan';
 
 describe('parsing RESPONSE_HEADERS', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ZERO_ENCOUNTERS } from '../../../../src/ops/cold-encounter';
+import { ZERO_ENCOUNTERS } from '../../../../src/ops/cold/encounter';
 import {
 	METER_FLUSH_MS_MAX,
 	METER_FLUSH_MS_MIN,

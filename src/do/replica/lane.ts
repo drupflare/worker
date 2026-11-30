@@ -1,4 +1,4 @@
-import { writeTargetTable } from '../../db/write-tally';
+import { writeTargetTable } from '../../db/write/tally';
 import { sessionCookieValue } from '../../ops/meters/auth-budget';
 import { admissionVerdict, type ReplicaStage } from '../../ops/replica/admission';
 import { drupalSessionRowId, statementAllowedOnReplica } from '../../ops/replica/policy';

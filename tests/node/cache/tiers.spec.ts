@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CACHE_TIERS, isCacheTier } from '../../../src/ops/cache-tiers';
+import { CACHE_TIERS, isCacheTier } from '../../../src/ops/cache/tiers';
 import { frontFiles, siteDoFiles, sourceOf } from '../../helpers/source';
 
 /**

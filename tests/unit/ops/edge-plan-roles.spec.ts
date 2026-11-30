@@ -9,7 +9,7 @@ import {
 	resetEdgePlans,
 	roleFingerprint,
 	runEdgePlan
-} from '../../../src/ops/edge-plan';
+} from '../../../src/ops/edge/plan';
 import type { RenderPlan } from '../../../src/ops/render-plan';
 
 /**

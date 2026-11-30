@@ -16,7 +16,7 @@ import {
 	setExtraHeaders,
 	spreadHeaders,
 	type Summary
-} from '../../scripts/measure/vps-compare';
+} from '../../scripts/measure/vps/compare';
 
 /**
  * The viability predicate, driven over fixtures rather than over two live hosts.

@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { dropInMissing, prepareSite, runPhp } from '../wp/harness';
 import { startHost } from '../wp/host';
-import { installStatistics, modelStatistics } from '../wp/planner-stats';
+import { installStatistics, modelStatistics } from '../wp/planner/stats';
 
 /**
  * Bakes the WordPress database the pack ships: WordPress's own installer runs through the MySQL
@@ -107,14 +107,14 @@ export async function bake(work: string, out: string | undefined): Promise<Baked
 	site.pass = hex(16);
 	const host = await startHost({ dbFile: site.db, socketPath: site.socket });
 	try {
-		const run = await runPhp(site, [join(import.meta.dirname, '..', 'wp/bake.php')], {
+		const run = await runPhp(site, [join(import.meta.dirname, '..', 'wp/bake/install.php')], {
 			CFW_LABEL: 'bake',
 			WP_STAMP_EPOCH: String(STAMP.epoch)
 		});
 		if (run.code !== 0 || !run.stdout.includes('"blogInstalled":true')) {
 			throw new Error(`the installer failed (${run.code}): ${run.stderr.slice(0, 400)}`);
 		}
-		const rules = await runPhp(site, [join(import.meta.dirname, '..', 'wp/bake-rules.php')], {
+		const rules = await runPhp(site, [join(import.meta.dirname, '..', 'wp/bake/rules.php')], {
 			CFW_LABEL: 'bake-rules',
 			WP_STAMP_EPOCH: String(STAMP.epoch)
 		});

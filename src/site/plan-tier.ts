@@ -23,7 +23,7 @@ import {
 	withDeadline,
 	writeEdgePlan,
 	type PlanTier
-} from '../ops/edge-plan';
+} from '../ops/edge/plan';
 import { AUTH_MODE_HEADER, ROLES_HEADER } from '../ops/meters/auth-budget';
 import { moduleHeadersOf } from '../ops/module/headers';
 import { sessionCsrf } from '../ops/render-plan';

@@ -10,7 +10,7 @@
  * }
  * ```
  *
- * EXTRACTED RATHER THAN INVENTED. `scripts/e2e-lifecycle.ts` and `scripts/qa/module-compat.ts` each
+ * EXTRACTED RATHER THAN INVENTED. `scripts/e2e/lifecycle.ts` and `scripts/qa/module-compat.ts` each
  * carried this: the same `Ready on (\S+)` scrape, the same scratch-directory guard, the same
  * SIGTERM-and-remove shutdown. `scripts/bake/prefill.ts` would have been the third copy, which is
  * where an abstraction stops being speculative. Those two are not converted here -- both are lanes

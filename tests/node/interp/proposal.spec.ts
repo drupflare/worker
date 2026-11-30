@@ -17,7 +17,7 @@ import {
 	staleBranches,
 	supersede,
 	type ProposalPr
-} from '../../../scripts/interp-proposal.ts';
+} from '../../../scripts/fetch/interp-proposal.ts';
 
 /**
  * The reconciler that keeps one pull request per interpreter proposal line.

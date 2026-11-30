@@ -79,7 +79,7 @@ jobs:
             assets/modules
             assets/themes
             assets/prefill.json
-          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/patch-drupal.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
+          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
 
       - name: Build the Pack From Source
         run: bun run build:local
@@ -181,7 +181,7 @@ jobs:
             assets/modules
             assets/themes
             assets/prefill.json
-          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/patch-drupal.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
+          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
 
       - name: Build the Pack From Source
         run: bun run build:local
@@ -309,7 +309,7 @@ jobs:
             assets/modules
             assets/themes
             assets/prefill.json
-          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/patch-drupal.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
+          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
 
       - name: Build the Pack From Source
         run: bun run build:local
@@ -413,7 +413,7 @@ jobs:
             assets/modules
             assets/themes
             assets/prefill.json
-          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/patch-drupal.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
+          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
       - name: Build the Pack From Source
         run: bun run build:local
       - name: Pack the Drupal Modules

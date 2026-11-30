@@ -9,7 +9,7 @@
 # grouped by $workers.event.request.search.tag. wrangler tail omits DO events; see RULE 0.
 # Windows: 2026-08-12T20:49:20Z..21:01:30Z (p2) and 21:09:15Z..21:15:30Z (p5).
 #
-# Read with: bun scripts/measure/bootphase-attribute.ts experiments/bootphase/combined-cpu.tsv
+# Read with: bun scripts/measure/bootphase/attribute.ts experiments/bootphase/combined-cpu.tsv
 p2-render-s0	3560
 p2-render-s6	3164
 p2-render-s1	2921

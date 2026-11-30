@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChargeSplit } from '../../../src/db/write-tally';
+import type { ChargeSplit } from '../../../src/db/write/tally';
 import { writeWorkload, type WriteWorkload } from '../../../src/drupal/php/site';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 

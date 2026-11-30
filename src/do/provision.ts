@@ -10,7 +10,7 @@ import {
 	ensureMigrateTable,
 	readMigrateCursor
 } from '../db/dump/migrate';
-import { openRestoreMark, readRestoreMark } from '../db/write-mark';
+import { openRestoreMark, readRestoreMark } from '../db/write/mark';
 import { PACKED_CONTAINER_DIGEST } from '../ops/container-digest';
 import { ensureFragmentTables } from '../ops/fragment-index';
 import { ensureRevTables } from '../ops/module/rev';

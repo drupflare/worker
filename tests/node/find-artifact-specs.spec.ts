@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { appendToList, classify } from '../../scripts/find-artifact-specs.ts';
+import { appendToList, classify } from '../../scripts/check/find-artifact-specs.ts';
 
 const root = '/repo';
 const file = (name: string, status: string, failures: string[] = []) => ({

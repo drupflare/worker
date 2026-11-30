@@ -1,5 +1,5 @@
 import type { DriverMountResult, LazyMountResult, MountResult } from '@drupflare/cartridge/fs';
-import { liveBlobBytes } from '../ops/cold-pack';
+import { liveBlobBytes } from '../ops/cold/pack';
 
 /** bytes of installed-module source held resident before a clean file is dropped again */
 export const INSTALLED_FS_BUDGET_BYTES = 2 * 1024 * 1024;

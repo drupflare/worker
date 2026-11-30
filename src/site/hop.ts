@@ -11,7 +11,7 @@ import {
 	growthRetryEnabled
 } from '../do/growth/retry';
 import { ATTEMPT_HEADER } from '../ops/attempt';
-import { ABSORBED_HEADER } from '../ops/cold-encounter';
+import { ABSORBED_HEADER } from '../ops/cold/encounter';
 import { AUTH_REQUEST_HEADER } from '../ops/meters/auth-budget';
 import { shouldFailover } from '../ops/replica/routing';
 import { siteStubOptions } from '../ops/site/id';

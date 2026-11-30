@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { drifted, driverDrift, installedDriverPackages } from './driver-drift';
+import { drifted, driverDrift, installedDriverPackages } from './check/driver-drift';
 import { installedVersion } from './fetch/drupal-tree';
 import { buildDriverAssets } from './gen/driver-assets';
 import { readLock } from './lock';
@@ -31,7 +31,7 @@ import { readLock } from './lock';
  *
  * ## The diff REPORTS; an acceptance rule decides
  *
- * `diff-site-db.ts` exits 1 on any structural difference, and the expected differences here are
+ * `check/diff-site-db.ts` exits 1 on any structural difference, and the expected differences here are
  * exactly the ones a rebuild exists to fix: the shipped file predates the driver's routes and menu
  * links, so a correct rebuild has four more routes and three more menu items. Treating that exit
  * code as fatal aborted the run on success. What has to hold is the MODULE SET and the CONFIG
@@ -189,10 +189,10 @@ copyFileSync(built, join(ROOT, 'drupal-src/sites/default/settings.php'));
 console.error('  copied sites/build/settings.php -> sites/default/settings.php');
 
 console.error('\n[refresh] patch: the tree for the wasm runtime');
-run('node', ['scripts/patch-drupal.mjs', 'drupal-src']);
+run('node', ['scripts/drupal/patch.mjs', 'drupal-src']);
 
 console.error('\n[refresh] diff: what the rebuild changes');
-const diff = capture('node', ['scripts/diff-site-db.ts', SHIPPED_DB, BUILT_DB]);
+const diff = capture('node', ['scripts/check/diff-site-db.ts', SHIPPED_DB, BUILT_DB]);
 console.error(diff.stdout);
 
 const parsed = (() => {

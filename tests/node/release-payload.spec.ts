@@ -598,7 +598,7 @@ describe('the asset tree against the upload limits', () => {
  * **IT OVERWRITES IT**, with whatever release `package.json`'s version names -- so a developer who
  * has just repacked `assets/driver.json` gets the published copy back with nothing said. Observed:
  * a `bun run hydrate` on a working tree replaced a freshly packed driver with the one from a stale
- * local payload. That is the same shape as `restore-artifacts.ts` reverting a hand edit to
+ * local payload. That is the same shape as `cdn/restore-artifacts.ts` reverting a hand edit to
  * `site.sqlite`, and `wrangler.jsonc` now names this as its build command, so every
  * `wrangler deploy` would have done it.
  */

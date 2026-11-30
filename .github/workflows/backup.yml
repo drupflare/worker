@@ -5,7 +5,7 @@ on:
     branches: [master]
     paths:
       - cdn-manifest.json
-      - scripts/backup-cdn.ts
+      - scripts/cdn/backup.ts
       - .github/workflows/backup.yml
   schedule:
     - cron: '20 5 * * *'

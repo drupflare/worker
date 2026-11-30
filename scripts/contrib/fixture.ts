@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { GENERATED_COLLISIONS } from '../../src/ops/generated/modules';
 import { SHIPPING_PACK_CONTRIB, moduleTable } from '../../src/ops/module/table';
 import { BLOCKED_MODULES } from '../../tests/helpers/contrib-blocked';
-import { censusPackages } from '../install-census';
+import { censusPackages } from '../census/install';
 import {
 	composerFailure,
 	digestsOf as digestsOfFiles,

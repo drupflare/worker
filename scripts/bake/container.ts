@@ -28,9 +28,9 @@ import { join, resolve } from 'node:path';
 import { PACKED_CONTAINER_DIGEST } from '../../src/ops/container-digest.ts';
 import { DRIVER_DIGEST } from '../../src/ops/driver-digest.ts';
 import { extensionFingerprint, PACKED_CONTAINER_TABLE } from '../../src/ops/packed-container.ts';
-import { bakeIsCurrent } from '../container-current';
 import { markHydrating } from '../hydrate/flag';
 import { PACK_BIN, packVersionsHash } from '../pack/hash';
+import { bakeIsCurrent } from './container-current';
 
 /** the exact bytes of `src/ops/container-digest.ts` for a bake against `digest` */
 export function serialiseContainerDigest(digest: string): string {

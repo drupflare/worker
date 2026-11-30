@@ -95,11 +95,11 @@ bash scripts/stage-edge-assets.sh   # rebuilds .edge-assets, then the dry run pa
 `wrangler.trim.jsonc` has the same shape: `.trim-assets` is gitignored too, and is hardlinked
 from `assets/drupal-trim` by hand (see the pack-trim section of `TECHNICAL_REPORT.md`).
 
-`scripts/bench/bench-ab.mjs` still carries an explicit `mbonly: 'static-mbstring'` entry in its
+`scripts/bench/ab.mjs` still carries an explicit `mbonly: 'static-mbstring'` entry in its
 gzip-size map; its fallback already resolves `mbstring` to `static-mbstring`, so that entry can
 go with the config.
 
-**The bench harnesses no longer find these configs.** `scripts/bench/bench-ab.mjs` and
-`scripts/bench/bench-variant.mjs` both build the path as `wrangler.probe-<variant>.jsonc`, relative
+**The bench harnesses no longer find these configs.** `scripts/bench/ab.mjs` and
+`scripts/bench/variant.mjs` both build the path as `wrangler.probe-<variant>.jsonc`, relative
 to the working directory, which was the repo root before the move. They need
 `experiments/wrangler/` prefixed.

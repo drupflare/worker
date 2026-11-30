@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { SHIPPING_STEP } from '../../scripts/measure/growth-glue';
-import { layerPath, serialiseOpcachePack, systemIdOf } from '../../scripts/opcache-layer';
+import { layerPath, serialiseOpcachePack, systemIdOf } from '../../scripts/bake/opcache-layer';
+import { SHIPPING_STEP } from '../../scripts/measure/growth/glue';
 import { memfsCensus, renderPage } from '../../src/drupal/php/site';
 import {
 	DEFAULT_OPCACHE_MODE,

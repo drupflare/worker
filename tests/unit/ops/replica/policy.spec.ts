@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyTally, tallyWrite, type WriteTally } from '../../../../src/db/write-tally';
+import { emptyTally, tallyWrite, type WriteTally } from '../../../../src/db/write/tally';
 import { EXPIRED_ROW_RULES } from '../../../../src/ops/cron';
 import {
 	ReplicaRequiresPrimary,

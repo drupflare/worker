@@ -97,7 +97,7 @@ const STRRPOS_CASES: [string, string][] = [
  * what was wrong, the fix is one index expression, and depending on the vendored
  * polyfill would mean depending on `drupal-src`, which is gitignored -- so this spec
  * would land in `ARTIFACT_SPECS` and stop running on a clean checkout. The wide
- * comparison against the REAL polyfill is `scripts/measure/mb-parity.ts`.
+ * comparison against the REAL polyfill is `scripts/measure/mb/parity.ts`.
  */
 function runStrrposProbe(): { input: string; native: string; fixed: string; upstream: string }[] {
 	const rows = STRRPOS_CASES.map(([h, n]) => `["${h}", "${n}"]`).join(', ');

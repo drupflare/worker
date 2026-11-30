@@ -1,4 +1,4 @@
-import { edgeRules } from './ops/edge-rules';
+import { edgeRules } from './ops/edge/rules';
 import { chunkStack, isLengthError } from './ops/error-probe';
 import { ensureFleetTable, listSites, warmTargets, type FleetRow } from './ops/fleet';
 import { cspMode, resolvePlan, resolveSettings, withPlan, withSettings } from './ops/plan';

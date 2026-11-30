@@ -376,7 +376,7 @@ describe('the arms on a fake site', () => {
 	}
 
 	async function run(cms: 'wordpress' | 'drupal', arm: 'boot' | 'admin' | 'flush') {
-		const peaks = await import('../../scripts/measure/route-peaks');
+		const peaks = await import('../../scripts/measure/route/peaks');
 		const fixture = site(cms);
 		const session = peaks.newSession(
 			ORIGIN,

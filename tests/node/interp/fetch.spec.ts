@@ -8,7 +8,7 @@ import {
 	buildPin,
 	type FetchResult
 } from '../../../scripts/fetch/interpreter.ts';
-import { assertDeclaredSize, packWasm } from '../../../scripts/pack/wasm-zstd.ts';
+import { assertDeclaredSize, packWasm } from '../../../scripts/pack/wasm/zstd.ts';
 
 /**
  * The interpreter update lane fetches 12 MB of unreviewable binary and packs it, so everything it

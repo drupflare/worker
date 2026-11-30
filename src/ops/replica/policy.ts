@@ -11,7 +11,7 @@
  */
 
 import type { TxnRequest } from '@drupflare/durabledb/do-sqlite';
-import { STORAGE_TABLE_PREFIX, writeTargetTable } from '../../db/write-tally';
+import { STORAGE_TABLE_PREFIX, writeTargetTable } from '../../db/write/tally';
 
 /**
  * Tables a replica may write to itself with nothing lost if the write is discarded.

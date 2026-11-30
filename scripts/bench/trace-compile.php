@@ -54,7 +54,7 @@ $root = realpath($root);
 chdir($root);
 $autoloader = require_once $root . '/autoload.php';
 require_once $probe ?? $root . '/pw-probe.php';
-require_once __DIR__ . '/pw-edge-policy.php';
+require_once __DIR__ . '/pw/edge-policy.php';
 
 if (!class_exists('PhpWasmSyncFiber', false)) {
 	class_alias(Fiber::class, 'PhpWasmSyncFiber');

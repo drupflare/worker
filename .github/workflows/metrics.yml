@@ -55,7 +55,7 @@ jobs:
         continue-on-error: true
         run: bun run hydrate "--tag=${{ github.event.inputs.tag }}" --payload-only
       - name: Ensure the Artifacts the Collectors Read
-        run: bun scripts/ensure-artifacts.ts
+        run: bun scripts/build/ensure-artifacts.ts
       - name: Collect the Metrics
         run: |
           mkdir -p dist

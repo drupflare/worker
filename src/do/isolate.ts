@@ -42,7 +42,7 @@ export function takeSpareMemory(): WebAssembly.Memory | undefined {
 
 /**
  * The pages a shipping interpreter's memory starts with: the tuned binary's import limits
- * (`INITIAL_PAGES` in `initial-pages.ts`). A disagreement fails every boot with a LinkError.
+ * (`INITIAL_PAGES` in `initial/pages.ts`). A disagreement fails every boot with a LinkError.
  */
 export const INTERPRETER_MEMORY = { initial: 1024, maximum: 65536 } as const;
 

@@ -2,9 +2,9 @@
 /**
  * The BLAKE2b bridge against a real oracle, case by case.
  *
- * The same shape `mb-parity.ts` uses and for the same reason: a shim over an extension is only
+ * The same shape `mb/parity.ts` uses and for the same reason: a shim over an extension is only
  * worth anything if it agrees with the extension, and the way to know that is to run both. What is
- * measured here is the SHIPPING host call -- `sodiumHostCall()` out of `src/site/shims/sodium-lib.ts`,
+ * measured here is the SHIPPING host call -- `sodiumHostCall()` out of `src/site/shims/sodium/lib.ts`,
  * the function the Durable Object installs -- rather than a re-implementation of it.
  *
  * TWO ORACLES, and the script says which one it used. Native `ext-sodium` is preferred because it
@@ -14,7 +14,7 @@
  * usage: bun scripts/measure/blake2b-parity.ts [--json]
  */
 import { spawnSync } from 'node:child_process';
-import { sodiumHostCall } from '../../src/site/shims/sodium-lib';
+import { sodiumHostCall } from '../../src/site/shims/sodium/lib';
 
 const asJson = process.argv.slice(2).includes('--json');
 

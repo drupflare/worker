@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chargeFactorsFromSchema, splitChargedRows } from '../../src/db/write-tally';
+import { chargeFactorsFromSchema, splitChargedRows } from '../../src/db/write/tally';
 import { freshSite, inObject, type ServeDo } from '../helpers/serve-do';
 
 /**

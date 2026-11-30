@@ -8,7 +8,7 @@
  * uninstrumented profile.
  * @module
  */
-import type { WriteTally } from '../db/write-tally';
+import type { WriteTally } from '../db/write/tally';
 import { authoritativeWrites, classifyCapability } from './replica/policy';
 import { classifyState } from './replica/state-inventory';
 

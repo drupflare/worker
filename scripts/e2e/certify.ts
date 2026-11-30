@@ -11,7 +11,7 @@
  *     [--interval-days=<n>]
  *
  * A run deploys `cfw-e2e-cert-<id>` through the same path the deployed corpus lane uses, drives the
- * rows with `corpus-lane.ts --deployed`, always tears the worker down, and compares the account with
+ * rows with `corpus/lane.ts --deployed`, always tears the worker down, and compares the account with
  * its starting inventory: residue fails the run. The record is written either way, because a failed
  * run is the evidence that demotes a fixture. An account with no budget left writes no record and
  * exits 3. Needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`, which the job maps from the
@@ -46,9 +46,9 @@ import {
 	type CertRecord,
 	type CertRow
 } from './certification';
-import { deployArgs } from './corpus-deploy';
-import { anachronDir, type Compatibility, type Corpus } from './corpus-lane';
-import { nativeNotes, nativeRoot } from './corpus-project';
+import { deployArgs } from './corpus/deploy';
+import { anachronDir, type Compatibility, type Corpus } from './corpus/lane';
+import { nativeNotes, nativeRoot } from './corpus/project';
 import {
 	inventory,
 	isEmptyInventory,
@@ -244,14 +244,14 @@ async function certify(args: string[]): Promise<number> {
 		const work = process.env['CORPUS_DIR'] ?? join(ROOT, '.corpus');
 		const nativeDb = join(nativeRoot(), nativeFixtureOf(repo), 'site.sqlite');
 		run('bun', [
-			'scripts/e2e/corpus-lane.ts',
+			'scripts/e2e/corpus/lane.ts',
 			`--repo=${fixture}`,
 			'--native-only',
 			...laneFlags
 		]);
 		const deploy = existsSync(nativeDb)
 			? run('bun', [
-					'scripts/e2e/corpus-deploy.ts',
+					'scripts/e2e/corpus/deploy.ts',
 					`--native=${join(nativeRoot(), nativeFixtureOf(repo))}`,
 					`--name=${name}`,
 					...(plan === 'paid' ? ['--paid'] : []),
@@ -276,7 +276,7 @@ async function certify(args: string[]): Promise<number> {
 			const lane = run(
 				'bun',
 				[
-					'scripts/e2e/corpus-lane.ts',
+					'scripts/e2e/corpus/lane.ts',
 					'--deployed',
 					`--plan=${plan}`,
 					`--repo=${fixture}`,

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ARCHIVED } from '../../../scripts/backup-cdn.ts';
+import { ARCHIVED } from '../../../scripts/cdn/backup.ts';
 import { PIN_PATH, type InterpreterPin } from '../../../scripts/fetch/interpreter.ts';
 
 /** the two places that pin the shipping interpreter, held to each other; they drifted twice */
@@ -25,7 +25,7 @@ describe('interp.lock.json against cdn-manifest.json', () => {
 		).toBeDefined();
 		// NAMED, because a bare sha mismatch here reads as a corrupt file and is almost always a
 		// half-finished interpreter bump. The proposal moves `interp.lock.json` alone; the bytes it
-		// names still have to be published, or `restore-artifacts.ts` hands every clean checkout and
+		// names still have to be published, or `cdn/restore-artifacts.ts` hands every clean checkout and
 		// every CI run the PREVIOUS binary and the two files disagree forever
 		const remedy =
 			`${entry.mirrors}: ${PIN_PATH} names ${String(pinned?.sha256).slice(0, 12)} and ` +

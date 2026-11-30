@@ -415,7 +415,7 @@ describe('a module enable that runs a step at a time', () => {
 				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
 				return withVars(
 					site,
-					{ STEPPED_OPS: 'always', STEP_BUDGET_MS: '0.01' },
+					{ STEPPED_OPS: 'always', STEP_BUDGET_MS: '0.01', CONTINUATION: '0' },
 					async () => {
 						const seen: { status: number; next?: unknown; total?: unknown }[] = [];
 						let last = await enable(site);
@@ -453,14 +453,45 @@ describe('a module enable that runs a step at a time', () => {
 	);
 
 	it(
-		'leaves a one-module enable as a single run under the default planner',
+		'leaves a one-module enable as a single run under the default planner when continuations are off',
 		async () => {
 			const out = await inObject(freshSite(), async (site: ServeDo) => {
 				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
-				const res = await site.fetch(new Request('https://do.local/__enable?module=token'));
-				return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+				return withVars(site, { CONTINUATION: '0' }, async () => {
+					const res = await site.fetch(
+						new Request('https://do.local/__enable?module=token')
+					);
+					return {
+						status: res.status,
+						body: (await res.json()) as Record<string, unknown>
+					};
+				});
 			});
 			expect(out.status).toBe(200);
+			expect(out.body['ok']).toBe(true);
+			expect(out.body['next']).toBeUndefined();
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'finishes a one-module enable by default, in as many slices as its poll budget needs',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+				const statuses: number[] = [];
+				let body: Record<string, unknown> = {};
+				for (let i = 0; i < 12; i++) {
+					const res = await site.fetch(
+						new Request('https://do.local/__enable?module=token')
+					);
+					statuses.push(res.status);
+					body = (await res.json()) as Record<string, unknown>;
+					if (res.status !== 202) break;
+				}
+				return { statuses, body };
+			});
+			expect(out.statuses.at(-1)).toBe(200);
 			expect(out.body['ok']).toBe(true);
 			expect(out.body['next']).toBeUndefined();
 		},

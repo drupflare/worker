@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { pageTagList } from '../../../src/do/helpers';
 import { installMysqlBridge } from '../../../src/do/mysql-bridge';
-import { installTagBridge, type TagBridge, type TagStats } from '../../../src/wordpress/tag-bridge';
 import { CONTENT_TABLES, TABLE_FAMILIES } from '../../../src/wordpress/tags';
+import {
+	installTagBridge,
+	type TagBridge,
+	type TagStats
+} from '../../../src/wordpress/tags/bridge';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 /**

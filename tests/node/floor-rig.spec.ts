@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { poissonArrivals, summarise } from '../../scripts/measure/floor-rig';
+import { poissonArrivals, summarise } from '../../scripts/measure/floor/rig';
 
 describe('the floor rig', () => {
 	it('draws arrivals at the requested mean rate, in order and inside the window', () => {

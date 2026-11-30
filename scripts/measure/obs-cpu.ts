@@ -2,7 +2,7 @@
  * Pulls per-invocation `cpuTime` out of Workers Observability as `tag<TAB>cpuMs`.
  *
  * RULE 0 says an absolute CPU figure comes only from a deployed worker's own meter, and the meter
- * meters an INVOCATION. `scripts/measure/bootphase-drive.ts` therefore tags every measured request
+ * meters an INVOCATION. `scripts/measure/bootphase/drive.ts` therefore tags every measured request
  * with a unique `&tag=`, and the observability dataset auto-extracts query parameters as
  * `$workers.event.request.search.tag` -- so the join back from an invocation to what it measured is
  * exact rather than a timestamp guess.
@@ -11,7 +11,7 @@
  * that dispatched it are two different budgets and both arrive in the same dataset. The same reason
  * `wrangler tail` needs asking for DO events before a tail proves anything.
  *
- * Output is the TSV `scripts/measure/bootphase-attribute.ts` reads.
+ * Output is the TSV `scripts/measure/bootphase/attribute.ts` reads.
  *
  *   CLOUDFLARE_API_TOKEN=... bun scripts/measure/obs-cpu.ts \
  *     --service cfw-measure --from 2026-08-15T01:00:00Z --to 2026-08-15T02:00:00Z

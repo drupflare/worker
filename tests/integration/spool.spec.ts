@@ -19,7 +19,7 @@ import {
 } from '../../src/ops/spool';
 import worker from '../../src/site';
 import { resetSpoolMemo } from '../../src/site/spool';
-import { installTagBridge } from '../../src/wordpress/tag-bridge';
+import { installTagBridge } from '../../src/wordpress/tags/bridge';
 import wranglerConfig from '../../wrangler.jsonc?raw';
 import { druplicon } from '../fixtures/png';
 import {

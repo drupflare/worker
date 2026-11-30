@@ -7,7 +7,7 @@ import {
 	splitFill,
 	type PackStatement
 } from '../../../scripts/measure/index-audit';
-import { chargeFactorsFromSchema, splitChargedRows } from '../../../src/db/write-tally';
+import { chargeFactorsFromSchema, splitChargedRows } from '../../../src/db/write/tally';
 import type { Sql } from '../../helpers/serve-do';
 import { freshSite, inObject } from '../../helpers/serve-do';
 import { CFW_PAGE_DDL, SHIPPED } from '../../helpers/shipped-ddl';

@@ -1,12 +1,12 @@
 import { env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import planSrc from '../../../scripts/bench/pw-plan-replay.php?raw';
+import planSrc from '../../../scripts/bench/pw/plan-replay.php?raw';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 /**
  * What compiling each render subsystem away is worth ON THE SHIPPING INTERPRETER.
  *
- * `pw-plan-replay.php` records one render's decorated calls, keyed by identity plus
+ * `bench/pw/plan-replay.php` records one render's decorated calls, keyed by identity plus
  * occurrence, and replays them on later renders. An arm's saving is the ceiling for a
  * perfect compiled plan for that subsystem -- not an estimate of any implementation, and not
  * transferable from the native measurement, because the per-bucket wasm multipliers run from
@@ -183,7 +183,7 @@ describe.skipIf(!MEASURING)('what a compiled render plan is worth in wasm, per s
 /**
  * The replay instrument itself, over one arm and with no clock read.
  *
- * The saving per subsystem is a timing and stays off the gate. Whether `pw-plan-replay.php` still
+ * The saving per subsystem is a timing and stays off the gate. Whether `bench/pw/plan-replay.php` still
  * installs its decorators, records a render's calls and replays them into an intact page is not a
  * timing, and it is the precondition every row of that table rests on -- an arm whose decorators
  * failed to install reports a saving of zero and reads as a subsystem not worth compiling.

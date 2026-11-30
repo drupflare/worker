@@ -1,6 +1,6 @@
 import { type LazyFS, mkdirp } from '@drupflare/cartridge/fs';
 import { withMask } from '@drupflare/cartridge/mask';
-import { defaultCache } from '../ops/cache-api';
+import { defaultCache } from '../ops/cache/api';
 import {
 	asksForBranch,
 	ASSET_KEEP,

@@ -8,7 +8,7 @@ import {
 	parseEncounters,
 	recordEncounter,
 	serialiseEncounters
-} from '../../../src/ops/cold-encounter';
+} from '../../../src/ops/cold/encounter';
 
 /**
  * The metric that replaces "how long is a cold boot" with "how often does anyone meet one".

@@ -118,7 +118,7 @@ describe('the /__cfoauth route', () => {
 /**
  * The onboarding route.
  *
- * `mail-onboard.ts` has 30 unit tests over its algebra and one live run against `gmitch215.xyz`.
+ * `mail/onboard.ts` has 30 unit tests over its algebra and one live run against `gmitch215.xyz`.
  * This is the third thing: that the object answers on the route at all.
  */
 describe('the /__mailonboard route', () => {

@@ -1,5 +1,5 @@
 import { SODIUM_API } from '../../../src/site/generated/sodium-api';
-import { SODIUM_FIX, sodiumConstantsPhp } from '../../../src/site/shims/sodium-fix';
+import { SODIUM_FIX, sodiumConstantsPhp } from '../../../src/site/shims/sodium/fix';
 import { agree, battery, flows, fuzz, hex, SETUP } from './cases';
 import { nativePhp, runBatch, type Arg, type Case, type Outcome } from './harness';
 

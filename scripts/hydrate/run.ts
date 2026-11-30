@@ -21,8 +21,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { ORIGINS } from '../backup-cdn';
-import { devKeyBase, devLabel, payloadBaseUrl, readSums, releaseKeyBase } from '../payload-cdn';
+import { ORIGINS } from '../cdn/backup';
+import { devKeyBase, devLabel, payloadBaseUrl, readSums, releaseKeyBase } from '../cdn/payload';
 import { PAYLOAD_ROOTS, payloadName, sha256, type PayloadManifest } from '../release/payload';
 import { REENTRY_VAR, reentered } from './flag';
 

@@ -8,8 +8,8 @@ import {
 	DEFAULT_MAX_FILE_PUT_BYTES,
 	DEFAULT_MAX_UPLOAD_BYTES
 } from '../../../src/ops/body-limit';
-import { isCacheTier } from '../../../src/ops/cache-tiers';
-import { resetEdgePlans, SAMPLES_PER_COMPILE } from '../../../src/ops/edge-plan';
+import { isCacheTier } from '../../../src/ops/cache/tiers';
+import { resetEdgePlans, SAMPLES_PER_COMPILE } from '../../../src/ops/edge/plan';
 import {
 	ensureFleetTable,
 	FLEET_SCHEMA_VERSION,

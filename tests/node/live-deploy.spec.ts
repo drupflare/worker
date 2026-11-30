@@ -18,7 +18,7 @@ import {
 	slopeVerdict,
 	textFields
 } from '../../scripts/e2e/live-deploy';
-import { SHIPPING_STEP } from '../../scripts/measure/growth-glue';
+import { SHIPPING_STEP } from '../../scripts/measure/growth/glue';
 
 /**
  * The live deploy lane's verdict and teardown arithmetic, which decide whether a real run is red.

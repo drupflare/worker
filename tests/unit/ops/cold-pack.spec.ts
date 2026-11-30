@@ -13,7 +13,7 @@ import {
 	coldPackEnv,
 	liveBlobBytes,
 	type ColdPackEnv
-} from '../../../src/ops/cold-pack';
+} from '../../../src/ops/cold/pack';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 /**

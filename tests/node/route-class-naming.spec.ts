@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractSlots, measureClass, type Entity } from '../../scripts/measure/route-class-naming';
+import { extractSlots, measureClass, type Entity } from '../../scripts/measure/route/class-naming';
 import { compilePlan } from '../../src/ops/render-plan';
 
 /**

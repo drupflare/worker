@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { censusPackages } from '../../scripts/census/install';
 import {
 	composerFailure,
 	conflicts,
@@ -17,7 +18,6 @@ import {
 	type Report
 } from '../../scripts/contrib/phases';
 import { readModulesConfig, renderModules } from '../../scripts/gen/config';
-import { censusPackages } from '../../scripts/install-census';
 import { GENERATED_COLLISIONS } from '../../src/ops/generated/modules';
 
 const COLLISIONS = {

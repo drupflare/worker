@@ -246,7 +246,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bun scripts/interp-proposal.ts \
+          bun scripts/fetch/interp-proposal.ts \
             "--variant=$VARIANT" \
             "--php=$PHP_VERSION" \
             "--base=$GITHUB_REF_NAME" \

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { byClass, firstPerPath, pathClass, percentile } from '../../../scripts/measure/spool-cpu';
+import { byClass, firstPerPath, pathClass, percentile } from '../../../scripts/measure/spool/cpu';
 
 describe('the path classes', () => {
 	it('separates spool, pages, files and the rest', () => {

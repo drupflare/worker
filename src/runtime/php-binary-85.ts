@@ -6,7 +6,7 @@
  *
  * - The glue is the tuned one: emscripten's heap-growth step is a JS literal and its default 0.20
  *   takes an authenticated render to 138.31 MiB against a 128 MiB isolate (0.05: 116.75 MiB).
- *   `restore-artifacts.ts` emits it from the verified pristine glue.
+ *   `cdn/restore-artifacts.ts` emits it from the verified pristine glue.
  * - `opcache.file_cache` is read during PHP's module startup, before the mount sequence creates
  *   its directory, so `src/site-do.ts` points it at `/tmp` (MEMFS always has it). Read that file
  *   before removing any opcache ini line: `file_cache_only=1` makes the file cache the only

@@ -117,7 +117,7 @@ export function inspectModule(bytes: Uint8Array): { dataBytes: number; heapBase:
 export const mib = (n: number) => (n / MIB).toFixed(2);
 
 /**
- * The measured peaks, from `scripts/measure/growth-ladder.ts` at the shipping step with opcache off.
+ * The measured peaks, from `scripts/measure/growth/ladder.ts` at the shipping step with opcache off.
  *
  * Hardcoded rather than re-measured: the ladder takes ~15 minutes per arm and these are the figures
  * CLAUDE.md's growth table already records. Re-run the ladder if the tree has moved.
@@ -212,7 +212,7 @@ function main(): void {
 			: 'At least one workload exceeds 128 MiB at the worst mix, so this bound cannot ACCEPT wasm64.\n' +
 					'It cannot refuse it either: the worst mix charges Bucket growth to every scaling byte,\n' +
 					'and a real heap holds zvals that do not widen at all. Build src/rc/wasm64.rc.pending\n' +
-					'in phasm and score it with growth-ladder.ts on the AUTHENTICATED column.'
+					'in phasm and score it with growth/ladder.ts on the AUTHENTICATED column.'
 	);
 }
 

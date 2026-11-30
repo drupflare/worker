@@ -4,7 +4,7 @@ import type { MigrateCursor, SqlMigrator } from '../db/dump/migrate';
 import type { FileBuckets, MirrorBucket } from '../db/file-store';
 import type { SiteEnv } from '../env';
 import type { AggregateIndex } from '../ops/aggregates';
-import type { EncounterCounts } from '../ops/cold-encounter';
+import type { EncounterCounts } from '../ops/cold/encounter';
 import type { Degradation } from '../ops/meters/degrade';
 import type { PackedContainer } from '../ops/packed-container';
 import type { ReconcileHost, ReconcileState } from '../ops/reconcile';

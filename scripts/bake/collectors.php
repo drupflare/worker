@@ -5,24 +5,24 @@
  *
  *   php -d opcache.enable_cli=0 -d xdebug.mode=off scripts/bake/collectors.php <drupal-root> [--dry]
  *
- * Not bench-render.php. The shipped database is permanently missing
+ * Not bench/render.php. The shipped database is permanently missing
  * four collector entries, and no edge request will ever add them because nothing completes the
  * request lifecycle. 100% of the measured cost is the `library_info` + `library.parsing_cache` PAIR
  * and only when BOTH are missing (+16.76 ms); either one alone short-circuits the work, which is why
  * the effect is superlinear. Every other entry sits inside the 1.93 ms noise floor.
  *
  * A plain render does NOT create them, which was verified:
- * `bench-render.php drupal-src 1` rendered 12,340 bytes and left all three entries absent. The reason
+ * `bench/render.php drupal-src 1` rendered 12,340 bytes and left all three entries absent. The reason
  * is that `CacheCollector` subclasses persist on destruct, and the destruct loop is inline in
  * `DrupalKernel::terminate()` (core/lib/Drupal/Core/DrupalKernel.php:726), iterating the container
- * parameter. `bench-render.php` never calls terminate, since it prices a render, so
+ * parameter. `bench/render.php` never calls terminate, since it prices a render, so
  * the collectors never flush.
  *
  * So the ONLY difference that matters here is the `terminate()` call below. This is a separate script
- * rather than a flag on bench-render.php because that file is a cited measurement instrument: its
+ * rather than a flag on bench/render.php because that file is a cited measurement instrument: its
  * numbers appear in TECHNICAL_REPORT.md and changing what it does invalidates them.
  *
- * The render is NOT cache-busted. bench-render.php appends a unique query string to force an uncached
+ * The render is NOT cache-busted. bench/render.php appends a unique query string to force an uncached
  * render, which is correct for pricing one, but the entries we want are keyed to the real front page
  * (`library_info:olivero`), so this asks for the page a visitor asks for.
  */
@@ -78,7 +78,7 @@ $before = $probe($db);
 chdir($root);
 $autoloader = require_once $root . '/autoload.php';
 
-// scripts/patch-drupal.mjs rewrote core's \Fiber call sites to \PhpWasmSyncFiber for emscripten,
+// scripts/drupal/patch.mjs rewrote core's \Fiber call sites to \PhpWasmSyncFiber for emscripten,
 // which has no ucontext. Native PHP has real Fibers, so alias straight back
 if (!class_exists('PhpWasmSyncFiber', false)) {
 	class_alias(Fiber::class, 'PhpWasmSyncFiber');

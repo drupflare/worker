@@ -14,7 +14,7 @@ import {
 	readArtifact,
 	subjectSweep,
 	type Packed
-} from '../../scripts/measure/unicode-corpus';
+} from '../../scripts/measure/unicode/corpus';
 import { artifactGate } from './helpers/artifact-gate';
 
 /**
@@ -33,7 +33,7 @@ const oracle = oracleMatchesArtifact();
 /**
  * The unicode corpus, asserted rather than described.
  *
- * The 1,232 hand-chosen cases in `mb-parity.php` sample. They cannot see a wrong TABLE, which is
+ * The 1,232 hand-chosen cases in `mb/parity.php` sample. They cannot see a wrong TABLE, which is
  * why a one-off sweep of every scalar value found 95 lower, 95 upper and 273 titlecase mappings
  * wrong and `mb_strwidth` wrong on 9,733 -- none of it visible to a suite that was green. This file
  * makes that sweep a permanent artifact with three properties:

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { readEntry, readPack, scrubPack } from '../../../scripts/pack/scrub-secrets.ts';
 import {
 	expandPlan,
 	payloadPlan,
 	scanSeededCredentials
 } from '../../../scripts/release/payload.ts';
-import { readEntry, readPack, scrubPack } from '../../../scripts/scrub-pack-secrets.ts';
 import { artifactGate } from '../helpers/artifact-gate';
 
 /**

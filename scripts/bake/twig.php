@@ -138,7 +138,7 @@ if (!$prefix) {
 chdir($root);
 $autoloader = require_once $root . '/autoload.php';
 
-// scripts/patch-drupal.mjs rewrote core's \Fiber call sites to \PhpWasmSyncFiber for emscripten,
+// scripts/drupal/patch.mjs rewrote core's \Fiber call sites to \PhpWasmSyncFiber for emscripten,
 // which has no ucontext; native PHP has real Fibers, so alias straight back
 if (!class_exists('PhpWasmSyncFiber', false)) {
 	class_alias(Fiber::class, 'PhpWasmSyncFiber');

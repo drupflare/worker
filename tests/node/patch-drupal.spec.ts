@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 /**
- * The InputRequired region of scripts/patch-drupal.mjs, run against a one-file fake root.
+ * The InputRequired region of scripts/drupal/patch.mjs, run against a one-file fake root.
  *
  * The method text is copied from drupal-src (lines 77-91 of InputRequired.php) rather than read at
  * test time, so this runs on a clean checkout where drupal-src does not exist. The script is run as
@@ -15,7 +15,7 @@ import { afterAll, describe, expect, it } from 'vitest';
  */
 
 const ROOT = resolve(import.meta.dirname, '../..');
-const SCRIPT = join(ROOT, 'scripts/patch-drupal.mjs');
+const SCRIPT = join(ROOT, 'scripts/drupal/patch.mjs');
 const FILE = 'core/modules/views/src/Plugin/views/exposed_form/InputRequired.php';
 
 const METHOD =
@@ -59,7 +59,7 @@ function patch(root: string) {
 	return spawnSync(process.execPath, [SCRIPT, root], { encoding: 'utf8' });
 }
 
-describe('scripts/patch-drupal.mjs on InputRequired::exposedFilterApplied()', () => {
+describe('scripts/drupal/patch.mjs on InputRequired::exposedFilterApplied()', () => {
 	it('turns the function static into a per-call local and leaves the local in place', () => {
 		const root = fakeRoot(METHOD);
 		const result = patch(root);
@@ -112,7 +112,7 @@ function pageContextRoot(body: string): string {
 	return root;
 }
 
-describe('scripts/patch-drupal.mjs on PageContext::build()', () => {
+describe('scripts/drupal/patch.mjs on PageContext::build()', () => {
 	it('adds the entity cache tags right after the entity is found', () => {
 		const root = pageContextRoot(BUILD);
 		const result = patch(root);

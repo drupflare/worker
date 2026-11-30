@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sodiumHostCall, type SodiumReply } from '../../../src/site/shims/sodium-lib';
+import { sodiumHostCall, type SodiumReply } from '../../../src/site/shims/sodium/lib';
 
 /**
  * The six AEAD constructions as the host answers them.

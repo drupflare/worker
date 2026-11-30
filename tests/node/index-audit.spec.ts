@@ -8,7 +8,7 @@ import {
 	RECORDED_FILL_CHARGED_ROWS,
 	type Audit
 } from '../../scripts/measure/index-audit';
-import { splitChargedRows } from '../../src/db/write-tally';
+import { splitChargedRows } from '../../src/db/write/tally';
 import { CFW_PAGE_DDL, SHIPPED } from '../helpers/shipped-ddl';
 import { artifactGate } from './helpers/artifact-gate';
 

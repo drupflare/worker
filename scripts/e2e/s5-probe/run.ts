@@ -27,8 +27,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function buildArms(): Promise<Record<string, string>> {
 	delete process.env.DRUPFLARE_GROWTH_STEP;
-	const { emitTunedGlue } = await import('../../measure/growth-glue');
-	const { withImportedMemory, withInitialPages } = await import('../../measure/initial-memory');
+	const { emitTunedGlue } = await import('../../measure/growth/glue');
+	const { withImportedMemory, withInitialPages } = await import('../../measure/initial/memory');
 	const root = mkdtempSync(join(tmpdir(), 's5-glue-'));
 	mkdirSync(join(root, '.interp'));
 	cpSync(join(repo, '.interp/php8.5-worker.mjs'), join(root, '.interp/php8.5-worker.mjs'));

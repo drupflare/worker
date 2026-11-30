@@ -13,7 +13,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
  * repository is authoritative and the payload holds a stale copy by construction, so landing it
  * silently reverts whatever the tree deliberately holds.
  *
- * **The same defect was already fixed once, in `restore-artifacts.ts`.** A `cdn-manifest.json`
+ * **The same defect was already fixed once, in `cdn/restore-artifacts.ts`.** A `cdn-manifest.json`
  * entry overwrote the tracked `assets/drupal/site.sqlite` on every `bun install` and turned
  * `container-cid.spec.ts` red on a tree nobody had edited; that entry is marked `tracked` and the
  * restore verifies it and leaves it alone. `hydrate/run.ts` never got the same treatment, and the

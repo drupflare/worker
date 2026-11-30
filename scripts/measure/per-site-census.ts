@@ -40,7 +40,7 @@ import {
 	pageCensus,
 	printableRunBytes,
 	type StringCensus
-} from '../scripts/measure/heap-strings';
+} from '../scripts/measure/heap/strings';
 
 // the DO surface this probe reaches past ServeDo for; every member is real on SitePhpDurableObject
 type Deep = ServeDo & {

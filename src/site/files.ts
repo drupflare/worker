@@ -1,5 +1,5 @@
 import { normaliseUri } from '../db/file-store';
-import { defaultCache } from '../ops/cache-api';
+import { defaultCache } from '../ops/cache/api';
 import { parseTransformPath, runImageTransform } from '../ops/image/runtime';
 import { resolveSite, siteStubOptions } from '../ops/site/id';
 import { cmsOf, type Cms } from '../util/cms';

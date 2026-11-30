@@ -6,7 +6,7 @@
  * captures most of the multi-tenancy saving. Every contested input takes the value generous to the
  * opponent.
  */
-import { model, pageStoreFraction } from '../measure/render-fraction';
+import { model, pageStoreFraction } from '../measure/render/fraction';
 import { num, sweep } from './args';
 import {
 	CORES,

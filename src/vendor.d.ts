@@ -8,7 +8,7 @@ declare module '*.wasm' {
 }
 
 /**
- * A zstd frame from `scripts/pack/wasm-zstd.ts` (8.3 and experiment arms only); wrangler's `Data`
+ * A zstd frame from `scripts/pack/wasm/zstd.ts` (8.3 and experiment arms only); wrangler's `Data`
  * rule gives an `ArrayBuffer`.
  */
 declare module '*.zst' {

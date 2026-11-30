@@ -8,7 +8,7 @@ import {
 	CSP_REPORT_MAX_BYTES,
 	resetCspReportBudget
 } from '../../src/ops/csp';
-import { edgePlanEnabled, resetEdgePlans } from '../../src/ops/edge-plan';
+import { edgePlanEnabled, resetEdgePlans } from '../../src/ops/edge/plan';
 import { imageEngine } from '../../src/ops/image/transform';
 import { mailDrainLimit, resolveMailTransport, type MailEnv } from '../../src/ops/mail';
 import {

@@ -46,7 +46,7 @@ import { FIBER_SHIM } from '../../src/site/shims/fiber-shim';
 import { ICONV_FIX } from '../../src/site/shims/iconv-fix';
 import { MB_ASCII, MB_FIX, MB_SANITIZE } from '../../src/site/shims/mb-fix';
 import { OPENSSL_FIX } from '../../src/site/shims/openssl-fix';
-import { SODIUM_FIX } from '../../src/site/shims/sodium-fix';
+import { SODIUM_FIX } from '../../src/site/shims/sodium/fix';
 import { STANDIN_FIX } from '../../src/site/shims/standin-fix';
 import { UNICODE_TABLES } from '../../src/site/shims/unicode-tables';
 import { XMLWRITER_FIX } from '../../src/site/shims/xmlwriter-fix';

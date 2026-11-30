@@ -19,7 +19,7 @@ import {
 	UNREPRESENTATIVE,
 	type StatRow,
 	type Template
-} from '../../../scripts/wp/planner-stats';
+} from '../../../scripts/wp/planner/stats';
 import { SqlMigrator, type SqlLike } from '../../../src/db/dump/migrate';
 
 /**

@@ -17,13 +17,13 @@ import {
 	orderByDependencies,
 	rowAfterEnables,
 	type Converted
-} from '../../scripts/e2e/corpus-d7';
+} from '../../scripts/e2e/corpus/d7';
 import {
 	refusalFor,
 	withAnachronOverride,
 	type AnachronOverride,
 	type Corpus
-} from '../../scripts/e2e/corpus-lane';
+} from '../../scripts/e2e/corpus/lane';
 
 const temp = () => mkdtempSync(join(tmpdir(), 'corpus-d7-'));
 

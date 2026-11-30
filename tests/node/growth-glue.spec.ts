@@ -25,8 +25,8 @@ import {
 	TUNED_GLUE,
 	variantPath,
 	VRZNO_CLOSURE
-} from '../../scripts/measure/growth-glue';
-import { TUNED_WASM } from '../../scripts/measure/initial-memory';
+} from '../../scripts/measure/growth/glue';
+import { TUNED_WASM } from '../../scripts/measure/initial/memory';
 import { INTERPRETER_MEMORY } from '../../src/do/isolate';
 import { closedProblems, runAttempts } from '../helpers/vrzno-bridge';
 

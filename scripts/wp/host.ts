@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { decode, encode } from '@drupflare/durabledb/codec';
 import { ensureCatalog, executeMysql, translationOf } from '../../src/db/sql/exec';
 import { createDatabaseState, createState, type MysqlState } from '../../src/db/sql/translate';
-import { sqliteRun } from '../measure/sql-translate-run';
+import { sqliteRun } from '../measure/sql-translate/run';
 
 /** the server version string the edge bridge answers, so dbDelta takes the same branch */
 const SERVER_VERSION = '8.0.17-drupflare';

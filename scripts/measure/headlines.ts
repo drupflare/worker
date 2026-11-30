@@ -24,7 +24,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import * as measured from '../economics/measured';
-import { MIN_SAMPLES, OBSERVABILITY_INGEST_LAG_MS, summarise } from './bench';
+import { MIN_SAMPLES, OBSERVABILITY_INGEST_LAG_MS, summarise } from './bench/index';
 import { FREE_QUOTAS, ROWS_PER_FILL } from './free-envelope';
 import { flattenEvents, tagFromUrl, type InvocationRow } from './obs-cpu';
 
@@ -83,7 +83,7 @@ export const HEADLINES: readonly Headline[] = [
 		title: 'cached serve, object and front worker plus object',
 		literals: ['CACHED_SERVE_DO_MS', 'CACHED_SERVE_TOTAL_MS'],
 		producer:
-			'probable for the object figure: bench-run.ts (60 cached serves is its two scenarios of 30) read by namespace; none for the 1.8 total, which predates the object figure by a week and is not 0.42 plus the 1.10 front-worker reading',
+			'probable for the object figure: bench/run.ts (60 cached serves is its two scenarios of 30) read by namespace; none for the 1.8 total, which predates the object figure by a week and is not 0.42 plus the 1.10 front-worker reading',
 		producerInTree: 'probable',
 		arm: '/serve?edge=0 of a stored page; object cpuTime by window, front worker cpuTime by tag'
 	}

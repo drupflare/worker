@@ -19,7 +19,7 @@ export const MB_SANITIZE = `\n${phpWhen("!function_exists('cfw_mb_sanitize')", M
 
 /**
  * The corrections that need no host call and no generated table, separate from the wrappers so
- * `scripts/measure/mb-parity.ts` can price each on its own.
+ * `scripts/measure/mb/parity.ts` can price each on its own.
  *
  * The ASCII fast path skips iconv for the common all-ASCII inputs (machine names, langcodes,
  * header names); `strtolower()` is a safe substitute only because it is ASCII-only since PHP 8.2.

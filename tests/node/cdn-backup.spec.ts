@@ -23,7 +23,7 @@ import {
 	withArchives,
 	type CdnEntry,
 	type CdnManifest
-} from '../../scripts/backup-cdn.ts';
+} from '../../scripts/cdn/backup.ts';
 
 /**
  * The backup of the two artifacts nothing regenerates.

@@ -6,7 +6,7 @@ import { freshSite, inObject, queuePath, type ServeDo } from '../../helpers/serv
  * WHERE the heap grows, and how much of the peak is allocator over-reservation.
  *
  * `linear-memory.spec.ts` pins the shipping arm. This file is the one a LADDER run drives:
- * `scripts/measure/growth-ladder.ts` re-runs it against a glue variant emitted at a different
+ * `scripts/measure/growth/ladder.ts` re-runs it against a glue variant emitted at a different
  * `MEMORY_GROWTH_GEOMETRIC_STEP`, so every assertion here has to hold at ANY step. Anything that
  * depends on 0.20 belongs in the other file.
  *

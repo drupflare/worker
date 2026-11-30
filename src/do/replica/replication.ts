@@ -1,5 +1,5 @@
 import { type SqlBindings, toPositional } from '@drupflare/durabledb/do-sqlite';
-import { writeTargetTable } from '../../db/write-tally';
+import { writeTargetTable } from '../../db/write/tally';
 import { type LogRecord } from '../../ops/replica/replication-log';
 import { planRestore } from '../../ops/replica/restore';
 import { fingerprintState, readStateRows } from '../../ops/replica/state-fingerprint';

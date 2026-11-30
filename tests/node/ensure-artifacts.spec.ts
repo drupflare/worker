@@ -10,7 +10,7 @@ import {
 	producerIsRunnable,
 	renderReport,
 	type Artifact
-} from '../../scripts/ensure-artifacts.ts';
+} from '../../scripts/build/ensure-artifacts.ts';
 
 /**
  * The preflight that produces what a measuring lane reads, and the producer that used to die.

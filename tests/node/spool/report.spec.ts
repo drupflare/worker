@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { EnergyRow } from '../../../scripts/measure/headers-energy';
-import { disagreeingRounds, idleWatts, summarize } from '../../../scripts/measure/spool-report';
+import type { EnergyRow } from '../../../scripts/measure/headers/energy';
+import { disagreeingRounds, idleWatts, summarize } from '../../../scripts/measure/spool/report';
 
 const row = (
 	arm: string,

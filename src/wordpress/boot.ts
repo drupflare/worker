@@ -6,7 +6,7 @@ import {
 	type SiteMountInfo
 } from '../do/lazy-mount';
 import type { SiteBinary } from '../do/types';
-import { coldPackEnv } from '../ops/cold-pack';
+import { coldPackEnv } from '../ops/cold/pack';
 import { isPaid } from '../ops/plan';
 import { ensureHashSalt } from '../ops/site/secrets';
 import type { SitePhpDurableObject } from '../site-do';

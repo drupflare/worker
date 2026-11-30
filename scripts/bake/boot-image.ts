@@ -35,7 +35,7 @@ import {
 	PACK_SQLITE,
 	packConfigDigest,
 	wordpressTreeDigestOnDisk
-} from '../boot-image-pack';
+} from './boot-image-pack';
 import { withWrangler } from './container';
 
 const ASSETS = resolve(import.meta.dirname, '../..', 'assets');

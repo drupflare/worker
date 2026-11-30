@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION_SCHEDULER_TABLES } from '../../../scripts/wp/oracle-action-scheduler';
+import { ACTION_SCHEDULER_TABLES } from '../../../scripts/wp/oracle/action-scheduler';
 import { wordpressRender } from '../../../src/wordpress/site-php';
 import { ALPHA_PNG, PHOTO_JPEG } from '../../fixtures/wordpress/images';
 import { driveAlarms, freshSite, inObject, statsOf } from '../../helpers/serve-do';

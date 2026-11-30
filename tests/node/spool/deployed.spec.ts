@@ -51,7 +51,7 @@ import {
 	type NavRow,
 	type Sent,
 	type ServerCount
-} from '../../../scripts/measure/spool-deployed';
+} from '../../../scripts/measure/spool/deployed';
 
 const PAGE = '<html><head><title>t</title></head><body><p>text</p></body></html>';
 

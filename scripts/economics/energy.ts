@@ -4,7 +4,7 @@
  * Every input is sourced. Where a range exists the model takes the value that is GENEROUS TO THE
  * VPS, so the result is a floor on the saving rather than a headline.
  */
-import { pageStoreFraction } from '../measure/render-fraction';
+import { pageStoreFraction } from '../measure/render/fraction';
 import { num, sweep } from './args';
 import { fr, nr, pctr, r } from './fmt';
 

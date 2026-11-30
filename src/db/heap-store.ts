@@ -9,7 +9,7 @@
 import { deflateSync, inflateSync } from 'fflate';
 import { createHash } from 'node:crypto';
 
-// local copies of the `../util` helpers: `scripts/measure/heap-digest-cost.ts` runs this file under
+// local copies of the `../util` helpers: `scripts/measure/heap/digest-cost.ts` runs this file under
 // plain node, which resolves no extensionless relative import
 const errorMessage = (e: unknown): string =>
 	String((e as { message?: unknown } | null | undefined)?.message ?? e);
@@ -37,7 +37,7 @@ export const WASM_PAGE_BYTES = 65_536;
  * | 200,000     | 41   | median 2, max 10 ms     | **0 of 41**        |
  *
  * One restore step fits one free-plan invocation only near this size. Per-firing CPU tracks chunk
- * size; the digest is about 0.1 ms per 200,000 bytes (`scripts/measure/heap-digest-cost.ts`).
+ * size; the digest is about 0.1 ms per 200,000 bytes (`scripts/measure/heap/digest-cost.ts`).
  */
 export const DEFAULT_CHUNK_BYTES = 200_000;
 

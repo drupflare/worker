@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { executeMysql, type MysqlReply } from '../../../src/db/sql/exec';
 import { createState } from '../../../src/db/sql/translate';
-import { emptyTally } from '../../../src/db/write-tally';
+import { emptyTally } from '../../../src/db/write/tally';
 import {
 	bindingOf,
 	BRIDGE_SQL_MODE,

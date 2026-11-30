@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { readTemplates } from '../planner-stats';
+import { readTemplates } from '../planner/stats';
 
 /**
  * Drives the probe worker: the platform facts about `ANALYZE` and `sqlite_stat1`, and the plan and

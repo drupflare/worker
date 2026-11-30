@@ -21,7 +21,7 @@ import {
 	packConfigDigest,
 	WORDPRESS_TREE_INDEX,
 	wordpressTreeDigestOnDisk
-} from '../boot-image-pack.ts';
+} from '../bake/boot-image-pack.ts';
 
 const ASSETS = resolve(import.meta.dirname, '../..', 'assets');
 

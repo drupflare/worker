@@ -16,7 +16,7 @@ import { classify, QA_MODULES, type QaResult, type Verdict } from './modules';
  *
  *   bun scripts/qa/module-compat.ts [--port=8790] [--keep] [--only=webform,recaptcha] [--json=out.json]
  *
- * WHY A RUNNER RATHER THAN A HANDFUL OF CURLS, and it is the same answer `scripts/e2e-lifecycle.ts`
+ * WHY A RUNNER RATHER THAN A HANDFUL OF CURLS, and it is the same answer `scripts/e2e/lifecycle.ts`
  * gives: **a Durable Object namespace persists.** `wrangler dev` writes to `.wrangler/state/v3/do/`
  * and nothing prunes it -- measured in this repo at 970 MB for one namespace -- and this pass
  * migrates a site and then attempts 25 module installs, each of which rebuilds the router. Left in
@@ -64,7 +64,7 @@ const stateDir = join(tmpdir(), `cfw-qa-${Date.now().toString(36)}`);
 const logFile = join(stateDir, 'dev.log');
 mkdirSync(stateDir, { recursive: true });
 
-// the same guard `e2e-lifecycle.ts` carries: a bug in the path construction above must not be able
+// the same guard `e2e/lifecycle.ts` carries: a bug in the path construction above must not be able
 // to reach a real directory
 const forbidden = [
 	'/',

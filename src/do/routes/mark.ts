@@ -8,7 +8,7 @@ import {
 	readMark,
 	startMark,
 	type Dialect
-} from '../../db/write-mark';
+} from '../../db/write/mark';
 import type { SitePhpDurableObject } from '../../site-do';
 import { jsonError } from '../../util/reply';
 import { keepsMark, MARK_REFUSAL } from '../replica/role';

@@ -1,4 +1,4 @@
-import { ABSORBED_REPORT_MAX } from '../ops/cold-encounter';
+import { ABSORBED_REPORT_MAX } from '../ops/cold/encounter';
 import { type AuthSpend, utcDayKey } from '../ops/meters/auth-budget';
 import {
 	believedLanes,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyTally } from '../../src/db/write-tally';
+import { emptyTally } from '../../src/db/write/tally';
 import { renderPage } from '../../src/drupal/php/site';
 import {
 	buildProfile,

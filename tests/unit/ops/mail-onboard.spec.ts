@@ -15,7 +15,7 @@ import {
 	zoneRecords,
 	type DnsRecord,
 	type ZoneRecord
-} from '../../../src/ops/mail-onboard';
+} from '../../../src/ops/mail/onboard';
 
 /**
  * Sending-domain onboarding.

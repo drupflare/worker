@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyTally } from '../../src/db/write-tally';
+import { emptyTally } from '../../src/db/write/tally';
 import {
 	inObject,
 	markProvisioned,
@@ -27,7 +27,7 @@ import {
 
 const REQUEST_TIMEOUT = 300_000;
 
-/** how `write-tally.ts` names a `setAlarm` in `byTable`; it is a storage op rather than a table */
+/** how `write/tally.ts` names a `setAlarm` in `byTable`; it is a storage op rather than a table */
 const ALARM_ROW = '?storage.setAlarm';
 
 /**

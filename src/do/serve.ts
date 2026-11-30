@@ -1,5 +1,5 @@
-import type { CacheTier } from '../ops/cache-tiers';
-import { ABSORBED_HEADER, foldAbsorbed, recordEncounter } from '../ops/cold-encounter';
+import type { CacheTier } from '../ops/cache/tiers';
+import { ABSORBED_HEADER, foldAbsorbed, recordEncounter } from '../ops/cold/encounter';
 import { carriesAuthorization, isAuthenticatedRequest } from '../ops/meters/auth-budget';
 import { decodeModuleHeaders } from '../ops/module/headers';
 import { KV_GRANT_HEADER, kvWriteBudget, pageKvEnabled } from '../ops/page/store';

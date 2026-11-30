@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MIN_SAMPLES } from '../../scripts/measure/bench';
+import { MIN_SAMPLES } from '../../scripts/measure/bench/index';
 import {
 	driveSamples,
 	objectId,
@@ -12,7 +12,7 @@ import {
 	serveReadingFor,
 	tagFor,
 	warmObject
-} from '../../scripts/measure/bench-run';
+} from '../../scripts/measure/bench/run';
 
 /**
  * The driving half of the deployed harness.

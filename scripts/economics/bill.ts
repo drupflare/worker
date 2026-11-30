@@ -15,7 +15,7 @@ import {
 	keepWarmFleetCost,
 	rowsForWarmthMix
 } from '../measure/free-envelope';
-import { pageStoreFraction } from '../measure/render-fraction';
+import { pageStoreFraction } from '../measure/render/fraction';
 import { num } from './args';
 import {
 	CACHED_SERVE_TOTAL_MS as CPU_CACHED,

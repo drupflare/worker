@@ -12,7 +12,7 @@ import {
 	scalarReduce,
 	x25519Base,
 	x25519Shared
-} from '../../../src/site/shims/sodium-curve';
+} from '../../../src/site/shims/sodium/curve';
 
 /**
  * Known answers from the RFCs, checked without the sodium gate. The gate compares against native

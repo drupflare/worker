@@ -96,7 +96,7 @@ jobs:
             assets/modules
             assets/themes
             assets/prefill.json
-          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/patch-drupal.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
+          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
 
       - name: Hydrate the Checkout
         if: ${{ env.HAVE_PAYLOAD }}

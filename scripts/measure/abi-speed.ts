@@ -3,8 +3,8 @@ import { pathToFileURL } from 'node:url';
 import { PhpBase } from 'php-wasm/PhpBase';
 // `.ts` rather than this repo's usual `.js` specifier, because this one runs under node as well as
 // bun and node resolves the extension it is given
-import { summarise, type Summary } from './bench.ts';
-import { emitTunedGlue, glueFor, stepFor, tunedGlueFor, type Abi } from './growth-glue.ts';
+import { summarise, type Summary } from './bench/index.ts';
+import { emitTunedGlue, glueFor, stepFor, tunedGlueFor, type Abi } from './growth/glue.ts';
 
 /**
  * What each pointer/integer ABI costs in CPU. Interpreter time only -- no host bridge, no SQLite,

@@ -5,7 +5,7 @@ import {
 	overheadShare,
 	rankTally,
 	routerRebuilds
-} from '../../db/write-tally';
+} from '../../db/write/tally';
 import { ENABLE_MODULE, ENABLE_VERIFY } from '../../drupal/php/enable';
 import { FILES_PROBE } from '../../drupal/php/files';
 import { BOOT_KERNEL } from '../../drupal/php/site';
@@ -22,12 +22,14 @@ import { errorMessage } from '../../util/errors';
 import { isModuleName, phpSingle, phpSingleList } from '../../util/php';
 import { jsonError } from '../../util/reply';
 import { firstRow } from '../../util/sql';
+import { continuationEnabled } from '../continuation';
 import { GIT_TOKEN_HEADER } from '../git/handler';
 import { GROWTH_REFUSED_HEADER } from '../growth/cap';
 import { installLockPost, installLockRollback } from '../install-lock';
 import { lazyMountBytes } from '../lazy-mount';
 import {
 	ENABLE_PLAN_PHP,
+	abandonStepJob,
 	advanceStepJob,
 	clearStepJob,
 	plannedOverBudget,
@@ -476,10 +478,20 @@ export async function enable(
 	if (!wantVerify && !/^[a-z_]*$/.test(stopAt)) {
 		return jsonError('invalid stop stage', 400);
 	}
+	// the owner's way out of a job that cannot continue: the job and any checkpoint go, and the
+	// rows the finished slices wrote stay
+	if (!wantVerify && url.searchParams.get('abandon') === '1') {
+		if (name === '') return jsonError('name the module whose job to abandon', 400);
+		const held = readStepJob(site, name);
+		abandonStepJob(site);
+		return Response.json({ ok: true, abandoned: held !== undefined, job: name });
+	}
+	// a cut step restores its checkpoint, which holds the booted kernel, so it boots nothing here
+	const resuming = !wantVerify && name !== '' && readStepJob(site, name)?.cont !== undefined;
 	// an install runs on a fresh interpreter: linear memory only grows, and an enable ends at 92.2
 	// MB fresh against 110.6 MB after four renders (`keep=1` reproduces the failing order)
 	const keepInterpreter = url.searchParams.get('keep') === '1';
-	if (wantVerify || !keepInterpreter) {
+	if (!resuming && (wantVerify || !keepInterpreter)) {
 		// drop and boot cannot share an invocation (memory returns only when collected), so defer
 		// the refusal only when the heap is in the way
 		if (site.php?.binary && site.oversized()) {
@@ -493,7 +505,7 @@ export async function enable(
 		}
 		site.php = undefined;
 	}
-	const booted = await site.runJson(BOOT_KERNEL);
+	const booted = resuming ? undefined : await site.runJson(BOOT_KERNEL);
 	if (booted?.ok === false) {
 		return jsonError('kernel boot failed', 500, { booted });
 	}
@@ -533,11 +545,16 @@ export async function enable(
 		if (!plan.every(isModuleName)) return jsonError('the plan named an invalid module', 400);
 		steps = plan.length > 0 ? plan : [name];
 	}
+	// with continuations on, every enable is stepped: a step the planner thought would fit may not
 	const stepIt =
-		mode !== 'off' &&
-		!dry &&
-		stopAt === '' &&
-		(steps === undefined || mode === 'always' || plannedOverBudget(steps.length, site.env));
+		resuming ||
+		(mode !== 'off' &&
+			!dry &&
+			stopAt === '' &&
+			(steps === undefined ||
+				mode === 'always' ||
+				continuationEnabled(site.env) ||
+				plannedOverBudget(steps.length, site.env)));
 	if (stepIt) {
 		// a dependency or the module per slice, each with its own checkpoint
 		const stepped = await advanceStepJob(
@@ -568,6 +585,7 @@ export async function enable(
 						next: stepped.job.next,
 						total: stepped.job.plan.length,
 						why: stepped.why,
+						...(stepped.slice ?? {}),
 						poll: pollUrl
 					},
 					{ status: 202, headers: { 'retry-after': '1' } }

@@ -11,7 +11,7 @@ import corpus from '../../fixtures/unicode-corpus.json';
  *
  * A failure here is not a broken table. It means workerd's ICU moved, and the honest response is
  * to re-measure and update the number in the assertion rather than to change the tables -- the
- * oracle is `scripts/measure/unicode-corpus.php`, which does not run in this lane at all.
+ * oracle is `scripts/measure/unicode/corpus.php`, which does not run in this lane at all.
  *
  * Needs no PHP and no build artifact, so it runs on every commit.
  */

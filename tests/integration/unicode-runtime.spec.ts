@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expandInt } from '../../scripts/measure/unicode-corpus';
+import { expandInt } from '../../scripts/measure/unicode/corpus';
 // imported rather than read: workerd has no filesystem, so `readArtifact()` cannot run here
 import corpus from '../fixtures/unicode-corpus.json';
 import { freshSite, inObject } from '../helpers/serve-do';

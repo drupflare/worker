@@ -31,7 +31,7 @@ import {
 	resolveMailTransport,
 	senderFor
 } from '../ops/mail';
-import { senderDomainVerdict } from '../ops/mail-onboard';
+import { senderDomainVerdict } from '../ops/mail/onboard';
 import { activeRevision, listRevisions } from '../ops/module/rev';
 import { type ClaimsTicket, ticketRedeemable } from '../ops/oidc';
 import {

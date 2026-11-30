@@ -114,7 +114,7 @@ describe('the statement census of one warm render', () => {
 			// for it -- so it is a render and never a REGENERATION, and the ceiling is about the
 			// second thing. RULE 0c's "under which workload?" asked of this instrument
 			const front = await warmRender('/', '/user/login');
-			// the record `scripts/measure/render-census.ts` reads; emitted from THIS case alone so a
+			// the record `scripts/measure/render/census.ts` reads; emitted from THIS case alone so a
 			// full-file run does not print the same table five times
 			for (const [path, arms] of [
 				['/user/login', { first, repeat, steady }],

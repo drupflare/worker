@@ -26,7 +26,7 @@ its own worker and its own throwaway state:
 bun run test:e2e:lifecycle # boots wrangler dev on a scratch --persist-to, then deletes it
 ```
 
-`scripts/e2e-lifecycle.ts` is that runner, and it exists for teardown. A Durable Object namespace
+`scripts/e2e/lifecycle.ts` is that runner, and it exists for teardown. A Durable Object namespace
 PERSISTS: `.wrangler/state/v3/do/` was measured at 970 MB for one namespace here, and a lifecycle
 run writes ~4,900 rows and renders real pages every time. `--persist-to` puts the run's state
 somewhere deletable. It never touches `.wrangler/state/`, `vendor/` or `assets/drupal/site.sqlite`.

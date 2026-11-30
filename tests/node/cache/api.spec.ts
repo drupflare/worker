@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cacheApiEnabled, defaultCache } from '../../../src/ops/cache-api';
+import { cacheApiEnabled, defaultCache } from '../../../src/ops/cache/api';
 
 afterEach(() => vi.unstubAllGlobals());
 

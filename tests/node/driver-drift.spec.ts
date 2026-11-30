@@ -8,7 +8,7 @@ import {
 	drifted,
 	driverDrift,
 	installedDriverPackages
-} from '../../scripts/driver-drift';
+} from '../../scripts/check/driver-drift';
 
 /**
  * Whether the driver the pack ships is the driver the lock names.

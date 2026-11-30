@@ -192,7 +192,7 @@ jobs:
             assets/modules
             assets/themes
             assets/prefill.json
-          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/patch-drupal.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
+          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
       - name: Cache the Census Downloads
         if: ${{ steps.marker.outputs.cache-hit != 'true' }}
         uses: actions/cache@v6
@@ -210,7 +210,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p .contrib-fixture/logs
-          bun scripts/install-census.ts 2>&1 | tee .contrib-fixture/logs/census.log
+          bun scripts/census/install.ts 2>&1 | tee .contrib-fixture/logs/census.log
       - name: Run the Contrib Lane
         if: ${{ steps.marker.outputs.cache-hit != 'true' }}
         run: |

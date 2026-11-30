@@ -20,7 +20,7 @@ import {
 	renderArm,
 	run,
 	setExtraHeaders
-} from './vps-compare';
+} from './vps/compare';
 
 /**
  * ```sh
@@ -128,7 +128,7 @@ async function pairedSessionArm(
 	if (kind === 'edge') {
 		await fetch(`${base}/bump?reason=hostverdict`, { headers: HEADERS.edge });
 		// the bump empties the page store and a local rig fires no alarm to refill it, so
-		// `/user/login` would answer 503 `warming`. Driven synchronously, as `bench-site.ts` does
+		// `/user/login` would answer 503 `warming`. Driven synchronously, as `bench/site.ts` does
 		for (const warm of ['/user/login', path]) {
 			await fetch(`${base}/fill?path=${encodeURIComponent(warm)}`, { headers: HEADERS.edge });
 			await fetch(`${base}/fill`, { headers: HEADERS.edge });

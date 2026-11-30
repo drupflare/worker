@@ -5,7 +5,7 @@ import {
 	median,
 	wilson,
 	type ProbeRow
-} from '../../scripts/measure/warm-curve-analyze';
+} from '../../scripts/measure/warm-curve/analyze';
 
 const row = (over: Partial<ProbeRow>): ProbeRow => ({
 	arm: 'off',

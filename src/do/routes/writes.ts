@@ -7,7 +7,7 @@ import {
 	overheadShare,
 	rankTally,
 	splitChargedRows
-} from '../../db/write-tally';
+} from '../../db/write/tally';
 import {
 	saveNode,
 	WRITE_WORKLOADS,

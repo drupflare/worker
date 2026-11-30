@@ -1,7 +1,7 @@
 /**
  * What every index in the shipped schema costs on the meter that binds regeneration.
  *
- * `amplification()` in `src/db/write-tally.ts` reports charged rows per statement from a LIVE tally,
+ * `amplification()` in `src/db/write/tally.ts` reports charged rows per statement from a LIVE tally,
  * and its own docblock says what it cannot tell you: which index. This is the other half. It reads
  * the schema that actually ships -- `assets/drupal-sql/*.json`, the chunks the migration replays --
  * and reports, per table, how many charged rows one stored row costs and how many of those are index
@@ -14,7 +14,7 @@
  * `bun scripts/measure/index-audit.ts [--dir=assets/drupal-sql] [--json] [--table=<name>]`
  */
 
-import { splitChargedRows } from '../../src/db/write-tally';
+import { splitChargedRows } from '../../src/db/write/tally';
 
 /** one statement as the pack stores it */
 export type PackStatement = { s: string; p: unknown[] };

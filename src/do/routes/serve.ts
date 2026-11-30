@@ -36,6 +36,7 @@ import { incarnation, isolateResidency, retainInterpreterEnabled } from '../isol
 import { alarmDelayMs, alarmShape, fillSettleMs, shellAssemblyEnabled } from '../levers';
 import { CFW_HEADER_VERSION, FILL_QUEUE_MAX, SERVE_REQUESTS_FLUSH } from '../limits';
 import { handsBackSession } from '../replica/role';
+import { continuationOpen } from '../stepper';
 import type { PageRow } from '../types';
 
 /** the values of `x-cfw-phase` a WordPress request may carry, sent by the owner token only */
@@ -126,6 +127,16 @@ export async function serve(
 				'x-cfw-migrate': `${partial.chunk}/${partial.chunks}`,
 				'x-cfw-migrate-state': partial.state
 			}
+		});
+	}
+	// a module install cut across invocations has committed part of what it writes: a render now
+	// would compile a container around half a module, and the owner's polls are other routes
+	if (continuationOpen(site)) {
+		return warmingResponse({
+			stage: 'installing',
+			retryAfterSeconds: 2,
+			request,
+			headers: { 'x-cfw-install': 'continuing' }
 		});
 	}
 	site.serveRequestsPending = (site.serveRequestsPending ?? 0) + 1;

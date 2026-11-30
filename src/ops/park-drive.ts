@@ -168,6 +168,10 @@ export function parkRun(code: string): string {
 	);
 }
 
+/** resumes a chain that stopped at a poll; nothing is answered, the frame holds its own state */
+export const PARK_RESUME_INTERRUPT =
+	'<?php $s = cfw_park_resume_interrupt(); echo "\\x01", json_encode(["state" => $s]), "\\x01";';
+
 /**
  * Mints the token a trapped open returns, in PHP: JS cannot build a resource and Predis calls
  * `is_resource()` on it. Separate from the resume so the host can dial before PHP's next write.
@@ -438,8 +442,11 @@ export type ParkTrip = { fn: string; op: ParkOp['kind']; why?: string };
 
 /** the result of one parked run */
 export type ParkRun = {
-	/** `done` finished; `refused` an op could not be answered; `capped` too many trips */
-	state: 'done' | 'refused' | 'capped' | 'absent';
+	/**
+	 * `done` finished; `interrupted` stopped at a poll with the chain held for the host to resume;
+	 * `refused` an op could not be answered; `capped` too many trips
+	 */
+	state: 'done' | 'interrupted' | 'refused' | 'capped' | 'absent';
 	trips: ParkTrip[];
 	/** everything the parked program printed, with the loop's own control JSON removed */
 	output: string;
@@ -456,7 +463,8 @@ export async function drivePark(
 	env: ParkEnv,
 	code: string,
 	doFetch: typeof fetch = fetch,
-	budget: SleepBudget = { remainingMs: 0 }
+	budget: SleepBudget = { remainingMs: 0 },
+	opts: { resume?: boolean } = {}
 ): Promise<ParkRun> {
 	const trips: ParkTrip[] = [];
 	const printed: string[] = [];
@@ -478,8 +486,9 @@ export async function drivePark(
 		...(why ? { why } : {})
 	});
 
-	// a chain left parked by an earlier refusal has to go before this one can start
-	await unwind(binary);
+	// a chain left parked by an earlier refusal has to go before this one can start; a resume
+	// continues the held chain, so there is nothing to unwind
+	if (!opts.resume) await unwind(binary);
 
 	// the chain is finished, not abandoned: what it prints from here on is part of the answer
 	const stop = async (why: ParkRun['state'], reason: string): Promise<ParkRun> => {
@@ -487,7 +496,7 @@ export async function drivePark(
 		return give(why, reason);
 	};
 
-	let state = stateOf(await collect(parkRun(code)));
+	let state = stateOf(await collect(opts.resume ? PARK_RESUME_INTERRUPT : parkRun(code)));
 	if (state === null) return give('absent', 'cfw_park_run answered nothing');
 
 	while (state === 'PARKED') {
@@ -510,6 +519,7 @@ export async function drivePark(
 		if (state === null) return await stop('refused', 'a resume answered nothing');
 	}
 
+	if (state === 'PARKED_INTERRUPT') return give('interrupted');
 	return give('done');
 }
 

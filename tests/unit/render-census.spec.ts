@@ -7,11 +7,11 @@ import {
 	scoreLever,
 	shapeRepeats,
 	spread
-} from '../../scripts/measure/render-census';
+} from '../../scripts/measure/render/census';
 import { census, type CensusCall } from '../../src/ops/statement-census';
 
 /**
- * The arithmetic `scripts/measure/render-census.ts` does once it has a reading.
+ * The arithmetic `scripts/measure/render/census.ts` does once it has a reading.
  *
  * The driver itself needs the pack and the shipping interpreter, so it lives in `ARTIFACT_SPECS` and
  * every line of the scoring would go uncovered with it. These are the gate lane's copy: fabricated

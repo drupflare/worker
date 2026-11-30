@@ -49,6 +49,8 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		// cumulative: the meter is 1 ms granular, so amortise over a difference of two reads
 		parkTotals: site.parkTotals ?? { runs: 0, trips: 0, refused: 0 },
 		parkSockets: site.parkSockets?.size ?? 0,
+		// the stepper's cuts: `last.polls` is the polls a slice ran, which a deployed run divides by cpuTime
+		continuation: site.continuation ?? { cuts: 0, resumes: 0, finished: 0, lost: 0, failed: 0 },
 		cached: site.sql
 			.exec(
 				'SELECT path, status, length(html) AS bytes, render_ms, rendered_at FROM cfw_page ORDER BY path'

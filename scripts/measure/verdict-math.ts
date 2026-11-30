@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
-import type { Summary } from './vps-compare';
+import type { Summary } from './vps/compare';
 
 /**
  * The viability predicate, separated from the benchmark that feeds it.

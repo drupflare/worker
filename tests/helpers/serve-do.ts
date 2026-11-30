@@ -422,7 +422,7 @@ export type ServeDo = {
 	/** the crossing tally; `calls` is the per-statement census log, armed by assigning `[]` */
 	crossings?: import('../../src/ops/crossings').CrossingTally;
 	/** the per-table write tally, armed by assigning `emptyTally()` and read back in place */
-	writeTally?: import('../../src/db/write-tally').WriteTally;
+	writeTally?: import('../../src/db/write/tally').WriteTally;
 	/** the synchronous fast lane; a spec drives it directly to read the tier it chose */
 	serveFromStorage: (url: URL) => Response | undefined;
 	/** the in-memory attempt log `/__capability` reports; refusals carry their reason */

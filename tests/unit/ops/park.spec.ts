@@ -716,6 +716,33 @@ describe('the drive loop', () => {
 		expect(parkTrapInstall(['fetch'])).not.toContain('fwrite');
 	});
 
+	it('stops at a park the poll made and leaves the chain held for the host', async () => {
+		const binary = parkingBinary([['cfw_park_run', '{"state":"PARKED_INTERRUPT"}']]);
+		const out = await drivePark(binary, new ParkSockets(), REDIS, '<?php slow();');
+		expect(out.state).toBe('interrupted');
+		expect(out.trips).toEqual([]);
+		expect(binary.seen).toEqual(['cfw_park_run']);
+	});
+
+	it('resumes a held chain without unwinding it, and answers a second poll park', async () => {
+		const held: string[] = [];
+		const binary = parkingBinary([
+			['cfw_park_resume_interrupt', '{"state":"PARKED_INTERRUPT"}']
+		]);
+		const probe = binary.runText.bind(binary);
+		binary.runText = async (code: string) => {
+			held.push(code);
+			return probe(code);
+		};
+		const out = await drivePark(binary, new ParkSockets(), REDIS, '', fetch, undefined, {
+			resume: true
+		});
+		expect(out.state).toBe('interrupted');
+		expect(binary.seen).toEqual(['cfw_park_resume_interrupt']);
+		// a held chain is not an abandoned one: the unwind probe never ran
+		expect(held.some((c) => c.includes('cfw_park_pending() !== null'))).toBe(false);
+	});
+
 	it('waits on a timer for a parked sleep and spends the invocation allowance', async () => {
 		const sleepTarget = btoa('cfwpark+sleep://60');
 		const binary = parkingBinary([

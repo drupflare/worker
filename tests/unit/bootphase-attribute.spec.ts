@@ -6,7 +6,7 @@ import {
 	parseTsv,
 	repeatSlope,
 	summarise
-} from '../../scripts/measure/bootphase-attribute';
+} from '../../scripts/measure/bootphase/attribute';
 
 /**
  * Checklist 3.3's arithmetic, which has two ways of being silently wrong.

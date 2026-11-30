@@ -11,7 +11,7 @@ import {
 	STEADY_STATE_WARMTH,
 	rowsForWarmthMix
 } from '../measure/free-envelope';
-import { pageStoreFraction } from '../measure/render-fraction';
+import { pageStoreFraction } from '../measure/render/fraction';
 import { f, fr, n, nr, pctr, r } from './fmt';
 import {
 	CACHED_SERVE_TOTAL_MS as CPU_CACHED,

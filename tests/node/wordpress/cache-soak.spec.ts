@@ -26,7 +26,7 @@ import {
 	tokensOf,
 	undated,
 	WRITES
-} from '../../../scripts/wp/cache-soak-core';
+} from '../../../scripts/wp/cache/soak-core';
 
 const model = (): Model => ({
 	blogname: 'Soak Site',

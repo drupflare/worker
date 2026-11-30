@@ -13,7 +13,7 @@ import {
 	uploadStatus
 } from '../../../src/db/dump/restore-parts';
 import { ensureFileTables, putFile } from '../../../src/db/file-store';
-import { readRestoreMark } from '../../../src/db/write-mark';
+import { readRestoreMark } from '../../../src/db/write/mark';
 import { offloaded, parseRange } from '../../../src/do/routes/offloaded';
 import { restore } from '../../../src/do/routes/owner';
 import { restoreParts } from '../../../src/do/routes/restore-parts';

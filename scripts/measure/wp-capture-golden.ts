@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 import { executeMysql, type MysqlReply } from '../../src/db/sql/exec';
 import { createState } from '../../src/db/sql/translate';
-import { memoryDatabase } from './sql-translate-run';
+import { memoryDatabase } from './sql-translate/run';
 
 const FIXTURES = resolve(import.meta.dirname, '../../tests/fixtures');
 

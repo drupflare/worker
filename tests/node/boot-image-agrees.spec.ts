@@ -12,7 +12,7 @@ import {
 	packConfigDigest,
 	wordpressConfigDigest,
 	wordpressTreeDigestOnDisk
-} from '../../scripts/boot-image-pack';
+} from '../../scripts/bake/boot-image-pack';
 import { bootImageDrift, contextPart, type BootImageExpected } from '../../scripts/check/bootimage';
 import {
 	BOOT_IMAGE_VARIANTS,

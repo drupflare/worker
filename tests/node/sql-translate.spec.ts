@@ -2,8 +2,9 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { memoryDatabase } from '../../scripts/measure/sql-translate-run';
+import { memoryDatabase } from '../../scripts/measure/sql-translate/run';
 import { frontPageReplies, type WpCapture } from '../../scripts/measure/wp-capture-golden';
+import { loadFixture, replayFixture } from '../../scripts/wp/oracle/arms';
 import {
 	bakedDatabase,
 	compareShapes,
@@ -11,8 +12,7 @@ import {
 	shapeOf,
 	translatedDatabase,
 	type DdlFixture
-} from '../../scripts/wp/oracle-ddl';
-import { loadFixture, replayFixture } from '../../scripts/wp/oracles';
+} from '../../scripts/wp/oracle/ddl';
 import { CLASS_ROWS, classRow } from '../../src/db/sql/classes';
 import {
 	CACHE_MAX_ENTRIES,

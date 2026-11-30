@@ -12,14 +12,14 @@ import { SqlMigrator, readMigrateCursor, type MigrateCursor } from './db/dump/mi
 import type { FileBuckets, MirrorBucket } from './db/file-store';
 import { type HandleIndex } from './db/heap-store';
 import { repairWideIntegers, type Row as WideRow } from './db/wide-integers';
-import { markSchemaHook, type MarkState } from './db/write-mark';
+import { markSchemaHook, type MarkState } from './db/write/mark';
 import {
 	countingSql,
 	countingStorage,
 	readSourceTables,
 	writeTargetTable,
 	type WriteTally
-} from './db/write-tally';
+} from './db/write/tally';
 import { HeapRestoreIncomplete, type AlarmClass, type HeapRestoreCursor } from './do/alarm';
 import { alarmEntry } from './do/alarm-body';
 import {
@@ -33,6 +33,7 @@ import {
 } from './do/boot/heap-image';
 import { bootPhp, type PhpStatic } from './do/boot/php';
 import { installCapabilities } from './do/capabilities';
+import type { ContinuationTotals } from './do/continuation';
 import { fetchRequest } from './do/fetch';
 import {
 	chargeR2,
@@ -299,13 +300,13 @@ import type { RenderRequest } from './drupal/php/site';
 import type { SiteEnv } from './env';
 import { type AdvisoryVerdict } from './ops/advisories';
 import { type AggregateIndex } from './ops/aggregates';
-import type { CacheTier } from './ops/cache-tiers';
+import type { CacheTier } from './ops/cache/tiers';
 import {
 	ZERO_ENCOUNTERS,
 	encounterReport,
 	recordEncounter,
 	type EncounterCounts
-} from './ops/cold-encounter';
+} from './ops/cold/encounter';
 import {
 	autoloadPhp,
 	type AutoloadDeclaration,
@@ -365,7 +366,7 @@ import { type SweepReport } from './ops/sweep';
 import { type TcpResult } from './ops/tcp';
 import { type Arrival, type RenderWindow, type WarmDecision } from './ops/thermal';
 import type { UpdbDeps } from './ops/updb';
-import type { TagStats } from './wordpress/tag-bridge';
+import type { TagStats } from './wordpress/tags/bridge';
 // the `.js` is load-bearing: wrangler.jsonc aliases the specifier `./runtime/php-binary.js`, and
 // without it esbuild resolves the default seam and bundles an 11 MB probe build over the ceiling
 import { PHPFactory, wasmModule } from './runtime/php-binary.js';
@@ -656,6 +657,10 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	parkInstall?: ParkInstall;
 	/** the sockets a parked chain holds; per interpreter, because its PHP tokens are */
 	parkSockets?: ParkSockets;
+	/** what the stepper's continuations have done since this object started; see `/serve-stats` */
+	continuation?: ContinuationTotals;
+	/** whether a cut step waits for its next slice; undefined until the job row has been read */
+	contOpen?: boolean;
 	/** how the last parked render went, so a park that stopped answering is readable */
 	lastPark?: { state: string; trips: number; why?: string };
 	/**

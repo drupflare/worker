@@ -26,8 +26,8 @@ import {
 	schemaChange,
 	startMark,
 	type MarkState
-} from '../../src/db/write-mark';
-import { countingSql } from '../../src/db/write-tally';
+} from '../../src/db/write/mark';
+import { countingSql } from '../../src/db/write/tally';
 
 /**
  * The accepted-write count and the changes since a mark, over a real SQLite.

@@ -10,7 +10,7 @@ import {
 	requiredDns,
 	type TokenGrants,
 	zoneRecords
-} from '../../ops/mail-onboard';
+} from '../../ops/mail/onboard';
 import {
 	authorizeUrl,
 	callbackUrl,

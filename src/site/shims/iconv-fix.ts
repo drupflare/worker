@@ -8,7 +8,7 @@ import { ICONV_FIX_PHP, ICONV_STRRPOS_PHP } from '../generated/assets';
  * `iconv_strrpos('a', 'a')` is 1, native 0). It reaches this build because it has neither
  * extension and polyfill-mbstring's `mb_strrpos()` family wraps it.
  *
- * Kept outside the extension guard so a gate test and `scripts/measure/mb-parity.ts` can drive it
+ * Kept outside the extension guard so a gate test and `scripts/measure/mb/parity.ts` can drive it
  * on a build that has iconv. Injected before composer's autoloader exists; the `use` alias resolves
  * at compile time and the class at call time, so nothing loads until a caller runs it.
  */

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { deployArgs } from '../../scripts/e2e/corpus-deploy';
+import { deployArgs } from '../../scripts/e2e/corpus/deploy';
 import {
 	accessFileBody,
 	agreementFields,
@@ -70,7 +70,7 @@ import {
 	type Corpus,
 	type RowState,
 	type ServerError
-} from '../../scripts/e2e/corpus-lane';
+} from '../../scripts/e2e/corpus/lane';
 import {
 	admitsDrupal11,
 	advisoryIds,
@@ -89,7 +89,7 @@ import {
 	skippedPatches,
 	upgradeNote,
 	withRegistryProfile
-} from '../../scripts/e2e/corpus-project';
+} from '../../scripts/e2e/corpus/project';
 import { hiddenFields } from '../../scripts/e2e/live-deploy';
 
 /**
@@ -1079,7 +1079,7 @@ describe('reading what a migrated site enables', () => {
 		db.close();
 		// under bun first, which runs the lane and ships its own node:sqlite: node opens this
 		// shape fine, and its read leaves an -shm file behind that would hide the defect
-		const lane = resolve(import.meta.dirname, '../../scripts/e2e/corpus-lane.ts');
+		const lane = resolve(import.meta.dirname, '../../scripts/e2e/corpus/lane.ts');
 		const underBun = spawnSync(
 			'bun',
 			[
@@ -1781,7 +1781,7 @@ describe('a branch the lock holds at a commit', () => {
 describe('the native install script', () => {
 	it('does not let a security advisory against a pinned core stop the install', () => {
 		const script = readFileSync(
-			join(import.meta.dirname, '../../scripts/e2e/corpus-native/install.sh'),
+			join(import.meta.dirname, '../../scripts/e2e/corpus/native/install.sh'),
 			'utf8'
 		);
 		expect(script).toContain('"block-insecure":false');
@@ -1789,7 +1789,7 @@ describe('the native install script', () => {
 
 	it('relaxes the exact core companion pins a project template carries', () => {
 		const script = readFileSync(
-			join(import.meta.dirname, '../../scripts/e2e/corpus-native/install.sh'),
+			join(import.meta.dirname, '../../scripts/e2e/corpus/native/install.sh'),
 			'utf8'
 		);
 		expect(script).toContain('core-(composer-scaffold|project-message|recommended)');
@@ -1797,7 +1797,7 @@ describe('the native install script', () => {
 
 	it('creates a template project without installing it, and keeps a failed patch from stopping the update', () => {
 		const script = readFileSync(
-			join(import.meta.dirname, '../../scripts/e2e/corpus-native/install.sh'),
+			join(import.meta.dirname, '../../scripts/e2e/corpus/native/install.sh'),
 			'utf8'
 		);
 		expect(script).toContain('--stability dev --no-install');
@@ -1806,7 +1806,7 @@ describe('the native install script', () => {
 
 	it('updates every package, not only the profile, so a template lock can move core', () => {
 		const script = readFileSync(
-			join(import.meta.dirname, '../../scripts/e2e/corpus-native/install.sh'),
+			join(import.meta.dirname, '../../scripts/e2e/corpus/native/install.sh'),
 			'utf8'
 		);
 		expect(script).toContain('composer update --with-all-dependencies');

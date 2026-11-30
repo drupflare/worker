@@ -52,7 +52,7 @@ $repeat = (int) $flag('repeat', '2');
 /**
  * The shipped tree is Fiber-PATCHED, so it cannot render on stock PHP.
  *
- * scripts/patch-drupal.mjs rewrites core's five `new \Fiber()` sites to
+ * scripts/drupal/patch.mjs rewrites core's five `new \Fiber()` sites to
  * `new \PhpWasmSyncFiber()` because emscripten has no ucontext. That class is
  * normally defined by the wasm runtime before Drupal loads, so a native render of
  * the same tree dies with "Class PhpWasmSyncFiber not found" -- which is exactly
@@ -80,7 +80,7 @@ if (!class_exists('PhpWasmSyncFiber', false)) {
 }
 
 // realpath BEFORE chdir, or a relative root becomes invalid the moment we move --
-// the same trap already fixed in bench-dbal.php and bench-render.php
+// the same trap already fixed in bench/dbal.php and bench/render.php
 $root = realpath($root);
 chdir($root);
 $autoloader = require_once $root . '/vendor/autoload.php';

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bake } from '../../../scripts/bake/wordpress';
-import { titlesOf } from '../../../scripts/wp/frontpage-order';
+import { titlesOf } from '../../../scripts/wp/frontpage/order';
 import {
 	dropInMissing,
 	httpGet,
@@ -165,7 +165,7 @@ describe.skipIf(reason !== undefined)('the front page listing order on the local
 	const listed = async (scenario: string, query: string): Promise<string[]> => {
 		const seed = await runPhp(
 			site,
-			[join(import.meta.dirname, '../../../scripts/wp/frontpage-order.php')],
+			[join(import.meta.dirname, '../../../scripts/wp/frontpage/order.php')],
 			{
 				CFW_LABEL: 'seed',
 				FRONT_SCENARIO: scenario

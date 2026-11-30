@@ -4,7 +4,9 @@ Four kinds of script live here, and the kind decides the language.
 
 | where              | what                                                        | language                  |
 | ------------------ | ----------------------------------------------------------- | ------------------------- |
-| `scripts/*.ts`     | loose ops scripts (backups, refresh, reachability, checks)  | TypeScript                |
+| `scripts/*.ts`     | loose ops scripts (refresh, lock, typecheck, vendor)        | TypeScript                |
+| `scripts/cdn/`     | the CDN bucket: backup, payload and artifact restore        | TypeScript                |
+| `scripts/census/`  | import and install censuses                                 | TypeScript                |
 | `scripts/<stage>/` | the build pipeline, one folder per stage (below)            | TypeScript, plus PHP, sh  |
 | `scripts/bench/`   | native-PHP price baselines, and build-variant A/B           | PHP, plus 2 `.mjs`        |
 | `scripts/probe/`   | paired experiment harnesses                                 | shell, plus 2 PHP         |
@@ -108,7 +110,7 @@ cache bins Drupal creates on first request, identical 169 config objects, identi
 identical 419 routes, identical 68 menu links.
 
 It is not byte-identical and cannot be -- a Drupal install mints a random hash salt, a UUID per config
-object, an admin password hash and per-row timestamps. The acceptance check is `diff-site-db.ts`,
+object, an admin password hash and per-row timestamps. The acceptance check is `check/diff-site-db.ts`,
 which compares structure and exits non-zero on a divergence, and which has its own tests in
 `tests/node/site-db-diff.spec.ts`. A render cannot be the check: a cache hit and a cache miss produce
 the same 12,304 bytes, which is how a container-cache miss survived a byte-identical render for a
@@ -120,12 +122,12 @@ concurrently once while an acceptance test read the result, and the migration ch
 
 ## Native Benchmarks
 
-Every `bench-*.php` file is the native half of a wasm:native ratio. `bench-cpu.php` runs
+Every `bench/*.php` file is the native half of a wasm:native ratio. `bench/cpu.php` runs
 byte-identical PHP source to `src/probes/cpu-bench.ts` so the two numbers are comparable;
-`bench-render.php` prices the same render the Durable Object prices. Rewriting them in TypeScript
+`bench/render.php` prices the same render the Durable Object prices. Rewriting them in TypeScript
 would not port them, it would remove the native figure there is to divide by.
 
-`bench-ab.mjs` and `bench-variant.mjs` are JavaScript because they drive `wrangler dev` and read the
+`bench/ab.mjs` and `bench/variant.mjs` are JavaScript because they drive `wrangler dev` and read the
 worker's own identity routes.
 
 ## Frozen Instruments
@@ -148,7 +150,7 @@ pipeline conversions got.
 
 Two files are conversion candidates, each blocked on something specific:
 
-- `patch-drupal.mjs` mutates `drupal-src/`, which is gitignored and has no committed version to diff
+- `drupal/patch.mjs` mutates `drupal-src/`, which is gitignored and has no committed version to diff
   against, so verification needs a throwaway copy of the tree first.
 - `tree-diff.mjs`, formerly `security-update.mjs`, hashes a tree, diffs it against a prior manifest
   and plans the objects a rollout moves. Advisory detection does not exist; the tree must already be

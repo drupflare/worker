@@ -33,7 +33,7 @@ import {
 	withDeadline,
 	writeEdgePlan,
 	type EdgePlanEnv
-} from '../../../src/ops/edge-plan';
+} from '../../../src/ops/edge/plan';
 import { compilePlan, type RenderPlan } from '../../../src/ops/render-plan';
 
 /**

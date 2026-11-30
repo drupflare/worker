@@ -14,7 +14,7 @@
  * bun scripts/fetch/interpreter.ts long64 8.5 4102938475 --pin
  * ```
  *
- * @see scripts/pack/wasm-brotli.ts which this calls to produce the shipped frame
+ * @see scripts/pack/wasm/brotli.ts which this calls to produce the shipped frame
  * @see src/runtime/php-binary-85.ts for the seam that imports the result
  * @see .github/workflows/interpreter.yml which drives this from a phasm publish
  */
@@ -22,7 +22,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { packWasmBrotli } from '../pack/wasm-brotli';
+import { packWasmBrotli } from '../pack/wasm/brotli';
 import { interpreterFiles, sha256 } from '../release/payload';
 
 const OUT_DIR = '.interp';
@@ -109,7 +109,7 @@ export function buildPin(
 /**
  * The pristine glue a tuned one is emitted from, so a fetch can be compared against the seam.
  *
- * The seam imports `.tuned.mjs`, which `restore-artifacts.ts` derives from the download; a fetch
+ * The seam imports `.tuned.mjs`, which `cdn/restore-artifacts.ts` derives from the download; a fetch
  * writes only the pristine file. Comparing them raw made {@link assertSeamImports} throw on EVERY
  * fetch, so `bun run build:wasm` could not complete at all.
  */
@@ -261,7 +261,7 @@ if (import.meta.main) {
 	}
 	// a pin records WHICH artifact produced the bytes, so it cannot be written from a cached run.
 	// `--cached` is for the one case where that is unrecoverable: the shipping binary's artifact
-	// has expired off phasm and the only copy left is the one `restore-artifacts.ts` verified
+	// has expired off phasm and the only copy left is the one `cdn/restore-artifacts.ts` verified
 	const force =
 		args.includes('--force') || (args.includes('--pin') && !args.includes('--cached'));
 	const result = fetchInterpreter(variant, phpVersion, artifactId, force);

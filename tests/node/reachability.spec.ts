@@ -144,7 +144,7 @@ describe('every module under src/ is reachable, or is allowed not to be by name'
 		// dormancy reads as `dead` rather than `script` because a vitest spec drives it, not a bun
 		// entrypoint -- which is accurate, and why it carries a reason above.
 		//
-		// `module/table.ts` LEFT this list by gaining a producer. `scripts/install-census.ts` reads
+		// `module/table.ts` LEFT this list by gaining a producer. `scripts/census/install.ts` reads
 		// it to install the census into `drupal-src`, so a bun entrypoint reaches it and the scan
 		// classifies it `script`. That is the direction this list is meant to move in.
 		const dead = scan().dead.map((r) => r.file);

@@ -1,6 +1,6 @@
 import { schema as packageSchema } from '../../package.json';
 import { FILL_QUEUE_MAX } from '../do/limits';
-import { EDGE_PLAN_BYTES, EDGE_PLAN_ENTRIES } from './edge-plan';
+import { EDGE_PLAN_BYTES, EDGE_PLAN_ENTRIES } from './edge/plan';
 import { HEALTH_LEVELS } from './health-tree';
 import { type LeverDomain, OWNER_ONLY_LEVERS } from './plan';
 

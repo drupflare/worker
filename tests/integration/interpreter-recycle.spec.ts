@@ -1,7 +1,7 @@
 import { encode } from '@drupflare/durabledb/codec';
 import { describe, expect, it } from 'vitest';
-import { SHIPPING_STEP } from '../../scripts/measure/growth-glue';
-import { INITIAL_BYTES } from '../../scripts/measure/initial-pages';
+import { SHIPPING_STEP } from '../../scripts/measure/growth/glue';
+import { INITIAL_BYTES } from '../../scripts/measure/initial/pages';
 import { renderPage } from '../../src/drupal/php/site';
 import { writeCursor, type StoredCursor } from '../../src/ops/cron';
 import { DEFAULT_CRON_BUDGET, driveCron } from '../../src/ops/cron-drive';

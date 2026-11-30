@@ -8,7 +8,7 @@ import {
 	PHP_ONLY_FUNCTIONS,
 	SODIUM_FIX,
 	sodiumConstantsPhp
-} from '../../../src/site/shims/sodium-fix';
+} from '../../../src/site/shims/sodium/fix';
 import {
 	installSodium,
 	PWHASH_MEMORY_CAP,
@@ -17,7 +17,7 @@ import {
 	sodiumHostCall,
 	type SodiumReply,
 	type SodiumValue
-} from '../../../src/site/shims/sodium-lib';
+} from '../../../src/site/shims/sodium/lib';
 
 /**
  * The host half of the sodium bridge and the text of the PHP half.

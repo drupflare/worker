@@ -6,7 +6,7 @@
  *
  * @module
  */
-import { writeTargetTable } from '../db/write-tally';
+import { writeTargetTable } from '../db/write/tally';
 
 /** one statement, decomposed far enough to classify it */
 export type CensusCall = {

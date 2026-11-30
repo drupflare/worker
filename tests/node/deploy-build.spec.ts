@@ -96,7 +96,7 @@ describe('the PHP version the oracle claims, against the binary that ships', () 
 		// answer, so nothing looked broken. The twig bake and the drupal.org metadata path failed
 		// the same way. A constant compared only to itself cannot catch any of them.
 		// `.tuned` is optional in the pattern because the seam was pointed at the glue variant
-		// `restore-artifacts.ts` emits at `SHIPPING_STEP`; the MINOR is what this reads either way
+		// `cdn/restore-artifacts.ts` emits at `SHIPPING_STEP`; the MINOR is what this reads either way
 		const source = readFileSync(shippingSeam(), 'utf8');
 		const found = source.match(/php(\d+\.\d+)-worker(?:\.tuned)?\.mjs/);
 		expect(

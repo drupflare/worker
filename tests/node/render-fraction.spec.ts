@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { drupflare } from '../../scripts/economics/fleet';
 import { month } from '../../scripts/economics/pricing';
-import { model, pageStoreFraction } from '../../scripts/measure/render-fraction';
+import { model, pageStoreFraction } from '../../scripts/measure/render/fraction';
 
 const requestsPerDay = (views: number) => (views * 12) / 365;
 

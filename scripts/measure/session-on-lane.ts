@@ -30,7 +30,7 @@
  * reported beside the result.
  */
 
-import { login, setExtraHeaders } from './vps-compare';
+import { login, setExtraHeaders } from './vps/compare';
 
 const arg = (name: string, fallback: string): string =>
 	process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;

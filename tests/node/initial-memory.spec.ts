@@ -11,7 +11,7 @@ import {
 	TUNED_WASM,
 	withImportedMemory,
 	withInitialPages
-} from '../../scripts/measure/initial-memory.ts';
+} from '../../scripts/measure/initial/memory.ts';
 import { INTERPRETER_MINIMUM_PAGES } from '../../src/ops/extent';
 import { sourceOf } from '../helpers/source';
 import { artifactGate } from './helpers/artifact-gate';
@@ -21,7 +21,7 @@ import { artifactGate } from './helpers/artifact-gate';
  *
  * At the published 96 MiB an object five renders old holds 125.83 MiB of a 128 MiB isolate, and
  * anything that then asks for a second interpreter resets it -- which is what took the e2e lane
- * down. At 80 the same workload holds 119.58. The whole curve is in `initial-memory.ts`; what is
+ * down. At 80 the same workload holds 119.58. The whole curve is in `initial/memory.ts`; what is
  * pinned here is that the tuned binary the seam imports actually carries the lower figure, because
  * the emit is a build step and a build step that silently no-ops is this repo's signature failure.
  */

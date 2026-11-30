@@ -336,6 +336,23 @@ type Timed = {
 	rowsAfter: number;
 	renders: number;
 	barriers: { at: number; rows: number; bytes: number; rowsToday: number }[];
+	/** every confirm with each read it made, so a slow one can be joined to the platform's events */
+	confirms: {
+		kind: string;
+		wroteAt: number;
+		routes: string[];
+		storedBefore?: number;
+		reads: {
+			route: string;
+			endedAt: number;
+			ms: number;
+			status: number;
+			tier: string;
+			fresh: boolean;
+			worker: string;
+			serve: string;
+		}[];
+	}[];
 	/** the rows guard's message when it stopped the run */
 	stoppedBy?: string;
 };
@@ -378,7 +395,8 @@ async function execute(seed: number, label: string): Promise<Run> {
 		rowsBefore: 0,
 		rowsAfter: 0,
 		renders: 0,
-		barriers: []
+		barriers: [],
+		confirms: []
 	};
 	const probes: Record<string, unknown> = {};
 	const note = (message: string) => {
@@ -717,10 +735,28 @@ async function execute(seed: number, label: string): Promise<Run> {
 			for (const r of routesToCheck) gone(r);
 			const pending = new Set(routesToCheck);
 			let lastWhy = '';
+			const trace: Timed['confirms'][number] = {
+				kind,
+				wroteAt: wrote,
+				routes: routesToCheck,
+				...(storedBefore === undefined ? {} : { storedBefore }),
+				reads: []
+			};
+			timed.confirms.push(trace);
 			while (pending.size > 0 && Date.now() - wrote < FRESH_LIMIT_MS) {
 				for (const r of [...pending]) {
 					const a = await anonymous(r);
 					const problems = judgeAnswer(model, r, a);
+					trace.reads.push({
+						route: r,
+						endedAt: Date.now(),
+						ms: a.ms,
+						status: a.status,
+						tier: tierOf(a.headers) || '-',
+						fresh: problems.length === 0,
+						worker: a.headers['x-worker-ms'] ?? '',
+						serve: a.headers['x-cfw-serve-ms'] ?? ''
+					});
 					if (problems.length === 0) {
 						pending.delete(r);
 						(timed.freshMs[kind] ??= []).push(Date.now() - wrote);
@@ -1419,6 +1455,7 @@ const report = {
 		rowsToday: { before: r.timed.rowsBefore, after: r.timed.rowsAfter },
 		rendersDuringSoak: r.timed.renders,
 		barriers: r.timed.barriers,
+		confirms: r.timed.confirms,
 		controls: r.controls,
 		stampede: r.stampede,
 		restart: r.restart,

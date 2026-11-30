@@ -122,11 +122,11 @@
 	},
 	"dependencies": {
 		"@drupflare/burrow": "^1.1.1",
-		"@drupflare/cartridge": "^0.3.1",
+		"@drupflare/cartridge": "1.0.0",
 		"@drupflare/durabledb": "^0.1.4",
 		"@drupflare/spool": "^1.0.0",
 		"@drupflare/untarl": "^0.1.0",
-		"@gmitch215/folio": "^1.2.0",
+		"@gmitch215/folio": "^1.3.0",
 		"@gmitch215/tinyimg": "^1.2.0",
 		"@noble/ciphers": "^2.4.0",
 		"@noble/curves": "^2.4.0",
@@ -161,6 +161,9 @@
 		"vitest": "^4.1.11",
 		"wrangler": "^4.129.1",
 		"yaml": "2.9.1"
+	},
+	"overrides": {
+		"@drupflare/cartridge": "1.0.0"
 	},
 	"lint-staged": {
 		"*.{php,module,ts,js,mjs,html,css,md,json,jsonc}": "prettier --write"

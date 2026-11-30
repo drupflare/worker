@@ -5,6 +5,7 @@ import { PhpStatic } from '../../src/do/boot/php';
 import {
 	BOOT_LINEAR_BYTES,
 	DEFAULT_GROWTH_MARGIN_BYTES,
+	GROWTH_CAP_CEILING_BYTES,
 	GROWTH_REFUSED_HEADER,
 	GrowthRefused,
 	JS_SIDE_AT_MEASUREMENT_BYTES,
@@ -99,13 +100,13 @@ describe('the cap growthCapBytes chooses', () => {
 		expect(JS_SIDE_AT_MEASUREMENT_BYTES / MIB).toBeCloseTo(18.3, 1);
 	});
 
-	it('rises by the bytes a staged pack frees and falls by the bytes a larger resident set adds', () => {
+	it('rises by the bytes a smaller ledger frees and falls by the bytes a larger resident set adds', () => {
 		const stock = { jsSideBytes: JS_SIDE_AT_MEASUREMENT_BYTES };
 		const blob = 13_012_361;
-		// COLD_PACK staged: the blob and the index it carries leave the ledger
-		const staged = { jsSideBytes: JS_SIDE_AT_MEASUREMENT_BYTES - blob - 1_980_912 };
 		const base = growthCapBytes(env({}), stock) as number;
-		expect(growthCapBytes(env({}), staged)).toBe(base + blob + 1_980_912);
+		expect(growthCapBytes(env({}), { jsSideBytes: stock.jsSideBytes - 6 * MIB })).toBe(
+			base + 6 * MIB
+		);
 		// 6 MiB more resident files than at the measurement
 		const heavier = { jsSideBytes: JS_SIDE_AT_MEASUREMENT_BYTES + 6 * MIB };
 		expect(growthCapBytes(env({}), heavier)).toBe(base - 6 * MIB);
@@ -115,6 +116,31 @@ describe('the cap growthCapBytes chooses', () => {
 			inflateStats: { residentBytes: 1_000_707 }
 		} as never);
 		expect(growthCapBytes(env({}), booted)).toBeGreaterThan(base);
+	});
+
+	it('stops at the ceiling when a staged pack frees more than the cliff allows, and only then', () => {
+		const blob = 13_012_361;
+		// COLD_PACK staged: the blob and the index it carries leave the ledger
+		const staged = { jsSideBytes: JS_SIDE_AT_MEASUREMENT_BYTES - blob - 1_980_912 };
+		const stock = { jsSideBytes: JS_SIDE_AT_MEASUREMENT_BYTES };
+		const base = growthCapBytes(env({}), stock) as number;
+		// the formula alone gives 110.3 MiB here, past the 108 to 112 MiB cliff
+		expect(base + blob + 1_980_912).toBeGreaterThan(GROWTH_CAP_CEILING_BYTES);
+		expect(GROWTH_CAP_CEILING_BYTES).toBe(113_246_208);
+		expect(growthCapBytes(env({}), staged)).toBe(GROWTH_CAP_CEILING_BYTES);
+		// below the ceiling nothing changes, and the ceiling is not a floor
+		expect(growthCapBytes(env({}), stock)).toBe(96 * MIB);
+		expect(growthCapBytes(env({}), { jsSideBytes: stock.jsSideBytes - 6 * MIB })).toBe(
+			102 * MIB
+		);
+		// an explicit cap above the ceiling still wins, and so do the tuning vars when they stay under it
+		expect(growthCapBytes(env({ GROWTH_CAP_BYTES: 120 * MIB }), staged)).toBe(120 * MIB);
+		expect(growthCapBytes(env({ GROWTH_HEADROOM_BYTES: 90 * MIB }), staged)).toBe(
+			GROWTH_CAP_CEILING_BYTES
+		);
+		expect(growthCapBytes(env({ GROWTH_HEADROOM_BYTES: 20 * MIB }), staged)).toBe(
+			(64 + 20 - 4) * MIB + 14_993_273
+		);
 	});
 
 	it('never goes below the boot size, however large the JS side reads', () => {

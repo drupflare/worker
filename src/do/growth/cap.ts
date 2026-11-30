@@ -32,6 +32,15 @@ export const STEADY_HEADROOM_BYTES = 36 * MIB;
  */
 export const JS_SIDE_AT_MEASUREMENT_BYTES = 13_012_361 + PACK_INDEX_BYTES + 4 * MIB;
 
+/**
+ * The most the derived cap may reach. A cold pack takes the blob and index out of the ledger and the
+ * formula then gives about 111 MiB, which is past a cliff measured on a deployed paid worker on
+ * 2026-11-12: with linear memory grown to 108 MiB the retained limit read 228 MiB, and at 112 MiB it
+ * read 192 (cause unknown). An explicit `GROWTH_CAP_BYTES` is not clamped. Lift this only after a cap
+ * sweep with cold pack on shows the cliff no longer holds.
+ */
+export const GROWTH_CAP_CEILING_BYTES = 108 * MIB;
+
 /** held back below the headroom for one request landing above the cap; an assumed value */
 export const DEFAULT_GROWTH_MARGIN_BYTES = 4 * MIB;
 
@@ -54,7 +63,7 @@ export function growthLedger(mountInfo: SiteMountInfo | undefined): GrowthLedger
 	if (!mountInfo) return { jsSideBytes: JS_SIDE_AT_MEASUREMENT_BYTES };
 	const lazy = lazyMountBytes(mountInfo);
 	return {
-		jsSideBytes: lazy.blob + lazy.resident + (lazy.blob > 0 ? PACK_INDEX_BYTES : 0)
+		jsSideBytes: lazy.blob + lazy.resident + lazy.index
 	};
 }
 
@@ -68,8 +77,9 @@ function positiveBytes(v: unknown): number | undefined {
  *
  * `GROWTH_CAP_BYTES` wins over everything. Otherwise the governor is on unless `GROWTH_GOVERNOR=0`,
  * and the cap is the boot size plus the steady headroom, plus the JS-side bytes the ledger counted
- * at the measurement minus the ones it counts now, minus the margin, never below the boot size. A
- * staged pack (blob gone) raises the cap by the freed bytes and a larger resident set lowers it.
+ * at the measurement minus the ones it counts now, minus the margin, never below the boot size and
+ * never above `GROWTH_CAP_CEILING_BYTES`. A staged pack (blob gone) raises the cap by the freed bytes
+ * up to that ceiling and a larger resident set lowers it.
  */
 export function growthCapBytes(env: SiteEnv | undefined, ledger: GrowthLedger): number | undefined {
 	const explicit = positiveBytes(env?.GROWTH_CAP_BYTES);
@@ -82,7 +92,8 @@ export function growthCapBytes(env: SiteEnv | undefined, ledger: GrowthLedger): 
 			? DEFAULT_GROWTH_MARGIN_BYTES
 			: Math.max(0, Math.floor(Number(set)));
 	const jsSide = JS_SIDE_AT_MEASUREMENT_BYTES - ledger.jsSideBytes;
-	return Math.max(BOOT_LINEAR_BYTES + headroom + jsSide - margin, BOOT_LINEAR_BYTES);
+	const derived = BOOT_LINEAR_BYTES + headroom + jsSide - margin;
+	return Math.max(Math.min(derived, GROWTH_CAP_CEILING_BYTES), BOOT_LINEAR_BYTES);
 }
 
 const governors = new WeakMap<WebAssembly.Memory, GrowthGovernor>();

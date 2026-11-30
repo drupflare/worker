@@ -275,17 +275,17 @@
 		},
 		{
 			"key": "vendor/static-long64/php8.5-worker.mjs.wasm",
-			"bytes": 14216032,
-			"sha256": "199fb90d612aa878d3097720ab01ea6c7e076846410c522f6906e20bed5e5438",
-			"md5": "3dbec02f97d96927f6f7e94f837997a5",
+			"bytes": 14216416,
+			"sha256": "49480fdf8ed3f69704727409e2bd1b17e736f6ce585cec9e90c7cd89f09814fb",
+			"md5": "73060da849f5ee19c55062d89545b07c",
 			"mirrors": ".interp/php8.5.wasm",
 			"note": "the shipping PHP 8.5 binary: wasm32 pointers with 64-bit zend_long, so PHP_INT_SIZE is 8"
 		},
 		{
 			"key": "vendor/static-long64/php8.5-worker.mjs",
-			"bytes": 1035735,
-			"sha256": "fa79e319b06abf267cd74913f5c79bff22f22a5c3700947c9c283517da30a007",
-			"md5": "eb5a10fcb7ae3b30a3db97e1b9224f64",
+			"bytes": 1035843,
+			"sha256": "ea4965ba66160dcff8c6cd0741bab880e80d750b2d51bb44fa57043cd1b6ff6a",
+			"md5": "b56accc62795afe92f5cc7aaa74bdab3",
 			"mirrors": ".interp/php8.5-worker.mjs",
 			"note": "its glue, which the seam imports as PHPFactory"
 		},

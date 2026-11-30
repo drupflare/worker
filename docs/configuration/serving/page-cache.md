@@ -255,7 +255,11 @@ two-route term edit or comment approval. A render takes about 0.6 seconds on a l
 slowest confirm at 16.1 seconds for a publish (n=18), 14.5 for a trash (n=16), 9.5 for an edit
 (n=5), 6.9 for a term edit (n=10) and 6.8 for a comment approval (n=4), each inside its bound. One
 theme switch of 20 read 190 seconds, and a transport retry on the site's front page fell inside
-that confirm, so it is not counted as a render time.
+that confirm, so it is not counted as a render time. A later 800-operation soak on a deployed object
+read the slowest publish at 17.4 seconds (n=18), the slowest theme switch at 15.1 (n=20) and no
+transport retry inside a confirm; a render there took 1.1 seconds at the median in the object. Over
+a publish's first 12 seconds, 15 of 18 confirms also waited behind one background refill of a page
+the confirm did not read, which started about five seconds after the write.
 
 ### Validators
 

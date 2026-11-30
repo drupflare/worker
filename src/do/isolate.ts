@@ -1,3 +1,4 @@
+import { MemoryPool } from '@gmitch215/folio/memory';
 import lock from '../../interp.lock.json';
 import type { SiteEnv } from '../env';
 
@@ -22,20 +23,21 @@ const residentInterpreters = new Map<string, WeakRef<object>>();
  * both heaps (3 of 4 boots found it alive on deployed farmOS). The binary imports its memory, so a
  * boot zeroes this one and instantiates into it. Weak, one slot.
  */
-let spareMemory: WeakRef<WebAssembly.Memory> | undefined;
+const spareMemory = new MemoryPool();
+const SPARE_KEY = 'interpreter';
 
 /** remembers a dropped interpreter's memory for the next boot; nothing may run in it afterwards */
 export function keepSpareMemory(php: object | undefined): void {
 	const memory = (php as { binary?: { wasmMemory?: unknown } } | undefined)?.binary?.wasmMemory;
-	if (memory instanceof WebAssembly.Memory) spareMemory = new WeakRef(memory);
+	if (memory instanceof WebAssembly.Memory) spareMemory.keep(SPARE_KEY, memory);
 }
 
 /** the dropped memory if V8 has not collected it yet, zeroed, since the module assumes zeros */
 export function takeSpareMemory(): WebAssembly.Memory | undefined {
-	const memory = spareMemory?.deref();
-	spareMemory = undefined;
-	if (memory) new Uint8Array(memory.buffer).fill(0);
-	return memory;
+	// a claim with nothing kept allocates a full interpreter memory, which the boot would then discard
+	if (spareMemory.bytes(SPARE_KEY) === 0) return undefined;
+	const claim = spareMemory.claim(SPARE_KEY, INTERPRETER_MEMORY);
+	return claim.reused ? claim.memory : undefined;
 }
 
 /**
@@ -56,7 +58,7 @@ export const INTERPRETER_IDENTITY = `${(
 
 /** @internal the bytes a dropped, still uncollected memory holds, for a spec and `/serve-stats` */
 export function spareMemoryBytes(): number {
-	return spareMemory?.deref()?.buffer.byteLength ?? 0;
+	return spareMemory.bytes(SPARE_KEY);
 }
 
 let isolateIdMemo: string | undefined;

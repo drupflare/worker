@@ -2,13 +2,20 @@
 
 // __CFW_HOST_HELPERS__
 
-// WordPress declares ABSPATH and every function once, so an interpreter serves one request
-if (defined('ABSPATH')) {
+// __CFW_SPLIT__
+
+// WordPress declares ABSPATH and every function once, so an interpreter serves one request; one
+// restored from a boot image holds WordPress up to the image point and serves exactly one too
+$cfwImaged = defined('ABSPATH') && ($GLOBALS['__cfw_wp_image'] ?? '') === 'ready';
+if (defined('ABSPATH') && (!$cfwImaged || !empty($GLOBALS['__cfw_wp_served']))) {
 	echo json_encode(['error' => 'this interpreter already served a WordPress request']);
 	return;
 }
+$GLOBALS['__cfw_wp_served'] = $cfwImaged;
 
-final class CfwWpStop extends Exception {}
+if (!class_exists('CfwWpStop', false)) {
+	final class CfwWpStop extends Exception {}
+}
 
 // the curl shim answers curl_version() with no features but declares no CURL_VERSION_* constants,
 // and WordPress's transport test reads one, so any capability check would be a fatal
@@ -17,6 +24,8 @@ if (!defined('CURL_VERSION_SSL')) {
 }
 
 $cfwReq = json_decode(__CFW_REQUEST__, true);
+// set by the bake rig alone, never by a header: the run loads WordPress to the image point and stops
+$cfwBake = (string) ($cfwReq['image'] ?? '') === 'bake';
 // only the owner token puts this header in the request, and an unknown value is ignored
 $cfwPhase = (string) ($cfwReq['headers']['x-cfw-phase'] ?? '');
 if ($cfwPhase === 'boot-only') {
@@ -260,120 +269,125 @@ $GLOBALS['HTTP_RAW_POST_DATA'] = $cfwBody;
 // the four places a GET reaches are turned into a stop. Hooks go in before plugin.php loads, which
 // WordPress allows through a preinitialised $wp_filter. x_redirect_by runs after the status is set
 // and before the Location header goes out, so the redirect is read from its arguments.
-$GLOBALS['wp_filter'] = [
-	'x_redirect_by' => [
-		0 => [
-			[
-				'function' => static function ($by, $status, $location) {
-					$GLOBALS['cfwWp']['redirect'] = [(int) $status, (string) $location];
-					// activate_plugin() sends this one before it includes the plugin and replaces it after
-					if (str_contains((string) $location, '_error_nonce=')) {
-						return $by;
-					}
-					throw new CfwWpStop('redirect');
-				},
-				'accepted_args' => 3,
+// a restored heap holds these already, as the hooks WordPress built from them
+if (!$cfwImaged) {
+	$GLOBALS['wp_filter'] = [
+		'x_redirect_by' => [
+			0 => [
+				[
+					'function' => static function ($by, $status, $location) {
+						$GLOBALS['cfwWp']['redirect'] = [(int) $status, (string) $location];
+						// activate_plugin() sends this one before it includes the plugin and replaces it after
+						if (str_contains((string) $location, '_error_nonce=')) {
+							return $by;
+						}
+						throw new CfwWpStop('redirect');
+					},
+					'accepted_args' => 3,
+				],
 			],
 		],
-	],
-	// admin-ajax.php?action=rest-nonce is the one core action that ends with a bare exit($nonce)
-	'wp_ajax_rest-nonce' => [
-		0 => [
-			[
-				'function' => static function () {
-					echo wp_create_nonce('wp_rest');
-					throw new CfwWpStop('exit');
-				},
-				'accepted_args' => 0,
+		// admin-ajax.php?action=rest-nonce is the one core action that ends with a bare exit($nonce)
+		'wp_ajax_rest-nonce' => [
+			0 => [
+				[
+					'function' => static function () {
+						echo wp_create_nonce('wp_rest');
+						throw new CfwWpStop('exit');
+					},
+					'accepted_args' => 0,
+				],
 			],
 		],
-	],
-	// the sitemap routes print and then exit: the stylesheet inside its own method, the index and
-	// the pages right after the renderer returns, so the renderer is swapped for one that stops
-	'template_redirect' => [
-		9 => [
-			[
-				'function' => static function () {
-					$type = sanitize_text_field((string) get_query_var('sitemap-stylesheet'));
-					if ($type === '' && !get_query_var('sitemap')) {
-						return;
-					}
-					$server = wp_sitemaps_get_server();
-					if (!$server->sitemaps_enabled()) {
-						return;
-					}
-					if ($type === 'sitemap' || $type === 'index') {
-						$sheet = new WP_Sitemaps_Stylesheet();
-						header('Content-Type: application/xml; charset=UTF-8');
-						echo $type === 'sitemap'
-							? $sheet->get_sitemap_stylesheet()
-							: $sheet->get_sitemap_index_stylesheet();
-						throw new CfwWpStop('sitemap');
-					}
-					$server->renderer = new class extends WP_Sitemaps_Renderer {
-						public function render_index($sitemaps)
-						{
-							parent::render_index($sitemaps);
+		// the sitemap routes print and then exit: the stylesheet inside its own method, the index and
+		// the pages right after the renderer returns, so the renderer is swapped for one that stops
+		'template_redirect' => [
+			9 => [
+				[
+					'function' => static function () {
+						$type = sanitize_text_field((string) get_query_var('sitemap-stylesheet'));
+						if ($type === '' && !get_query_var('sitemap')) {
+							return;
+						}
+						$server = wp_sitemaps_get_server();
+						if (!$server->sitemaps_enabled()) {
+							return;
+						}
+						if ($type === 'sitemap' || $type === 'index') {
+							$sheet = new WP_Sitemaps_Stylesheet();
+							header('Content-Type: application/xml; charset=UTF-8');
+							echo $type === 'sitemap'
+								? $sheet->get_sitemap_stylesheet()
+								: $sheet->get_sitemap_index_stylesheet();
 							throw new CfwWpStop('sitemap');
 						}
+						$server->renderer = new class extends WP_Sitemaps_Renderer {
+							public function render_index($sitemaps)
+							{
+								parent::render_index($sitemaps);
+								throw new CfwWpStop('sitemap');
+							}
 
-						public function render_sitemap($url_list)
-						{
-							parent::render_sitemap($url_list);
-							throw new CfwWpStop('sitemap');
+							public function render_sitemap($url_list)
+							{
+								parent::render_sitemap($url_list);
+								throw new CfwWpStop('sitemap');
+							}
+						};
+					},
+					'accepted_args' => 0,
+				],
+			],
+		],
+		'parse_request' => [
+			0 => [
+				[
+					'function' => static function ($wp) {
+						if (empty($wp->query_vars['rest_route'])) {
+							return;
 						}
-					};
-				},
-				'accepted_args' => 0,
-			],
-		],
-	],
-	'parse_request' => [
-		0 => [
-			[
-				'function' => static function ($wp) {
-					if (empty($wp->query_vars['rest_route'])) {
-						return;
-					}
-					define('REST_REQUEST', true);
-					$route = untrailingslashit($wp->query_vars['rest_route']);
-					rest_get_server()->serve_request($route === '' ? '/' : $route);
-					throw new CfwWpStop('rest');
-				},
-				'accepted_args' => 1,
-			],
-		],
-	],
-];
-// wp_die ends with an exit unless its handler is told not to, and each response format has its own
-// handler: the page, ajax, json, jsonp and xml ones all print and then stop here instead
-foreach (
-	[
-		'wp_die_handler' => '_default_wp_die_handler',
-		'wp_die_ajax_handler' => '_ajax_wp_die_handler',
-		'wp_die_json_handler' => '_json_wp_die_handler',
-		'wp_die_jsonp_handler' => '_jsonp_wp_die_handler',
-		'wp_die_xml_handler' => '_xml_wp_die_handler',
-	]
-	as $cfwHook => $cfwHandler
-) {
-	$GLOBALS['wp_filter'][$cfwHook] = [
-		0 => [
-			[
-				'function' => static function () use ($cfwHandler) {
-					return static function ($message, $title = '', $args = []) use ($cfwHandler) {
-						$cfwHandler(
-							$message,
-							$title,
-							array_merge((array) $args, ['exit' => false]),
-						);
-						throw new CfwWpStop('die');
-					};
-				},
-				'accepted_args' => 1,
+						define('REST_REQUEST', true);
+						$route = untrailingslashit($wp->query_vars['rest_route']);
+						rest_get_server()->serve_request($route === '' ? '/' : $route);
+						throw new CfwWpStop('rest');
+					},
+					'accepted_args' => 1,
+				],
 			],
 		],
 	];
+	// wp_die ends with an exit unless its handler is told not to, and each response format has its own
+	// handler: the page, ajax, json, jsonp and xml ones all print and then stop here instead
+	foreach (
+		[
+			'wp_die_handler' => '_default_wp_die_handler',
+			'wp_die_ajax_handler' => '_ajax_wp_die_handler',
+			'wp_die_json_handler' => '_json_wp_die_handler',
+			'wp_die_jsonp_handler' => '_jsonp_wp_die_handler',
+			'wp_die_xml_handler' => '_xml_wp_die_handler',
+		]
+		as $cfwHook => $cfwHandler
+	) {
+		$GLOBALS['wp_filter'][$cfwHook] = [
+			0 => [
+				[
+					'function' => static function () use ($cfwHandler) {
+						return static function ($message, $title = '', $args = []) use (
+							$cfwHandler,
+						) {
+							$cfwHandler(
+								$message,
+								$title,
+								array_merge((array) $args, ['exit' => false]),
+							);
+							throw new CfwWpStop('die');
+						};
+					},
+					'accepted_args' => 1,
+				],
+			],
+		];
+	}
 }
 $GLOBALS['cfwWp'] = ['redirect' => null];
 
@@ -383,7 +397,43 @@ $cfwDepth = ob_get_level();
 ob_start();
 chdir($cfwRoot);
 try {
-	if ($cfwPhase === 'load') {
+	if ($cfwBake) {
+		$cfwSplit = cfw_wp_settings_split(
+			(string) file_get_contents($cfwRoot . '/wp-settings.php'),
+		);
+		if ($cfwSplit === null) {
+			throw new RuntimeException('wp-settings.php has no image marker');
+		}
+		// evaluated, never required: a required file is in the included-files table the heap keeps,
+		// and a request has to run its own wp-config.php and the tail of wp-settings.php. Both texts
+		// come from the host's bake route and the pack, never from the request's headers or body
+		eval('?>' . $cfwReq['imageConfig']);
+		eval('?>' . $cfwSplit['head']);
+		// the installed check loaded every autoloaded option of the bake's database into the object
+		// cache; none of it is part of the image
+		wp_cache_flush();
+		$GLOBALS['wpdb']->flush();
+		$GLOBALS['__cfw_wp_image'] = 'ready';
+		throw new CfwWpStop('image');
+	}
+	if ($cfwPhase === 'load' || str_starts_with($cfwPhase, 'stop-')) {
+		if ($cfwPhase !== 'load') {
+			$cfwStops = [
+				'stop-includes' => "\nwp_plugin_directory_constants();",
+				'stop-init' => "\n\$GLOBALS['wp']->init();",
+			];
+			$cfwSettings = (string) file_get_contents($cfwRoot . '/wp-settings.php');
+			$cfwAt = strpos($cfwSettings, $cfwStops[$cfwPhase] ?? "\nnever");
+			if ($cfwAt === false) {
+				throw new CfwWpStop('no-anchor');
+			}
+			file_put_contents(
+				$cfwRoot . '/wp-settings.php',
+				substr($cfwSettings, 0, $cfwAt + 1) .
+					"throw new CfwWpStop('stop');\n" .
+					substr($cfwSettings, $cfwAt + 1),
+			);
+		}
 		require $cfwRoot . '/wp-load.php';
 		throw new CfwWpStop('load');
 	}
@@ -404,7 +454,7 @@ try {
 	$cfwOut['at'] = $e->getFile() . ':' . $e->getLine();
 }
 try {
-	if (function_exists('shutdown_action_hook')) {
+	if (function_exists('shutdown_action_hook') && !$cfwBake) {
 		// it flushes every output level, this fragment's included, so the loop below does it instead
 		remove_action('shutdown', 'wp_ob_end_flush_all', 1);
 		shutdown_action_hook();
@@ -482,4 +532,16 @@ $cfwOut['cacheTags'] = $cfwTags['untaggable'] === null ? $cfwTags['tags'] : [];
 $cfwOut['uid'] = function_exists('get_current_user_id') ? (int) get_current_user_id() : 0;
 $cfwOut['renderMs'] = round(microtime(true) * 1000 - $cfwStart, 2);
 $cfwOut['entry'] = $cfwScript;
+if ($cfwBake) {
+	// what the image point holds, for the bake's own checks
+	$cfwOut['image'] = [
+		'ready' => ($GLOBALS['__cfw_wp_image'] ?? '') === 'ready',
+		'constants' => array_keys(get_defined_constants(true)['user'] ?? []),
+		'queries' => (int) ($GLOBALS['wpdb']->num_queries ?? -1),
+		'included' => count(get_included_files()),
+	];
+	// the stop exception and the request's own variables are not part of the image
+	unset($e, $cfwSplit);
+	header_remove();
+}
 echo json_encode($cfwOut, JSON_INVALID_UTF8_SUBSTITUTE);

@@ -2,11 +2,16 @@
 
 // __CFW_HOST_HELPERS__
 
-// WordPress declares ABSPATH and every function once, so an interpreter serves one run
-if (defined('ABSPATH')) {
+// WordPress declares ABSPATH and every function once, so an interpreter serves one run; one restored
+// from a boot image holds WordPress to the image point and loads the rest here
+if (
+	defined('ABSPATH') &&
+	(($GLOBALS['__cfw_wp_image'] ?? '') !== 'ready' || !empty($GLOBALS['__cfw_wp_served']))
+) {
 	echo json_encode(['ok' => false, 'error' => 'this interpreter already loaded WordPress']);
 	return;
 }
+$GLOBALS['__cfw_wp_served'] = true;
 
 $cfwIn = json_decode(__CFW_PAYLOAD__, true);
 $cfwOrigin = (string) $cfwIn['origin'];

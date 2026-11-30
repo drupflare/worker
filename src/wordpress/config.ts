@@ -71,6 +71,10 @@ export function deriveSalts(secret: string): WpConfigValues['salts'] {
 	return out;
 }
 
+/** one `define()` line of a config file */
+const define = (name: string, value: string | boolean): string =>
+	`define( '${name}', ${typeof value === 'boolean' ? String(value) : phpQuoted(value)} );`;
+
 /**
  * The text of `wp-config.php`: constants and the prefix, then the settings file.
  *
@@ -80,8 +84,6 @@ export function deriveSalts(secret: string): WpConfigValues['salts'] {
  * this file sends no `SET` of its own.
  */
 export function wpConfigText(values: WpConfigValues): string {
-	const define = (name: string, value: string | boolean): string =>
-		`define( '${name}', ${typeof value === 'boolean' ? String(value) : phpQuoted(value)} );`;
 	return [
 		'<?php',
 		define('DB_NAME', DB_NAME),
@@ -117,6 +119,58 @@ export function wpConfigText(values: WpConfigValues): string {
 		"if ( ! defined( 'ABSPATH' ) ) {",
 		"\tdefine( 'ABSPATH', __DIR__ . '/' );",
 		'}',
+		"require_once ABSPATH . 'wp-settings.php';",
+		''
+	].join('\n');
+}
+
+/** the constants only a site can give; a boot image cannot hold them, so a request's config defines them */
+export const SITE_CONSTANTS: ReadonlySet<string> = new Set([
+	...SALT_NAMES,
+	'WP_HOME',
+	'WP_SITEURL',
+	'DRUPFLARE_HTTP_BUDGET'
+]);
+
+/** the address and salts the bake's config is built with, none of which reach the text */
+const BAKE_VALUES: WpConfigValues = {
+	origin: 'http://bake.invalid',
+	salts: Object.fromEntries(SALT_NAMES.map((n) => [n, ''])) as WpConfigValues['salts']
+};
+
+const constantName = (line: string): string | undefined =>
+	/^define\( '([A-Za-z_]+)'/.exec(line)?.[1];
+
+/** the lines of a config that define a constant, or that set the table prefix, by whether the site owns them */
+function configLines(values: WpConfigValues, site: boolean): string[] {
+	return wpConfigText(values)
+		.split('\n')
+		.filter((line) => {
+			const name = constantName(line);
+			if (name === undefined) return !site && line.startsWith('$table_prefix');
+			return SITE_CONSTANTS.has(name) === site;
+		});
+}
+
+/**
+ * The config a boot image is baked under: every constant that is the same in every site's heap and
+ * none that is a site's own, with ABSPATH written out and no `require` of the settings file. The
+ * bake evaluates it, because a file it required would sit in the included-files table the heap keeps.
+ */
+export function wpConfigBakeText(): string {
+	return ['<?php', ...configLines(BAKE_VALUES, false), define('ABSPATH', '/wordpress/'), ''].join(
+		'\n'
+	);
+}
+
+/**
+ * The config a site runs on after a boot image is restored: the constants the bake could not hold,
+ * then the settings file, which the restore has replaced with the part the bake did not run.
+ */
+export function wpConfigRestoreText(values: WpConfigValues): string {
+	return [
+		'<?php',
+		...configLines(values, true),
 		"require_once ABSPATH . 'wp-settings.php';",
 		''
 	].join('\n');

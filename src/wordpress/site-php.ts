@@ -1,7 +1,8 @@
 import { bytesToBase64 } from '../db/file-store';
-import { WORDPRESS_REQUEST_PHP } from '../site/generated/assets';
+import { WORDPRESS_IMAGE_SPLIT_PHP, WORDPRESS_REQUEST_PHP } from '../site/generated/assets';
 import { HOST_HELPERS } from '../site/shims/host-helpers';
 import { phpRender } from '../util/php';
+import { wpConfigBakeText } from './config';
 
 /** the request-shaped inputs of {@link wordpressRender}; every field is optional */
 export interface WordpressRequest {
@@ -23,6 +24,8 @@ export interface WordpressRequest {
 	accept?: string;
 	/** every other inbound header worth handing WordPress, lowercase by name */
 	headers?: Record<string, string>;
+	/** `bake` loads WordPress to the boot image point and stops; only the bake route sets it */
+	image?: 'bake';
 }
 
 /** a PHP single-quoted string literal: only a backslash and a quote are special in one */
@@ -50,10 +53,12 @@ export function wordpressRender(path = '/', request: WordpressRequest = {}): str
 		cookie: String(request.cookie ?? ''),
 		clientIp: String(request.clientIp ?? ''),
 		accept: String(request.accept ?? ''),
-		headers: request.headers ?? {}
+		headers: request.headers ?? {},
+		...(request.image === 'bake' ? { image: 'bake', imageConfig: wpConfigBakeText() } : {})
 	});
 	return phpRender(WORDPRESS_REQUEST_PHP, {
 		HOST_HELPERS,
+		SPLIT: WORDPRESS_IMAGE_SPLIT_PHP,
 		REQUEST: phpQuoted(encoded)
 	});
 }

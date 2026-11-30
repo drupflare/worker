@@ -10,7 +10,13 @@ import { coldPackEnv } from '../ops/cold-pack';
 import { isPaid } from '../ops/plan';
 import { ensureHashSalt } from '../ops/site/secrets';
 import type { SitePhpDurableObject } from '../site-do';
-import { DEFAULT_HTTP_BUDGET, deriveSalts, PAID_HTTP_BUDGET, wpConfigText } from './config';
+import {
+	DEFAULT_HTTP_BUDGET,
+	deriveSalts,
+	PAID_HTTP_BUDGET,
+	wpConfigText,
+	type WpConfigValues
+} from './config';
 import { DRIVER_DIGEST } from './driver-digest';
 import { mountOverlay } from './overlay';
 import { DIGEST_KEY, setOriginOptions } from './provision';
@@ -103,14 +109,16 @@ export async function bootWordpressTree(
 	if (site.metaGet(DIGEST_KEY) !== DRIVER_DIGEST) site.metaSet(DIGEST_KEY, DRIVER_DIGEST);
 
 	// the origin is pinned by the first request that reaches the object; see `canonicalOrigin()`
-	const origin = site.canonicalOrigin();
-	setOriginOptions(site, origin);
-	binary.FS.writeFile(
-		`${WORDPRESS_ROOT}/wp-config.php`,
-		wpConfigText({
-			origin,
-			salts: deriveSalts(ensureHashSalt(site.secretStore())),
-			httpBudget: isPaid(site.env) ? PAID_HTTP_BUDGET : DEFAULT_HTTP_BUDGET
-		})
-	);
+	const values = wordpressConfigValues(site);
+	setOriginOptions(site, values.origin);
+	binary.FS.writeFile(`${WORDPRESS_ROOT}/wp-config.php`, wpConfigText(values));
+}
+
+/** what this site's `wp-config.php` is built from: its pinned origin, salts and outbound budget */
+export function wordpressConfigValues(site: SitePhpDurableObject): WpConfigValues {
+	return {
+		origin: site.canonicalOrigin(),
+		salts: deriveSalts(ensureHashSalt(site.secretStore())),
+		httpBudget: isPaid(site.env) ? PAID_HTTP_BUDGET : DEFAULT_HTTP_BUDGET
+	};
 }

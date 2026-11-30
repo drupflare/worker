@@ -137,7 +137,11 @@ export class PhpStatic extends PhpBase {
 /**
  * A memory for a boot with nothing to reuse, or undefined when the loaded binary defines its own.
  */
-function newInterpreterMemory(seam: PhpSeam, pages = 0): WebAssembly.Memory | undefined {
+function newInterpreterMemory(
+	seam: PhpSeam,
+	pages = 0,
+	exact = false
+): WebAssembly.Memory | undefined {
 	let imports: WebAssembly.ModuleImportDescriptor[] = [];
 	try {
 		imports = WebAssembly.Module.imports(seam.module);
@@ -147,7 +151,8 @@ function newInterpreterMemory(seam: PhpSeam, pages = 0): WebAssembly.Memory | un
 	return imports.some((i) => i.kind === 'memory')
 		? new WebAssembly.Memory({
 				...INTERPRETER_MEMORY,
-				initial: Math.max(INTERPRETER_MEMORY.initial, pages)
+				// an extent image runs in exactly its pages, which may be fewer than a plain boot
+				initial: exact ? pages : Math.max(INTERPRETER_MEMORY.initial, pages)
 			})
 		: undefined;
 }
@@ -155,7 +160,7 @@ function newInterpreterMemory(seam: PhpSeam, pages = 0): WebAssembly.Memory | un
 /** the cold half of `ensurePhp`; only it and its own reboot call this */
 export async function bootPhp(
 	site: SitePhpDurableObject,
-	opts: { skipRestore?: boolean },
+	opts: { skipRestore?: boolean; memoryPages?: number },
 	seam: PhpSeam
 ): Promise<PhpInstance> {
 	// before any state moves, so a CMS with no boot leaves the object as it was
@@ -164,12 +169,15 @@ export async function bootPhp(
 	site.coldsSinceFlush = (site.coldsSinceFlush ?? 0) + 1;
 	let plan: BootImagePlan = opts.skipRestore ? { reason: 'skipped' } : await planBootImage(site);
 	// the heap a drop left behind, if any, so this boot never holds a second one beside it
-	const spare = takeSpareMemory();
+	// a boot asked to run in exact pages (the bake's second pass) never takes a spare of another size
+	const spare = opts.memoryPages ? undefined : takeSpareMemory();
 	if (spare) {
 		site.heapsReused = (site.heapsReused ?? 0) + 1;
 		site.lastReuse = { at: site.nowMs(), bytes: spare.buffer.byteLength };
 	}
-	const memory = spare ?? newInterpreterMemory(seam, planPages(plan));
+	const exactPages = opts.memoryPages ?? (plan.index?.extent ? planPages(plan) : 0);
+	const memory =
+		spare ?? newInterpreterMemory(seam, exactPages || planPages(plan), exactPages > 0);
 	if (plan.index && !memory) plan = { reason: 'the binary defines its own memory' };
 	// the image's heap is larger than the boot memory once the bake's render has grown it
 	const missing = memory ? planPages(plan) - memory.buffer.byteLength / 65_536 : 0;

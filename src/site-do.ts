@@ -978,7 +978,9 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	 * Lazy rather than in the constructor so boot cost is attributable to a route. A static build
 	 * instantiates inside a request handler because it needs no runtime codegen.
 	 */
-	async ensurePhp(opts: { skipRestore?: boolean } = {}): Promise<PhpInstance> {
+	async ensurePhp(
+		opts: { skipRestore?: boolean; memoryPages?: number } = {}
+	): Promise<PhpInstance> {
 		if (this.php) {
 			// a half-restored heap has the right length and wrong bytes, so refuse it here
 			if (this.heapRestoreCursor) throw new HeapRestoreIncomplete(this.heapRestoreCursor);

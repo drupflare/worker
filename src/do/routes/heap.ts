@@ -2,7 +2,8 @@ import {
 	captureHandles,
 	ensureHeapTables,
 	latestSnapshotMeta,
-	snapshotPageIndex
+	snapshotPageIndex,
+	WASM_PAGE_BYTES
 } from '../../db/heap-store';
 import { BOOT_KERNEL, BOOT_PHASES, type BootPhase, bootPhaseFragment } from '../../drupal/php/site';
 import { opcacheMode } from '../../runtime/opcache';
@@ -13,7 +14,7 @@ import { phpScript } from '../../util/php';
 import { jsonError } from '../../util/reply';
 import { heapRestoreChunkBudget, heapSnapshotEnabled } from '../alarm';
 import { delegatingHandleTable } from '../boot/heap-image';
-import { bootImageBakeEnabled, captureBootImage } from '../boot/image';
+import { bootImageBakeEnabled, finishBootImage, takeBootCapture } from '../boot/image';
 import { HEAP_IMAGE_ATTEMPTS_KEY, HEAP_IMAGE_KEY } from '../keys';
 import type { Payload } from '../types';
 
@@ -104,14 +105,48 @@ export async function heap(
 		if (!baseline) return jsonError('no baseline was taken at the boot', 409);
 		await site.runJson(BOOT_KERNEL);
 		const rendered: Payload[] = [];
-		for (const path of (url.searchParams.get('paths') ?? '/,/user/login').split(','))
+		// `paths=` with nothing renders none, which images the heap at the kernel boot
+		for (const path of (url.searchParams.get('paths') ?? '/,/user/login')
+			.split(',')
+			.filter(Boolean))
 			rendered.push({ path, ...(await site.fillOne(path)) });
-		const { index, files } = captureBootImage(site, binary, baseline, {
+		const capture = takeBootCapture(site, binary, {
 			reset: url.searchParams.get('scope') === 'reset'
 		});
+		let from = baseline;
+		let extent: Payload | undefined;
+		if (capture.extentPages) {
+			// the restore boots into a memory of the image's size, so that boot is the baseline
+			const target = capture.extentPages * WASM_PAGE_BYTES;
+			site.php = undefined;
+			await site.ensurePhp({ skipRestore: false, memoryPages: capture.extentPages });
+			from = site.bootImageBaseline ?? new Uint8Array(0);
+			if (from.length !== target)
+				return jsonError(`baseline is ${from.length} bytes, not ${target}`, 409);
+			const differing: number[] = [];
+			for (let at = 0; at < target; at += WASM_PAGE_BYTES)
+				if (
+					Buffer.compare(
+						baseline.subarray(at, at + WASM_PAGE_BYTES),
+						from.subarray(at, at + WASM_PAGE_BYTES)
+					) !== 0
+				)
+					differing.push(at / WASM_PAGE_BYTES);
+			extent = {
+				pages: capture.extentPages,
+				plainBootPages: baseline.length / WASM_PAGE_BYTES,
+				differing
+			};
+		}
+		const { index, files } = finishBootImage(capture, from);
 		bakedFiles.clear();
 		for (const [name, bytes] of Object.entries(files)) bakedFiles.set(name, bytes);
-		return Response.json({ rendered, index, bootImage: site.bootImage ?? null });
+		return Response.json({
+			rendered,
+			index,
+			extent: extent ?? null,
+			bootImage: site.bootImage ?? null
+		});
 	}
 	if (op === 'bridge') {
 		// a byte comparison proves nothing (a restored heap renders cached bytes with the bridge

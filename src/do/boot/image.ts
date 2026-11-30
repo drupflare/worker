@@ -23,6 +23,13 @@ import {
 	type BootImageVariant
 } from '../../ops/boot-image';
 import { DRIVER_DIGEST } from '../../ops/driver-digest';
+import {
+	extentImage,
+	INTERPRETER_MINIMUM_PAGES,
+	planInterpreterExtent,
+	verifyExtent,
+	type LayoutBinary
+} from '../../ops/extent';
 import { opcacheMode } from '../../runtime/opcache';
 import type { SitePhpDurableObject } from '../../site-do';
 import * as siteAssets from '../../site/generated/assets';
@@ -149,6 +156,11 @@ export async function planBootImage(site: SitePhpDurableObject): Promise<BootIma
 	let reason = 'no boot image is published';
 	for (const variant of BOOT_IMAGE_VARIANTS) {
 		const index = await loadBootImageIndex(assets, variant);
+		// the memory import would refuse a boot below the module's minimum, so the image is not usable
+		if (index?.extent && index.extent.pages < INTERPRETER_MINIMUM_PAGES) {
+			reason = 'extent is below the module minimum';
+			continue;
+		}
 		if (bootImageVerdict(index, strict).use)
 			return { index, variant, reason: `${variant} image, context equal` };
 		if (bootImageVerdict(index, reset).use)
@@ -190,6 +202,9 @@ export async function restoreBootImage(
 			restored: false,
 			reason: `heap is ${live.length} bytes, image needs ${index.byteLength}`
 		};
+	// refused before a byte lands: an extent image cannot be checked without the layout export
+	if (index.extent && typeof (binary as LayoutBinary)._cfw_layout !== 'function')
+		return { restored: false, reason: 'extent image on a binary with no layout export' };
 	const streams = replayStreams(binary.FS as unknown as StreamFS, index.streams);
 	if (streams.failed.length > 0)
 		return { restored: false, reason: 'fd replay failed', failed: streams.failed };
@@ -226,6 +241,19 @@ export async function restoreBootImage(
 		};
 	}
 	const applyMs = Date.now() - t0;
+	// before the rekey run, which may grow the memory and detach this view
+	const memoryPages = live.length / WASM_PAGE_BYTES;
+
+	if (index.extent) {
+		const failed = verifyExtent(binary as LayoutBinary, live, index.extent.pages);
+		if (failed)
+			return {
+				restored: false,
+				reason: `extent verification failed: ${failed}`,
+				dirty: true,
+				bytesWritten: applied.bytes
+			};
+	}
 
 	const rekey = await site
 		.runJson(phpRender(BOOT_IMAGE_REKEY_PHP, { RESET_CONFIG: reset ? 'true' : 'false' }))
@@ -244,6 +272,7 @@ export async function restoreBootImage(
 		files: applied.files,
 		pages: applied.pages,
 		bytes: applied.bytes,
+		...(index.extent ? { extentPages: index.extent.pages, memoryPages } : {}),
 		streamsReplayed: streams.replayed.length,
 		handlesReplayed: handles.replayed.length,
 		applyMs,
@@ -251,28 +280,73 @@ export async function restoreBootImage(
 	};
 }
 
+/** what a bake takes from the live object before it may drop it */
+export type BootCapture = {
+	/** the heap to image: the live memory, or the rewritten copy when `extentPages` is set */
+	image: Uint8Array;
+	/** the pages the image runs in, when its heap was rewritten for them */
+	extentPages?: number;
+	context: string;
+	streams: ReturnType<typeof captureStreams>;
+	handles: ReturnType<typeof captureHandles>['handles'];
+};
+
 /**
- * Takes the boot image of this object: every page that differs from the heap at the restore point,
- * with the descriptors and handles the heap names.
+ * Reads everything a boot image needs from the live object: the heap, the descriptors and the
+ * handles the heap names.
  *
- * Only a local bake rig reaches this (`BOOT_IMAGE_BAKE=1`). The baseline is the heap at the point
- * a restore would write into, so the delta is exactly what the restore has to add.
+ * Only a local bake rig reaches this (`BOOT_IMAGE_BAKE=1`). A binary with a layout export gets an
+ * extent image; one without it, the plain image. An export whose allocator state fails a check
+ * throws, because publishing a plain image there would hide the refusal.
  */
-export function captureBootImage(
+export function takeBootCapture(
 	site: SitePhpDurableObject,
 	binary: SiteBinary,
-	baseline: Uint8Array,
 	opts: { reset?: boolean } = {}
-): { index: BootImageIndex; files: Record<string, Uint8Array> } {
+): BootCapture {
 	const heap = site.heapBytes(binary);
 	if (!heap) throw new Error('no reachable heap on this binary');
 	const context = siteBootContext(site, opts.reset ? CONFIG_RESET : undefined);
 	if (context === undefined) throw new Error('the object is not migrated');
+	const handles = captureHandles(
+		site.handleIndex(binary),
+		binary as unknown as Record<string, unknown>
+	);
+	if (handles.unnameable.length > 0)
+		throw new Error(`${handles.unnameable.length} handles cannot be named`);
+	const streams = captureStreams(binary.FS as unknown as StreamFS);
+	const planned = planInterpreterExtent(binary as LayoutBinary, heap);
+	if ('refused' in planned) {
+		if (planned.refused !== 'no layout export') throw new Error(`extent: ${planned.refused}`);
+		return { image: heap, context, streams, handles: handles.handles };
+	}
+	if (planned.plan.reduction === 0)
+		return { image: heap, context, streams, handles: handles.handles };
+	return {
+		image: extentImage(heap, planned.plan),
+		extentPages: planned.plan.targetPages,
+		context,
+		streams,
+		handles: handles.handles
+	};
+}
+
+/**
+ * The boot image of a capture: every page that differs from the baseline, the heap at the point a
+ * restore writes into, so the delta is exactly what the restore has to add.
+ *
+ * For an extent image the baseline is a plain boot into a memory of the image's size.
+ */
+export function finishBootImage(
+	capture: BootCapture,
+	baseline: Uint8Array
+): { index: BootImageIndex; files: Record<string, Uint8Array> } {
+	const { image } = capture;
 	const pages: number[] = [];
-	const total = heap.length / WASM_PAGE_BYTES;
+	const total = image.length / WASM_PAGE_BYTES;
 	for (let page = 0; page < total; page++) {
 		const at = page * WASM_PAGE_BYTES;
-		const now = heap.subarray(at, at + WASM_PAGE_BYTES);
+		const now = image.subarray(at, at + WASM_PAGE_BYTES);
 		const was =
 			at + WASM_PAGE_BYTES <= baseline.length
 				? baseline.subarray(at, at + WASM_PAGE_BYTES)
@@ -281,20 +355,18 @@ export function captureBootImage(
 	}
 	const data = new Uint8Array(pages.length * WASM_PAGE_BYTES);
 	pages.forEach((p, i) =>
-		data.set(heap.subarray(p * WASM_PAGE_BYTES, (p + 1) * WASM_PAGE_BYTES), i * WASM_PAGE_BYTES)
+		data.set(
+			image.subarray(p * WASM_PAGE_BYTES, (p + 1) * WASM_PAGE_BYTES),
+			i * WASM_PAGE_BYTES
+		)
 	);
-	const handles = captureHandles(
-		site.handleIndex(binary),
-		binary as unknown as Record<string, unknown>
-	);
-	if (handles.unnameable.length > 0)
-		throw new Error(`${handles.unnameable.length} handles cannot be named`);
 	return chunkBootImage(
-		{ byteLength: heap.length, pages, data },
+		{ byteLength: image.length, pages, data },
 		{
-			context,
-			streams: captureStreams(binary.FS as unknown as StreamFS),
-			handles: handles.handles
+			context: capture.context,
+			streams: capture.streams,
+			handles: capture.handles,
+			extentPages: capture.extentPages
 		}
 	);
 }

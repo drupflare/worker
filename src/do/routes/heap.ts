@@ -9,12 +9,20 @@ import { BOOT_KERNEL, BOOT_PHASES, type BootPhase, bootPhaseFragment } from '../
 import { opcacheMode } from '../../runtime/opcache';
 import type { SitePhpDurableObject } from '../../site-do';
 import { DIAG_BRIDGE_PHP } from '../../site/generated/assets';
+import { cmsOf } from '../../util/cms';
 import { errorMessage } from '../../util/errors';
 import { phpScript } from '../../util/php';
 import { jsonError } from '../../util/reply';
+import { WORDPRESS_BAKE_ORIGIN } from '../../wordpress/image';
+import { wordpressRender } from '../../wordpress/site-php';
 import { heapRestoreChunkBudget, heapSnapshotEnabled } from '../alarm';
 import { delegatingHandleTable } from '../boot/heap-image';
-import { bootImageBakeEnabled, finishBootImage, takeBootCapture } from '../boot/image';
+import {
+	bootImageBakeEnabled,
+	finishBootImage,
+	takeBootCapture,
+	wordpressBootContext
+} from '../boot/image';
 import { HEAP_IMAGE_ATTEMPTS_KEY, HEAP_IMAGE_KEY } from '../keys';
 import type { Payload } from '../types';
 
@@ -103,15 +111,33 @@ export async function heap(
 		const { binary } = await site.ensurePhp({ skipRestore: false });
 		const baseline = site.bootImageBaseline;
 		if (!baseline) return jsonError('no baseline was taken at the boot', 409);
-		await site.runJson(BOOT_KERNEL);
 		const rendered: Payload[] = [];
-		// `paths=` with nothing renders none, which images the heap at the kernel boot
-		for (const path of (url.searchParams.get('paths') ?? '/,/user/login')
-			.split(',')
-			.filter(Boolean))
-			rendered.push({ path, ...(await site.fillOne(path)) });
+		let context: string | undefined;
+		if (cmsOf(site.env) === 'wordpress') {
+			// WordPress loads to the image point under a neutral request and stops; nothing renders
+			const loaded = await site.runJson(
+				wordpressRender('/', { origin: WORDPRESS_BAKE_ORIGIN, image: 'bake' })
+			);
+			const image = loaded.image as { ready?: boolean } | undefined;
+			if (image?.ready !== true)
+				return jsonError(
+					`the load did not reach the image point: ${JSON.stringify(loaded).slice(0, 400)}`,
+					409
+				);
+			rendered.push({ path: 'image-point', ...loaded });
+			context = await wordpressBootContext(site);
+			if (context === undefined) return jsonError('the object is not migrated', 409);
+		} else {
+			await site.runJson(BOOT_KERNEL);
+			// `paths=` with nothing renders none, which images the heap at the kernel boot
+			for (const path of (url.searchParams.get('paths') ?? '/,/user/login')
+				.split(',')
+				.filter(Boolean))
+				rendered.push({ path, ...(await site.fillOne(path)) });
+		}
 		const capture = takeBootCapture(site, binary, {
-			reset: url.searchParams.get('scope') === 'reset'
+			reset: url.searchParams.get('scope') === 'reset',
+			context
 		});
 		let from = baseline;
 		let extent: Payload | undefined;

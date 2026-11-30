@@ -14,8 +14,12 @@ export const BOOT_IMAGE_DIR = 'bootimage';
 /** the images a build publishes: one for a site the pack made, one for a claimed site */
 export const BOOT_IMAGE_VARIANTS = ['pack', 'claimed'] as const;
 
+/** the image a WordPress build publishes: one, because no site's own rows are in its heap */
+export const WORDPRESS_BOOT_IMAGE_VARIANTS = ['wordpress'] as const;
+
 /** one published image's directory under the asset root */
-export type BootImageVariant = (typeof BOOT_IMAGE_VARIANTS)[number];
+export type BootImageVariant =
+	(typeof BOOT_IMAGE_VARIANTS)[number] | (typeof WORDPRESS_BOOT_IMAGE_VARIANTS)[number];
 
 /** the asset directory of one variant, without a leading or trailing slash */
 export function bootImageDir(variant: BootImageVariant): string {

@@ -37,6 +37,15 @@ import { BOOT_IMAGE_REKEY_PHP } from '../../site/generated/assets';
 import { cmsOf } from '../../util/cms';
 import { errorMessage } from '../../util/errors';
 import { phpRender } from '../../util/php';
+import { wordpressConfigValues } from '../../wordpress/boot';
+import { DRIVER_DIGEST as WORDPRESS_DRIVER_DIGEST } from '../../wordpress/driver-digest';
+import {
+	WORDPRESS_IMAGE_FACTS,
+	WORDPRESS_IMAGE_VARIANT,
+	wordpressRekeyPhp,
+	wordpressTreeDigest
+} from '../../wordpress/image';
+import { INTERPRETER_IDENTITY } from '../isolate';
 import type { Payload, SiteBinary } from '../types';
 
 /** whether a cold boot may restore the published boot image; on unless `0` */
@@ -122,6 +131,33 @@ export function siteBootContext(site: SitePhpDurableObject, config?: string): st
 	});
 }
 
+/**
+ * The context a WordPress site must equal for the image to be its boot, or undefined.
+ *
+ * Nothing of the site's own is in that heap (see {@link WORDPRESS_IMAGE_FACTS}), so the parts are
+ * the pack generation, the driver, the tree the heap was loaded from, the fragments and the
+ * interpreter.
+ */
+export async function wordpressBootContext(
+	site: SitePhpDurableObject
+): Promise<string | undefined> {
+	const assets = assetsOf(site);
+	const pack = site.packGeneration();
+	if (!assets || pack === undefined) return undefined;
+	const tree = await wordpressTreeDigest(assets);
+	if (tree === undefined) return undefined;
+	return bootImageContext({
+		generation: `${pack}|wordpress|${INTERPRETER_IDENTITY}`,
+		driver: WORDPRESS_DRIVER_DIGEST,
+		config: settingsDigest(WORDPRESS_IMAGE_FACTS),
+		settings: settingsDigest({
+			opcache: opcacheMode(site.env?.OPCACHE_MODE),
+			fragments: fragmentsDigest(),
+			tree
+		})
+	});
+}
+
 /** what a boot decided about the image, and whether its restore also refreshes config state */
 export type BootImagePlan = {
 	index?: BootImageIndex;
@@ -139,10 +175,24 @@ export type BootImagePlan = {
  */
 export async function planBootImage(site: SitePhpDurableObject): Promise<BootImagePlan> {
 	if (!bootImageEnabled(site.env)) return { reason: 'off' };
-	if (cmsOf(site.env) !== 'drupal') return { reason: 'only a Drupal site has an image' };
+	const cms = cmsOf(site.env);
+	if (cms !== 'drupal' && cms !== 'wordpress')
+		return { reason: 'only a Drupal or a WordPress site has an image' };
 	if (site.isReplica()) return { reason: 'a replica boots plain' };
 	const assets = assetsOf(site);
 	if (!assets) return { reason: 'no ASSETS binding' };
+	if (cms === 'wordpress') {
+		const context = await wordpressBootContext(site);
+		if (context === undefined) return { reason: 'not migrated yet' };
+		const index = await loadBootImageIndex(assets, WORDPRESS_IMAGE_VARIANT);
+		if (bootImageVerdict(index, context).use)
+			return {
+				index,
+				variant: WORDPRESS_IMAGE_VARIANT,
+				reason: 'wordpress image, context equal'
+			};
+		return { reason: index ? 'context differs' : 'no boot image is published' };
+	}
 	let strict: string | undefined;
 	let reset: string;
 	try {
@@ -255,9 +305,11 @@ export async function restoreBootImage(
 			};
 	}
 
-	const rekey = await site
-		.runJson(phpRender(BOOT_IMAGE_REKEY_PHP, { RESET_CONFIG: reset ? 'true' : 'false' }))
-		.catch((e) => ({ errors: [errorMessage(e)] }));
+	const rekeyPhp =
+		variant === WORDPRESS_IMAGE_VARIANT
+			? wordpressRekeyPhp(wordpressConfigValues(site))
+			: phpRender(BOOT_IMAGE_REKEY_PHP, { RESET_CONFIG: reset ? 'true' : 'false' });
+	const rekey = await site.runJson(rekeyPhp).catch((e) => ({ errors: [errorMessage(e)] }));
 	if (!Array.isArray(rekey.errors) || rekey.errors.length > 0)
 		return {
 			restored: false,
@@ -302,11 +354,11 @@ export type BootCapture = {
 export function takeBootCapture(
 	site: SitePhpDurableObject,
 	binary: SiteBinary,
-	opts: { reset?: boolean } = {}
+	opts: { reset?: boolean; context?: string } = {}
 ): BootCapture {
 	const heap = site.heapBytes(binary);
 	if (!heap) throw new Error('no reachable heap on this binary');
-	const context = siteBootContext(site, opts.reset ? CONFIG_RESET : undefined);
+	const context = opts.context ?? siteBootContext(site, opts.reset ? CONFIG_RESET : undefined);
 	if (context === undefined) throw new Error('the object is not migrated');
 	const handles = captureHandles(
 		site.handleIndex(binary),

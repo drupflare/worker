@@ -54,7 +54,7 @@ import {
 // #region plan
 
 /** the throwaway's name: a `cfw-wp-` prefix and eight hex digits */
-export const NAME_RE = /^cfw-wp(?:shim)?-[0-9a-f]{8}$/;
+export const NAME_RE = /^cfw-wp(?:shim|-img)?-[0-9a-f]{8}$/;
 
 /** requests the whole run may send; the spec's ceiling */
 export const REQUEST_CEILING = 600;
@@ -85,7 +85,7 @@ export type PlanStep = {
 	tagged: boolean;
 	auth: Auth;
 	/** the `x-cfw-phase` value an owner request carries */
-	phase?: 'boot-only' | 'load' | 'render' | 'probe';
+	phase?: 'boot-only' | 'load' | 'render' | 'probe' | 'stop-includes' | 'stop-init';
 	/** read the rows-written counter around the step, pausing each side so no other request joins its window */
 	meter?: boolean;
 };
@@ -326,8 +326,65 @@ export const CACHED_PLAN: readonly PlanStep[] = [
 	anonymous('hit-after', 'front page after the refill: hits', '/', 3)
 ];
 
+/** the phases of a fresh-interpreter front-page render, interleaved so drift hits every arm alike */
+const IMAGE_ARMS = [
+	['boot-only', 'fresh interpreter, tree mounted, WordPress not loaded'],
+	['stop-includes', 'through the include sweep of wp-settings.php'],
+	['stop-init', 'through plugins and theme setup, before init'],
+	['load', 'through wp-load.php'],
+	['render', 'the whole request']
+] as const;
+
+/** the image plan: five arms, each n=1 per round, five rounds */
+export const IMAGE_PLAN: readonly PlanStep[] = Array.from({ length: 5 }, (_, round) =>
+	IMAGE_ARMS.map(([phase, label]): PlanStep => ({
+		id: `r${round}-${phase}`,
+		label: `${label} (round ${round})`,
+		method: 'GET',
+		path: '/',
+		n: 1,
+		tagged: true,
+		auth: 'owner',
+		phase
+	}))
+).flat();
+
+/**
+ * What an image saves on the whole request: five fresh-interpreter renders, with the boot alone
+ * beside each, then a signed-in admin read and two anonymous page-cache fills. Run it twice, with
+ * `--image=on` and `--image=off`, which differ only in `BOOT_IMAGE` and the published chunks.
+ */
+export const SAVING_PLAN: readonly PlanStep[] = [
+	{ ...(REQUEST_PLAN.find((s) => s.id === 'login') as PlanStep) },
+	{ ...(REQUEST_PLAN.find((s) => s.id === 'admin') as PlanStep), n: 3 },
+	anonymous('fill-home', 'front page, first anonymous read: a page-cache fill', '/', 1),
+	anonymous('fill-feed', 'the feed, first anonymous read: a page-cache fill', '/feed/', 1),
+	...Array.from({ length: 5 }, (_, round) =>
+		(
+			[
+				['boot-only', 'fresh interpreter, tree mounted, WordPress not loaded'],
+				['render', 'the whole request']
+			] as const
+		).map(([phase, label]): PlanStep => ({
+			id: `r${round}-${phase}`,
+			label: `${label} (round ${round})`,
+			method: 'GET',
+			path: '/',
+			n: 1,
+			tagged: true,
+			auth: 'owner',
+			phase
+		}))
+	).flat()
+];
+
 /** the plans by name */
-export const PLANS = { full: REQUEST_PLAN, cached: CACHED_PLAN } as const;
+export const PLANS = {
+	full: REQUEST_PLAN,
+	cached: CACHED_PLAN,
+	image: IMAGE_PLAN,
+	saving: SAVING_PLAN
+} as const;
 
 /** what a plan costs in requests, before it runs */
 export function countBudget(plan: readonly PlanStep[] = REQUEST_PLAN): {
@@ -395,6 +452,8 @@ export type WpOptions = {
 	account: string | undefined;
 	eventsOut: string | undefined;
 	port: number;
+	/** `off` publishes no image and sets `BOOT_IMAGE=0`; `on` publishes `assets/bootimage/wordpress` */
+	image: 'on' | 'off' | undefined;
 };
 
 /** a fresh `cfw-wp-<8 hex>` name */
@@ -412,7 +471,8 @@ export function parseWpOptions(argv: readonly string[]): WpOptions {
 		name: '',
 		account: undefined,
 		eventsOut: undefined,
-		port: 8795
+		port: 8795,
+		image: undefined
 	};
 	const modes = new Set<string>();
 	for (const a of argv) {
@@ -421,8 +481,13 @@ export function parseWpOptions(argv: readonly string[]): WpOptions {
 		else if (a === '--no-diagnostics') o.diagnostics = false;
 		else if (a.startsWith('--plan=')) {
 			const p = a.slice('--plan='.length);
-			if (p !== 'full' && p !== 'cached') throw new Error('--plan takes full or cached');
+			if (p !== 'full' && p !== 'cached' && p !== 'image' && p !== 'saving')
+				throw new Error('--plan takes full, cached, image or saving');
 			o.plan = p;
+		} else if (a.startsWith('--image=')) {
+			const v = a.slice('--image='.length);
+			if (v !== 'on' && v !== 'off') throw new Error('--image takes on or off');
+			o.image = v;
 		} else if (a.startsWith('--account=')) o.account = a.slice('--account='.length);
 		else if (a.startsWith('--name=')) o.name = a.slice('--name='.length);
 		else if (a.startsWith('--events-out=')) o.eventsOut = a.slice('--events-out='.length);
@@ -522,8 +587,20 @@ function listFiles(dir: string, base = dir): StagedFile[] {
  * Copies the WordPress pack into `outDir` with the probe added to the driver map, and lists what it
  * holds. The repo's `assets/` is read, never written.
  */
-export function stageAssets(root: string, outDir: string, probe: string): StagedFile[] {
+export function stageAssets(
+	root: string,
+	outDir: string,
+	probe: string,
+	withImage = false
+): StagedFile[] {
 	const src = join(root, 'assets');
+	if (withImage) {
+		const image = join(src, 'bootimage/wordpress');
+		mkdirSync(join(outDir, 'bootimage/wordpress'), { recursive: true });
+		for (const e of readdirSync(image)) {
+			copyFileSync(join(image, e), join(outDir, 'bootimage/wordpress', e));
+		}
+	}
 	for (const f of PACK_FILES) {
 		mkdirSync(dirname(join(outDir, f)), { recursive: true });
 		if (f === 'wordpress/driver.json') {
@@ -540,10 +617,16 @@ export function stageAssets(root: string, outDir: string, probe: string): Staged
 }
 
 /** the vars the throwaway runs with, and why each is set */
-export function wpVars(origin?: string, diagnostics = true): Record<string, string> {
+export function wpVars(
+	origin?: string,
+	diagnostics = true,
+	plan: 'free' | 'paid' = 'free',
+	bootImage?: 'on' | 'off'
+): Record<string, string> {
 	return {
 		CMS: 'wordpress',
-		PLAN: 'free',
+		PLAN: plan,
+		...(bootImage === 'off' ? { BOOT_IMAGE: '0' } : {}),
 		SITE_WARM: '0',
 		RETAIN_INTERPRETER: '0',
 		SQL_CHUNK_PREFIX: 'wordpress/sql',
@@ -559,7 +642,9 @@ export function wpConfig(
 	root: string,
 	assetsDir: string,
 	origin?: string,
-	diagnostics = true
+	diagnostics = true,
+	plan: 'free' | 'paid' = 'free',
+	bootImage?: 'on' | 'off'
 ): Record<string, unknown> {
 	return {
 		name,
@@ -567,7 +652,7 @@ export function wpConfig(
 		minify: true,
 		compatibility_date: '2026-08-01',
 		compatibility_flags: ['nodejs_compat'],
-		vars: wpVars(origin, diagnostics),
+		vars: wpVars(origin, diagnostics, plan, bootImage),
 		rules: [
 			{ type: 'CompiledWasm', globs: ['**/*.wasm'], fallthrough: true },
 			{ type: 'Data', globs: ['**/*.zst', '**/*.br'], fallthrough: true },
@@ -874,7 +959,8 @@ export function formatTable(rows: readonly TableRow[]): string[] {
 	return out;
 }
 
-const METER_KEY = /row|memory|mib|heap|limit|exit|trap|wordpress|recycle|reset|^alarmFirings$/i;
+const METER_KEY =
+	/row|memory|mib|heap|limit|exit|trap|wordpress|recycle|reset|^alarmFirings$|^bootImage$/i;
 
 /** the `/serve-stats` fields that name rows, memory, limits, exits, WordPress counters or alarm firings, one level deep */
 export function pickMeters(stats: unknown): Record<string, unknown> {
@@ -1430,7 +1516,7 @@ if (import.meta.main) {
 	const probeFile = probePath(root, process.env);
 	const probe = readFileSync(probeFile, 'utf8');
 	const staged = join(tmpdir(), `wp-rig-${opts.name}`, 'assets');
-	const files = stageAssets(root, staged, probe);
+	const files = stageAssets(root, staged, probe, opts.image === 'on');
 	if (opts.mode === 'dry') {
 		const plan = PLANS[opts.plan];
 		const lines = planLines(opts.name, root, files, process.env, plan);
@@ -1480,7 +1566,16 @@ if (import.meta.main) {
 				process.env,
 				deps,
 				root,
-				(name, r) => wpConfig(name, r, staged, undefined, opts.diagnostics)
+				(name, r) =>
+					wpConfig(
+						name,
+						r,
+						staged,
+						undefined,
+						opts.diagnostics,
+						opts.account === 'paid' ? 'paid' : 'free',
+						opts.image
+					)
 			)
 		);
 	}

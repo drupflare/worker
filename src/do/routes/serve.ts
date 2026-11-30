@@ -39,7 +39,14 @@ import { handsBackSession } from '../replica/role';
 import type { PageRow } from '../types';
 
 /** the values of `x-cfw-phase` a WordPress request may carry, sent by the owner token only */
-const WORDPRESS_PHASES = new Set(['boot-only', 'load', 'render', 'probe']);
+const WORDPRESS_PHASES = new Set([
+	'boot-only',
+	'load',
+	'render',
+	'probe',
+	'stop-includes',
+	'stop-init'
+]);
 
 /**
  * The serving path; `x-cfw-cache` says which of three outcomes answered.

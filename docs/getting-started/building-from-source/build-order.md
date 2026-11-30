@@ -95,7 +95,7 @@ The three expensive steps cache individually as well, and each takes `--force`:
 | artifact                 | cached on                                        | rebuild with                                     |
 | ------------------------ | ------------------------------------------------ | ------------------------------------------------ |
 | `.interp/php8.5.wasm`    | sha256 in `cdn-manifest.json`                    | `bun run restore:artifacts -- --force`           |
-| `.interp/php8.5.wasm.br` | mtime against the binary it was packed from      | `bun scripts/pack/wasm-brotli.ts <wasm> --force` |
+| `.interp/php8.5.wasm.br` | mtime against the binary it was packed from      | `bun scripts/pack/wasm/brotli.ts <wasm> --force` |
 | `drupal-src/`            | installed core version matches the requested one | `bun run fetch:drupal -- --force`                |
 
 The `tree` step is satisfied only when the installed core version matches `DRUPAL_VERSION`, or
@@ -105,7 +105,7 @@ replace the tree without `--force`. See [Upgrading Drupal Core](upgrading-core.m
 ## A Step Is Judged By Its Artifact
 
 `runLocalBuild()` decides success from the files a step produces, not from its exit code.
-`restore-artifacts.ts` exits 0 when a fetch fails, because it runs as a postinstall. A step that
+`cdn/restore-artifacts.ts` exits 0 when a fetch fails, because it runs as a postinstall. A step that
 trusted the exit code would report success with no output, and the failure would surface later as
 `frame needs .interp/php8.5.wasm`.
 

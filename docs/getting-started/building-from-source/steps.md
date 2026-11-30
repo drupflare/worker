@@ -86,7 +86,7 @@ without this step there is no site to boot.
 **This step's database is a throwaway; the shipping one is built by the same script.** Both come from
 `scripts/drupal/install-site-db.php`, and it refuses to write `assets/drupal/site.sqlite` without
 `--allow-shipping-pack`, so the normal loop is build elsewhere and compare with
-`node scripts/diff-site-db.ts`. [Site Database](../../architecture/database.md) is the recipe and lists every value the shipped
+`node scripts/check/diff-site-db.ts`. [Site Database](../../architecture/database.md) is the recipe and lists every value the shipped
 database disagrees with a stock install about.
 
 `patch` rewrites the tree for the wasm runtime, and is idempotent. Drupal 11 uses `new \Fiber()` in

@@ -7,14 +7,14 @@ What produces assets/drupal/site.sqlite and why a shared base has nowhere to liv
 `assets/drupal/site.sqlite` is **5,832,704 bytes** as of the 2026-09-30 rebuild against drupflare
 v0.5.0 and rom v0.4.0, and `scripts/drupal/install-site-db.php` builds it
 from nothing. `docs/architecture/database.md` is the recipe; `bun run build:site-db` runs it and
-`node scripts/diff-site-db.ts` is the acceptance check. Measured 2026-09-09, a fresh build against
+`node scripts/check/diff-site-db.ts` is the acceptance check. Measured 2026-09-09, a fresh build against
 the shipped file agrees on **41 modules of 41 and 175 config rows of 175**, with every remaining
 difference attributed.
 
 **This section said the opposite until 2026-09-09, and each correction is worth knowing:**
 
 - "6.6 MB" was the superseded R2-archived lineage `site.sqlite.trimmed-1618p-cc13` at 6,627,328
-  bytes, pinned in `scripts/backup-cdn.ts`. It then read 7,585,792 from 2026-08-14, 5,349,376
+  bytes, pinned in `scripts/cdn/backup.ts`. It then read 7,585,792 from 2026-08-14, 5,349,376
   from `3e4f2737 chore: rebuild the packed database at 11.4.6`, and 5,832,704 since 2026-09-30.
   **Count it, do not quote it** -- this line has been wrong three times.
 - "nothing in this repo produces it" -- `install-site-db.php` had existed for two weeks and
@@ -71,7 +71,7 @@ config believes before checking the code.
 
 **AND A SURGICAL EDIT TO A TRACKED ARTIFACT IS REVERTED BY `bun install`.** `assets/drupal/site.sqlite`
 is tracked AND has a `cdn-manifest.json` entry, and the entry named an older lineage, so
-`restore-artifacts.ts` overwrote the file on every install and turned `container-cid.spec.ts` red on a
+`cdn/restore-artifacts.ts` overwrote the file on every install and turned `container-cid.spec.ts` red on a
 tree nobody had edited. The entry is now marked `tracked: true` and the restore verifies it and leaves
 it alone; `tests/node/cdn-manifest-agrees.spec.ts` fails if the two disagree again.
 

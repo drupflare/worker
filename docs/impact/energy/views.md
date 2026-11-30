@@ -47,7 +47,7 @@ Energy per view on the mix, in millijoules, `derived (modelled)`, with the oppon
 | one shield, 24 h, tag purge, nginx hit | 35.3 (2.24x) |  10.8 (1.68x) |  7.9 (1.45x) |  7.6 (1.42x) |  7.6 (1.42x) |
 | same, CDN hit costed at 0 (a floor)    | 34.2 (2.17x) |   9.1 (1.43x) |  6.2 (1.14x) |  5.9 (1.10x) |  5.9 (1.10x) |
 
-The `/user/1` page is charged the compiled-plan cost of `/admin/content`. That rests on a measured 2.3 ms of CPU for the page in plan state, with the plan held on 94% to 99% of views once it had converged, at n=2 per cell on `paisley-park`, below the n=5 bar. A first run saw `/user/1` render on 57% of views. The suspected cause, the plan tier's retry latch (`edgePlanRefused` and `refusedAt` in `src/ops/edge-plan.ts`), has been fixed. The effect on a deployed `/user/1` is unmeasured.
+The `/user/1` page is charged the compiled-plan cost of `/admin/content`. That rests on a measured 2.3 ms of CPU for the page in plan state, with the plan held on 94% to 99% of views once it had converged, at n=2 per cell on `paisley-park`, below the n=5 bar. A first run saw `/user/1` render on 57% of views. The suspected cause, the plan tier's retry latch (`edgePlanRefused` and `refusedAt` in `src/ops/edge/plan.ts`), has been fixed. The effect on a deployed `/user/1` is unmeasured.
 
 ### The Two Penalties
 
@@ -170,7 +170,7 @@ Decorating a page costs about 5 ms at the median, and the first conversion of an
 
 A later paid-account reading was lower. Two deployed workers answered 200 sequential fetches of one page each (n=200 per arm): the decorated page read a median of 1 ms, p90 3, p99 4, maximum 10, and the undecorated page a median of 1 ms, p90 1, p99 4, maximum 6. At the meter's whole-millisecond grain the medians are equal, so the bills below keep the 5 ms as an upper estimate and the true difference is between under 1 and 5 ms. A 10-request loop on the long-session worker read a median of 5 ms, p90 7, maximum 10 (n=10), which sits with the 5 ms, so the two loop lengths disagree. The cause of the gap between the two readings is not isolated, and a free-plan reading is still missing.
 
-**Requests per visit, `derived (modelled)` over `measured` counts.** Spool 1.0.0 serves its page script, boot script and stub as static assets, which are not Worker invocations, so a new device pays no request of its own for them. The Worker still answers a request in four places: a document, a page the device's worker fetches, a contact (a sync), and a write or a miss. The device's worker fetches a page only the first time it sees it, in place of the document the browser would have sent, and answers a page it holds with no request. There is no precache. An earlier reading counted nine "page copies" on top of the views, and they are the nine distinct pages that session visited, each fetched once. Each constant is `SPOOL_REQUESTS` in `scripts/economics/measured.ts`, read with the browser rig in `scripts/measure/spool-deployed.ts` on `wrangler dev` with Chromium headless, on a demo site of nine pages, one run per cell (n=1, no spread), counting network documents, service-worker page fetches and `/.spool/*` endpoints:
+**Requests per visit, `derived (modelled)` over `measured` counts.** Spool 1.0.0 serves its page script, boot script and stub as static assets, which are not Worker invocations, so a new device pays no request of its own for them. The Worker still answers a request in four places: a document, a page the device's worker fetches, a contact (a sync), and a write or a miss. The device's worker fetches a page only the first time it sees it, in place of the document the browser would have sent, and answers a page it holds with no request. There is no precache. An earlier reading counted nine "page copies" on top of the views, and they are the nine distinct pages that session visited, each fetched once. Each constant is `SPOOL_REQUESTS` in `scripts/economics/measured.ts`, read with the browser rig in `scripts/measure/spool/deployed.ts` on `wrangler dev` with Chromium headless, on a demo site of nine pages, one run per cell (n=1, no spread), counting network documents, service-worker page fetches and `/.spool/*` endpoints:
 
 | views in one visit | spool off | spool on | with one returning view, off | with one returning view, on |
 | -----------------: | --------: | -------: | ---------------------------: | --------------------------: |
@@ -286,9 +286,9 @@ What is still unmeasured, in one place:
 - a real site's share of visits that run a worker, its views per device and its distinct pages.
 
 ```sh
-bun scripts/measure/headers-deployed.ts --arm on=$ON --arm off=$OFF --pages / /user/login /node/1
-bun scripts/measure/spool-report.ts results/repeat.jsonl results/cold-all.jsonl
-bun scripts/measure/spool-cpu.ts --on=$ON_NAME --off=$OFF_NAME --from=$START --to=$END
+bun scripts/measure/headers/deployed.ts --arm on=$ON --arm off=$OFF --pages / /user/login /node/1
+bun scripts/measure/spool/report.ts results/repeat.jsonl results/cold-all.jsonl
+bun scripts/measure/spool/cpu.ts --on=$ON_NAME --off=$OFF_NAME --from=$START --to=$END
 bun scripts/economics/spool.ts
 ```
 

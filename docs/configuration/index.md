@@ -131,6 +131,9 @@ Every variable and binding on the configuration pages, once each.
 | `STEP_BUDGET_MS`                | 20000                                 | [Runtime](runtime.md#refusal-tiers)                      |
 | `STEP_MODULE_COST_MS`           | 12000                                 | [Runtime](runtime.md#refusal-tiers)                      |
 | `STEP_FLOOR_MS`                 | 20000                                 | [Runtime](runtime.md#refusal-tiers)                      |
+| `CONTINUATION`                  | on (`0` turns it off)                 | [Runtime](runtime.md#continuations)                      |
+| `CONTINUATION_POLLS`            | 9250000 (from `STEP_BUDGET_MS`)       | [Runtime](runtime.md#continuations)                      |
+| `CONTINUATION_STORE`            | `derived` (`plain`)                   | [Runtime](runtime.md#continuations)                      |
 | `GROWTH_HEADROOM_BYTES`         | 37748736                              | [Runtime](runtime.md#growth-governor)                    |
 | `GROWTH_MARGIN_BYTES`           | 4194304                               | [Runtime](runtime.md#growth-governor)                    |
 | `FILL_SETTLE_MS`                | 60,000                                | [Runtime](runtime.md)                                    |

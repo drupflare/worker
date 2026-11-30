@@ -27,7 +27,7 @@ project shipped before it is gone from the path.
 | Cold boot | **1,264 ms** (n=4, 1,113-1,343), heap image off, which is the shipping default | edge `cpuTime` |
 | Cold boot from a stored heap image | **1,912 ms** (n=5, 1,561-2,020), so a restore COSTS ~648 ms | edge `cpuTime`, two deployed arms |
 | Cold boot, object held resident | **0 ms**; an 8 s alarm re-arm keeps one incarnation | 71 consecutive alarms, deployed |
-| Share of requests meeting a cold boot | **not yet read**; `coldOfTraffic` in `src/ops/cold-encounter.ts` | `/serve-stats`, per site |
+| Share of requests meeting a cold boot | **not yet read**; `coldOfTraffic` in `src/ops/cold/encounter.ts` | `/serve-stats`, per site |
 | Full uncached render, both bins emptied | **2,127 ms** (n=10, 1,982-2,579) | edge `cpuTime` |
 | Authenticated page, RENDER path | **208 ms p50**, and it is the render path rather than the median | see the mixture below |
 | Serving ceiling, free | **3.0M visits/month**, saturated at 1.00x | model over measured meters |
@@ -282,7 +282,7 @@ between two interpreters on ONE machine, with the container already built; the e
 whole request. The README carried `34 ms` for this row until 2026-08-29, which is `9.47 x 3.57` --
 an arithmetic product of a native measurement and a local ratio, published under a provenance code
 meaning "measured on deployed infrastructure", and 62x below what the deployed meter reports.
-`scripts/bench/bench-render-breakdown.php` calls the 33.8 ms basis an inference in its own header.
+`scripts/bench/render-breakdown.php` calls the 33.8 ms basis an inference in its own header.
 The neighbouring `page_cache` row is 1 ms because a stored-page serve runs at a 20x
 `activeTime/cpuTime` ratio; a render runs at **1x**, so no divisor carries across.
 
@@ -324,7 +324,7 @@ construction, so any redirect target a browser must reach needs a public route o
 
 ### Cache Tiers
 
-`src/ops/cache-tiers.ts` is the single list of values `x-cfw-cache` may carry: `HIT`, `MISS`,
+`src/ops/cache/tiers.ts` is the single list of values `x-cfw-cache` may carry: `HIT`, `MISS`,
 `RENDER`, `ASSEMBLED`, `EDGE`, `KV`, `DENY`. `pageResponse()` takes the tier and sets the header, so
 a hand-built header set is the way a response loses `x-cfw-generation`.
 
@@ -636,7 +636,7 @@ counting their own writes -- 3 charged rows per idle tick, of which 2 were `flus
 `flushDailyDoRequests()` recording themselves. With `shouldFlushMeters()` gating those, a tick
 charges 1, and **92 sites saturate both meters rather than 277**.
 
-**`connect()` is on the list**, and `src/ops/mail.ts` is the only place in `src/` that opens one. An
+**`connect()` is on the list**, and `src/ops/mail/index.ts` is the only place in `src/` that opens one. An
 SMTP send makes the object non-hibernateable for the length of the send, and the drain sends
 sequentially. `sendViaSmtp()` closes in a `finally`. Plain `fetch()` never keeps an object alive,
 even while its body streams.
@@ -679,7 +679,7 @@ request is already committed before a `ROLLBACK` arrives in the next.
 **An index is a write multiplier, not a read optimisation.** Every index on a hot table is another
 charged row per insert, and rows written binds regeneration. ~60% of a router rebuild is index
 maintenance, and `router_alias` is 96% NULL and charged on all 419 routes every rebuild.
-`amplification()` and `overheadShare()` in `src/db/write-tally.ts` report charged rows per statement
+`amplification()` and `overheadShare()` in `src/db/write/tally.ts` report charged rows per statement
 per table, exposed on `/writes`; read `overheadShare` as an upper bound, since a multi-row statement
 also charges more rows than statements. A factor of 1.0 on a hot table means there is nothing to win.
 
@@ -1697,7 +1697,7 @@ moved since that sentence was written, and only the first still carries it:**
   at module scope from a snapshot taken at deploy.
 - **"its heap peaks near 115 MB against 128 MB" was measured on a binary that no longer ships.** The
   shipping `php8.5.tuned.wasm` declared 1,280 pages until 2026-09-30 (1,024 since) and read **83,886,080 bytes (80.00 MiB) booted
-  idle** on `growth-ladder.ts`, worst case 92.69 MiB across the three real workloads. The Memory
+  idle** on `growth/ladder.ts`, worst case 92.69 MiB across the three real workloads. The Memory
   section below still states `INITIAL_MEMORY` = 100,663,296; those figures are the 96 MiB-initial
   binary's and are correct for it.
 
@@ -1891,7 +1891,7 @@ implementing the backend means adopting the transform already refused above.
 The premise was true of the wrong primitive. A **generator** copies `execute_data` and the VM stack to
 the heap; a **fiber** switches a real C stack. This project had already found the difference the hard
 way -- `FIBER_SHIM` / `PhpWasmSyncFiber` exists in `src/drupal/php/site.ts` and
-`scripts/patch-drupal.mjs` rewrites Drupal core's five `new \Fiber(` sites onto it, so core's own
+`scripts/drupal/patch.mjs` rewrites Drupal core's five `new \Fiber(` sites onto it, so core's own
 fiber use is excised from the shipping tree.
 
 **A Zend VM continuation is the first mechanism to survive its gate.** Measured 2026-09-08 on local
@@ -2217,7 +2217,7 @@ Three rig facts worth keeping, each of which cost a wrong reading first:
   fills it (0 -> 423 rows). Until then `/` answers 500 with a 61-byte body and
   `RouteNotFoundException: Route "view.frontpage.feed_1" does not exist` in `watchdog`. Four samples
   were taken against that 500 before the body was checked; they cost 2,123-4,586 ms, which is close
-  enough to a real render to pass unnoticed. `bootphase-drive.ts`'s `migrate()` returns on the first
+  enough to a real render to pass unnoticed. `bootphase/drive.ts`'s `migrate()` returns on the first
   `done`, so it inherits this.
 - **A 500 is not cheap here.** It boots everything and fails at routing, so its cost is dominated by
   the same boot a render pays. Status and byte count are the only things that separate them.
@@ -2683,7 +2683,7 @@ Twig's string concatenation, which is what it is best at. The two numbers agree 
 
 **That multiplier is NOT a share, and reading it as one misranks the work.** It is how much slower
 wasm is than native for that bucket. The share of a native steady-state render, measured per bucket
-by `scripts/bench/bench-render-breakdown.php` over 5 accumulated renders at 5.676 ms each:
+by `scripts/bench/render-breakdown.php` over 5 accumulated renders at 5.676 ms each:
 
 | bucket | ms/render | calls/render | share |
 | --- | --- | --- | --- |
@@ -2721,7 +2721,7 @@ that assertion fail with `[probe]=first`, the stale key, which is the falsificat
 #### The Recompute Census, And Why A1 Did Not Generalise
 
 A1 removed 74.5% repeated work from one service and took ~9.7% off a render, so the obvious next move
-is to look for the same shape elsewhere. `scripts/bench/bench-recompute-census.php` does that: per
+is to look for the same shape elsewhere. `scripts/bench/recompute-census.php` does that: per
 method it records calls, DISTINCT argument lists and wall clock, and ranks by repeat rate times cost
 rather than by cost -- cost alone ranks the renderer first, and the renderer is doing the work rather
 than repeating it. The wrappers are generated from each service's RUNTIME class, because
@@ -3450,7 +3450,7 @@ compiled is a plan hit, and 208 ms is the p50 of the requests that missed it.
 
 Quote it as "the authenticated render path", never as "an authenticated page". The mixture itself is
 now counted rather than estimated: the front worker reports what it answered by itself on the next
-request that hops anyway, and `coldOfTraffic` in `src/ops/cold-encounter.ts` is the share against
+request that hops anyway, and `coldOfTraffic` in `src/ops/cold/encounter.ts` is the share against
 that denominator. Until a deployed site has reported one, the mixture is **unmeasured here** -- an
 earlier audit put the plan tier at 429 of 600 authenticated samples, and that figure has no
 instrument in this repository behind it.
@@ -3919,7 +3919,7 @@ string first.
 
 Emscripten emits `MEMORY_GROWTH_GEOMETRIC_STEP` into `_emscripten_resize_heap` as a JavaScript
 literal; the `.wasm` carries no growth policy at all, so re-emitting the glue produces any step
-without a rebuild. `scripts/measure/growth-glue.ts` emits it and `growth-ladder.ts` drives the arms.
+without a rebuild. `scripts/measure/growth/glue.ts` emits it and `growth/ladder.ts` drives the arms.
 
 `newSize = align(max(demand, oldSize * (1 + step)), 64 KiB)`, so the peak is a **step function** of
 the step: flat across a range, then a jump. A smaller step is not reliably a lower peak -- one that
@@ -3971,7 +3971,7 @@ past the unguarded stack. A 40 MiB script on the shipping tuned interpreter ende
 out of bounds` (local Node, 2026-11-22). The tuned glue now copies a string argument longer than
 64 KiB to the heap with `_malloc` and frees it when the call returns, the lifetime the stack copy
 had, and the same script prints its length and the instance answers the next run
-(`heapStringArgs` in `scripts/measure/growth-glue.ts`, pinned by `tests/node/growth-glue.spec.ts`).
+(`heapStringArgs` in `scripts/measure/growth/glue.ts`, pinned by `tests/node/growth-glue.spec.ts`).
 The wasm64 experiment keeps the stack copy, because its `ccall` passes BigInt pointers. Neither stack
 size is in the long64 rc yet; the five layout tests change with the pin that carries one.
 
@@ -4335,7 +4335,7 @@ the boot-image rebake needs no upload.
 ## Real Workloads
 
 `config/corpus.yml` pins 27 production Drupal codebases by commit: government, university, non-profit,
-media and product distributions, plus module suites. `scripts/e2e/corpus-lane.ts` delivers each one the
+media and product distributions, plus module suites. `scripts/e2e/corpus/lane.ts` delivers each one the
 way a migration would (a native install, the database landed through `drangler migrate install`, the
 locked packages through `/install`, the custom code through `drangler modify`) and scores 13
 capabilities: install, container build, anonymous and authenticated render, entity CRUD, form submit,
@@ -4898,7 +4898,7 @@ its assertions have run.
 **A bake that trusted the constants it had just written.** `scripts/bake/container.ts` skipped the rebake when
 `PACKED_CONTAINER_DIGEST` equalled `DRIVER_DIGEST`, and it writes the first from the second, so a
 `site.sqlite` put back to an older bake read as current while its `cfw_packed_container` row still
-named the older driver. `bakeIsCurrent()` in `scripts/container-current.ts` now reads the driver the
+named the older driver. `bakeIsCurrent()` in `scripts/bake/container-current.ts` now reads the driver the
 database records. Guard: `tests/node/container-cid.spec.ts`.
 
 **A value from outside spliced into a double-quoted PHP literal.** Request bodies, cookies, headers,
@@ -5449,7 +5449,7 @@ PAST the signed bound on the way into a double -- measured, `9223372036854775807
 `9223372036854776000`, which is larger than `2 ** 63` and would be excluded by the tighter
 guard. This bound also covers an unsigned 64-bit id, which contrib does store.
 
-### `src/db/write-tally.ts`
+### `src/db/write/tally.ts`
 
 #### `overheadShare()`
 
@@ -6759,7 +6759,7 @@ here, `Request::create()` fills in its own default of
 AJAX POST: the admin got "Oops, something went wrong" and no field could be created.
 A browser asking for JSON sends `application/json, text/javascript`, which does not match.
 
-### `src/site/shims/sodium-fix.ts`, `sodium-lib.ts`, `extension-table.ts`
+### `src/site/shims/sodium/fix.ts`, `sodium/lib.ts`, `src/site/shims/extension-table.ts`
 
 #### The rule for `extension_loaded()`
 
@@ -7570,13 +7570,13 @@ from `image-runtime.ts`, which is the only file that holds the module.
 
 @param features - what the loaded engine reports it can encode; the pre-1.1 set when omitted.
 
-### `src/ops/mail-onboard.ts`
+### `src/ops/mail/onboard.ts`
 
 #### Module overview
 
 Onboards a sending domain, which is the whole gap between "mail refuses" and "mail works".
 
-`src/ops/mail.ts` picks a transport; every transport then fails the same way if the domain was
+`src/ops/mail/index.ts` picks a transport; every transport then fails the same way if the domain was
 never onboarded with Cloudflare. That is a DNS and account-state problem rather than a code one,
 and it is the last manual step in a one-click setup.
 
@@ -7733,7 +7733,7 @@ cannot run. An unmatched constraint returns undefined, which the caller reports.
 Points a delivered PHP file's Fibers at the runtime's synchronous shim.
 
 This interpreter has no Fiber backend, so the first `Fiber::start()` aborts the whole runtime
-(`missing function: getcontext`). `scripts/patch-drupal.mjs` rewrites core's five sites at pack
+(`missing function: getcontext`). `scripts/drupal/patch.mjs` rewrites core's five sites at pack
 time; a package installed later was never rewritten, and Varbase's `revolt/event-loop` aborted
 every page. Qualified references become `\PhpWasmSyncFiber`, and `use Fiber;` becomes an alias
 so unqualified ones follow. Code that needs a real suspension now fails as an ordinary error.
@@ -8477,7 +8477,7 @@ The salt is what signs one-time login links, form tokens and `Crypt::hmacBase64`
 across sites lets anyone holding the payload mint a valid password-reset URL for any of them.
 
 @see src/site-do.ts, which appends {@link hashSaltAssignment} to settings.php at boot
-@see scripts/scrub-pack-secrets.ts, which removes the shipped salt from the pack
+@see scripts/pack/scrub-secrets.ts, which removes the shipped salt from the pack
 
 #### `ensureOwnerToken()`
 
@@ -9243,7 +9243,7 @@ artifacts and is never written to.
 THE GLUE IS THE TUNED ONE, not the pristine download, and that is a memory decision rather than a
 packaging one. Emscripten emits its heap-growth step into `_emscripten_resize_heap` as a
 JavaScript literal, and its default of 0.20 takes an AUTHENTICATED render to 138.31 MiB against a
-128 MiB isolate -- measured, three workloads, `scripts/measure/growth-ladder.ts`. At 0.05 the
+128 MiB isolate -- measured, three workloads, `scripts/measure/growth/ladder.ts`. At 0.05 the
 worst of the three is 116.75 MiB. `restore-artifacts.ts` emits this file after verifying the
 pristine one against `cdn-manifest.json`; `tests/node/growth-glue.spec.ts` asserts the two differ
 at the growth site and nowhere else.
@@ -9264,7 +9264,7 @@ What that buys, on `wrangler deploy --dry-run` gzip figures:
 
 A previous note here said the zstd frame header carries the inflated length and the decompressor
 pre-sizes from it. Brotli has no such field and `brotliDecompressSync` sizes its own output, so
-nothing is lost; `scripts/pack/wasm-brotli.ts` records why its cache key changed to match.
+nothing is lost; `scripts/pack/wasm/brotli.ts` records why its cache key changed to match.
 
 NO `inflatedSize` cross-check, unlike the 8.3 seam. That binary is pinned in
 `vendor/` and never changes, so a hardcoded size is a real guard there. This one is fetched from

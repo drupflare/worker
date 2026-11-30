@@ -98,7 +98,7 @@ A `Date.now()` delta spanning I/O is a different measurement and is usable. The 
 I/O completion, so a delta bracketing an HTTP call measures that call; what it cannot do is span a
 synchronous `php._run()`, where the clock does not advance at all.
 
-That is what `scripts/measure/vps-compare.ts` runs on. It executes under bun rather than inside a
+That is what `scripts/measure/vps/compare.ts` runs on. It executes under bun rather than inside a
 Worker, and every reading brackets a request from outside the thing serving it. It is still a Class C
 figure in one respect: it is a SAME-MACHINE RATIO between two arms, never an absolute, and the
 absolute for the drupflare side comes from Class D. The rig also measures its own ceiling first
@@ -121,7 +121,7 @@ a nightly. `scripts/measure/read-tail-cpu.mjs` is the reader; the readings live 
 
 ### Route Peaks
 
-`bun scripts/measure/route-peaks.ts` drives a fixed route set for WordPress or Drupal, each drive from
+`bun scripts/measure/route/peaks.ts` drives a fixed route set for WordPress or Drupal, each drive from
 a recycled interpreter, and prints one row per route with n, min, p50 and max. An empty cell is a dash
 with its count beside it, never a zero.
 
@@ -140,10 +140,10 @@ bun run metrics --no-bundle --no-vitest # the cheap collectors only
 bun run metrics --out=dist/metrics.json
 bun run metrics:gate --metrics=dist/metrics.json # exits 1 on a regression
 bun run metrics:gate --metrics=dist/metrics.json --baseline-metrics=master.json
-bun scripts/ensure-artifacts.ts --dry-run # what a lane can and cannot measure here
+bun scripts/build/ensure-artifacts.ts --dry-run # what a lane can and cannot measure here
 ```
 
-`bun scripts/ensure-artifacts.ts` produces what the collectors read, and CI runs it before the
+`bun scripts/build/ensure-artifacts.ts` produces what the collectors read, and CI runs it before the
 collector. Three of the four inputs need no release payload: `assets/drupal/site.sqlite` is tracked
 so `assets:sql` always works, the modules come from the sibling checkouts, and the interpreter comes
 from the public CDN with no credential. Only `assets/drupal-pf` needs a payload, and no gated metric

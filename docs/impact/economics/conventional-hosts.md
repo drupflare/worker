@@ -88,7 +88,7 @@ The providers priced, at the smallest box that meets the floor at 100,000 views 
 
 The shipped nginx and PHP-FPM 8.5 stack, with opcache and the tracing JIT, on the same Drupal tree and
 SQLite database that drupflare serves, was run in one container image on two hosts and driven by the
-same generator from one machine, `measured`, by `scripts/measure/floor-rig.ts`. Every request is a
+same generator from one machine, `measured`, by `scripts/measure/floor/rig.ts`. Every request is a
 render: a unique query string that misses nginx, the page cache and the dynamic page cache, checked on
 each response. Server time is nginx's own `$request_time`, so it carries no network.
 

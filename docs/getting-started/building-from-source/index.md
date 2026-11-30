@@ -59,7 +59,7 @@ combine with `--from`, `--tag` or `--from-source`, since each of those names a d
 bytes are a branch tip, so the next push replaces them and the run says so.
 
 Both lines are published by CI from the tarball the release job already built, so nothing is
-rebuilt to publish it. The keys come from `scripts/payload-cdn.ts`, which the resolver and the
+rebuilt to publish it. The keys come from `scripts/cdn/payload.ts`, which the resolver and the
 workflows both read; `tests/node/workflows.spec.ts` fails if a workflow starts spelling a key of its
 own.
 

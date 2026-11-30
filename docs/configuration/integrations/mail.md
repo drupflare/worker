@@ -1,7 +1,7 @@
 # Outbound Mail
 
 Drupal's mail plugin is `cfw_mail`, and it hands the message to the Worker. The Worker resolves one
-of three transports and commits the message to `cfw_mail_queue`; the alarm sends it. `src/ops/mail.ts`
+of three transports and commits the message to `cfw_mail_queue`; the alarm sends it. `src/ops/mail/index.ts`
 is the implementation.
 
 The plugin is claimed by a config override that the module registers, not by `settings.php`.

@@ -32,7 +32,7 @@ and its reference on [Impact](../references.md#references) where one exists.
   9.5% anonymous miss, 3% each for signed-in front-end and editor views, and 2.5% for a signed-in
   user's own page. `scripts/measure/verdict-math.ts` loads it as `TRAFFIC_MIX`. The file gives a reason
   for each class, not a source for the weights.
-- **Render fraction.** `pageStoreFraction` in `scripts/measure/render-fraction.ts` takes the monthly view
+- **Render fraction.** `pageStoreFraction` in `scripts/measure/render/fraction.ts` takes the monthly view
   count, with the save rate and pages per save as defaults. `scripts/economics/perview.ts` calls it for
   drupflare. The file marks the result `derived (modelled)`.
 - **CPU per view.** A warm-bin render is 60.2 ms and a cached serve is 1.8 ms, front worker plus object,

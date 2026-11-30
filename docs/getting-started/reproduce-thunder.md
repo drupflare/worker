@@ -55,7 +55,7 @@ The fixture run does all of this with one command, and scores the 13 capabilitie
 
 ```sh
 cd ~/drupflare/worker
-CORPUS_PLAN=paid bun scripts/e2e/corpus-lane.ts --repo=thunder --keep
+CORPUS_PLAN=paid bun scripts/e2e/corpus/lane.ts --repo=thunder --keep
 ```
 
 It needs Docker running and the drangler repository cloned beside the worker (`git clone https://github.com/drupflare/drangler ~/drupflare/drangler`). The dev server it starts is at `http://localhost:8840`. Thunder's native build lands in `native/thunder`, the scored row is written to `docs/architecture/compatibility.md` and `docs/compatibility.json`, and `--keep` leaves the site's state under `/tmp/cfw-corpus-thunder-*` so you can start it again and look around.

@@ -354,7 +354,7 @@ failures rather than as one clobber.
 **All three were recovered with no download**, which is the useful half: `bun run assets:pack`
 rebuilds the pack from `drupal-src`, whose `vendor/drupal/DrupalInstalled.php` carries the right
 `VERSIONS_HASH`; `bun run assets:sql` rebuilds the chunks from the TRACKED `site.sqlite`; and
-`emitTunedGlue()` in `scripts/measure/growth-glue.ts` re-derives the tuned glue from the pristine
+`emitTunedGlue()` in `scripts/measure/growth/glue.ts` re-derives the tuned glue from the pristine
 `php8.5-worker.mjs`, which still matched `interp.lock.json`.
 
 **AND `assets:pack` ALONE IS NOT THE RECOVERY, which this project has now got wrong twice.** It
@@ -453,14 +453,14 @@ bun run vps:down           # tear it down, including its volume
 **The bucket is fronted by `cdn.drupflare.com` (authoritative) and `cdn.drupflare.app`**, with the
 older `drupflare-cdn.gmitch215.dev` and `.xyz` names still serving the same keys (checked
 2026-10-16: one site.sqlite, 5,832,704 bytes, the same ETag on all of them). `ORIGINS` in
-`scripts/backup-cdn.ts` tries them in that order, and the manifest names only the first.
+`scripts/cdn/backup.ts` tries them in that order, and the manifest names only the first.
 `backup:verify` used to fail on Gregory's home network because it blocklists `*.dev` and answers
 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`; the verify reads the manifest's origin, which is now a `.com`, so
 that should no longer apply. It has not been run from that network since the change. Do not conclude
 anything about the bucket's contents from a failure with that error.
 
 **AND "RUN IT FROM CI" WAS ADVICE TO USE AN INSTRUMENT THAT HAD NEVER RUN.** Found 2026-09-14:
-`manifestFromDisk()` was called unconditionally at the top of `backup-cdn.ts`'s `import.meta.main`
+`manifestFromDisk()` was called unconditionally at the top of `cdn/backup.ts`'s `import.meta.main`
 block, BEFORE the `--verify` / `--restore` / `--upload` dispatch. It walks `vendor/static-long64/`,
 which exists only on a machine that ran `composer install`, and no runner does -- so every scheduled
 run threw `ENOENT: scandir .../vendor` and exited 1 before its first HTTP HEAD. `backup.yml` then
@@ -670,7 +670,7 @@ old manifest and lock, same count. Not caused by this.
   seam. `tests/node/import-specifiers.spec.ts` guards it.
   **A file a `node`-run script reaches cannot use one.** Plain node resolves a relative specifier as
   an exact path, so `src/ops/packed-container.ts` (read by `scripts/pack/sql.ts`) and
-  `src/db/heap-store.ts` (timed by `scripts/measure/heap-digest-cost.ts`) keep no relative imports.
+  `src/db/heap-store.ts` (timed by `scripts/measure/heap/digest-cost.ts`) keep no relative imports.
   A DRY pass gave both `../util` imports and `build:local` failed with the gate green. The same
   spec walks every script a `node ...` invocation names and fails on a specifier node cannot find.
 - **Check `pragma_table_info` before an `ALTER TABLE`; never wrap one in `try`/`catch`.** A

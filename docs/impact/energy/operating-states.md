@@ -118,4 +118,4 @@ For a CDN and origin the edge-location count is the largest term: at 20 million 
 at one location to 62.91% at fifty. A measurement taken from a single source address reads a floor,
 because a one-address generator drives one edge location while real visitors spread across many.
 
-`scripts/measure/render-fraction.ts` computes it, with each input named as measured or modelled.
+`scripts/measure/render/fraction.ts` computes it, with each input named as measured or modelled.

@@ -16,7 +16,7 @@ The interpreter reaches the outside through two routes: the imports of the wasm 
 **The module.** The shipping module, `.interp/php8.5.wasm` as pinned in `interp.lock.json`, imports
 102 functions, all from `env` and `wasi_snapshot_preview1`. The tuned copy derived from it imports
 103, the extra one being `env.memory` (Measured: `WebAssembly.Module.imports()` on both files).
-`config/host-imports.json` holds every one with a class, and `bun scripts/import-census.ts` fails on
+`config/host-imports.json` holds every one with a class, and `bun scripts/census/import.ts` fails on
 an import that is not on file, a name that is gone, or a class that is missing
 (`tests/node/host-import-census.spec.ts`, Measured, falsified by removing an entry and by leaving
 one unclassified). A new import therefore cannot join the surface without a reviewed line.
@@ -34,7 +34,7 @@ posix_spawnp"), so there is no fork, no exec and no process table.
 
 **Raw sockets, closed in v1.0.4.** Emscripten's stock glue implements `socket`, `connect` and the
 rest of the socket calls over a `WebSocket`, and resolves names through a fake DNS.
-`closeSockets()` in `scripts/measure/growth-glue.ts` replaces the bodies of the 10 socket syscalls
+`closeSockets()` in `scripts/measure/growth/glue.ts` replaces the bodies of the 10 socket syscalls
 and `getaddrinfo` in the tuned glue, so each returns a fixed refusal. Measured in node with a
 recording `WebSocket` on `globalThis`: on the stock glue `fsockopen` and `stream_socket_client`
 constructed 3 WebSockets, including one to `probe.invalid`; on the tuned glue 0

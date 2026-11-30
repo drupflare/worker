@@ -34,7 +34,7 @@ page rewrite, owner, recovery, CSP report, fill window, surface, oversize and de
 order (`frontFetch` in `src/site.ts`). A denied path never reaches a cache. Authentication state is
 decided after that, because the plan tier and the two caches key on it. An authenticated page cannot
 use `caches.default` or the KV page tier, so it is answered from a compiled plan in isolate memory
-(`src/ops/edge-plan.ts`) or goes to the object.
+(`src/ops/edge/plan.ts`) or goes to the object.
 
 The traffic shares are about 85 percent at the edge cache, 14 percent at the object's stored page and
 1 percent in PHP. This page does not split out the plan and KV tiers from those figures.

@@ -15,7 +15,7 @@ it read-write; the entrypoint wrote its own `settings.php` into
 `twig-bake.spec.ts` went red on a tree nobody had edited. That is the same silent-drift shape as the
 `cdn-manifest.json` restore overwriting a tracked artifact. The site directory is a separate writable
 volume now. Recovery, if it happens again: the installer's output survives at
-`drupal-src/sites/build/settings.php`, so copy it over and re-run `node scripts/patch-drupal.mjs
+`drupal-src/sites/build/settings.php`, so copy it over and re-run `node scripts/drupal/patch.mjs
 drupal-src` to re-append the twig `php_storage` pin.
 
 Measured 2026-09-07, both arms on localhost: anonymous cached p50 **3 ms VPS against 2 ms drupflare**
@@ -66,7 +66,7 @@ Three things the rig cannot say, and each has bitten a comparison before:
 - **The authenticated arm ran with no replica lanes and no compiled plan.** A plan is 0 ms median and
   max, n=57 deployed, and a shared plan needs two sessions in a role set to agree before it
   compiles, which one benchmark client never gives. A single-editor site gets a private plan keyed
-  to its own session instead (`privatePlanKey()` in `src/ops/edge-plan.ts`), so this arm's missing
+  to its own session instead (`privatePlanKey()` in `src/ops/edge/plan.ts`), so this arm's missing
   plan is the rig's, not the product's.
 
 ## THE POOL EVICTED ITSELF, AND THREE INSTRUMENTS HAD TO BE BUILT BEFORE THAT WAS READABLE

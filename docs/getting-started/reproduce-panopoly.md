@@ -18,7 +18,7 @@ A Drupal 7 module whose machine name is also a Drupal 11 core module (`views`, `
 
 ```sh
 cd ~/drupflare/worker
-bun scripts/e2e/corpus-lane.ts --repo=panopoly --anachron=../anachron
+bun scripts/e2e/corpus/lane.ts --repo=panopoly --anachron=../anachron
 ```
 
 The native site lands in `native/panopoly` under `CORPUS_NATIVE_DIR` (the OS temp directory by default). The build downloads about 100 projects, and a rerun reuses the finished install. `--native-only` stops after the control.

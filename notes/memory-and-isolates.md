@@ -66,7 +66,7 @@ lived above 128 MiB failed a host call and the request answered a 1101. It neede
 grown past 128 MiB and a string to sit in the top of it, which is why about half of the live drives
 failed and the other half read clean on the same tree. Two greens (p3, p5) were two draws.
 
-`safeHeapSubarray()` in `scripts/measure/growth-glue.ts` gives every heap view its own `subarray`
+`safeHeapSubarray()` in `scripts/measure/growth/glue.ts` gives every heap view its own `subarray`
 that calls the native one below 2^27 bytes and builds `new View(buffer, offset, length)` above it.
 It is installed inside `updateMemoryViews()`, so every rebuild after a grow gets it. It costs about
 0.03 microseconds per call below the limit and nothing above it (node, 2M calls).
@@ -92,7 +92,7 @@ a deployed farmOS every reset after a drop (the post-claim login, `/admin/conten
 found the old 93-113 MB heap still alive. Measured 2026-09-29, paid `cfw-e2e-farmos`.
 
 **The interpreter is built with an imported memory now, and a boot after a drop instantiates into the
-dropped one after zeroing it** (`withImportedMemory()` in `scripts/measure/initial-memory.ts`, applied by
+dropped one after zeroing it** (`withImportedMemory()` in `scripts/measure/initial/memory.ts`, applied by
 `emitTunedWasm()`, so the CDN wasm is unchanged; the one-slot `WeakRef` and `newInterpreterMemory()` in
 `src/site-do.ts`). An isolate never holds two heaps for a drop. `oversized()` counts growth since the
 boot, because a reused memory starts large and a drop cannot shrink it; without that it recycled on
@@ -142,7 +142,7 @@ record means nothing landed. Cost: about one row per POST, kept 10 minutes. On d
 repeat that fired was correctly refused: that Run cron had reached `update_cron()`.
 
 **After a "Network connection lost" reset the object was unreachable for ~10 s**, and every immediate retry
-failed. And start a corpus lane ~60 s after `corpus-deploy.ts`: a package install that lands in the first
+failed. And start a corpus lane ~60 s after `corpus/deploy.ts`: a package install that lands in the first
 minute meets "Durable Object reset because its code was updated" and the lane is invalid.
 
 ## A LARGE SITE'S FRESH ISOLATE HAS ALMOST NO ROOM, and placement decides who survives
@@ -272,7 +272,7 @@ account-wide 5 GB cap. A cost on both meters and no benefit on either, so `HEAP_
 It agrees in direction with the local `/bootphase` reading of 0.962 and separates far more cleanly.
 **It is NOT `digestBytes`,** which this paragraph named for two weeks without a reading behind it.
 The digest walks words, not bytes, and verifying a 37,158,912-byte image costs 13-16 ms whole and
-19-20 ms as 200 KB chunks on a laptop's V8 (`node scripts/measure/heap-digest-cost.ts`), about 3% of
+19-20 ms as 200 KB chunks on a laptop's V8 (`node scripts/measure/heap/digest-cost.ts`), about 3% of
 the gap.
 
 **ATTRIBUTED 2026-09-25: the row count and the inflate, and removing both buys nothing.** Four paid
@@ -386,7 +386,7 @@ cascade of `Internal error in Durable Object storage caused object to be reset` 
 That run used a 96 MiB-initial binary. Parsed from the Memory section of each `.wasm`, the shipping
 `php8.5.tuned.wasm` declares **1,280 pages = 80.00 MiB** where `php8.5.wasm` and
 `php8.5-long64.wasm` declare 1,536 = 96.00 MiB. Re-measured 2026-09-14 on the shipping binary with
-`bun scripts/measure/growth-ladder.ts 0.05 0`, driving the same three workloads:
+`bun scripts/measure/growth/ladder.ts 0.05 0`, driving the same three workloads:
 
 | workload                    | demand (step 0) | peak at the shipping 0.05 |
 | --------------------------- | --------------- | ------------------------- |
@@ -486,9 +486,9 @@ So the figures in the memory section below bound demand rather than state it, an
 by subtracting a published peak from 128 MiB is subtracting a rung.
 
 **THE DEMAND IS MEASURED NOW, and it needed no new export.** `sbrk` is not among the interpreter's
-exports, but `growth-glue.ts` already documents the equivalent: at **step 0** the geometric candidate
+exports, but `growth/glue.ts` already documents the equivalent: at **step 0** the geometric candidate
 collapses to `oldSize`, so `newSize` becomes `align64K(requestedSize)` and the heap stops being a
-series. `bun scripts/measure/growth-ladder.ts 0.05 0` prints the pair, and the over-reservation
+series. `bun scripts/measure/growth/ladder.ts 0.05 0` prints the pair, and the over-reservation
 column is the slack:
 
 | workload | demand at step 0 | shipping peak at 0.05 | over-reservation       |
@@ -527,7 +527,7 @@ project no longer ships, and the ladder's are the current ones. Re-measure befor
 **AND A STEP RECOMMENDATION FROM ANOTHER HARNESS DOES NOT TRANSFER HERE, measured.** The audit found
 dropping the geometric step to 0.01 buys 13 MiB on its own harness, which fills to a chosen demand
 and then reads the rung. Re-run on THIS project's three real workloads with
-`bun scripts/measure/growth-ladder.ts 0.05 0.02 0.01`, the worst-case peak moves 92.69 -> 92.44 MiB:
+`bun scripts/measure/growth/ladder.ts 0.05 0.02 0.01`, the worst-case peak moves 92.69 -> 92.44 MiB:
 **0.25 MiB, not 13**, and 0.02 is WORSE than the shipping 0.05 at 94.00. The ladder is
 path-dependent and non-monotonic by construction -- growth compounds from the previous size, so a
 finer step can take more rungs and land higher -- which the script's own docblock already recorded

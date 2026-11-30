@@ -11,7 +11,7 @@ ucontext branch needs `getcontext`/`makecontext`/`swapcontext` and emscripten im
 `vendor/static-jspisjlj` has the identical stub list, so **JSPI does not supply one either**, and
 `-sSUPPORT_LONGJMP=wasm` cannot -- it is one-way and `swapcontext` needs two. This project already knew:
 `FIBER_SHIM` / `PhpWasmSyncFiber` in `src/drupal/php/site.ts` exists because of it, and
-`scripts/patch-drupal.mjs` rewrites core's five `new \Fiber(` sites to it. Do not re-propose fibers,
+`scripts/drupal/patch.mjs` rewrites core's five `new \Fiber(` sites to it. Do not re-propose fibers,
 and do not propose writing a wasm `zend_fiber_switch_context()` -- that is strictly more work than
 JSPI for the same capability.
 

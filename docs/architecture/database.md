@@ -2,7 +2,7 @@
 
 `assets/drupal/site.sqlite` is the Drupal database every new site is created from. It is the tracked
 database under `assets/`, and this page is how it is built. Read its current size and shape
-off the file rather than from here. `node scripts/diff-site-db.ts` compares a fresh build against it.
+off the file rather than from here. `node scripts/check/diff-site-db.ts` compares a fresh build against it.
 
 One command produces it:
 
@@ -16,7 +16,7 @@ php -d opcache.enable_cli=0 -d xdebug.mode=off \
 elsewhere and compare:
 
 ```sh
-node scripts/diff-site-db.ts assets/drupal/site.sqlite /tmp/site.sqlite
+node scripts/check/diff-site-db.ts assets/drupal/site.sqlite /tmp/site.sqlite
 ```
 
 ## What the Script Does
@@ -78,7 +78,7 @@ row, and `cache_data` at three.
 
 Structurally, not byte for byte. A Drupal install mints a random hash salt, a UUID per config
 object, a password hash and per-row timestamps, so two correct runs differ in thousands of bytes
-while describing the same site. `scripts/diff-site-db.ts` compares the table set, the module set,
+while describing the same site. `scripts/check/diff-site-db.ts` compares the table set, the module set,
 the config names and five row counts.
 
 A fresh build agrees with the shipped file on the module set, the config rows and the table set: 41
@@ -91,7 +91,7 @@ modules, 175 config rows and every table. The remaining differences are these:
 | `state:system.theme.files`           | shipped only | written on the first request                             |
 | six `cache_*` bins                   | shipped only | Drupal creates them on the first request, not at install |
 
-The six lazy bins and the state rows in `FIRST_REQUEST_STATE_ROWS` are named in `diff-site-db.ts`
+The six lazy bins and the state rows in `FIRST_REQUEST_STATE_ROWS` are named in `check/diff-site-db.ts`
 rather than tolerated by a wildcard, so a seventh missing table is a failure instead of a rounding error.
 
 ## The Router Follows the Driver
@@ -120,7 +120,7 @@ identical `cachetags`.** A checksum that disagrees with the destination's tags m
 present and rejected, so the cost it was meant to remove is still paid and nothing looks wrong.
 
 After any change, run `bun run assets:sql` to rewrite the migration chunks the Durable Object
-replays, then `node scripts/diff-site-db.ts <previous file> assets/drupal/site.sqlite` to see what
+replays, then `node scripts/check/diff-site-db.ts <previous file> assets/drupal/site.sqlite` to see what
 moved.
 
 ## The WordPress Database
@@ -141,7 +141,7 @@ for that lookup, against 3 with statistics.
 The bake therefore ships statistics for a model site. `scripts/wp/loaded-data.ts` generates it from a
 fixed seed: 20,000 posts (11,000 published posts, 3,500 attachments, 3,200 revisions and the rest),
 100,000 postmeta rows, 2,000 terms, 50,000 comments, 5,000 users and 3,000 options of which 150 load
-on every request. `modelStatistics()` in `scripts/wp/planner-stats.ts` loads that site into the
+on every request. `modelStatistics()` in `scripts/wp/planner/stats.ts` loads that site into the
 installed schema, runs `ANALYZE` and keeps the `sqlite_stat1` rows. `pack/sql.ts` writes them as the
 last statements of the last chunk, and the migration replay installs them:
 
@@ -151,13 +151,13 @@ last statements of the last chunk, and the migration replay installs them:
    directly have no effect until this reload.
 
 The rows are the same on every bake, and `tests/node/wordpress/planner-stats.spec.ts` compares them
-with the script's output. Run `bun scripts/wp/planner-stats.ts stats` to print them.
+with the script's output. Run `bun scripts/wp/planner/stats.ts stats` to print them.
 
 ### What a Real Site Does to Them
 
 The planner reads the seeded rows and never the site's data, so a plan cannot flip as a site grows.
 What can change is whether the seeded plan is still the one the site's own `ANALYZE` would pick.
-`bun scripts/wp/planner-stats.ts sensitivity` loads seven sites (200, 2,000 and 100,000 posts, and
+`bun scripts/wp/planner/stats.ts sensitivity` loads seven sites (200, 2,000 and 100,000 posts, and
 20,000 posts that are mostly revisions, attachments or drafts) and compares the 72 read templates
 under the seeded rows against each site's own statistics. The permalink, date permalink, comment and
 post parent reads agree on all seven. The category archive, author archive and admin count reads
@@ -173,7 +173,7 @@ and 34 written on the model site, measured on a local Durable Object. It also ma
 worse. `wp_options__autoload` holds three values and 95% of the rows carry `off`, so its average of
 1,500 rows per key makes the planner scan all 3,000 options for the request that loads the
 autoloaded ones, where the index reads 155. The seeded rows leave that index out
-(`UNREPRESENTATIVE` in `planner-stats.ts`), so the planner keeps its default for it.
+(`UNREPRESENTATIVE` in `planner/stats.ts`), so the planner keeps its default for it.
 
 `PRAGMA optimize` is permitted and runs an `ANALYZE`, but its cursor reports 13 rows read and 0
 written while `sqlite_stat1` gains 30 rows, so its cost cannot be read from the meter. Nothing in the
@@ -195,7 +195,7 @@ An upgrade by hand is:
 composer update # or bump the pin in composer.json first
 bun run fetch:drupal -- --force
 bun run build:site-db /tmp/site.sqlite
-node scripts/diff-site-db.ts assets/drupal/site.sqlite /tmp/site.sqlite
+node scripts/check/diff-site-db.ts assets/drupal/site.sqlite /tmp/site.sqlite
 ```
 
 `bun run qa:core-freshness` reports whether the shipped core is behind upstream, including whether

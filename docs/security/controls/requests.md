@@ -68,7 +68,7 @@ render fragment forwarded only `x-drupal-*` headers, so core's own `X-Content-Ty
 `X-Frame-Options` never reached a browser.
 
 The v1.0.4 line sends three defaults on every response the Worker answers, and
-`Strict-Transport-Security: max-age=31536000` over https (`src/ops/edge-rules.ts`):
+`Strict-Transport-Security: max-age=31536000` over https (`src/ops/edge/rules.ts`):
 
 - `X-Content-Type-Options: nosniff`
 - `X-Frame-Options: SAMEORIGIN`

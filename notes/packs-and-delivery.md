@@ -54,7 +54,7 @@ gate that mentions it.**
 
 ## An artifact a clean checkout cannot build is a lane boundary, not a failure
 
-`bun install` runs `scripts/restore-artifacts.ts`, which pulls the interpreter from the public CDN,
+`bun install` runs `scripts/cdn/restore-artifacts.ts`, which pulls the interpreter from the public CDN,
 **verifies sha256 against `cdn-manifest.json`**, and skips anything already current. No credential --
 the bucket is fronted by a custom domain, the same property that lets `backup:verify` run from CI.
 It never fails the install; offline you get a stub and a printed list of what was skipped.

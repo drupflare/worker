@@ -14,7 +14,7 @@ Reference counts across `package.json`, `scripts/`, `src/`, `tests/`, `docs/` an
 `scripts/` is grouped by role, as described in `scripts/README.md`: the live pipeline in TypeScript,
 `bench/` PHP for the native half of a ratio, `probe/` shell pairs, and `measure/` instruments.
 `src/probes/**` holds measurement instruments on the same terms. `release/payload.ts`, `hydrate/run.ts`
-and `backup-cdn.ts` sit flat alongside the `pack/` and `gen/` folders. `experiments/` holds
+and `cdn/backup.ts` sit alongside the `pack/` and `gen/` folders. `experiments/` holds
 configs kept for reproduction and excluded from prettier.
 
 ## Test Coverage of Headline Claims

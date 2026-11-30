@@ -39,6 +39,22 @@ export type ColdPackEnv = {
 
 type Pin = { digest: string; length: number };
 
+const stagedSources = new WeakMap<object, ColdPackSource[]>();
+
+/**
+ * A reader for the blob bytes a mount holds now, or undefined when no layer of `site` came from
+ * storage. A mount reports its blob once, when it opens, and a storage-backed layer fills its chunk
+ * cache after that, so the reader adds what those layers hold now to the bytes the mount counted
+ * for every other layer.
+ */
+export function liveBlobBytes(site: object, mountBlobBytes: number): (() => number) | undefined {
+	const sources = stagedSources.get(site);
+	if (!sources || sources.length === 0) return undefined;
+	const resident = () => sources.reduce((n, s) => n + s.residentBytes, 0);
+	const rest = mountBlobBytes - resident();
+	return () => rest + resident();
+}
+
 /** the pack asset prefixes this module stages, each with the digest and length of its shipped file */
 const SHIPPED_PINS: Readonly<Record<string, Pin>> = {
 	'drupal-pf': { digest: CORE_PACK_DIGEST, length: CORE_PACK_LENGTH },
@@ -63,15 +79,21 @@ export function coldPackCacheChunks(raw: string | undefined): number {
 /**
  * A synchronous byte source over the staged chunks, which keeps at most `maximum` of them in
  * memory. Every chunk read from storage is checked against its stored hash.
+ *
+ * `sql` may be a function that answers the storage to read now. A mounted interpreter outlives the
+ * object instance that booted it (a later instance adopts it), and an instance's storage handle
+ * refuses I/O from any other instance's context, so a source that outlives its instance must ask for
+ * the current one on every read.
  */
 export function sqlPackSource(
-	sql: SqlStorage,
+	sqlOrGetter: SqlStorage | (() => SqlStorage),
 	digest: string,
 	length: number,
 	options: { maximum?: number } = {}
 ): ColdPackSource {
 	const maximum = options.maximum ?? DEFAULT_CACHE_CHUNKS;
 	const cache = new Map<number, Uint8Array>();
+	const sql = () => (typeof sqlOrGetter === 'function' ? sqlOrGetter() : sqlOrGetter);
 
 	const chunk = (part: number): Uint8Array => {
 		const held = cache.get(part);
@@ -81,7 +103,7 @@ export function sqlPackSource(
 			cache.set(part, held);
 			return held;
 		}
-		const row = sql
+		const row = sql()
 			.exec<{ hash: string; bytes: ArrayBuffer }>(
 				'SELECT hash, bytes FROM cfw_pack_chunk WHERE digest = ? AND part = ?',
 				digest,
@@ -91,7 +113,7 @@ export function sqlPackSource(
 		const bytes = row ? new Uint8Array(row.bytes) : undefined;
 		const size = Math.min(CHUNK_BYTES, length - part * CHUNK_BYTES);
 		if (!row || !bytes || bytes.length !== size || digestBytes(bytes) !== row.hash) {
-			sql.exec('DELETE FROM cfw_pack_root WHERE digest = ?', digest);
+			sql().exec('DELETE FROM cfw_pack_root WHERE digest = ?', digest);
 			throw new ColdPackCorrupt(part);
 		}
 		cache.set(part, bytes);
@@ -218,7 +240,7 @@ export function coldPackEnabled(env: {
  * reads it from ASSETS as it does with the flag off.
  */
 export function coldPackEnv<E extends ColdPackEnv>(
-	site: { sql: SqlStorage; env: E },
+	site: { sql: SqlStorage; env: E; phpOwner?: { current: { sql: SqlStorage } } },
 	env: E,
 	options: { pin?: Pin; pins?: Record<string, Pin>; log?: (line: string) => void } = {}
 ): E {
@@ -229,6 +251,7 @@ export function coldPackEnv<E extends ColdPackEnv>(
 		...options.pins
 	};
 	const log = options.log ?? console.warn;
+	stagedSources.set(site, []);
 	return {
 		...env,
 		LAZY_FS_BUDGET_BYTES: env.LAZY_FS_BUDGET_BYTES ?? String(COLD_PACK_BUDGET_BYTES),
@@ -255,9 +278,15 @@ export function coldPackEnv<E extends ColdPackEnv>(
 					sql.exec(`DELETE FROM cfw_pack_chunk WHERE digest NOT IN (${marks})`, ...live);
 					sql.exec(`DELETE FROM cfw_pack_root WHERE digest NOT IN (${marks})`, ...live);
 				}
-				return sqlPackSource(sql, pin.digest, pin.length, {
-					maximum: coldPackCacheChunks(site.env.COLD_PACK_CACHE_CHUNKS)
-				});
+				const source = sqlPackSource(
+					() => (site.phpOwner?.current ?? site).sql,
+					pin.digest,
+					pin.length,
+					{ maximum: coldPackCacheChunks(site.env.COLD_PACK_CACHE_CHUNKS) }
+				);
+				const held = stagedSources.get(site) ?? [];
+				stagedSources.set(site, [...held, source]);
+				return source;
 			} catch (error) {
 				log(`cold-pack unavailable, reading the pack from assets: ${String(error)}`);
 				return undefined;

@@ -1,11 +1,17 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { assetRequestCounts, packCachedEnv } from '../../../src/do/lazy-mount';
+import {
+	assetRequestCounts,
+	lazyMountBytes,
+	PACK_INDEX_BYTES,
+	packCachedEnv
+} from '../../../src/do/lazy-mount';
 import {
 	coldPackCacheChunks,
 	ColdPackCorrupt,
 	coldPackEnabled,
 	coldPackEnv,
+	liveBlobBytes,
 	type ColdPackEnv
 } from '../../../src/ops/cold-pack';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
@@ -271,6 +277,64 @@ describe('coldPackEnv', () => {
 		expect(resident).toBe(CHUNK * 2);
 	});
 
+	it('reports the blob bytes a storage-backed layer holds now, beside the ones the mount counted', async () => {
+		const bytes = packBytes(CHUNK * 3);
+		const out = await inObject(freshSite(), async (obj) => {
+			const env: ColdPackEnv = {
+				ASSETS: fakeAssets(bytes).assets,
+				COLD_PACK: '1',
+				COLD_PACK_CACHE_CHUNKS: '2'
+			};
+			const site = siteOf(obj, env);
+			expect(liveBlobBytes(site, 777)).toBeUndefined();
+			const wrapped = coldPackEnv(site, env, { pin: pinOf(bytes) });
+			const source = await wrapped.SQL_PACK_SOURCE?.('drupal-pf');
+			const live = liveBlobBytes(site, 777);
+			const before = live?.();
+			source?.subarray(0, source.length);
+			const after = live?.();
+			coldPackEnv(site, env, { pin: pinOf(bytes) });
+			return { before, after, rebooted: liveBlobBytes(site, 777) };
+		});
+		expect(out).toEqual({ before: 777, after: 777 + CHUNK * 2, rebooted: undefined });
+	});
+
+	it('reads through the instance that owns the interpreter now, not the one that staged the pack', async () => {
+		const bytes = packBytes(CHUNK * 3);
+		const out = await inObject(freshSite(), async (obj) => {
+			const real = obj.sql as unknown as SqlStorage;
+			const log = (name: string, calls: string[]) =>
+				({
+					exec: (...args: Parameters<SqlStorage['exec']>) => {
+						calls.push(name);
+						return real.exec(...args);
+					}
+				}) as unknown as SqlStorage;
+			const first: string[] = [];
+			const second: string[] = [];
+			const owner = { current: { sql: log('first', first) } };
+			const env: ColdPackEnv = {
+				ASSETS: fakeAssets(bytes).assets,
+				COLD_PACK: '1',
+				COLD_PACK_CACHE_CHUNKS: '1'
+			};
+			const site = { sql: owner.current.sql, env, phpOwner: owner };
+			const source = await coldPackEnv(site, env, { pin: pinOf(bytes) }).SQL_PACK_SOURCE?.(
+				'drupal-pf'
+			);
+			// a later instance adopts the interpreter; the old instance's handle would now refuse I/O
+			first.length = 0;
+			owner.current = { sql: log('second', second) };
+			const whole = source?.subarray(0, source.length);
+			return {
+				same: whole ? Buffer.compare(whole, bytes) === 0 : false,
+				first: first.length,
+				second: second.length > 0
+			};
+		});
+		expect(out).toEqual({ same: true, first: 0, second: true });
+	});
+
 	it('refuses an asset that differs from the pin, stages nothing, and answers undefined', async () => {
 		const good = packBytes(CHUNK + 500);
 		const bad = packBytes(CHUNK + 500);
@@ -357,6 +421,29 @@ describe('coldPackEnv', () => {
 			return [attempt(-1, 5), attempt(5, 4), attempt(0, 101), attempt(0.5, 4)];
 		});
 		expect(out).toEqual(['RangeError', 'RangeError', 'RangeError', 'RangeError']);
+	});
+});
+
+describe('lazyMountBytes', () => {
+	const lazy = (blobBytes: number, extra: object = {}) =>
+		({ mode: 'lazy', blobBytes, inflateStats: { residentBytes: 100 }, ...extra }) as never;
+
+	it('counts the pack index for any lazy mount, even one whose blob reads zero', () => {
+		expect(lazyMountBytes(lazy(0)).index).toBe(PACK_INDEX_BYTES);
+		expect(lazyMountBytes(lazy(13_012_361)).index).toBe(PACK_INDEX_BYTES);
+	});
+
+	it('counts nothing for a streaming mount or no mount', () => {
+		expect(lazyMountBytes({ mode: 'streaming' } as never).index).toBe(0);
+		expect(lazyMountBytes(undefined)).toMatchObject({ blob: 0, index: 0, resident: 0 });
+	});
+
+	it('reads the live blob bytes when the mount has them, and the mount-time figure otherwise', () => {
+		let held = 500;
+		expect(lazyMountBytes(lazy(0, { liveBlobBytes: () => held })).blob).toBe(500);
+		held = 900;
+		expect(lazyMountBytes(lazy(0, { liveBlobBytes: () => held })).blob).toBe(900);
+		expect(lazyMountBytes(lazy(1234)).blob).toBe(1234);
 	});
 });
 

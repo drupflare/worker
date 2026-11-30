@@ -1,4 +1,5 @@
 import type { DriverMountResult, LazyMountResult, MountResult } from '@drupflare/cartridge/fs';
+import { liveBlobBytes } from '../ops/cold-pack';
 
 /** bytes of installed-module source held resident before a clean file is dropped again */
 export const INSTALLED_FS_BUDGET_BYTES = 2 * 1024 * 1024;
@@ -20,7 +21,17 @@ export type SiteMountInfo = (MountResult | LazyMountResult) & {
 	driver?: DriverMountResult;
 	/** the shipped opcache cache's system id when the `pack` arm linked one, else absent */
 	opcachePack?: string;
+	/** the blob bytes the mount holds now, set when a layer is served from storage; see `liveBlobBytes` */
+	liveBlobBytes?: () => number;
 };
+
+/** after a mount, lets the ledger read the blob bytes a storage-backed layer holds now instead of at open */
+export function bindLiveBlob(site: { mountInfo?: SiteMountInfo }): void {
+	const info = site.mountInfo;
+	if (!info || !('blobBytes' in info)) return;
+	const live = liveBlobBytes(site, info.blobBytes);
+	if (live) info.liveBlobBytes = live;
+}
 
 /**
  * The JS-side half of what a booted interpreter occupies: file contents are typed arrays on the JS
@@ -29,6 +40,8 @@ export type SiteMountInfo = (MountResult | LazyMountResult) & {
  */
 export function lazyMountBytes(info: SiteMountInfo | undefined): {
 	blob: number;
+	/** the parsed pack index, which a lazy mount holds whether or not the blob is in memory */
+	index: number;
 	budget: number;
 	resident: number;
 	highWater: number;
@@ -40,7 +53,8 @@ export function lazyMountBytes(info: SiteMountInfo | undefined): {
 	const lazy = info && 'blobBytes' in info ? info : undefined;
 	const stats = lazy?.inflateStats;
 	return {
-		blob: lazy?.blobBytes ?? 0,
+		blob: lazy?.liveBlobBytes?.() ?? lazy?.blobBytes ?? 0,
+		index: lazy ? PACK_INDEX_BYTES : 0,
 		budget: lazy?.budgetBytes ?? 0,
 		resident: stats?.residentBytes ?? 0,
 		highWater: stats?.highWaterBytes ?? 0,

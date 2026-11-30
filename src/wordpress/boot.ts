@@ -1,5 +1,10 @@
 import { mountDrupalLazy, mountRecord } from '@drupflare/cartridge/fs';
-import { assetRequestCounts, packCachedEnv, type SiteMountInfo } from '../do/lazy-mount';
+import {
+	assetRequestCounts,
+	bindLiveBlob,
+	packCachedEnv,
+	type SiteMountInfo
+} from '../do/lazy-mount';
 import type { SiteBinary } from '../do/types';
 import { coldPackEnv } from '../ops/cold-pack';
 import { isPaid } from '../ops/plan';
@@ -74,6 +79,7 @@ export async function bootWordpressTree(
 	site.mountInfo = await mountDrupalLazy(binary, mountEnv, {
 		layers: [{ prefix: PREFIX.tree }]
 	});
+	bindLiveBlob(site);
 	FS.rename('/drupal', WORDPRESS_ROOT);
 	for (const dir of [
 		'sites/default/files/php/twig',

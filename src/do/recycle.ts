@@ -3,7 +3,7 @@ import { firstRow } from '../util/sql';
 import { memoryOf, releaseGrowthCap } from './growth/cap';
 import type { RecycleHost } from './host';
 import { isolateAboveBytes, recycleAboveBytes } from './isolate';
-import { PACK_INDEX_BYTES, lazyMountBytes } from './lazy-mount';
+import { lazyMountBytes } from './lazy-mount';
 import type { Row } from './types';
 
 /**
@@ -24,7 +24,7 @@ export function isolateNow(host: RecycleHost): number {
 	const linear = host.heapNow();
 	if (linear === 0) return 0;
 	const lazy = lazyMountBytes(host.mountInfo);
-	return linear + lazy.blob + lazy.resident + (lazy.blob > 0 ? PACK_INDEX_BYTES : 0);
+	return linear + lazy.blob + lazy.resident + lazy.index;
 }
 
 /**

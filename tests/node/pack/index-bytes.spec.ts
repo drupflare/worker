@@ -43,11 +43,11 @@ describe('the pack index constant', () => {
 		// both, because a total the guard reads and a figure an operator reads that disagree is how
 		// a measured number gets quoted against the wrong budget
 		const source = siteDoText();
-		expect(source).toContain('lazy.resident + (lazy.blob > 0 ? PACK_INDEX_BYTES : 0)');
+		expect(source).toContain('lazy.resident + lazy.index');
 		// the receiver is `this` in the class and `site` in a function moved out of it
-		expect(source).toMatch(
-			/index: lazyMountBytes\((?:this|site)\.mountInfo\)\.blob > 0 \? PACK_INDEX_BYTES : 0/
-		);
+		expect(source).toMatch(/index: lazyMountBytes\((?:this|site)\.mountInfo\)\.index/);
+		// counted by the mount being lazy, so a pack served from storage still carries its index
+		expect(sourceOf('src/do/lazy-mount.ts')).toContain('index: lazy ? PACK_INDEX_BYTES : 0');
 	});
 
 	it.runIf(existsSync(INDEX))(

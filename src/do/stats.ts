@@ -18,7 +18,7 @@ import { readGrowthLog } from './growth/log';
 import { laneTimingSummary } from './helpers';
 import { isolateAboveBytes, shimGlobals, spareMemoryBytes } from './isolate';
 import { DEMAND_WINDOWS_KEY, MAIL_FAILURES_KEY } from './keys';
-import { lazyMountBytes, PACK_INDEX_BYTES } from './lazy-mount';
+import { lazyMountBytes } from './lazy-mount';
 import { alarmShape } from './levers';
 import { LANE_TIMING_RING, RECENT_ERROR_STACK_CHARS, RECENT_ERRORS_MAX } from './limits';
 import { updbActive } from './reconcile';
@@ -117,7 +117,7 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 			linear: site.heapNow(),
 			mount: lazyMountBytes(site.mountInfo).blob,
 			// the merged index, measured by retention not file size; see PACK_INDEX_BYTES
-			index: lazyMountBytes(site.mountInfo).blob > 0 ? PACK_INDEX_BYTES : 0,
+			index: lazyMountBytes(site.mountInfo).index,
 			resident: lazyMountBytes(site.mountInfo).resident,
 			total: site.isolateNow(),
 			ceiling: 134_217_728,

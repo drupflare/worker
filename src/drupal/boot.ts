@@ -4,7 +4,7 @@ import {
 	mountDrupalLazy,
 	mountDrupalStreaming
 } from '@drupflare/cartridge/fs';
-import { packCachedEnv } from '../do/lazy-mount';
+import { bindLiveBlob, packCachedEnv } from '../do/lazy-mount';
 import { migrateEngine } from '../do/levers';
 import { mountInstalledModules } from '../do/packages';
 import type { SiteBinary } from '../do/types';
@@ -60,6 +60,7 @@ export async function bootDrupalTree(
 					// would spend 6.47 MB and a subrequest)
 					database: migrateEngine(undefined, site.env) === 'php'
 				});
+	bindLiveBlob(site);
 	site.mountInfo.driver = await mountDriver(binary, site.env);
 	// opcache looks in /tmp/<system id>; the layer sits beside the tree, so a link joins them
 	const opcLayer =

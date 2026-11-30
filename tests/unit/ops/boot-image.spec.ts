@@ -157,6 +157,41 @@ describe('chunking and the index', () => {
 	});
 });
 
+describe('an extent image index', () => {
+	const extentIndex = () => chunkBootImage(imageOf([1, 2]), { ...META, extentPages: 40 }).index;
+
+	it('records the pages the heap was rewritten for, as version 2', () => {
+		const index = extentIndex();
+		expect(index.version).toBe(2);
+		expect(index.extent).toEqual({ pages: 40 });
+		expect(parseBootImageIndex(JSON.parse(JSON.stringify(index)))).toEqual(index);
+	});
+
+	it('keeps an image with no extent at version 1 with no extent field', () => {
+		const { index } = chunkBootImage(imageOf([1, 2]), META);
+		expect(index.version).toBe(1);
+		expect('extent' in index).toBe(false);
+	});
+
+	it('refuses extent pages that are not the memory the image needs', () => {
+		expect(() => chunkBootImage(imageOf([1]), { ...META, extentPages: 39 })).toThrow(
+			RangeError
+		);
+	});
+
+	it.each([
+		['extent needs index version 2', (i: any) => ({ ...i, version: 1 })],
+		['version 2 needs an extent', (i: any) => ({ ...i, extent: undefined })],
+		['extent pages do not equal byteLength', (i: any) => ({ ...i, extent: { pages: 39 } })],
+		['extent pages do not equal byteLength', (i: any) => ({ ...i, extent: { pages: 'x' } })],
+		['extent pages do not equal byteLength', (i: any) => ({ ...i, extent: null })]
+	])('rejects an index that says %s', (reason, edit) => {
+		const result = parseBootImageIndex(edit(extentIndex()));
+		expect(typeof result).toBe('string');
+		expect(result as string).toContain(reason);
+	});
+});
+
 describe('applying an image', () => {
 	const build = (pages: number[], chunkPages = 2) => {
 		const { index, files } = chunkBootImage(imageOf(pages), META, chunkPages);

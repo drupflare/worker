@@ -33,10 +33,13 @@ export type BootImageChunk = { file: string; pages: number[]; hashes: number[] }
 
 /** `index.json`: what the image is for, what it needs, and the JS-side state its heap names */
 export type BootImageIndex = {
-	version: 1;
+	/** 2 when the image carries an {@link BootImageIndex.extent}, 1 otherwise */
+	version: 1 | 2;
 	pageBytes: number;
 	/** the memory the image needs, larger than the boot memory once the bake's render grew it */
 	byteLength: number;
+	/** set when the heap was rewritten to run in exactly `pages` pages; `byteLength` equals them */
+	extent?: { pages: number };
 	/** what the heap was built against; see {@link bootImageContext} */
 	context: string;
 	chunks: BootImageChunk[];
@@ -129,10 +132,17 @@ export class BootImageError extends Error {
 export function parseBootImageIndex(value: unknown): BootImageIndex | string {
 	const v = value as Partial<BootImageIndex> | null;
 	if (!v || typeof v !== 'object') return 'index is not an object';
-	if (v.version !== 1) return `index version ${String(v.version)}`;
+	if (v.version !== 1 && v.version !== 2) return `index version ${String(v.version)}`;
 	if (v.pageBytes !== WASM_PAGE_BYTES) return `page size ${String(v.pageBytes)}`;
 	if (!Number.isInteger(v.byteLength) || (v.byteLength as number) % WASM_PAGE_BYTES !== 0)
 		return 'byteLength is not a whole number of pages';
+	if (v.version === 2 && v.extent === undefined) return 'index version 2 needs an extent';
+	if (v.extent !== undefined) {
+		if (v.version !== 2) return 'extent needs index version 2';
+		const pages = (v.extent as { pages?: unknown } | null)?.pages;
+		if (!Number.isInteger(pages) || (pages as number) * WASM_PAGE_BYTES !== v.byteLength)
+			return 'extent pages do not equal byteLength';
+	}
 	if (typeof v.context !== 'string' || v.context === '') return 'no context';
 	if (!Array.isArray(v.chunks) || v.chunks.length === 0) return 'no chunks';
 	if (!Array.isArray(v.streams) || !Array.isArray(v.handles)) return 'no stream or handle record';
@@ -236,17 +246,26 @@ export async function applyBootImage(
  */
 export function chunkBootImage(
 	image: { byteLength: number; pages: number[]; data: Uint8Array },
-	meta: { context: string; streams: StreamRecord[]; handles: HandleRecord[] },
+	meta: {
+		context: string;
+		streams: StreamRecord[];
+		handles: HandleRecord[];
+		/** the image's memory in pages when its heap was rewritten to run there */
+		extentPages?: number;
+	},
 	chunkPages = BOOT_IMAGE_CHUNK_PAGES
 ): { index: BootImageIndex; files: Record<string, Uint8Array> } {
 	if (!Number.isInteger(chunkPages) || chunkPages < 1)
 		throw new RangeError('chunkPages must be a positive integer');
 	if (image.data.length !== image.pages.length * WASM_PAGE_BYTES)
 		throw new RangeError('data is not pages.length pages');
+	if (meta.extentPages !== undefined && meta.extentPages * WASM_PAGE_BYTES !== image.byteLength)
+		throw new RangeError('extentPages is not byteLength in pages');
 	const index: BootImageIndex = {
-		version: 1,
+		version: meta.extentPages === undefined ? 1 : 2,
 		pageBytes: WASM_PAGE_BYTES,
 		byteLength: image.byteLength,
+		...(meta.extentPages === undefined ? {} : { extent: { pages: meta.extentPages } }),
 		context: meta.context,
 		chunks: [],
 		streams: meta.streams,

@@ -5,7 +5,7 @@ import { recordGrowthRefusal } from './growth/log';
 import { effectBase } from './growth/retry';
 import type { RunHost } from './host';
 import { backgroundPhpHold, fillSettleMs } from './levers';
-import { canRunSlice, runSlice, sliceRollbackEnabled } from './slice';
+import { abortsSlice, canRunSlice, runSlice, sliceRollbackEnabled } from './slice';
 import type { Payload } from './types';
 
 /** the end of the young-interpreter hold on background PHP, or undefined when there is none */
@@ -66,7 +66,7 @@ export async function run(
 					inst,
 					host.storage,
 					code,
-					(e) => isTrap(e) || refused(e),
+					(e) => isTrap(e) || refused(e) || abortsSlice(e),
 					after && (() => after(host.out.join('')))
 				).ret
 			: await inst.php._run(code);
@@ -86,7 +86,11 @@ export async function run(
 			host.lastRet = kept;
 		}
 	} catch (e) {
-		if (isTrap(e)) {
+		if (abortsSlice(e)) {
+			// a host import threw through the interpreter: its frames are half unwound, so it goes
+			if (sliced && !committed) host.forwardBuffer = forwardBefore;
+			host.dropInterpreter();
+		} else if (isTrap(e)) {
 			if (sliced && !committed) host.forwardBuffer = forwardBefore;
 			host.trappedRuns = (host.trappedRuns ?? 0) + 1;
 			host.lastTrap = { at: host.nowMs(), message: errorMessage(e) };

@@ -24,6 +24,15 @@ export function sliceRollbackEnabled(env: SiteEnv | undefined): boolean {
 	return String(env?.GROWTH_ROLLBACK ?? '') !== '0';
 }
 
+/**
+ * Whether an error a host import threw through the interpreter ends the slice and undoes it. The
+ * pager's spill budget and a translation miss do: they leave the wasm frames half unwound, so the
+ * run cannot go on and what it wrote cannot stay.
+ */
+export function abortsSlice(e: unknown): boolean {
+	return (e as { abortsSlice?: unknown } | undefined)?.abortsSlice === true;
+}
+
 /** the part of an interpreter a slice needs */
 export interface SliceInstance {
 	php: { flush(): void; clock?: { resync(): void } };

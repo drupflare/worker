@@ -3,6 +3,7 @@ export const MISS_ENTRY = -1;
 export const TABLE_ENTRIES = 65536;
 
 export class TranslationMiss extends Error {
+	readonly abortsSlice = true;
 	address: number;
 	bytes: number;
 	constructor(address: number, bytes: number, what = 'page miss') {

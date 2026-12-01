@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { GROWTH_REFUSED_HEADER, GrowthRefused, ROLLED_BACK_HEADER } from '../../src/do/growth/cap';
+import type { RunHost } from '../../src/do/host';
+import { run } from '../../src/do/run';
 import {
+	abortsSlice,
 	canRunSlice,
 	deferEffect,
 	runSlice,
@@ -8,6 +11,8 @@ import {
 	sliceRunning,
 	type SliceInstance
 } from '../../src/do/slice';
+import { SpillBudgetSpent } from '../../src/elastic/packed-store';
+import { TranslationMiss } from '../../src/elastic/translation-host';
 import type { SiteEnv } from '../../src/env';
 import { freshSite, inObject, type ServeDo } from '../helpers/serve-do';
 
@@ -490,5 +495,82 @@ describe('the effect outbox', () => {
 		expect(sliceRollbackEnabled(undefined)).toBe(true);
 		expect(sliceRollbackEnabled({ GROWTH_ROLLBACK: '0' } as SiteEnv)).toBe(false);
 		expect(sliceRollbackEnabled({ GROWTH_ROLLBACK: '1' } as SiteEnv)).toBe(true);
+	});
+});
+
+describe('an error a host import throws through the interpreter', () => {
+	const storage = () => {
+		const rows: string[] = [];
+		return {
+			rows,
+			transactionSync<T>(fn: () => T): T {
+				const mark = rows.length;
+				try {
+					return fn();
+				} catch (e) {
+					rows.length = mark;
+					throw e;
+				}
+			}
+		};
+	};
+	/** the part of a host `run()` reads, around an interpreter whose call throws */
+	const host = (s: ReturnType<typeof storage>, thrown: () => Error) => {
+		const state = { dropped: 0 };
+		const inst = {
+			php: { flush() {} },
+			binary: {
+				ccall() {
+					s.rows.push('w');
+					throw thrown();
+				}
+			}
+		};
+		const h = {
+			ensurePhp: async () => inst,
+			effectBase: {},
+			out: [] as string[],
+			env: {},
+			growthCap: 1,
+			growthExempt: 0,
+			storage: s,
+			nowMs: () => 0,
+			noteError() {},
+			dropInterpreter: () => {
+				state.dropped += 1;
+			}
+		} as unknown as RunHost;
+		return { h, state };
+	};
+
+	it('names the pager errors as aborting and nothing else', () => {
+		expect(abortsSlice(new SpillBudgetSpent(1))).toBe(true);
+		expect(abortsSlice(new TranslationMiss(0, 1))).toBe(true);
+		expect(abortsSlice(new Error('trap'))).toBe(false);
+		expect(abortsSlice(undefined)).toBe(false);
+	});
+
+	it('rolls back the slice, drops the interpreter and rethrows', async () => {
+		const s = storage();
+		const { h, state } = host(s, () => new SpillBudgetSpent(7));
+		await expect(run(h, '<?php 1;')).rejects.toBeInstanceOf(SpillBudgetSpent);
+		expect(s.rows, 'a spill refusal kept the rows the slice wrote').toEqual([]);
+		expect(state.dropped).toBe(1);
+	});
+
+	it('does the same for a translation miss', async () => {
+		const s = storage();
+		const { h, state } = host(s, () => new TranslationMiss(4096, 4));
+		await expect(run(h, '<?php 1;')).rejects.toBeInstanceOf(TranslationMiss);
+		expect(s.rows).toEqual([]);
+		expect(state.dropped).toBe(1);
+	});
+
+	it('leaves an ordinary error as it was: the rows commit and the interpreter stays', async () => {
+		const s = storage();
+		const { h, state } = host(s, () => new Error('from a host import'));
+		await expect(run(h, '<?php 1;')).rejects.toThrow('from a host import');
+		expect(s.rows).toEqual(['w']);
+		expect(state.dropped).toBe(0);
 	});
 });

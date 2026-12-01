@@ -176,6 +176,44 @@ export function bootImageVerdict(
 	return { use: true };
 }
 
+/**
+ * Cold boots by what they did with the published image, for one incarnation.
+ *
+ * `plain` is every boot that never tried the image, by the planner's reason; `refused` is every
+ * boot that tried and fell back to a plain one, by the restore's reason.
+ */
+export type BootImageTally = {
+	restored: number;
+	plain: Record<string, number>;
+	refused: Record<string, number>;
+};
+
+/** distinct reasons a tally keeps before the rest are counted under `other` */
+export const TALLY_REASONS = 16;
+
+/** a reason cut at its first colon, so a message that names a value stays one key */
+export function tallyReason(reason: string): string {
+	const at = reason.indexOf(':');
+	return (at < 0 ? reason : reason.slice(0, at)).slice(0, 80);
+}
+
+/** the tally after one more boot; `planned` says the boot tried to restore an image */
+export function tallyBootImage(
+	tally: BootImageTally | undefined,
+	boot: { used: boolean; planned: boolean; reason: string }
+): BootImageTally {
+	const next: BootImageTally = tally ?? { restored: 0, plain: {}, refused: {} };
+	if (boot.used) {
+		next.restored += 1;
+		return next;
+	}
+	const bin = boot.planned ? next.refused : next.plain;
+	const key = tallyReason(boot.reason);
+	const named = key in bin || Object.keys(bin).length < TALLY_REASONS ? key : 'other';
+	bin[named] = (bin[named] ?? 0) + 1;
+	return next;
+}
+
 /** fetches one chunk file by name */
 export type ChunkFetch = (file: string) => Promise<Uint8Array>;
 

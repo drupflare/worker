@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WASM_PAGE_BYTES } from '../../../src/db/heap-store';
 import {
 	BootImageError,
+	TALLY_REASONS,
 	applyBootImage,
 	bootImageContext,
 	bootImageVerdict,
@@ -10,6 +11,8 @@ import {
 	pageHash,
 	parseBootImageIndex,
 	settingsDigest,
+	tallyBootImage,
+	tallyReason,
 	type BootImageIndex
 } from '../../../src/ops/boot-image';
 
@@ -277,5 +280,46 @@ describe('applying an image', () => {
 		const { index } = build([1]);
 		const typed: BootImageIndex = index;
 		expect(typed.chunks).toHaveLength(1);
+	});
+});
+
+describe('the boot tally', () => {
+	it('counts a restore, a plain boot by reason and a refusal by reason', () => {
+		let tally = tallyBootImage(undefined, {
+			used: true,
+			planned: true,
+			reason: 'wordpress image, context equal'
+		});
+		tally = tallyBootImage(tally, {
+			used: true,
+			planned: true,
+			reason: 'wordpress image, context equal'
+		});
+		tally = tallyBootImage(tally, { used: false, planned: false, reason: 'context differs' });
+		tally = tallyBootImage(tally, { used: false, planned: false, reason: 'context differs' });
+		tally = tallyBootImage(tally, { used: false, planned: false, reason: 'off' });
+		tally = tallyBootImage(tally, { used: false, planned: true, reason: 'rekey failed' });
+		expect(tally).toEqual({
+			restored: 2,
+			plain: { 'context differs': 2, off: 1 },
+			refused: { 'rekey failed': 1 }
+		});
+	});
+
+	it('keys a reason that carries a value by the words before the colon', () => {
+		expect(tallyReason('extent verification failed: break is 1, the image is 2')).toBe(
+			'extent verification failed'
+		);
+		expect(tallyReason('a replica boots plain')).toBe('a replica boots plain');
+	});
+
+	it('keeps a bounded number of distinct reasons and counts the rest as other', () => {
+		let tally = tallyBootImage(undefined, { used: false, planned: false, reason: 'r0' });
+		for (let i = 1; i < TALLY_REASONS + 5; i++)
+			tally = tallyBootImage(tally, { used: false, planned: false, reason: `r${i}` });
+		tally = tallyBootImage(tally, { used: false, planned: false, reason: 'r0' });
+		expect(Object.keys(tally.plain)).toHaveLength(TALLY_REASONS + 1);
+		expect(tally.plain['other']).toBe(5);
+		expect(tally.plain['r0']).toBe(2);
 	});
 });

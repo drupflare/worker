@@ -290,6 +290,7 @@ export async function restoreBootImage(
 			bytesWritten: written
 		};
 	}
+	// the platform clock stands still across synchronous code, so this is the wait on the asset store
 	const applyMs = Date.now() - t0;
 	// before the rekey run, which may grow the memory and detach this view
 	const memoryPages = live.length / WASM_PAGE_BYTES;

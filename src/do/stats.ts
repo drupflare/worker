@@ -76,6 +76,8 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		spareMemoryBytes: spareMemoryBytes(),
 		// what the last cold boot decided about the published boot image, and why
 		bootImage: site.bootImage ?? null,
+		// every cold boot of this incarnation by outcome: restored, plain by reason, refused by reason
+		bootImageTally: site.bootImageTally ?? null,
 		lastOpsJob: site.lastOpsJob ?? null,
 		rangeErrors: site.rangeErrors,
 		recentErrors: site.recentErrors,

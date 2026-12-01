@@ -140,6 +140,7 @@ Every variable and binding on the configuration pages, once each.
 | `CONTINUATION_STORE`            | `derived` (`plain`)                   | [Runtime](runtime.md#continuations)                      |
 | `CONTINUATION_TRACE`            | off (`1` logs each slice phase)       | [Runtime](runtime.md#continuations)                      |
 | `ELASTIC_TRIGGER`               | off (`refusal`, `always`)             | [Runtime](runtime.md#paged-interpreter)                  |
+| `REBUILD_STEPPED`               | off (`1` steps the container compile) | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_FRAMES`                | unset                                 | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_ARM`                   | `call`                                | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_STORE`                 | `tiered:8` (`packed:6`, `derived`)    | [Runtime](runtime.md#paged-interpreter)                  |

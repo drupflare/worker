@@ -68,7 +68,23 @@ With `ARENA_PLANNER=1`, a table `cfw_weight` in the object's SQLite records each
 
 ## What it does not cover
 
-Only stepped steps and inline serve renders page. A first run, a cache flush, an export and an import run flat, so a route that needs more memory than the isolate holds and is neither stepped nor served inline is not helped. A chain that began flat cannot move to the pager mid-step. No request moves from the native lane to the paged lane in flight: a refused grow is not a park point, because the allocator raises a PHP fatal before the host can park.
+Only stepped steps and inline serve renders page, and with `REBUILD_STEPPED=1` the container compile, the owner's cache flush and a claim's module install (when a module is still owed) are stepped (see [The container rebuild](#the-container-rebuild)). The admin form's "Clear all caches" (an inline serve), an export and an import run flat, so a route that needs more memory than the isolate holds and is neither stepped nor served inline is not helped. A chain that began flat cannot move to the pager mid-step. No request moves from the native lane to the paged lane in flight: a refused grow is not a park point, because the allocator raises a PHP fatal before the host can park.
+
+## The container rebuild
+
+The container compile is the peak of every heavy varbase phase: a first boot of a claimed site, a cache flush and a module enable each end in `DrupalKernel::boot()` or `rebuildContainer()` compiling it. With `REBUILD_STEPPED=1` the compile runs as a stepped job named `cfw_rebuild`, in the same job slot and through the same runner as a module enable, so it takes a first attempt flat under the growth cap, a paged re-run after a refusal, and cuts at the poll budget.
+
+- `/__rebuild?kind=container` (the default) runs one step, `rebuild_container`: a fresh kernel is flagged for rebuild before it boots, so `boot()` compiles and overwrites the stored row and never reads it. A run that does not finish leaves the old row in place.
+- `/__rebuild?kind=flush` runs the eleven steps of `drupal_flush_all_caches()` as the update chain already splits them (`UPDB_FLUSH_STEPS`), the `container` step among them. A finished flush bumps the page generation.
+- `/__firstrun` starts `claim_install` when the driver module or drupflare is not yet enabled. The step boots the kernel and runs the claim's module install; the install reboots the kernel, which compiles and stores the container. The claim answers 503 while the step runs, and a later `/__firstrun` finishes the claim. The admin password is minted only by the call that finishes the claim, so a held call mints nothing.
+- Each call advances the job one invocation and answers 202 with `retry-after` until it ends, as `/__enable` does. `status=1` reads the job and how the last one ended; `abandon=1` removes the job.
+- A job that ends refused or failed is abandoned and recorded in `rebuild_last`. The committed steps stay, a rolled-back step leaves nothing, and an automatic start is skipped until `abandon=1` clears the record, so a site that cannot page keeps today's behaviour.
+
+While a job is stored, a request that needs the container answers 503 with `retry-after` and `x-cfw-rebuild: running`, and `/__enable` answers 409. A cached page still answers. Two starts are automatic: a render or an alarm that finds `cache_container` empty stores the job, and the alarm drives it one invocation per firing; `/__firstrun` answers 503 the same way while the module install or the container is owed, and the claim runs once the job ends. Reconciliation's `container-driver-digest` step empties the row when the driver pack moves, which is the usual way a site reaches the first case.
+
+What it does not cover: the admin form's flush is still an inline serve; `/__ops`, `/__updb` and `/__enable` boot a kernel themselves; and a claim that finds another stepped job holding the slot runs its module install inline.
+
+Measured on stock Drupal in workerd on a Mac (n=1 for the cut counts): the compile cut five times at 1,000,000 polls on the paged interpreter and stored the same row as the native compile, byte for byte. Stock Drupal compiles its container inside the 64 MiB the interpreter boots with, so no cap refuses the compile there, and a cap at the boot size refused the router step of a flush in a direct run but not in a cut chain (65.4 MiB against 64, near the line). The specs inject the refusal at the step that holds the peak on a varbase-sized site. A varbase-sized site refusing the compile itself is a deployed read.
 
 ## The serve path
 
@@ -114,7 +130,7 @@ Varbase has not run on any part of Keel. Its first render needs about 95 MiB of 
 ## What a deployed read must settle
 
 - The platform's memory reading for the paged arm. Locally the compiled module decodes to 20.7 MiB and the pager structures are about 0.5 MiB; whether the platform charges the module, the frames and the pool as measured here is unknown.
-- Whether V8's tier-up compile memory, about 65 MiB at its peak on the tuned interpreter locally, is charged by the meter. A deployed series reads about 24 MiB more with a workload than without, which fits but does not prove it.
+- Whether V8's tier-up compile memory, about 65 MiB at its peak on the tuned interpreter locally, is charged by the meter. A deployed series of 17 objects could not say: boot-only objects read 124 and 135 MiB against a 93.7 MiB isolate total, meter rows arrive 6 to 15 minutes late with no minute alignment, and neither alignment rule covered the drive in 8 of 17 objects. A read that holds the object alive and drives at a known second is needed.
 - Whether a slice of the default poll budget fits the invocation at the paged rate.
 - Whether the `x-elastic-*` headers survive the front worker.
 - The spill rows a step writes at the frame count chosen for a real site. Stock Drupal wrote 6,213 to 24,998 per step on `tiered` at 512 and 384 frames, and 11,764 and 20,761 on `packed`.

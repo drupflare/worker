@@ -43,6 +43,13 @@ export interface ExecOptions {
 	atomic?: <T>(fn: () => T) => T;
 }
 
+/**
+ * The most writes one transaction holds. Each write after the first is answered by replaying the
+ * held ones inside a host transaction that is then rolled back, so the cost of a transaction of n
+ * writes grows with n squared; past this a write is refused by name instead of billing the rows.
+ */
+export const TX_BUFFER_MAX = 100;
+
 /** statements longer than this are never cached, because their literals are user data */
 export const CACHE_MAX_SQL = 512;
 
@@ -93,8 +100,6 @@ function lookup(sql: string, state: MysqlState): Translation {
 	}
 	return translation;
 }
-
-type ErrorReply = Extract<MysqlReply, { ok: false }>;
 
 /** the MySQL error WordPress would see for a SQLite failure */
 export function mapSqliteError(message: string, state: MysqlState, sql = ''): ErrorReply {
@@ -155,9 +160,12 @@ function tail(meters: Meters): { rowsRead: number; rowsWritten: number } {
 	return { rowsRead: meters.read, rowsWritten: meters.written };
 }
 
-function perform(plan: Plan, run: SqlRun, state: MysqlState, options: ExecOptions): MysqlReply {
+function apply(plan: Plan, run: SqlRun, state: MysqlState, options: ExecOptions): MysqlReply {
 	const meters: Meters = { read: 0, written: 0 };
 	switch (plan.kind) {
+		case 'transaction':
+		case 'lock':
+			throw new Error(`${plan.kind} is handled before apply()`);
 		case 'error':
 			return plan.refused === undefined
 				? { ok: false, errno: plan.errno, sqlstate: plan.sqlstate, error: plan.message }
@@ -265,6 +273,175 @@ function perform(plan: Plan, run: SqlRun, state: MysqlState, options: ExecOption
 			return { ok: true, kind: 'none', ...tail(meters) };
 		}
 	}
+}
+
+type ErrorReply = Extract<MysqlReply, { ok: false }>;
+
+const refusal = (refused: string, error: string): ErrorReply => ({
+	ok: false,
+	errno: 1235,
+	sqlstate: '42000',
+	error,
+	refused
+});
+
+/** thrown to roll a speculative run back; carries what the run answered */
+class Speculated {
+	constructor(readonly reply: MysqlReply) {}
+}
+
+/** runs fn inside a host transaction and rolls it back, keeping only the reply */
+function speculate(atomic: NonNullable<ExecOptions['atomic']>, fn: () => MysqlReply): MysqlReply {
+	try {
+		atomic(() => {
+			throw new Speculated(fn());
+		});
+	} catch (e) {
+		if (e instanceof Speculated) return e.reply;
+		throw e;
+	}
+	throw new Error('a speculative run returned without throwing');
+}
+
+/** adds the rows a replay spent to the reply of the statement that needed it */
+function addMeters(reply: MysqlReply, extra: Meters): MysqlReply {
+	if (!reply.ok) return reply;
+	return {
+		...reply,
+		rowsRead: (reply.rowsRead ?? 0) + extra.read,
+		rowsWritten: (reply.rowsWritten ?? 0) + extra.written
+	};
+}
+
+function replay(state: MysqlState, run: SqlRun, meters: Meters): void {
+	for (const steps of state.tx?.writes ?? [])
+		for (const step of steps) runStep(run, step, meters);
+}
+
+/** applies the held writes in one host transaction and ends the transaction */
+function commit(run: SqlRun, state: MysqlState, options: ExecOptions): MysqlReply {
+	const meters: Meters = { read: 0, written: 0 };
+	const tx = state.tx;
+	state.tx = undefined;
+	if (tx === undefined || tx.writes.length === 0) return { ok: true, kind: 'none' };
+	const body = () => {
+		for (const steps of tx.writes) for (const step of steps) runStep(run, step, meters);
+	};
+	(options.atomic as NonNullable<ExecOptions['atomic']>)(body);
+	return { ok: true, kind: 'none', ...tail(meters) };
+}
+
+function transaction(
+	plan: Extract<Plan, { kind: 'transaction' }>,
+	run: SqlRun,
+	state: MysqlState,
+	options: ExecOptions
+): MysqlReply {
+	const none: MysqlReply = { ok: true, kind: 'none' };
+	switch (plan.op) {
+		case 'begin': {
+			if (options.atomic === undefined) {
+				return refusal(
+					'transaction',
+					'this host cannot run a transaction: it passes no atomic runner'
+				);
+			}
+			const done = commit(run, state, options);
+			state.locked = undefined;
+			state.tx = { writes: [], savepoints: [], readOnly: plan.readOnly === true };
+			return done;
+		}
+		case 'commit':
+			return commit(run, state, options);
+		case 'rollback':
+			state.tx = undefined;
+			return none;
+		case 'savepoint': {
+			const tx = state.tx;
+			if (tx === undefined) return none;
+			tx.savepoints = tx.savepoints.filter((s) => s.name !== plan.name);
+			tx.savepoints.push({ name: plan.name as string, at: tx.writes.length });
+			return none;
+		}
+		case 'release':
+		case 'rollback-to': {
+			const tx = state.tx;
+			const at = tx?.savepoints.findIndex((s) => s.name === plan.name) ?? -1;
+			if (tx === undefined || at < 0) {
+				return {
+					ok: false,
+					errno: 1305,
+					sqlstate: '42000',
+					error: `SAVEPOINT ${plan.name} does not exist`
+				};
+			}
+			if (plan.op === 'release') {
+				tx.savepoints.length = at;
+			} else {
+				tx.writes.length = (tx.savepoints[at] as { at: number }).at;
+				tx.savepoints.length = at + 1;
+			}
+			return none;
+		}
+	}
+}
+
+function lock(
+	plan: Extract<Plan, { kind: 'lock' }>,
+	run: SqlRun,
+	state: MysqlState,
+	options: ExecOptions
+): MysqlReply {
+	if (plan.op === 'lock') {
+		const done = commit(run, state, options);
+		state.locked = plan.tables;
+		return done;
+	}
+	if (state.locked === undefined) return { ok: true, kind: 'none' };
+	state.locked = undefined;
+	return commit(run, state, options);
+}
+
+function perform(plan: Plan, run: SqlRun, state: MysqlState, options: ExecOptions): MysqlReply {
+	if (plan.kind === 'transaction') return transaction(plan, run, state, options);
+	if (plan.kind === 'lock') return lock(plan, run, state, options);
+	const tx = state.tx;
+	if (tx === undefined) return apply(plan, run, state, options);
+	const atomic = options.atomic as NonNullable<ExecOptions['atomic']>;
+	if (plan.kind === 'ddl') {
+		// DDL ends the transaction first, as MySQL does
+		commit(run, state, options);
+		return apply(plan, run, state, options);
+	}
+	const held = tx.writes.length > 0;
+	const body = () => {
+		const meters: Meters = { read: 0, written: 0 };
+		if (held) replay(state, run, meters);
+		return addMeters(apply(plan, run, state, options), meters);
+	};
+	if (plan.kind === 'write') {
+		if (tx.readOnly) {
+			return {
+				ok: false,
+				errno: 1792,
+				sqlstate: '25006',
+				error: 'Cannot execute statement in a READ ONLY transaction.'
+			};
+		}
+		if (tx.writes.length >= TX_BUFFER_MAX) {
+			return refusal(
+				'transaction-too-large',
+				`a transaction holds at most ${TX_BUFFER_MAX} writes`
+			);
+		}
+		const reply = speculate(atomic, body);
+		if (reply.ok) tx.writes.push(plan.steps);
+		return reply;
+	}
+	if (plan.kind === 'read' || plan.kind === 'found-rows') {
+		return held ? speculate(atomic, body) : apply(plan, run, state, options);
+	}
+	return apply(plan, run, state, options);
 }
 
 /**

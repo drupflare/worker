@@ -66,7 +66,16 @@ export type Plan =
 			rows: number;
 			odku?: { probe: Step };
 	  }
-	| { kind: 'ddl'; steps: Step[]; effect: Effect };
+	| { kind: 'ddl'; steps: Step[]; effect: Effect }
+	| {
+			kind: 'transaction';
+			op: 'begin' | 'commit' | 'rollback' | 'savepoint' | 'release' | 'rollback-to';
+			/** the savepoint a savepoint op names */
+			name?: string;
+			/** START TRANSACTION READ ONLY */
+			readOnly?: boolean;
+	  }
+	| { kind: 'lock'; op: 'lock' | 'unlock'; tables: string[] };
 
 /** the result of translating one MySQL statement */
 export interface Translation {
@@ -97,6 +106,15 @@ export function createDatabaseState(): DatabaseState {
 	};
 }
 
+/** the writes a session holds while a transaction is open */
+export interface TransactionState {
+	/** the SQLite steps of each write the session accepted, in order; COMMIT replays them */
+	writes: Step[][];
+	/** savepoint names with the length of `writes` when each was set, oldest first */
+	savepoints: { name: string; at: number }[];
+	readOnly: boolean;
+}
+
 /** the per-connection state a translation reads, plus the database state it shares */
 export interface MysqlState {
 	sqlMode: string;
@@ -109,6 +127,10 @@ export interface MysqlState {
 	maxStatementBytes: number;
 	maxParams: number;
 	maxLikeBytes: number;
+	/** the open transaction, or undefined in autocommit */
+	tx: TransactionState | undefined;
+	/** the tables the last LOCK TABLES named, or undefined when none is held */
+	locked: string[] | undefined;
 }
 
 /** the MySQL 8 default session mode, which is what a connection starts with */
@@ -128,6 +150,8 @@ export function createState(options: Partial<MysqlState> = {}): MysqlState {
 		maxStatementBytes: 99_000,
 		maxParams: 100,
 		maxLikeBytes: 50,
+		tx: undefined,
+		locked: undefined,
 		...options
 	};
 }
@@ -225,8 +249,12 @@ const KEYWORDS_BEFORE_PAREN = new Set([
 	'INTERVAL',
 	'IGNORE',
 	'VALUES',
-	'VALUE'
+	'VALUE',
+	'OVER'
 ]);
+
+/** window functions that take no argument and read the same on SQLite 3.25 and later */
+const WINDOW_FUNCTIONS = new Set(['ROW_NUMBER', 'RANK', 'DENSE_RANK']);
 
 /** functions whose SQLite behaviour is the MySQL behaviour for the arguments WordPress passes */
 const PASS_THROUGH_FUNCTIONS = new Set([
@@ -817,6 +845,14 @@ class Rewriter {
 			out.push(')');
 			return close + 1;
 		}
+		if (WINDOW_FUNCTIONS.has(name)) {
+			if (args.length > 0 || upper(this.tokens[this.next(close + 1)]) !== 'OVER') {
+				throw new Refusal('function-form', `${name} without OVER`);
+			}
+			this.note('fn-window');
+			out.push(nameToken.text, '()');
+			return close + 1;
+		}
 		switch (name) {
 			case 'CONCAT': {
 				if (args.length === 0) throw new Refusal('syntax-error', 'CONCAT()', 1064, '42000');
@@ -827,6 +863,18 @@ class Rewriter {
 					out.push(...wrap(trimmed(arg(n))));
 				});
 				out.push(')');
+				return close + 1;
+			}
+			case 'CONCAT_WS': {
+				if (args.length < 2) throw new Refusal('function-form', 'CONCAT_WS arguments');
+				this.note('fn-concat-ws');
+				const sep = wrap(trimmed(arg(0)));
+				out.push('CASE WHEN ', ...sep, ' IS NULL THEN NULL ELSE substr(');
+				for (let n = 1; n < args.length; n++) {
+					if (n > 1) out.push(' || ');
+					out.push('COALESCE(', ...sep, ' || ', ...wrap(trimmed(arg(n))), ", '')");
+				}
+				out.push(', length(', ...sep, ') + 1) END');
 				return close + 1;
 			}
 			case 'SUBSTRING':
@@ -916,6 +964,25 @@ class Rewriter {
 					out.push(' WHEN (', ...trimmed(arg(n)), `) THEN ${n}`);
 				}
 				out.push(' ELSE 0 END');
+				return close + 1;
+			}
+			case 'ROUND': {
+				const digits = args.length === 2 ? trimmed(arg(1)).join('') : '0';
+				if (args.length < 1 || args.length > 2 || !/^\d+$/.test(digits)) {
+					throw new Refusal(
+						'function-form',
+						'ROUND with a digits argument that is not a literal'
+					);
+				}
+				this.note('fn-round');
+				out.push('round(', ...trimmed(arg(0)), `, ${digits})`);
+				return close + 1;
+			}
+			case 'CHAR_LENGTH':
+			case 'CHARACTER_LENGTH': {
+				if (args.length !== 1) throw new Refusal('function-form', `${name} arguments`);
+				this.note('fn-char-length');
+				out.push('length(', ...trimmed(arg(0)), ')');
 				return close + 1;
 			}
 			case 'LENGTH': {
@@ -1276,20 +1343,22 @@ class StatementTranslator {
 			case 'ALTER':
 				throw new Refusal('alter-table', this.sql.slice(0, 40));
 			case 'TRUNCATE':
-				throw new Refusal('truncate', this.sql.slice(0, 40));
+				plan = this.truncate();
+				break;
 			case 'RENAME':
 				throw new Refusal('alter-table', 'RENAME TABLE');
 			case 'BEGIN':
 			case 'START':
 			case 'COMMIT':
 			case 'ROLLBACK':
-				throw new Refusal('transaction', lead);
 			case 'SAVEPOINT':
 			case 'RELEASE':
-				throw new Refusal('savepoint', lead);
+				plan = this.transaction(lead);
+				break;
 			case 'LOCK':
 			case 'UNLOCK':
-				throw new Refusal('lock-tables', lead);
+				plan = this.lockTables(lead);
+				break;
 			case 'LOAD':
 				throw new Refusal('load-data', lead);
 			case 'CALL':
@@ -1330,6 +1399,134 @@ class StatementTranslator {
 	private note(id: string, enabled = true): void {
 		if (enabled) this.r.note(id);
 	}
+
+	// #region transactions and table locks
+
+	/** throws unless the statement ends at significant token n */
+	private endsAt(n: number, what: string): void {
+		if (this.at(n) !== undefined) throw new Refusal('syntax-error', what, 1064, '42000');
+	}
+
+	/** a savepoint name, which is one identifier */
+	private savepointName(n: number, what: string): string {
+		const t = this.at(n);
+		if (t === undefined) throw new Refusal('syntax-error', what, 1064, '42000');
+		this.endsAt(n + 1, what);
+		return identName(t);
+	}
+
+	private transaction(lead: string): Plan {
+		const w1 = this.word(1);
+		if (lead === 'SAVEPOINT') {
+			this.note('savepoint');
+			return {
+				kind: 'transaction',
+				op: 'savepoint',
+				name: this.savepointName(1, 'SAVEPOINT')
+			};
+		}
+		if (lead === 'RELEASE') {
+			this.note('savepoint');
+			if (w1 !== 'SAVEPOINT') throw new Refusal('syntax-error', 'RELEASE', 1064, '42000');
+			return {
+				kind: 'transaction',
+				op: 'release',
+				name: this.savepointName(2, 'RELEASE SAVEPOINT')
+			};
+		}
+		this.note('transaction');
+		if (lead === 'BEGIN') {
+			let n = 1;
+			if (w1 === 'WORK') n++;
+			this.endsAt(n, 'BEGIN');
+			return { kind: 'transaction', op: 'begin' };
+		}
+		if (lead === 'START') {
+			if (w1 !== 'TRANSACTION') throw new Refusal('syntax-error', 'START', 1064, '42000');
+			let readOnly = false;
+			let n = 2;
+			while (this.at(n) !== undefined) {
+				const w = this.word(n);
+				if (w === 'READ' && this.word(n + 1) === 'ONLY') {
+					readOnly = true;
+					n += 2;
+				} else if (w === 'READ' && this.word(n + 1) === 'WRITE') {
+					n += 2;
+				} else if (w === 'WITH') {
+					throw new Refusal('transaction-option', 'WITH CONSISTENT SNAPSHOT');
+				} else throw new Refusal('syntax-error', 'START TRANSACTION', 1064, '42000');
+				if (this.at(n)?.text === ',') n++;
+				else break;
+			}
+			this.endsAt(n, 'START TRANSACTION');
+			return { kind: 'transaction', op: 'begin', readOnly };
+		}
+		let n = 1;
+		if (w1 === 'WORK') n++;
+		if (lead === 'ROLLBACK' && this.word(n) === 'TO') {
+			this.note('savepoint');
+			n++;
+			if (this.word(n) === 'SAVEPOINT') n++;
+			return {
+				kind: 'transaction',
+				op: 'rollback-to',
+				name: this.savepointName(n, 'ROLLBACK TO')
+			};
+		}
+		// AND [NO] CHAIN and [NO] RELEASE: the plain forms are accepted, the real ones refused
+		while (this.at(n) !== undefined) {
+			const w = this.word(n);
+			if (w === 'AND') n++;
+			const no = this.word(n) === 'NO';
+			if (no) n++;
+			const option = this.word(n);
+			if (option !== 'CHAIN' && option !== 'RELEASE')
+				throw new Refusal('syntax-error', lead, 1064, '42000');
+			if (!no) throw new Refusal('transaction-option', `${lead} ${option}`);
+			n++;
+		}
+		return { kind: 'transaction', op: lead === 'COMMIT' ? 'commit' : 'rollback' };
+	}
+
+	private lockTables(lead: string): Plan {
+		this.note('lock-tables');
+		const w1 = this.word(1);
+		if (w1 !== 'TABLE' && w1 !== 'TABLES')
+			throw new Refusal('syntax-error', lead, 1064, '42000');
+		if (lead === 'UNLOCK') {
+			this.endsAt(2, 'UNLOCK TABLES');
+			return { kind: 'lock', op: 'unlock', tables: [] };
+		}
+		const tables: string[] = [];
+		let n = 2;
+		for (;;) {
+			const { name, next } = this.tableName(n);
+			tables.push(name);
+			n = next;
+			if (this.word(n) === 'AS') n += 2;
+			else if (
+				this.at(n) !== undefined &&
+				!['READ', 'WRITE', 'LOW_PRIORITY'].includes(this.word(n))
+			)
+				n++;
+			if (this.word(n) === 'LOW_PRIORITY') n++;
+			const mode = this.word(n);
+			if (mode === 'READ') {
+				n++;
+				if (this.word(n) === 'LOCAL') n++;
+			} else if (mode === 'WRITE') n++;
+			else throw new Refusal('syntax-error', 'LOCK TABLES', 1064, '42000');
+			if (this.at(n)?.text === ',') {
+				n++;
+				continue;
+			}
+			break;
+		}
+		this.endsAt(n, 'LOCK TABLES');
+		return { kind: 'lock', op: 'lock', tables };
+	}
+
+	// #endregion
 
 	// #region session statements
 
@@ -1380,6 +1577,15 @@ class StatementTranslator {
 			}
 			this.note('set-sql-mode');
 			return { kind: 'local', effect: { sqlMode: canonicalMode(list) } };
+		}
+		if (name.toLowerCase() === 'time_zone' && this.at(n + 1)?.text === '=') {
+			const value = this.at(n + 2);
+			const zone =
+				value !== undefined && value.type === 'string' ? decodeStringToken(value.text) : '';
+			if (this.at(n + 3) === undefined && /^(\+0?0:00|-00:00|utc)$/i.test(zone)) {
+				this.note('set-time-zone');
+				return { kind: 'local' };
+			}
 		}
 		throw new Refusal('set-variable', this.at(n)?.text ?? '');
 	}
@@ -1897,6 +2103,8 @@ class StatementTranslator {
 		if (finalColumns !== undefined) out.push(` (${finalColumns.map(quoteName).join(', ')})`);
 		out.push(' VALUES ');
 		let row = 0;
+		let zeroIds = 0;
+		const zeroToId = !this.state.sqlMode.includes('NO_AUTO_VALUE_ON_ZERO');
 		const tupleCells: Part[][][] = [];
 		for (const tuple of tuples) {
 			row++;
@@ -1909,6 +2117,19 @@ class StatementTranslator {
 					first >= 0 && r.next(first + 1, b) < 0
 						? (this.tokens[first] as Token)
 						: undefined;
+				if (zeroToId && def?.autoIncrement === true && only !== undefined) {
+					const zero =
+						only.type === 'number'
+							? /^0+(\.0*)?$/.test(only.text)
+							: only.type === 'string' &&
+								/^\s*0+(\.0*)?\s*$/.test(decodeStringToken(only.text));
+					if (zero) {
+						this.note('insert-auto-zero');
+						zeroIds++;
+						cells.push(['NULL']);
+						return;
+					}
+				}
 				if (def !== undefined && only !== undefined) {
 					const c = coerce(this.state, def, only, row);
 					if (c !== undefined) {
@@ -1934,7 +2155,7 @@ class StatementTranslator {
 			const given = (finalColumns ?? named ?? []).some(
 				(c) => c.toLowerCase() === autoCol.name.toLowerCase()
 			);
-			insertId = given ? 'explicit' : 'generated';
+			insertId = given && zeroIds < tuples.length ? 'explicit' : 'generated';
 		}
 
 		if (odkuAt < 0) {
@@ -2474,6 +2695,23 @@ class StatementTranslator {
 		if (order.length > 0) out.push(' ORDER BY ', ...order);
 		out.push(' LIMIT ', ...limitParts, ')');
 		return { kind: 'write', steps: [finish(out, this.state)], insertId: 'none', rows: 0 };
+	}
+
+	private truncate(): Plan {
+		const n = this.word(1) === 'TABLE' ? 2 : 1;
+		const { name, next } = this.tableName(n);
+		if (this.at(next) !== undefined) {
+			throw new Refusal('syntax-error', `near '${this.at(next)?.text}'`, 1064, '42000');
+		}
+		this.note('truncate');
+		const steps: Step[] = [{ sql: `DELETE FROM ${quoteName(name)}`, params: [] }];
+		if (schemaOf(this.state, name)?.columns.some((c) => c.autoIncrement) === true) {
+			steps.push({
+				sql: 'DELETE FROM sqlite_sequence WHERE name = ? COLLATE NOCASE',
+				params: [name]
+			});
+		}
+		return { kind: 'ddl', steps, effect: {} };
 	}
 
 	private deleteUsing(_n: number): Plan {

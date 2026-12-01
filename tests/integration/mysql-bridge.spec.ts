@@ -35,14 +35,18 @@ const b64 = (text: string) => {
 	return btoa(binary);
 };
 
-/** PHP that loads Bridge.php and sends each statement through it, printing every reply */
-function sendAll(statements: readonly string[]): string {
-	return `<?php
+/** PHP that loads Bridge.php and opens one, in `$bridge` */
+const loadBridge = () => `<?php
 if (!function_exists('cfw_host')) {${HOST_HELPERS_PHP}}
 if (!class_exists('Drupflare\\\\Wp\\\\Bridge', false)) {
 	eval(substr(base64_decode('${b64(BRIDGE_PHP ?? '')}'), 5));
 }
 $bridge = new Drupflare\\Wp\\Bridge();
+`;
+
+/** PHP that loads Bridge.php and sends each statement through it, printing every reply */
+function sendAll(statements: readonly string[]): string {
+	return `${loadBridge()}
 $replies = [];
 foreach (json_decode(base64_decode('${b64(JSON.stringify(statements))}'), true) as $sql) {
 	$replies[] = $bridge->exec($sql);
@@ -161,5 +165,83 @@ describe('cfwMysqlExec, driven from PHP', () => {
 		expect(out.replies[1]).toMatchObject({ ok: false, errno: 1146 });
 		expect(out.replies[1]?.refused).toBeUndefined();
 		expect(out.replies[4]).toMatchObject({ ok: false, errno: 1062 });
+	}, 900_000);
+});
+
+describe('LOCK TABLES and transactions across concurrent runs', () => {
+	const SETUP = [
+		RELAXED,
+		'CREATE TABLE t_ns (id int NOT NULL, lft int NOT NULL, PRIMARY KEY (id))',
+		'INSERT INTO t_ns (id, lft) VALUES (1, 1)'
+	];
+
+	/** one request that takes the next left value of a nested set, all in one PHP run */
+	const appendInOneRun = (id: number) => `${loadBridge()}
+$bridge->exec('LOCK TABLES t_ns WRITE');
+$next = $bridge->exec('SELECT max(lft) FROM t_ns')['rows'][0][0] + 1;
+$bridge->exec("INSERT INTO t_ns (id, lft) VALUES (${id}, " . $next . ")");
+$bridge->exec('UNLOCK TABLES');
+echo json_encode(['v' => $next]);`;
+
+	const readNext = `${loadBridge()}
+$bridge->exec('LOCK TABLES t_ns WRITE');
+echo json_encode(['v' => $bridge->exec('SELECT max(lft) FROM t_ns')['rows'][0][0] + 1]);`;
+
+	const writeAt = (id: number, next: unknown) => `${loadBridge()}
+$bridge->exec("INSERT INTO t_ns (id, lft) VALUES (${id}, ${next})");
+$bridge->exec('UNLOCK TABLES');
+echo json_encode(['v' => true]);`;
+
+	const lefts = (s: ServeDo) =>
+		s
+			.runJson(
+				`${loadBridge()}
+echo json_encode(['v' => array_column($bridge->exec('SELECT lft FROM t_ns ORDER BY id')['rows'], 0)]);`
+			)
+			.then((r) => r.v as number[]);
+
+	it('keeps two overlapping requests from interleaving while each is one run', async () => {
+		const out = await inObject(freshSite(), async (site) => {
+			await run(SETUP, site);
+			const results = await Promise.all([
+				site.runJson(appendInOneRun(2)),
+				site.runJson(appendInOneRun(3))
+			]);
+			return { results: results.map((r) => r.v), lefts: await lefts(site) };
+		});
+		expect(out.results).toEqual([2, 3]);
+		expect(out.lefts).toEqual([1, 2, 3]);
+	}, 900_000);
+
+	it('does not keep them apart once an await sits between the read and the write', async () => {
+		const out = await inObject(freshSite(), async (site) => {
+			await run(SETUP, site);
+			// each request is two runs, as a request that parked on outbound HTTP would be
+			const a = (await site.runJson(readNext)).v;
+			const b = (await site.runJson(readNext)).v;
+			await site.runJson(writeAt(4, a));
+			await site.runJson(writeAt(5, b));
+			return { a, b, lefts: await lefts(site) };
+		});
+		expect(out.a).toBe(out.b);
+		expect(out.lefts).toEqual([1, 2, 2]);
+	}, 900_000);
+
+	it('holds a transaction the same way: its writes show only after COMMIT', async () => {
+		const out = await inObject(freshSite(), async (site) => {
+			await run(SETUP, site);
+			const during = await site.runJson(`${loadBridge()}
+$bridge->exec('START TRANSACTION');
+$bridge->exec('INSERT INTO t_ns (id, lft) VALUES (2, 2)');
+$bridge->exec('SAVEPOINT s');
+$bridge->exec('INSERT INTO t_ns (id, lft) VALUES (3, 3)');
+$bridge->exec('ROLLBACK TO s');
+$seen = $bridge->exec('SELECT id FROM t_ns ORDER BY id')['rows'];
+$bridge->exec('COMMIT');
+echo json_encode(['v' => $seen]);`);
+			return { during: during.v, after: await lefts(site) };
+		});
+		expect(out.during).toEqual([[1], [2]]);
+		expect(out.after).toEqual([1, 2]);
 	}, 900_000);
 });

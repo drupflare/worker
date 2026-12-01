@@ -244,12 +244,8 @@ export const SUPPLEMENT: SupplementCase[] = [
 	{ sql: "SET SESSION sql_mode = 'NOT_A_MODE'" },
 	{ sql: "SET SESSION sql_mode = 'ANSI_QUOTES'", refused: 'sql-mode-unsupported' },
 	{ sql: 'SET autocommit = 0', refused: 'set-variable' },
-	{ sql: 'START TRANSACTION', refused: 'transaction' },
-	{ sql: 'COMMIT', refused: 'transaction' },
-	{ sql: 'SAVEPOINT a', refused: 'savepoint' },
-	{ sql: 'LOCK TABLES wp_options WRITE', refused: 'lock-tables' },
+	{ sql: 'COMMIT AND CHAIN', refused: 'transaction-option' },
 	{ sql: 'OPTIMIZE TABLE wp_options', refused: 'maintenance-statement' },
-	{ sql: 'TRUNCATE TABLE wp_options', refused: 'truncate' },
 	{ sql: 'ALTER TABLE wp_options ADD COLUMN zz int', refused: 'alter-table' },
 	{ sql: "SELECT 1 INTO OUTFILE '/tmp/zz'", refused: 'select-into' },
 	// show, describe, ddl

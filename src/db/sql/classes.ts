@@ -228,9 +228,17 @@ row(
 	'each changes how the text is tokenized or evaluated, and the translator reads the text one way'
 );
 row(
+	'set-time-zone',
+	'translated',
+	"SET [SESSION] time_zone to '+00:00' or 'UTC', answered by the host",
+	'SET time_zone = "+00:00"',
+	'no SQLite statement; the translator already evaluates NOW() and CURRENT_TIMESTAMP in UTC',
+	''
+);
+row(
 	'set-variable',
 	'refused',
-	'SET of any other variable, GLOBAL scope, and user variables',
+	'SET of any other variable (any other time_zone included), GLOBAL scope, and user variables',
 	'SET autocommit = 0',
 	'error 1235 (refused: set-variable)',
 	'accepting it silently would pretend a setting took effect'
@@ -405,6 +413,13 @@ row(
 	'INSERT INTO `t` (`n`) VALUES (0); strict mode answers 1366'
 );
 row(
+	'insert-auto-zero',
+	'translated',
+	'a literal 0 in an AUTO_INCREMENT column of an INSERT ... VALUES, which MySQL replaces with the next id unless sql_mode has NO_AUTO_VALUE_ON_ZERO',
+	"INSERT INTO t (id, title) VALUES (0, 'a') -- id is AUTO_INCREMENT",
+	"INSERT INTO `t` (`id`, `title`) VALUES (NULL, 'a'); SQLite would store the 0, and the second such insert would fail on the key. INSERT ... SELECT and UPDATE are not rewritten"
+);
+row(
 	'datetime-literal',
 	'semantics-changed',
 	'a date or datetime literal is stored as written',
@@ -503,6 +518,35 @@ row(
 	'CONCAT(a, b, ...)',
 	"SELECT CONCAT('a', x) FROM t",
 	"SELECT (('a') || (x)) AS `CONCAT('a', x)` FROM t"
+);
+row(
+	'fn-concat-ws',
+	'translated',
+	'CONCAT_WS(sep, a, b, ...), which skips NULL arguments and answers NULL for a NULL separator',
+	"SELECT CONCAT_WS(':', id, alias) FROM t",
+	"SELECT CASE WHEN (':') IS NULL THEN NULL ELSE substr(COALESCE((':') || (id), '') || COALESCE((':') || (alias), ''), length((':')) + 1) END"
+);
+row(
+	'fn-char-length',
+	'translated',
+	'CHAR_LENGTH(x) and CHARACTER_LENGTH(x)',
+	'SELECT CHAR_LENGTH(alias) FROM t',
+	'SELECT length(alias) AS `CHAR_LENGTH(alias)` FROM t'
+);
+row(
+	'fn-round',
+	'semantics-changed',
+	'ROUND(x) and ROUND(x, d) with d a non-negative integer literal',
+	'SELECT ROUND(weight * 1.7, 8) FROM t',
+	'SELECT round(weight * 1.7, 8) AS `ROUND(weight * 1.7, 8)` FROM t; a negative or computed d is refused (function-form)',
+	'SQLite answers a real where MySQL answers a DECIMAL for an exact argument, and rounds an approximate tie away from zero where MySQL rounds it to even; SQLite also ignores a negative d, which is why one is refused'
+);
+row(
+	'fn-window',
+	'supported',
+	'ROW_NUMBER(), RANK() and DENSE_RANK() with an OVER clause',
+	'SELECT ROW_NUMBER() OVER (ORDER BY ordering) FROM t',
+	'the same text'
 );
 row(
 	'fn-substring',
@@ -656,7 +700,7 @@ row(
 	'FOR UPDATE NOWAIT and SKIP LOCKED are dropped',
 	'SELECT a FROM t FOR UPDATE SKIP LOCKED',
 	'SELECT a FROM t',
-	'there is no second connection and no open transaction (START TRANSACTION is refused), so no row is ever locked by someone else: NOWAIT never fails with 3572 and SKIP LOCKED never skips'
+	'there is no second connection and a transaction here is held writes, so no row is ever locked by someone else: NOWAIT never fails with 3572 and SKIP LOCKED never skips'
 );
 row(
 	'from-dual',
@@ -699,27 +743,35 @@ row(
 );
 row(
 	'transaction',
-	'refused',
+	'semantics-changed',
 	'BEGIN, START TRANSACTION, COMMIT and ROLLBACK',
 	'START TRANSACTION',
-	'error 1235 (refused: transaction)',
-	'the platform rejects BEGIN over the statement bridge, and treating the statements as no-ops would lose the rollback'
+	'no SQL: the writes that follow are held in the session and replayed at COMMIT',
+	'the platform rejects BEGIN over the statement bridge, so the session holds the writes and replays them in one host transaction at COMMIT; a read inside the transaction replays them first and rolls the replay back, so each read after a write costs the rows of the replay, and a transaction holds at most 100 writes. DDL, LOCK TABLES and a second START TRANSACTION commit the open one, as MySQL does'
+);
+row(
+	'transaction-option',
+	'refused',
+	'COMMIT or ROLLBACK with CHAIN or RELEASE, and START TRANSACTION WITH CONSISTENT SNAPSHOT',
+	'COMMIT AND CHAIN',
+	'error 1235 (refused: transaction-option)',
+	'a chained transaction and a consistent snapshot need a second open transaction on the same data, which the held-writes session cannot give'
 );
 row(
 	'savepoint',
-	'refused',
+	'semantics-changed',
 	'SAVEPOINT, RELEASE SAVEPOINT and ROLLBACK TO',
 	'SAVEPOINT a',
-	'error 1235 (refused: savepoint)',
-	'the platform rejects SAVEPOINT, and a rollback that does nothing is worse than an error'
+	'no SQL: the savepoint is the length of the held writes',
+	'the platform rejects SAVEPOINT, so a savepoint is a position in the held writes and ROLLBACK TO truncates them; outside a transaction SAVEPOINT does nothing and ROLLBACK TO answers 1305'
 );
 row(
 	'lock-tables',
-	'refused',
+	'semantics-changed',
 	'LOCK TABLES and UNLOCK TABLES',
 	'LOCK TABLES t WRITE',
-	'error 1235 (refused: lock-tables)',
-	'there is no second connection to exclude, but a caller that relies on the lock also relies on the rollback'
+	'no SQL: the lock is a no-op',
+	'one PHP run is one synchronous call into the object, so no other request can run between LOCK TABLES and UNLOCK TABLES inside it; the lock does not hold across a park (outbound HTTP), does not exclude a second connection to a real MySQL, and an access to a table that was not locked is not refused with 1100'
 );
 row(
 	'routines-triggers-views',
@@ -900,11 +952,11 @@ row(
 );
 row(
 	'truncate',
-	'refused',
-	'TRUNCATE TABLE',
+	'semantics-changed',
+	'TRUNCATE [TABLE] t',
 	'TRUNCATE TABLE t',
-	'error 1235 (refused: truncate)',
-	'DELETE does not reset the id sequence and the reset has to touch sqlite_sequence'
+	'DELETE FROM `t`, then DELETE FROM sqlite_sequence for the table when it has an AUTO_INCREMENT column, so the next id is 1 again',
+	'MySQL drops and recreates the table in one operation; here every row is deleted and billed as a row written. It ends a held transaction first, as MySQL does'
 );
 // #endregion
 

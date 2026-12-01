@@ -17,6 +17,7 @@ import { CLASS_ROWS, classRow } from '../../src/db/sql/classes';
 import {
 	CACHE_MAX_ENTRIES,
 	CACHE_MAX_SQL,
+	TX_BUFFER_MAX,
 	executeMysql,
 	translationOf,
 	type MysqlReply
@@ -312,6 +313,17 @@ const CASES: Record<string, () => void> = {
 		expect(r.rows('SELECT @@sql_mode')[0]?.[0]).not.toBe('NOT_A_MODE');
 	},
 	'sql-mode-unsupported': refused('sql-mode-unsupported', "SET SESSION sql_mode='ANSI_QUOTES'"),
+	'set-time-zone': () => {
+		for (const s of [
+			'SET time_zone = "+00:00"',
+			"SET SESSION time_zone = 'UTC'",
+			"SET time_zone='+0:00'"
+		])
+			expect(plan(s)).toEqual({ kind: 'local' });
+		expect(refusedBy("SET time_zone = '+02:00'")).toBe('set-variable');
+		expect(refusedBy("SET time_zone = 'Europe/Paris'")).toBe('set-variable');
+		expect(refusedBy('SET time_zone = SYSTEM')).toBe('set-variable');
+	},
 	'set-variable': () => {
 		expect(refusedBy('SET autocommit = 0')).toBe('set-variable');
 		expect(refusedBy("SET GLOBAL sql_mode = ''")).toBe('set-variable');
@@ -575,6 +587,38 @@ const CASES: Record<string, () => void> = {
 		expect(e).toMatchObject({ ok: false, errno: 1364 });
 		expect(strict.rows('SELECT count(*) FROM t_notes')).toEqual([[0]]);
 	},
+	'insert-auto-zero': () => {
+		const r = rig();
+		const first = r.ok(
+			"INSERT INTO t_terms (term_taxonomy_id, term_id, taxonomy, description) VALUES (0, 1, 'a', '')"
+		);
+		const second = r.ok(
+			"INSERT INTO t_terms (term_taxonomy_id, term_id, taxonomy, description) VALUES ('0', 2, 'a', ''), (0.0, 3, 'a', '')"
+		);
+		expect(first).toMatchObject({ affected: 1, insertId: 1 });
+		expect(second).toMatchObject({ affected: 2, insertId: 2 });
+		expect(r.rows('SELECT term_taxonomy_id, term_id FROM t_terms ORDER BY 1')).toEqual([
+			[1, 1],
+			[2, 2],
+			[3, 3]
+		]);
+		r.ok(
+			"INSERT INTO t_terms (term_taxonomy_id, term_id, taxonomy, description) VALUES (9, 4, 'a', '')"
+		);
+		expect(r.rows('SELECT max(term_taxonomy_id) FROM t_terms')).toEqual([[9]]);
+		const keep = rig();
+		keep.ok("SET SESSION sql_mode='NO_AUTO_VALUE_ON_ZERO'");
+		keep.ok(
+			"INSERT INTO t_terms (term_taxonomy_id, term_id, taxonomy, description) VALUES (0, 1, 'a', '')"
+		);
+		expect(keep.rows('SELECT term_taxonomy_id FROM t_terms')).toEqual([[0]]);
+		expect(
+			translationOf(
+				"INSERT INTO t_terms (term_taxonomy_id, term_id, taxonomy, description) VALUES (0, 1, 'a', '')",
+				r.state
+			).classes
+		).toContain('insert-auto-zero');
+	},
 	'insert-coercion': () => {
 		const r = rig();
 		r.ok(
@@ -814,6 +858,65 @@ const CASES: Record<string, () => void> = {
 		]);
 		expect(r.q("SELECT CONCAT('a', 'b')")).toMatchObject({ columns: ["CONCAT('a', 'b')"] });
 	},
+	'fn-concat-ws': () => {
+		const r = rig();
+		expect(
+			r.rows(
+				"SELECT CONCAT_WS(':', 7, 'a'), CONCAT_WS(':', 7, NULL, 'a'), CONCAT_WS(':', NULL, NULL), CONCAT_WS(NULL, 'a', 'b'), CONCAT_WS('-', 'x')"
+			)
+		).toEqual([['7:a', '7:a', '', null, 'x']]);
+		r.ok("INSERT INTO t_terms (term_id, taxonomy, description) VALUES (1, 'a', 'd')");
+		expect(
+			r.rows(
+				"SELECT CONCAT_WS(':', term_taxonomy_id, taxonomy) AS slug FROM t_terms WHERE term_id = 1"
+			)
+		).toEqual([['1:a']]);
+		expect(refusedBy("SELECT CONCAT_WS(':')")).toBe('function-form');
+	},
+	'fn-char-length': () => {
+		const r = rig();
+		expect(
+			r.rows(
+				"SELECT CHAR_LENGTH('abc'), CHARACTER_LENGTH(''), CHAR_LENGTH(NULL), CHAR_LENGTH('é')"
+			)
+		).toEqual([[3, 0, null, 1]]);
+		expect(refusedBy('SELECT CHAR_LENGTH(1, 2)')).toBe('function-form');
+	},
+	'fn-round': () => {
+		const r = rig();
+		expect(r.rows('SELECT ROUND(1.2345, 2), ROUND(2.5), ROUND(NULL, 1), ROUND(7)')).toEqual([
+			[1.23, 3, null, 7]
+		]);
+		expect(refusedBy('SELECT ROUND(1234, -2)')).toBe('function-form');
+		expect(refusedBy('SELECT ROUND(1.5, 1 + 1)')).toBe('function-form');
+		expect(refusedBy('SELECT ROUND()')).toBe('function-form');
+	},
+	'fn-window': () => {
+		const r = rig();
+		r.ok(
+			"INSERT INTO t_terms (term_id, taxonomy, description, count) VALUES (1, 'a', '', 5), (2, 'a', '', 3), (3, 'b', '', 3)"
+		);
+		expect(
+			r.rows(
+				'SELECT term_id, ROW_NUMBER() OVER (ORDER BY count, term_id) AS n, RANK() OVER (ORDER BY count) AS r FROM t_terms ORDER BY term_id'
+			)
+		).toEqual([
+			[1, 3, 3],
+			[2, 1, 1],
+			[3, 2, 1]
+		]);
+		// the renumbering UPDATE a nested-set save sends
+		r.ok(
+			"UPDATE t_terms INNER JOIN (SELECT * FROM (SELECT ROW_NUMBER() OVER (ORDER BY count) AS n, term_taxonomy_id AS pk FROM t_terms WHERE taxonomy = 'a') w) AS sq SET parent = sq.n WHERE taxonomy = 'a' AND term_taxonomy_id = sq.pk"
+		);
+		expect(
+			r.rows("SELECT term_id, parent FROM t_terms WHERE taxonomy = 'a' ORDER BY term_id")
+		).toEqual([
+			[1, 2],
+			[2, 1]
+		]);
+		expect(refusedBy('SELECT ROW_NUMBER() FROM t_terms')).toBe('function-form');
+	},
 	'fn-substring': () => {
 		const r = rig();
 		expect(
@@ -1052,16 +1155,65 @@ const CASES: Record<string, () => void> = {
 	},
 	'load-data': refused('load-data', "LOAD DATA INFILE '/tmp/x' INTO TABLE t"),
 	transaction: () => {
-		for (const s of ['START TRANSACTION', 'BEGIN', 'COMMIT', 'ROLLBACK'])
-			expect(refusedBy(s)).toBe('transaction');
+		const r = rig({ tables: false });
+		r.ok('CREATE TABLE t_tx (id int NOT NULL, n int NOT NULL default 0, PRIMARY KEY (id))');
+		for (const s of [
+			'START TRANSACTION',
+			'BEGIN',
+			'BEGIN WORK',
+			'START TRANSACTION READ WRITE'
+		]) {
+			expect(plan(s)).toMatchObject({ kind: 'transaction', op: 'begin' });
+		}
+		expect(plan('START TRANSACTION READ ONLY')).toMatchObject({ op: 'begin', readOnly: true });
+		for (const s of ['COMMIT', 'COMMIT WORK', 'COMMIT AND NO CHAIN NO RELEASE'])
+			expect(plan(s)).toMatchObject({ kind: 'transaction', op: 'commit' });
+		for (const s of ['ROLLBACK', 'ROLLBACK WORK'])
+			expect(plan(s)).toMatchObject({ kind: 'transaction', op: 'rollback' });
+		expect(refusedBy('BEGIN now')).toBe('syntax-error');
+		expect(refusedBy('START nothing')).toBe('syntax-error');
+		// the writes are held until COMMIT, and a ROLLBACK drops them
+		r.ok('START TRANSACTION');
+		r.ok('INSERT INTO t_tx (id, n) VALUES (1, 10)');
+		expect(r.raw.prepare('SELECT count(*) AS c FROM t_tx').get()).toEqual({ c: 0 });
+		r.ok('ROLLBACK');
+		expect(r.rows('SELECT id FROM t_tx')).toEqual([]);
+		r.ok('START TRANSACTION');
+		r.ok('INSERT INTO t_tx (id, n) VALUES (1, 10)');
+		r.ok('COMMIT');
+		expect(r.raw.prepare('SELECT count(*) AS c FROM t_tx').get()).toEqual({ c: 1 });
+	},
+	'transaction-option': () => {
+		for (const s of [
+			'COMMIT AND CHAIN',
+			'COMMIT RELEASE',
+			'ROLLBACK AND CHAIN',
+			'START TRANSACTION WITH CONSISTENT SNAPSHOT'
+		])
+			expect(refusedBy(s)).toBe('transaction-option');
 	},
 	savepoint: () => {
-		expect(refusedBy('SAVEPOINT a')).toBe('savepoint');
-		expect(refusedBy('RELEASE SAVEPOINT a')).toBe('savepoint');
+		expect(plan('SAVEPOINT a')).toEqual({ kind: 'transaction', op: 'savepoint', name: 'a' });
+		expect(plan('SAVEPOINT `a b`')).toMatchObject({ op: 'savepoint', name: 'a b' });
+		expect(plan('RELEASE SAVEPOINT a')).toMatchObject({ op: 'release', name: 'a' });
+		expect(plan('ROLLBACK TO a')).toMatchObject({ op: 'rollback-to', name: 'a' });
+		expect(plan('ROLLBACK WORK TO SAVEPOINT a')).toMatchObject({
+			op: 'rollback-to',
+			name: 'a'
+		});
+		expect(refusedBy('SAVEPOINT')).toBe('syntax-error');
+		expect(refusedBy('RELEASE a')).toBe('syntax-error');
 	},
 	'lock-tables': () => {
-		expect(refusedBy('LOCK TABLES t WRITE')).toBe('lock-tables');
-		expect(refusedBy('UNLOCK TABLES')).toBe('lock-tables');
+		expect(plan('LOCK TABLES t WRITE')).toEqual({ kind: 'lock', op: 'lock', tables: ['t'] });
+		expect(plan('LOCK TABLES `a` READ LOCAL, b AS c LOW_PRIORITY WRITE, d e WRITE')).toEqual({
+			kind: 'lock',
+			op: 'lock',
+			tables: ['a', 'b', 'd']
+		});
+		expect(plan('UNLOCK TABLES')).toEqual({ kind: 'lock', op: 'unlock', tables: [] });
+		expect(refusedBy('LOCK TABLES t')).toBe('syntax-error');
+		expect(refusedBy('LOCK t WRITE')).toBe('syntax-error');
 	},
 	'routines-triggers-views': () => {
 		expect(refusedBy('CREATE VIEW v AS SELECT 1')).toBe('routines-triggers-views');
@@ -1248,7 +1400,27 @@ const CASES: Record<string, () => void> = {
 		expect(refusedBy('RENAME TABLE a TO b')).toBe('alter-table');
 		expect(refusedBy('CREATE INDEX i ON t (a)')).toBe('alter-table');
 	},
-	truncate: refused('truncate', 'TRUNCATE TABLE t'),
+	truncate: () => {
+		const r = rig();
+		r.ok(
+			"INSERT INTO t_terms (term_id, taxonomy, description) VALUES (1, 'a', ''), (2, 'a', '')"
+		);
+		expect(r.ok('TRUNCATE TABLE t_terms')).toMatchObject({ ok: true, kind: 'none' });
+		expect(r.rows('SELECT count(*) FROM t_terms')).toEqual([[0]]);
+		expect(
+			r.ok("INSERT INTO t_terms (term_id, taxonomy, description) VALUES (3, 'a', '')")
+		).toMatchObject({ insertId: 1 });
+		r.ok('TRUNCATE t_terms');
+		expect(r.rows('SELECT count(*) FROM t_terms')).toEqual([[0]]);
+		expect(errno(r.q('TRUNCATE TABLE t_missing'))).toBe(1146);
+		expect(refusedBy('TRUNCATE TABLE t_terms x')).toBe('syntax-error');
+		// a held transaction ends first, as it does on MySQL
+		r.ok('START TRANSACTION');
+		r.ok("INSERT INTO t_terms (term_id, taxonomy, description) VALUES (4, 'a', '')");
+		r.ok('TRUNCATE TABLE t_terms');
+		expect(r.state.tx).toBeUndefined();
+		expect(r.rows('SELECT count(*) FROM t_terms')).toEqual([[0]]);
+	},
 	'statement-too-large': () => {
 		const state = createState({ database: 'wp', maxStatementBytes: 300, maxParams: 3 });
 		const tuples = Array.from({ length: 40 }, (_, i) => `('k${i}', 'v')`).join(', ');
@@ -1468,7 +1640,7 @@ describe('bridge reply shape', () => {
 			sqlstate: '42S02',
 			error: expect.stringContaining('missing')
 		});
-		expect(r.q('START TRANSACTION')).toMatchObject({ ok: false, refused: 'transaction' });
+		expect(r.q('COMMIT AND CHAIN')).toMatchObject({ ok: false, refused: 'transaction-option' });
 	});
 
 	it('reports rows written and read, which are the host meters', () => {
@@ -1509,6 +1681,197 @@ describe('bridge reply shape', () => {
 	});
 });
 
+describe('transactions, savepoints and table locks', () => {
+	const txRig = () => {
+		const r = rig({ tables: false });
+		r.ok(
+			'CREATE TABLE t_tx (id int NOT NULL auto_increment, n int NOT NULL default 0, PRIMARY KEY (id))'
+		);
+		r.ok('CREATE TABLE t_ns (id int NOT NULL, lft int NOT NULL, PRIMARY KEY (id))');
+		const count = () =>
+			(r.raw.prepare('SELECT count(*) AS c FROM t_tx').get() as { c: number }).c;
+		return { ...r, count };
+	};
+	const ids = (r: ReturnType<typeof txRig>) => r.rows('SELECT id FROM t_tx ORDER BY id').flat();
+
+	it('lets a read see the writes the transaction holds and nobody else see them', () => {
+		const r = txRig();
+		r.ok('START TRANSACTION');
+		expect(r.ok('INSERT INTO t_tx (n) VALUES (7)')).toMatchObject({ affected: 1, insertId: 1 });
+		expect(r.ok('INSERT INTO t_tx (n) VALUES (8)')).toMatchObject({ affected: 1, insertId: 2 });
+		expect(r.ok('UPDATE t_tx SET n = n + 1 WHERE id = 1')).toMatchObject({ affected: 1 });
+		expect(r.rows('SELECT id, n FROM t_tx ORDER BY id')).toEqual([
+			[1, 8],
+			[2, 8]
+		]);
+		expect(r.count()).toBe(0);
+		r.ok('COMMIT');
+		expect(r.rows('SELECT id, n FROM t_tx ORDER BY id')).toEqual([
+			[1, 8],
+			[2, 8]
+		]);
+		expect(r.state.tx).toBeUndefined();
+	});
+
+	it('answers a held insert with the id the commit will assign', () => {
+		const r = txRig();
+		r.ok('INSERT INTO t_tx (n) VALUES (1)');
+		r.ok('START TRANSACTION');
+		const held = r.ok('INSERT INTO t_tx (n) VALUES (2)');
+		r.ok('COMMIT');
+		expect(held).toMatchObject({ kind: 'write', insertId: 2 });
+		expect(ids(r)).toEqual([1, 2]);
+	});
+
+	it('drops everything a rollback names and keeps what a savepoint kept', () => {
+		const r = txRig();
+		r.ok('START TRANSACTION');
+		r.ok('INSERT INTO t_tx (n) VALUES (1)');
+		r.ok('SAVEPOINT a');
+		r.ok('INSERT INTO t_tx (n) VALUES (2)');
+		r.ok('SAVEPOINT b');
+		r.ok('INSERT INTO t_tx (n) VALUES (3)');
+		r.ok('ROLLBACK TO a');
+		expect(r.rows('SELECT n FROM t_tx ORDER BY id')).toEqual([[1]]);
+		// a is kept by ROLLBACK TO and b went with the writes after a
+		expect(r.q('ROLLBACK TO b')).toMatchObject({ ok: false, errno: 1305 });
+		r.ok('INSERT INTO t_tx (n) VALUES (4)');
+		r.ok('RELEASE SAVEPOINT a');
+		expect(r.q('ROLLBACK TO a')).toMatchObject({ ok: false, errno: 1305 });
+		r.ok('COMMIT');
+		expect(r.rows('SELECT n FROM t_tx ORDER BY id')).toEqual([[1], [4]]);
+		r.ok('START TRANSACTION');
+		r.ok('INSERT INTO t_tx (n) VALUES (5)');
+		r.ok('ROLLBACK');
+		expect(r.rows('SELECT n FROM t_tx ORDER BY id')).toEqual([[1], [4]]);
+	});
+
+	it('does nothing for a savepoint outside a transaction, and says so for ROLLBACK TO', () => {
+		const r = txRig();
+		expect(r.q('SAVEPOINT a')).toEqual({ ok: true, kind: 'none' });
+		expect(r.q('ROLLBACK TO a')).toMatchObject({ ok: false, errno: 1305 });
+		expect(r.q('COMMIT')).toEqual({ ok: true, kind: 'none' });
+		expect(r.q('ROLLBACK')).toEqual({ ok: true, kind: 'none' });
+	});
+
+	it('does not hold a write that failed, and the transaction goes on', () => {
+		const r = txRig();
+		r.ok('START TRANSACTION');
+		r.ok('INSERT INTO t_ns (id, lft) VALUES (1, 1)');
+		expect(r.q('INSERT INTO t_ns (id, lft) VALUES (1, 2)')).toMatchObject({
+			ok: false,
+			errno: 1062
+		});
+		r.ok('INSERT INTO t_ns (id, lft) VALUES (2, 3)');
+		r.ok('COMMIT');
+		expect(r.rows('SELECT id FROM t_ns ORDER BY id')).toEqual([[1], [2]]);
+	});
+
+	it('commits the open transaction before DDL, LOCK TABLES and a second START TRANSACTION', () => {
+		const r = txRig();
+		r.ok('START TRANSACTION');
+		r.ok('INSERT INTO t_tx (n) VALUES (1)');
+		r.ok('CREATE TABLE t_after (a int NOT NULL, PRIMARY KEY (a))');
+		expect(r.state.tx).toBeUndefined();
+		r.ok('ROLLBACK');
+		expect(r.count()).toBe(1);
+		r.ok('START TRANSACTION');
+		r.ok('INSERT INTO t_tx (n) VALUES (2)');
+		r.ok('LOCK TABLES t_tx WRITE');
+		expect(r.count()).toBe(2);
+		r.ok('UNLOCK TABLES');
+		r.ok('START TRANSACTION');
+		r.ok('INSERT INTO t_tx (n) VALUES (3)');
+		r.ok('START TRANSACTION');
+		expect(r.count()).toBe(3);
+		r.ok('ROLLBACK');
+	});
+
+	it('refuses a write in READ ONLY and a write past the held limit, by name', () => {
+		const r = txRig();
+		r.ok('START TRANSACTION READ ONLY');
+		expect(r.q('INSERT INTO t_tx (n) VALUES (1)')).toMatchObject({ ok: false, errno: 1792 });
+		expect(r.rows('SELECT id FROM t_tx')).toEqual([]);
+		r.ok('ROLLBACK');
+		r.ok('START TRANSACTION');
+		for (let i = 0; i < TX_BUFFER_MAX; i++) r.ok(`INSERT INTO t_tx (n) VALUES (${i})`);
+		expect(r.q('INSERT INTO t_tx (n) VALUES (0)')).toMatchObject({
+			ok: false,
+			errno: 1235,
+			refused: 'transaction-too-large'
+		});
+		r.ok('COMMIT');
+		expect(r.count()).toBe(TX_BUFFER_MAX);
+	});
+
+	it('bills the replay: a read after a held write reads the rows it replayed', () => {
+		const r = txRig();
+		r.ok('START TRANSACTION');
+		expect(r.ok('SELECT id FROM t_tx')).toMatchObject({ rowsWritten: 0 });
+		r.ok('INSERT INTO t_tx (n) VALUES (1)');
+		const read = r.ok('SELECT id FROM t_tx');
+		expect(read.ok && read.rowsWritten).toBeGreaterThan(0);
+		const commit = r.ok('COMMIT');
+		expect(commit.ok && commit.rowsWritten).toBeGreaterThan(0);
+	});
+
+	it('refuses a transaction on a host that gives it no atomic runner', () => {
+		const state = createState({ database: 'wp' });
+		const { run } = memoryDatabase();
+		expect(executeMysql('START TRANSACTION', run, state)).toMatchObject({
+			ok: false,
+			refused: 'transaction'
+		});
+		expect(state.tx).toBeUndefined();
+	});
+
+	it('takes LOCK TABLES and UNLOCK TABLES as no-ops that name what was locked', () => {
+		const r = txRig();
+		expect(r.q('LOCK TABLES t_tx WRITE, t_ns READ')).toEqual({ ok: true, kind: 'none' });
+		expect(r.state.locked).toEqual(['t_tx', 't_ns']);
+		r.ok('INSERT INTO t_tx (n) VALUES (1)');
+		expect(r.count()).toBe(1);
+		expect(r.q('UNLOCK TABLES')).toEqual({ ok: true, kind: 'none' });
+		expect(r.state.locked).toBeUndefined();
+		expect(r.q('UNLOCK TABLES')).toEqual({ ok: true, kind: 'none' });
+	});
+
+	it('serialises a LOCK TABLES run only because the run has no await in it', async () => {
+		// two requests share one database and each takes the next left value of a nested set
+		const { db, run, atomic } = memoryDatabase();
+		const a = createState({ database: 'wp' });
+		const b = createState({ database: 'wp' });
+		const send = (state: MysqlState, sql: string) => {
+			const reply = executeMysql(sql, run, state, { atomic });
+			if (!reply.ok) throw new Error(`${sql}\n=> ${JSON.stringify(reply)}`);
+			return reply;
+		};
+		send(a, 'CREATE TABLE t_ns (id int NOT NULL, lft int NOT NULL, PRIMARY KEY (id))');
+		send(a, 'INSERT INTO t_ns (id, lft) VALUES (1, 1)');
+		const append = async (state: MysqlState, id: number, yieldBetween: boolean) => {
+			send(state, 'LOCK TABLES t_ns WRITE');
+			const read = send(state, 'SELECT max(lft) FROM t_ns');
+			const next = Number((read.ok && read.kind === 'rows' ? read.rows[0]?.[0] : 0) ?? 0) + 1;
+			if (yieldBetween) await new Promise((done) => setTimeout(done, 1));
+			send(state, `INSERT INTO t_ns (id, lft) VALUES (${id}, ${next})`);
+			send(state, 'UNLOCK TABLES');
+		};
+		const lefts = () =>
+			(db.prepare('SELECT lft FROM t_ns ORDER BY id').all() as { lft: number }[]).map(
+				(r) => r.lft
+			);
+
+		// no await between the read and the write: each async body runs to its end, one after the other
+		await Promise.all([append(a, 2, false), append(b, 3, false)]);
+		expect(lefts()).toEqual([1, 2, 3]);
+
+		// an await between them is a park: the second request reads before the first writes, and
+		// the no-op lock does not stop it
+		await Promise.all([append(a, 4, true), append(b, 5, true)]);
+		expect(lefts()).toEqual([1, 2, 3, 4, 4]);
+	});
+});
+
 describe('the captured front page', () => {
 	it('matches the golden replies the bridge specs compare against', () => {
 		const capture = JSON.parse(
@@ -1545,6 +1908,25 @@ describe('the outside oracles', () => {
 			classified.filter((c) => c.pair === 'native/ours' && c.owner !== 'documented')
 		).toEqual([]);
 	});
+
+	it.skipIf(!recorded)(
+		'still refuses every recorded refusal except the classes accepted since the recording',
+		() => {
+			const accepted = new Set(['transaction', 'savepoint', 'lock-tables', 'truncate']);
+			const state = createState({ database: 'wp' });
+			const marked = loadFixture(resolve(dir, 'record.json.gz')).statements.filter(
+				(s) => s.refused !== undefined
+			);
+			expect(marked.length).toBeGreaterThan(10);
+			for (const s of marked) {
+				if (accepted.has(s.refused as string)) {
+					expect(refusedBy(s.sql, state), s.sql).toBeUndefined();
+				} else {
+					expect(refusedBy(s.sql, state), s.sql).toBe(s.refused);
+				}
+			}
+		}
+	);
 
 	it.skipIf(!recorded)('answers the Action Scheduler statements exactly as MySQL does', () => {
 		const fixture = loadFixture(resolve(dir, 'record.json.gz'));

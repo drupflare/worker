@@ -105,7 +105,10 @@ describe('cfwMysqlExec on a durable object', () => {
 				errno: 1235,
 				refused: 'get-lock'
 			});
-			expect(call('START TRANSACTION')).toMatchObject({ ok: false, refused: 'transaction' });
+			expect(call('COMMIT AND CHAIN')).toMatchObject({
+				ok: false,
+				refused: 'transaction-option'
+			});
 			expect(call('SELECT 1; SELECT 2')).toMatchObject({ ok: false, errno: 1064 });
 			expect(call('FROBNICATE t')).toMatchObject({ ok: false, errno: 1064 });
 			expect(call("SELECT X'41'")).toMatchObject({ ok: false, refused: 'hex-literal' });
@@ -373,6 +376,73 @@ describe('every refused class reaches the caller by name', () => {
 				expect(typeof reply.sqlstate, id).toBe('string');
 				expect(String(reply.error).length, id).toBeGreaterThan(0);
 			}
+		});
+	});
+});
+
+describe('transactions on a durable object', () => {
+	const script = (call: Call) => {
+		call(OPTIONS);
+		call(RELAXED);
+		expect(call('START TRANSACTION')).toMatchObject({ ok: true, kind: 'none' });
+		expect(
+			call("INSERT INTO wp_options (option_name, option_value) VALUES ('a', '1')")
+		).toMatchObject({ ok: true, kind: 'write', insertId: 1 });
+		call('SAVEPOINT s');
+		call("INSERT INTO wp_options (option_name, option_value) VALUES ('b', '2')");
+		expect(call('SELECT option_name FROM wp_options ORDER BY option_id').rows).toEqual([
+			['a'],
+			['b']
+		]);
+		call('ROLLBACK TO s');
+		call("INSERT INTO wp_options (option_name, option_value) VALUES ('c', '3')");
+		return call('COMMIT');
+	};
+
+	it('holds writes, reads them back, rolls to a savepoint and commits on the platform', async () => {
+		await withBridge((call, site) => {
+			expect(script(call)).toMatchObject({ ok: true, kind: 'none' });
+			expect(
+				site.sql.exec('SELECT option_name FROM wp_options ORDER BY option_id').toArray()
+			).toEqual([{ option_name: 'a' }, { option_name: 'c' }]);
+		});
+	});
+
+	it('does the same inside the transaction a governed slice runs in', async () => {
+		await withBridge((call, site) => {
+			site.ctx.storage.transactionSync(() => script(call));
+			expect(site.sql.exec('SELECT count(*) AS c FROM wp_options').toArray()[0]).toEqual({
+				c: 2
+			});
+		});
+	});
+
+	it('leaves nothing behind when a slice rolls back around a held transaction', async () => {
+		await withBridge((call, site) => {
+			call(OPTIONS);
+			call(RELAXED);
+			const outcome = () =>
+				site.ctx.storage.transactionSync(() => {
+					call('START TRANSACTION');
+					call("INSERT INTO wp_options (option_name, option_value) VALUES ('a', '1')");
+					call('COMMIT');
+					throw new Error('refused grow');
+				});
+			expect(outcome).toThrow('refused grow');
+			expect(site.sql.exec('SELECT count(*) AS c FROM wp_options').toArray()[0]).toEqual({
+				c: 0
+			});
+		});
+	});
+
+	it('commits a statement outside any transaction at once, as before', async () => {
+		await withBridge((call, site) => {
+			call(OPTIONS);
+			call(RELAXED);
+			call("INSERT INTO wp_options (option_name, option_value) VALUES ('a', '1')");
+			expect(site.sql.exec('SELECT count(*) AS c FROM wp_options').toArray()[0]).toEqual({
+				c: 1
+			});
 		});
 	});
 });

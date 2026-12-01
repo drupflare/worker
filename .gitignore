@@ -95,3 +95,6 @@ dist/
 /.drangler-backup/
 # the s5 probe copies the interpreter glue and a tuned wasm here on every run
 /scripts/e2e/s5-probe/build/
+
+# the Joomla tree, pinned by config/joomla.lock.json: bun run fetch:joomla
+joomla-src

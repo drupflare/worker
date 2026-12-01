@@ -68,6 +68,8 @@
 		"fetch:interp85": "bun scripts/fetch/interpreter.ts long64 8.5",
 		"fetch:drupal": "bun scripts/fetch/drupal-tree.ts",
 		"fetch:wordpress": "bun scripts/fetch/wordpress-tree.ts",
+		"fetch:joomla": "bun scripts/fetch/joomla-tree.ts",
+		"assets:joomla": "CMS=joomla bun scripts/gen/driver-assets.ts && bun scripts/bake/joomla.ts",
 		"build:site-db": "php -d opcache.enable_cli=0 -d xdebug.mode=off scripts/drupal/install-site-db.php drupal-src",
 		"check:artifact-specs": "bun scripts/check/find-artifact-specs.ts",
 		"check:await": "bun scripts/check/await-shape.ts",

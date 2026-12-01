@@ -3,12 +3,453 @@
 import type { WpPackageEntry } from '../registry';
 
 export const GENERATED_WP_PACKAGES: Readonly<Record<string, WpPackageEntry>> = {
+	"advanced-custom-fields": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "custom fields, wpdb use expected; to confirm",
+		versions: {
+			"6.8.12": { digest: "sha256:90c26bf11d8cccb68de485a0a91272db71dab4e9bf05bfb3c0f42caa109b49a7", php: "7.4" }
+		}
+	},
+	"akismet": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "spam filtering, outbound calls to the Akismet API",
+		versions: {
+			"5.7.2": { digest: "sha256:e76d9ad61b95fb36c99b580e23c23e16a2cf9fd8483baa16d756d47f1994126d", php: "7.2" }
+		}
+	},
+	"all-in-one-wp-migration": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "whole-site export and import, large archive writes outside uploads; to confirm",
+		versions: {
+			"7.114": { digest: "sha256:15f8375f82fc7c1082d36d581d133224b9f32ba880f3b888ca15a1af73a65394", php: "5.3" }
+		}
+	},
+	"backwpup": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "backup, cron-driven jobs, remote storage",
+		versions: {
+			"5.7.9": { digest: "sha256:78bfc7c3f384c0fe23db4859c1b8c8e048000e63f2996a9f21c5c5bab6ff591e", php: "7.4" }
+		}
+	},
+	"bbpress": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "forums, custom tables expected; to confirm",
+		versions: {
+			"2.6.22": { digest: "sha256:f0bb90bb5bffd931bf41836d3b89d6ec4d864081bfb968ecda5d98a81a1ca81b", php: "7.2" }
+		}
+	},
+	"beaver-builder-lite-version": {
+		kind: "plugin",
+		licence: "GNU General Public License v2.0", why: "page builder (lite), asset writes expected; to confirm",
+		versions: {
+			"2.11.2.2": { digest: "sha256:8396aec768f23e6c0295a374f0d473564bf545bd051ebcafec763c0c8b47ee2d", php: "7.4" }
+		}
+	},
+	"buddypress": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "community and membership, custom tables expected; to confirm",
+		versions: {
+			"14.5.7": { digest: "sha256:b834ce1014efa7e2e900ed856c6800ca81cfc7acb796e50b60cbe0c3b47b2f1f", php: "5.6" }
+		}
+	},
 	"classic-editor": {
 		kind: "plugin",
 		licence: "GPL-2.0-or-later", why: "pure PHP, a settings page and an editor switch, no file or direct database access at runtime",
 		versions: {
 			"1.6.7": { digest: "sha256:4b2b45b19c61f627ff8730222692a691023dea3435b35b8db95a2418b45ece65", php: "5.2.4" },
 			"1.7.0": { digest: "sha256:7cc7799b0b7d820fbb7528dbff8027c736e52513992416cb37279f44d3d9dd77", php: "5.2.4" }
+		}
+	},
+	"contact-form-7": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "form builder, PHP 8.3 floor, outbound mail expected; runtime needs unread",
+		versions: {
+			"6.2.6": { digest: "sha256:888061ac9498860ea6576ef1f82548e2ecbf55bb8dfaa0631f16149605d1247a", php: "8.3" }
+		}
+	},
+	"disable-comments": {
+		kind: "plugin",
+		licence: "GPL-3.0-or-later", why: "small pure-PHP plugin, comment settings only; to confirm",
+		versions: {
+			"2.9.2": { digest: "sha256:5b5c3697d9f217388f762fede0acf7053e72bec294801656bd6dcf67b7359b9e", php: "7.0" }
+		}
+	},
+	"duplicator": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "backup and migration, large archive writes, installer files; to confirm",
+		versions: {
+			"5.2.0": { digest: "sha256:e32d560bc0606df6655d5361287b0c825314c391e3eca549451743639c60e70d", php: "7.4" }
+		}
+	},
+	"easy-digital-downloads": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "digital e-commerce, custom tables and payment gateways; to confirm",
+		versions: {
+			"3.7.3": { digest: "sha256:0838c8c7bcdb7ca0e7f5df8c5634f190e4046b1ac623005c1e1d2bb82654e6cc", php: "8.0" }
+		}
+	},
+	"elementor": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "page builder, large asset and CSS generation, writes files under uploads; to confirm",
+		versions: {
+			"4.4.2": { digest: "sha256:e767e637b89254293a219d4a3e3f2db0140e392de18b027df1585cf90c4a3ed5", php: "7.4" }
+		}
+	},
+	"event-tickets": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "events and tickets, custom tables; dependency on The Events Calendar not confirmed",
+		versions: {
+			"5.31.2": { digest: "sha256:3318c4fb0b2a9012df16f3926cb878a7d68abda49005d3871a535a6b0efee832", php: "7.4" }
+		}
+	},
+	"ewww-image-optimizer": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "image optimization, spawns optimizer binaries, may bundle binaries; to confirm",
+		versions: {
+			"8.9.2": { digest: "sha256:b468e87bc410921790789f6220904de8ee018710f7b140137f96838c5c243859", php: "7.4" }
+		}
+	},
+	"fluent-smtp": {
+		kind: "plugin",
+		licence: "GPL-2.0-only", why: "mail transport, SMTP and provider APIs; to confirm",
+		versions: {
+			"2.4.5": { digest: "sha256:f495ffcf3c61c4f2b0e20af1092bae256e2a666b9453c8402eb621bc4e444f00", php: "7.4" }
+		}
+	},
+	"fluentform": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "forms, custom entry tables expected; to confirm",
+		versions: {
+			"6.2.17": { digest: "sha256:e5dda0290afa0232758017ce63c63c76a57c6f000a0861eb43772a88a39909bc", php: "7.4" }
+		}
+	},
+	"generateblocks": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "block plugin, generated CSS expected under uploads; to confirm",
+		versions: {
+			"2.5.1": { digest: "sha256:b40379e04cced6fb527e371b00e09b98d784b6459290912d8d228d3f0f99b7b4", php: "7.2" }
+		}
+	},
+	"give": {
+		kind: "plugin",
+		licence: "GPL-3.0-or-later", why: "donations, payment API calls expected; nonprofit relevant; to confirm",
+		versions: {
+			"4.20.0": { digest: "sha256:293225dfaee52423d72835db7bfa48da5397679cfee0d4751d8ac56701a1d825", php: "7.4" }
+		}
+	},
+	"google-analytics-for-wordpress": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "analytics dashboard, outbound calls to Google APIs",
+		versions: {
+			"11.3.0": { digest: "sha256:9155c41b94723c5bfddb937a6066bcb57392ca5a2b3fb260c7041da0e676f663", php: "7.2" }
+		}
+	},
+	"google-site-kit": {
+		kind: "plugin",
+		licence: "Apache-2.0", why: "analytics and search console, outbound calls to Google APIs",
+		versions: {
+			"1.193.0": { digest: "sha256:575f6985d71d0bf30df54a14e95a001b5f79f24c35c965cd99de86141bc47988", php: "7.4" }
+		}
+	},
+	"hello-dolly": {
+		kind: "plugin",
+		licence: "unknown", why: "small pure-PHP plugin, one hook, no database or file access expected; to confirm No PHP minimum declared; the pin reads unknown.",
+		versions: {
+			"1.7.2": { digest: "sha256:73847b0868f335d597c77a95aaa8c18eb1656c4b646e492ed1d65752d3236427", php: "unknown" }
+		}
+	},
+	"imagify": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "image optimization, outbound calls to an image API; to confirm",
+		versions: {
+			"2.3.5": { digest: "sha256:ff9c34fceeb4e426faef85b79cc1a3365e8400d317c04807b36a259058651992", php: "7.4" }
+		}
+	},
+	"jetpack": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "multi-module suite, outbound calls to WordPress.com services and cron expected; widest surface in the set",
+		versions: {
+			"16.4": { digest: "sha256:7252ef239f6763b6d09bdd5cbbaf6ed52e6e30044e1a48ae8fd10d16b075c9f2", php: "7.4" }
+		}
+	},
+	"limit-login-attempts-reloaded": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "login throttling, custom lockout table; to confirm No PHP minimum declared; the pin reads unknown.",
+		versions: {
+			"3.4.10": { digest: "sha256:6d613f27acf3c6b04b879eb288e3e1ceb8fd8cffa0256f08d37400d6f3ef3fc1", php: "unknown" }
+		}
+	},
+	"litespeed-cache": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "caching, writes cache files and may write server-level rules; to confirm",
+		versions: {
+			"7.9.4": { digest: "sha256:cc3aff716a9843356de06b34aeacbdcee97947217c4eed6cd2d8eb20171fe0a5", php: "7.4" }
+		}
+	},
+	"loco-translate": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "writes translation files under wp-content/languages; to confirm",
+		versions: {
+			"2.8.10": { digest: "sha256:d888400aaa2e7513d4e00b5e14b3d655d09e85616860627d35b87a5d1e30834f", php: "7.4" }
+		}
+	},
+	"mailchimp-for-wp": {
+		kind: "plugin",
+		licence: "GPL-3.0-or-later", why: "outbound calls to the Mailchimp API; to confirm",
+		versions: {
+			"4.15.0": { digest: "sha256:1da07a954c0f538818f4a3815813013350b1f3d45fccdce8e1bd0acb5b33aa57", php: "7.4" }
+		}
+	},
+	"mailpoet": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "newsletters and email marketing, custom tables, outbound mail; to confirm",
+		versions: {
+			"5.46.0": { digest: "sha256:6df201bfd1759861dda9ddbe037c33f537c803c659b64d260ed19db831a90d06", php: "7.4" }
+		}
+	},
+	"newsletter": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "email newsletters, custom tables and outbound mail expected; to confirm",
+		versions: {
+			"9.5.8": { digest: "sha256:6837188bc0e96d3a963e393fca13d362f8c01bfc554d72f1013205948f830622", php: "7.0" }
+		}
+	},
+	"ninja-forms": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "forms, custom tables expected; to confirm",
+		versions: {
+			"3.16.2": { digest: "sha256:39067d6f822237c30987f968907fe4baafde520b56c17fa92df82f683aa64b1f", php: "7.4" }
+		}
+	},
+	"polylang": {
+		kind: "plugin",
+		licence: "GPL-3.0-or-later", why: "multilingual, custom taxonomies and language tables; to confirm",
+		versions: {
+			"3.9.2": { digest: "sha256:90d695711f642efd942d9b7ce25698827b7332a7b26222dfd21719c300e5f9cb", php: "7.4" }
+		}
+	},
+	"post-smtp": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "mail transport and email logs, outbound SMTP and provider APIs; to confirm",
+		versions: {
+			"4.0.4": { digest: "sha256:617a72c5b609e97eddb39ad6fac05c01e1831f357d9f8dde421e16d8b69e4631", php: "7.1" }
+		}
+	},
+	"query-monitor": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "developer tool, query logging through the DB layer expected; to confirm",
+		versions: {
+			"4.1.2": { digest: "sha256:012ffdf607618a90ae7b344e5cd20c54d48e8d200790763c948af50d094c9440", php: "7.4" }
+		}
+	},
+	"really-simple-ssl": {
+		kind: "plugin",
+		licence: "GPL-2.0-only", why: "security and HTTPS, server rule writes expected; to confirm",
+		versions: {
+			"9.8.5": { digest: "sha256:3b39eb9bd5b51a6de113b0162d3e8e032ea1fef4fc575af6bc4414126bc947e3", php: "7.4" }
+		}
+	},
+	"redirection": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "redirect manager with its own table, cron expected; to confirm",
+		versions: {
+			"5.10.1": { digest: "sha256:f68a4be447ecba00c64e8a39d7517807ed49cc18e77b7a364c20cb31848235b7", php: "7.4" }
+		}
+	},
+	"redis-cache": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "object cache drop-in, needs a Redis server or client; external service",
+		versions: {
+			"3.0.2": { digest: "sha256:89dc9553b5014d2f752b8cc6d945a5117974eb92225f6cfe15618b7f275ec31f", php: "7.2" }
+		}
+	},
+	"relevanssi": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "search, custom index tables, likely needs real MySQL features; to confirm",
+		versions: {
+			"4.28.10": { digest: "sha256:6cbfa92e203f5614e2b5c246709fc018f31aa391f3c29221578cc684c5fe990b", php: "7.1" }
+		}
+	},
+	"search-filter": {
+		kind: "plugin",
+		licence: "GPL-2.0-only", why: "search and filter, last updated 2026-08-22; to confirm No PHP minimum declared; the pin reads unknown.",
+		versions: {
+			"1.2.18": { digest: "sha256:821743c48cd66a37d2287f4427e52e448811ee0f47c3fdc2dbfa53f6a5e06f90", php: "unknown" }
+		}
+	},
+	"seo-by-rank-math": {
+		kind: "plugin",
+		licence: "GPL-3.0-or-later", why: "SEO suite, custom tables and schema output; to confirm",
+		versions: {
+			"1.0.283": { digest: "sha256:873f3df9496b1ade5f684b866f9bb8c1eddc900838e4aed983b38d298b116088", php: "7.4" }
+		}
+	},
+	"shortpixel-image-optimiser": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "image optimisation through an external API, outbound HTTP expected",
+		versions: {
+			"6.6.2": { digest: "sha256:5fb820b8824c6dce24585863d2bb29a6335983818c35d95f317af68a109a9afc", php: "7.4" }
+		}
+	},
+	"siteorigin-panels": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "page builder, generated CSS and layout data; to confirm",
+		versions: {
+			"2.39.0": { digest: "sha256:3f6c38c460b2592877bc2b99a993f11e97e2535243412511dc19452df735a55c", php: "7.0.0" }
+		}
+	},
+	"sqlite-database-integration": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "database drop-in replacing MySQL with SQLite; directly relevant to the DO runtime question",
+		versions: {
+			"3.1.3": { digest: "sha256:f6ce35e8419d0b9326221a907627d905e25c2a5ba2afc86492811f14c851efe0", php: "7.2" }
+		}
+	},
+	"tablepress": {
+		kind: "plugin",
+		licence: "GPL-2.0-only", why: "data tables stored in options and custom tables; to confirm",
+		versions: {
+			"3.5": { digest: "sha256:c7764efb1ff9aeb55fb6a0b9cad13955b6ad576af5939b80c5bd2755b78fd1ae", php: "7.4" }
+		}
+	},
+	"the-events-calendar": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "events, custom post types and custom tables; to confirm",
+		versions: {
+			"6.18.5": { digest: "sha256:f58e339b7b6ad51e180df4f52119e4897b3abefe5dc4752d1fc2e173ed11cf23", php: "7.4" }
+		}
+	},
+	"translatepress-multilingual": {
+		kind: "plugin",
+		licence: "GPL-2.0-only", why: "multilingual, translation tables and AI translation calls expected; to confirm",
+		versions: {
+			"3.4.1": { digest: "sha256:d86ef87fea7994111f08a4c3eec1ead81c778387d313d9eee496ced8b5db78a8", php: "7.4" }
+		}
+	},
+	"ultimate-member": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "membership and user profiles, custom user tables; to confirm",
+		versions: {
+			"2.14.3": { digest: "sha256:2e133580a303333cd36103246cd54e3d61c11d47cb3a4b14667b8e66a2c2144e", php: "7.0" }
+		}
+	},
+	"updraftplus": {
+		kind: "plugin",
+		licence: "GPL-3.0-or-later", why: "backup, outbound HTTP to remote storage, writes archives, cron jobs; to confirm No PHP minimum declared; the pin reads unknown.",
+		versions: {
+			"1.26.16": { digest: "sha256:7a729dc614c248cf634ce9ea94d704b3edc87e120e2496f8d197a66d34821d3d", php: "unknown" }
+		}
+	},
+	"w3-total-cache": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "caching, writes advanced-cache.php and object-cache drop-in, cache files; to confirm",
+		versions: {
+			"2.11.1": { digest: "sha256:efcfcc7c3158183ef70148d5350616c29585eb66a27618f6946147b7bfa25e49", php: "7.4" }
+		}
+	},
+	"webp-converter-for-media": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "image conversion; bundled encoders not ruled out (vendor/ and includes/ not inspected)",
+		versions: {
+			"6.7.4": { digest: "sha256:d25784ca11f0bbbc99b599f2831f4c70fc853cce38b8f5f418f269313abb548c", php: "7.4" }
+		}
+	},
+	"woocommerce": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "e-commerce base plugin, custom tables and cron, the base for WooCommerce add-ons",
+		versions: {
+			"11.3.1": { digest: "sha256:1502600c738840f7f9ebfa2f11e1aaff087221a5fc5a2006c51be2d874ae2a09", php: "7.4" }
+		}
+	},
+	"woocommerce-gateway-stripe": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "WooCommerce Stripe add-on, payment API calls expected; runtime needs unread Needs WooCommerce.",
+		versions: {
+			"11.2.0": { digest: "sha256:98703e4529bd0fe3238a1b3707a357f5611147c29c3b7525ca1e84ef52b4a4cf", php: "7.4" }
+		}
+	},
+	"woocommerce-pdf-invoices-packing-slips": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "WooCommerce add-on, writes PDF invoices; location unread Needs WooCommerce.",
+		versions: {
+			"6.0.1": { digest: "sha256:2cc5bb4c3027c449c5c7cbdedd0d3e3df57d201e04811eb515cd1eab6a32031b", php: "8.1" }
+		}
+	},
+	"wordfence": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "security, writes a WAF include file and outbound vendor API calls; to confirm",
+		versions: {
+			"9.1.1": { digest: "sha256:51acb206ebaef1756e03112df81c749a70e4086d1a71b6e3426373e393880ad1", php: "7.0" }
+		}
+	},
+	"wordpress-importer": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "WXR import, reads uploaded XML and fetches remote media; to confirm",
+		versions: {
+			"0.9.7": { digest: "sha256:d1b4d5c516351a5433fd98a58e1ff965c7822048d63de38840b6c7c506f422a6", php: "7.2" }
+		}
+	},
+	"wordpress-seo": {
+		kind: "plugin",
+		licence: "GPL-3.0-only", why: "SEO suite, writes indexable tables and sitemaps, runtime needs unread",
+		versions: {
+			"28.9": { digest: "sha256:1f1af9d3dff70288b37e6edc04e27cff4979b258f62960c0b91c092614bf2301", php: "7.4" }
+		}
+	},
+	"wp-crontrol": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "cron-heavy admin tool, reads and edits scheduled events; to confirm",
+		versions: {
+			"2.0.1": { digest: "sha256:dcabdd7d0e6b3ccb97468428c2ce597a59b70285634cd34ec57e283879263e69", php: "7.4" }
+		}
+	},
+	"wp-fastest-cache": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "page cache files under wp-content expected; to confirm No PHP minimum declared; the pin reads unknown.",
+		versions: {
+			"1.5.5": { digest: "sha256:3be539baca18db9ac337720235705ea84cf80590053072b569bece579388514b", php: "unknown" }
+		}
+	},
+	"wp-mail-smtp": {
+		kind: "plugin",
+		licence: "GPL-3.0-or-later", why: "mail transport, outbound SMTP and provider APIs; mail to a fake transport in the rig",
+		versions: {
+			"4.10.5": { digest: "sha256:5c8b2b07a7eda08b55ffaa1f1b685105d6a17a86f47cb597017896e828d4ce46", php: "7.4" }
+		}
+	},
+	"wp-optimize": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "cache, image compression and database cleanup, direct SQL expected; to confirm",
+		versions: {
+			"4.7.1": { digest: "sha256:d04e8c96dc2d254d3cf626be6066d461afa6b8a3d691e55f7d312cbb75f3f4bb", php: "7.2" }
+		}
+	},
+	"wp-smushit": {
+		kind: "plugin",
+		licence: "GPL-2.0-only", why: "image optimization, outbound image API calls, image processing; to confirm",
+		versions: {
+			"4.3.7": { digest: "sha256:fc3690542928e2ab19fceb8a78a40e2ba3d9ac59cfc963c61c1429a617a3e2b9", php: "7.4" }
+		}
+	},
+	"wp-statistics": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "analytics, own tables and raw SQL expected; to confirm",
+		versions: {
+			"14.17.1": { digest: "sha256:7b32a1de6841a513f6dc91880bb79eea3281c21158c7f652d6dd8d6d1bad0422", php: "7.4" }
+		}
+	},
+	"wp-super-cache": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "page cache, writes files under wp-content and may write boot-time files; to confirm",
+		versions: {
+			"3.1.5": { digest: "sha256:5a1af59e8a8289083de64d28ded9fb1dfb56ee996d4a84d3ed1f76c5f2224eb6", php: "7.4" }
+		}
+	},
+	"wpforms-lite": {
+		kind: "plugin",
+		licence: "GPL-2.0-or-later", why: "form builder, writes entry tables; to confirm",
+		versions: {
+			"2.0.5.2": { digest: "sha256:48bc21d8bd0c95627eaf82cb973e4410b2ab6420ccbdd509ab6b7c30e6139f2e", php: "7.2" }
 		}
 	}
 };

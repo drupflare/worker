@@ -22,11 +22,13 @@ export type Side = 'host' | 'cms' | 'mixed';
 export const DIRECTORY_SIDES: Readonly<Record<string, Side>> = {
 	// Drupal's own TypeScript; the CMS-neutral interpreter shims are under src/site/shims
 	'src/drupal/': 'cms',
+	'src/elastic/': 'host',
 	'src/runtime/': 'host',
 	'src/site/shims/': 'host',
 	'src/util/': 'host',
 	// WordPress's own TypeScript
-	'src/wordpress/': 'cms'
+	'src/wordpress/': 'cms',
+	'src/joomla/': 'cms'
 };
 
 /** one side per module outside `DIRECTORY_SIDES`, or an override for one module inside it */
@@ -79,6 +81,8 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	// restores a Drupal heap and resets its cache collectors, settings and State
 	'src/do/boot/image.ts': 'mixed',
 	'src/do/capabilities.ts': 'mixed',
+	'src/do/elastic-diag.ts': 'host',
+	'src/do/elastic.ts': 'host',
 	'src/do/fetch.ts': 'mixed',
 	'src/do/file-offload.ts': 'mixed',
 	// its default entry is Drupal's performance page
@@ -120,6 +124,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/modify.ts': 'mixed',
 	'src/do/mysql-bridge.ts': 'host',
 	'src/do/outbound.ts': 'mixed',
+	'src/do/paged-cut.ts': 'host',
 	'src/do/module-files.ts': 'mixed',
 	'src/do/packages.ts': 'mixed',
 	'src/do/pending-tags.ts': 'mixed',

@@ -3,6 +3,7 @@ import { PHP_CODEC } from '@drupflare/durabledb/codec';
 import { PhpBase, type PhpBaseModuleFactory, type PhpRuntimeArgs } from 'php-wasm/PhpBase';
 import { backendNeedsPark, selectBackend, type BackendEnv } from '../../db/backend';
 import { HeapChunkDigestError } from '../../db/heap-store';
+import { tallyBootImage } from '../../ops/boot-image';
 import { SHIPPED_CAPABILITIES } from '../../ops/catalog';
 import { recordEncounter } from '../../ops/cold/encounter';
 import { emptyCrossings, wrapCrossings } from '../../ops/crossings';
@@ -49,7 +50,21 @@ import {
 import { treeBootFor } from './tree';
 
 /** the binary seam; site-do.ts imports it because wrangler aliases that exact specifier */
-export type PhpSeam = { factory: unknown; module: WebAssembly.Module };
+export type PhpSeam = {
+	factory: unknown;
+	module: WebAssembly.Module;
+	/** a translated module's pager imports, the memory it was built over and its grow answer */
+	elastic?: {
+		/** the physical memory: identity pages, the page table and the frames */
+		memory: WebAssembly.Memory;
+		/** the pager's `folio` imports */
+		imports: Record<string, Record<string, unknown>>;
+		/** answers `emscripten_resize_heap`; the logical size is the pager's, not the memory's */
+		resize: (requested: number) => number;
+		/** what the elastic glue reads from `Module`: the logical heap and its view hook */
+		moduleArgs: Record<string, unknown>;
+	};
+};
 
 /**
  * The interpreter, built the way prof.js builds it (static-free-v1, so recorded per-query numbers
@@ -106,6 +121,11 @@ export class PhpStatic extends PhpBase {
 					) => void
 				) {
 					if (memory) (imports.env as Record<string, unknown>).memory = memory;
+					if (seam.elastic) {
+						Object.assign(imports, seam.elastic.imports);
+						(imports.env as Record<string, unknown>).emscripten_resize_heap =
+							seam.elastic.resize;
+					}
 					if (clock) installClock(imports, clock);
 					WebAssembly.instantiate(seam.module, imports)
 						.then((instance) => {
@@ -171,14 +191,16 @@ export async function bootPhp(
 	// the heap a drop left behind, if any, so this boot never holds a second one beside it
 	// a boot asked for exact pages (a continuation restore, the bake's second pass) takes a spare
 	// that is that size or smaller, so the new memory never sits beside one of its own size
-	const spare = takeSpareMemory(opts.memoryPages || undefined);
+	const spare = seam.elastic ? undefined : takeSpareMemory(opts.memoryPages || undefined);
 	if (spare) {
 		site.heapsReused = (site.heapsReused ?? 0) + 1;
 		site.lastReuse = { at: site.nowMs(), bytes: spare.buffer.byteLength };
 	}
 	const exactPages = opts.memoryPages ?? (plan.index?.extent ? planPages(plan) : 0);
 	const memory =
-		spare ?? newInterpreterMemory(seam, exactPages || planPages(plan), exactPages > 0);
+		seam.elastic?.memory ??
+		spare ??
+		newInterpreterMemory(seam, exactPages || planPages(plan), exactPages > 0);
 	if (plan.index && !memory) plan = { reason: 'the binary defines its own memory' };
 	// the image's heap is larger than the boot memory once the bake's render has grown it
 	const missing = memory ? planPages(plan) - memory.buffer.byteLength / 65_536 : 0;
@@ -200,7 +222,7 @@ export async function bootPhp(
 	let instantiated: WebAssembly.Memory | undefined;
 	const php = new PhpStatic(
 		seam,
-		{},
+		(seam.elastic?.moduleArgs ?? {}) as PhpRuntimeArgs,
 		site.bootDiag,
 		opcacheMode(site.env?.OPCACHE_MODE),
 		memory,
@@ -306,10 +328,12 @@ export async function bootPhp(
 
 	site.php = { php, binary, out: site.out, mysql };
 	// after startup, so a cap below the boot's own needs cannot refuse the interpreter itself
-	installGrowthCap(binary, memory ?? instantiated, undefined, (info) =>
-		noteGrowthRefusal(self, info)
-	);
-	syncGrowthCap(site);
+	if (!seam.elastic) {
+		installGrowthCap(binary, memory ?? instantiated, undefined, (info) =>
+			noteGrowthRefusal(self, info)
+		);
+		syncGrowthCap(site);
+	}
 	site.phpBootedAt = site.nowMs();
 	site.bootMs = Date.now() - t0;
 	site.bootLinear = site.heapNow();
@@ -329,6 +353,11 @@ export async function bootPhp(
 			plan.reset === true
 		);
 		site.bootImage = { used: restored.restored === true, reason: plan.reason, ...restored };
+		site.bootImageTally = tallyBootImage(site.bootImageTally, {
+			used: site.bootImage.used === true,
+			planned: true,
+			reason: String(site.bootImage.reason)
+		});
 		if (restored.dirty === true) {
 			// bytes landed: the heap has the right length and wrong contents, so boot again plain
 			const refused = site.bootImage;
@@ -337,6 +366,12 @@ export async function bootPhp(
 			site.bootImage = { ...refused, used: false, rebooted: true };
 			return fresh;
 		}
+	} else if (!opts.skipRestore) {
+		site.bootImageTally = tallyBootImage(site.bootImageTally, {
+			used: false,
+			planned: false,
+			reason: plan.reason
+		});
 	}
 
 	// restore a stored heap matching this pack after the mount, bridge and capabilities

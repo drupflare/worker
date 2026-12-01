@@ -300,6 +300,7 @@ import type { RenderRequest } from './drupal/php/site';
 import type { SiteEnv } from './env';
 import { type AdvisoryVerdict } from './ops/advisories';
 import { type AggregateIndex } from './ops/aggregates';
+import type { BootImageTally } from './ops/boot-image';
 import type { CacheTier } from './ops/cache/tiers';
 import {
 	ZERO_ENCOUNTERS,
@@ -370,6 +371,8 @@ import type { TagStats } from './wordpress/tags/bridge';
 // the `.js` is load-bearing: wrangler.jsonc aliases the specifier `./runtime/php-binary.js`, and
 // without it esbuild resolves the default seam and bundles an 11 MB probe build over the ceiling
 import { PHPFactory, wasmModule } from './runtime/php-binary.js';
+// same rule: wrangler.paged.jsonc aliases this specifier, and only it
+import { elasticArm } from './runtime/elastic-binary.js';
 import { isMissingTable } from './util/errors';
 import { firstRow } from './util/sql';
 import type { Stamped } from './util/types';
@@ -449,6 +452,12 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	lastReuse?: { at: number; bytes: number };
 	/** linear memory when the current interpreter finished booting; a reused memory starts large */
 	bootLinear = 0;
+	/** the paged interpreter this bundle carries; undefined unless built from `wrangler.paged.jsonc` */
+	readonly elasticArm = elasticArm;
+	/** the binary the next boot uses in place of the shipped one; set only while a paged step runs */
+	seamOverride?: import('./do/boot/php').PhpSeam;
+	/** what the last paged step cost, for `/heap?op=elasticlast` */
+	lastElastic?: Record<string, unknown>;
 	/** the cold boot under way, which a concurrent {@link ensurePhp} caller shares */
 	private bootInFlight?: Promise<PhpInstance>;
 	/** the last boot that started while another interpreter was still resident in this isolate */
@@ -496,6 +505,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	heapRestore?: Payload;
 	/** what the last boot decided about the published boot image, and what the restore did */
 	bootImage?: Payload;
+	/** every cold boot of this incarnation counted by what it did with the published image */
+	bootImageTally?: BootImageTally;
 	/** the heap at the restore point, kept only by a bake rig so a capture can take the delta */
 	bootImageBaseline?: Uint8Array;
 	/**
@@ -997,10 +1008,14 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 		// interpreters in one isolate got it reset)
 		if (this.bootInFlight) return this.bootInFlight;
 		this.bootCount = (this.bootCount ?? 0) + 1;
-		this.bootInFlight = bootPhp(this, opts, {
-			factory: PHPFactory,
-			module: wasmModule as WebAssembly.Module
-		}).finally(() => {
+		this.bootInFlight = bootPhp(
+			this,
+			opts,
+			this.seamOverride ?? {
+				factory: PHPFactory,
+				module: wasmModule as WebAssembly.Module
+			}
+		).finally(() => {
 			this.bootInFlight = undefined;
 		});
 		return this.bootInFlight;

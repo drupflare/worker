@@ -38,6 +38,10 @@ const ALLOWED_OFF_EDGE = new Map<string, string>([
 		'effect census; records rather than refuses, so it is a measurement instrument and not edge code'
 	],
 	// alias targets, reached through wrangler `alias` rather than through an import
+	[
+		'src/runtime/elastic-binary-call.ts',
+		'the paged interpreter, aliased in by wrangler.paged.jsonc; the default bundle imports the stub'
+	],
 	['src/runtime/php-binary-jspi.ts', 'alias target for the JSPI probe configs'],
 	['src/runtime/php-binary-o2.ts', 'alias target for the -O2 probe configs'],
 	[
@@ -151,6 +155,7 @@ describe('every module under src/ is reachable, or is allowed not to be by name'
 		expect(dead).toEqual([
 			'src/ops/dormancy.ts',
 			'src/ops/mutation-oracle.ts',
+			'src/runtime/elastic-binary-call.ts',
 			'src/runtime/php-binary-jspi.ts',
 			'src/runtime/php-binary-o2.ts',
 			'src/runtime/php-binary-raw.ts'

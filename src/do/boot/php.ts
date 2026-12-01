@@ -169,8 +169,9 @@ export async function bootPhp(
 	site.coldsSinceFlush = (site.coldsSinceFlush ?? 0) + 1;
 	let plan: BootImagePlan = opts.skipRestore ? { reason: 'skipped' } : await planBootImage(site);
 	// the heap a drop left behind, if any, so this boot never holds a second one beside it
-	// a boot asked to run in exact pages (the bake's second pass) never takes a spare of another size
-	const spare = opts.memoryPages ? undefined : takeSpareMemory();
+	// a boot asked for exact pages (a continuation restore, the bake's second pass) takes a spare
+	// that is that size or smaller, so the new memory never sits beside one of its own size
+	const spare = takeSpareMemory(opts.memoryPages || undefined);
 	if (spare) {
 		site.heapsReused = (site.heapsReused ?? 0) + 1;
 		site.lastReuse = { at: site.nowMs(), bytes: spare.buffer.byteLength };

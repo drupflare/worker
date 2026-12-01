@@ -96,7 +96,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/growth/log.ts': 'host',
 	'src/do/growth/retry.ts': 'host',
 	'src/do/slice.ts': 'host',
-	'src/do/continuation.ts': 'host',
+	'src/do/continuation.ts': 'cms',
 	'src/do/stepper.ts': 'cms',
 	'src/do/health.ts': 'mixed',
 	'src/do/boot/heap-image.ts': 'mixed',

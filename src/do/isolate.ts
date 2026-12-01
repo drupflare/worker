@@ -32,11 +32,26 @@ export function keepSpareMemory(php: object | undefined): void {
 	if (memory instanceof WebAssembly.Memory) spareMemory.keep(SPARE_KEY, memory);
 }
 
-/** the dropped memory if V8 has not collected it yet, zeroed, since the module assumes zeros */
-export function takeSpareMemory(): WebAssembly.Memory | undefined {
+/**
+ * The dropped memory if V8 has not collected it yet, zeroed, since the module assumes zeros.
+ *
+ * With `pages` the boot needs exactly that size: a smaller spare grows to it, and a larger one stays
+ * kept (a memory cannot shrink), so that boot allocates its own.
+ */
+export function takeSpareMemory(pages?: number): WebAssembly.Memory | undefined {
+	const kept = spareMemory.bytes(SPARE_KEY);
 	// a claim with nothing kept allocates a full interpreter memory, which the boot would then discard
-	if (spareMemory.bytes(SPARE_KEY) === 0) return undefined;
-	const claim = spareMemory.claim(SPARE_KEY, INTERPRETER_MEMORY);
+	if (kept === 0) return undefined;
+	if (pages === undefined) {
+		const claim = spareMemory.claim(SPARE_KEY, INTERPRETER_MEMORY);
+		return claim.reused ? claim.memory : undefined;
+	}
+	if (kept > pages * 65_536) return undefined;
+	const claim = spareMemory.claim(
+		SPARE_KEY,
+		{ ...INTERPRETER_MEMORY, initial: pages },
+		{ acceptLarger: false }
+	);
 	return claim.reused ? claim.memory : undefined;
 }
 

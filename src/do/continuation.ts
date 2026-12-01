@@ -1,7 +1,7 @@
 import {
+	changedPages,
 	CheckpointError,
-	loadCheckpoint,
-	saveCheckpoint,
+	hashPages,
 	sqlCheckpointStore,
 	type CheckpointStore
 } from '@gmitch215/folio/continuation';
@@ -26,7 +26,7 @@ import { DRIVER_DIGEST } from '../ops/driver-digest';
 import { drivePark, splitControl } from '../ops/park-drive';
 import { FOLIO_CODEC } from '../runtime/folio-codec';
 import type { SitePhpDurableObject } from '../site-do';
-import { INTERPRETER_IDENTITY } from './isolate';
+import { INTERPRETER_IDENTITY, spareMemoryBytes } from './isolate';
 import { sleepBudgetMs } from './levers';
 
 /** polls of PHP per second on the machine the default was measured on; the deployed rate is unmeasured */
@@ -123,8 +123,22 @@ export class CutRefused extends Error {
 	}
 }
 
+/** wall ms of one slice, each read across an awaited call so the platform clock has moved */
+export interface SlicePhases {
+	/** the interpreter's boot, from `ensurePhp`; the memory restore itself is not in it */
+	bootMs: number;
+	/** the attempt row's write and `storage.sync()` */
+	attemptMs: number;
+	/** `storage.sync()` after the slice's transaction, which is where its writes become durable */
+	commitMs: number;
+	/** the whole slice; what is left after the three above is the PHP run and the checkpoint write */
+	sliceMs: number;
+}
+
 /** what one slice reports in the 202 and in `/serve-stats` */
 export interface SliceReport {
+	/** where the slice's wall time went */
+	phases: SlicePhases;
 	/** the cuts this step has taken, this one included */
 	slice: number;
 	/** polls the slice ran, refused retries included */
@@ -183,6 +197,25 @@ export function continuationStore(env: SiteEnv | undefined): ContStore {
 	return String(env?.CONTINUATION_STORE ?? '') === 'plain' ? 'plain' : 'derived';
 }
 
+/** whether a slice logs a `cont:` line at each phase boundary; off unless `CONTINUATION_TRACE=1` */
+export function continuationTrace(env: SiteEnv | undefined): boolean {
+	return String(env?.CONTINUATION_TRACE ?? '') === '1';
+}
+
+/**
+ * One trace line: `cont: ` and a JSON object. `t` is `Date.now()`, which moves only across an
+ * awaited call, so a delta between two lines is wall time only when an await sits between them.
+ */
+export function traceLine(
+	at: string,
+	t: number,
+	memory: number,
+	spare: number,
+	extra: Record<string, unknown> = {}
+): string {
+	return `cont: ${JSON.stringify({ at, t, memory, spare, ...extra })}`;
+}
+
 /** the budget after an attempt died: half, but never under the floor or the configured value */
 export function halvedPolls(polls: number): number {
 	return Math.max(Math.min(MIN_POLLS, polls), Math.floor(polls / 2));
@@ -226,6 +259,91 @@ function openStore(
 	if (kind === 'plain') return sqlCheckpointStore(sql, { prefix: 'cfw_contp_' });
 	codec ??= createPageCodec(FOLIO_CODEC);
 	return sqlDerivedCheckpointStore(sql, { prefix: 'cfw_contd_', codec });
+}
+
+/** pages read from the store per call; the derived store's group is 16, so this is one group */
+export const LOAD_BATCH_PAGES = 16;
+
+/**
+ * Writes the pages that changed since the last manifest, handing the store views of the live
+ * memory instead of a copy of each page.
+ *
+ * `saveCheckpoint` slices every changed page first, so a first checkpoint of a 72.6 MiB memory
+ * holds a second 72.6 MiB beside it. The views are valid because `commit` is one synchronous span
+ * and the stores here copy a page out before they return; a store that kept `pages` past the call
+ * (the in-memory one, or `cacheBytes` above 0) would alias memory the guest goes on to write.
+ */
+export function saveInPlace(store: CheckpointStore, memory: WebAssembly.Memory): { epoch: number } {
+	const hashes = hashPages(memory);
+	const previous = store.latest();
+	const changed = changedPages(hashes, previous?.hashes);
+	const view = new Uint8Array(memory.buffer);
+	const pages = new Map<number, Uint8Array>();
+	for (const page of changed)
+		pages.set(page, view.subarray(page * WASM_PAGE_BYTES, (page + 1) * WASM_PAGE_BYTES));
+	const epoch = (previous?.epoch ?? 0) + 1;
+	store.commit({ epoch, byteLength: memory.buffer.byteLength, hashes, globals: {} }, pages);
+	return { epoch };
+}
+
+/**
+ * Restores the newest checkpoint into the memory one batch of pages at a time.
+ *
+ * `loadCheckpoint` asks the store for every page at once, so the decoded copies of the whole image
+ * sit beside the memory they are about to fill. Here a batch is decoded, verified against its hash
+ * and written before the next is read. A failure part way leaves the memory half written, which is
+ * safe only because the caller drops the interpreter on any throw; `loadCheckpoint` verifies every
+ * page before it writes one. Returns undefined when the store is empty.
+ */
+export function loadByBatch(
+	store: CheckpointStore,
+	memory: WebAssembly.Memory
+): { epoch: number } | undefined {
+	const manifest = store.latest();
+	if (!manifest) return undefined;
+	if (manifest.byteLength % WASM_PAGE_BYTES)
+		throw new CheckpointError(
+			'manifest',
+			`byte length ${manifest.byteLength} is not whole pages`
+		);
+	const count = manifest.byteLength / WASM_PAGE_BYTES;
+	if (manifest.hashes.length !== count * 2)
+		throw new CheckpointError(
+			'manifest',
+			`${manifest.hashes.length} hash words for ${count} pages`
+		);
+	if (memory.buffer.byteLength > manifest.byteLength)
+		throw new CheckpointError(
+			'size',
+			`memory holds ${memory.buffer.byteLength} bytes, checkpoint has ${manifest.byteLength}`
+		);
+	const have = memory.buffer.byteLength / WASM_PAGE_BYTES;
+	if (have < count) {
+		try {
+			memory.grow(count - have);
+		} catch {
+			throw new CheckpointError('size', `memory cannot grow to ${count} pages`);
+		}
+	}
+	const view = new Uint8Array(memory.buffer);
+	for (let first = 0; first < count; first += LOAD_BATCH_PAGES) {
+		const last = Math.min(first + LOAD_BATCH_PAGES, count);
+		const wanted = Array.from({ length: last - first }, (_, i) => first + i);
+		const copies = store.pages(manifest.epoch, wanted);
+		for (const page of wanted) {
+			const copy = copies.get(page);
+			if (!copy || copy.length !== WASM_PAGE_BYTES)
+				throw new CheckpointError(
+					'manifest',
+					`page ${page} has no copy at epoch ${manifest.epoch}`
+				);
+			const [lo, hi] = hashPages(copy);
+			if (lo !== manifest.hashes[page * 2] || hi !== manifest.hashes[page * 2 + 1])
+				throw new CheckpointError('hash', `page ${page} fails its hash`);
+			view.set(copy, page * WASM_PAGE_BYTES);
+		}
+	}
+	return { epoch: manifest.epoch };
 }
 
 /** deletes every checkpoint row of both stores; a table that was never created is skipped */
@@ -305,6 +423,16 @@ export async function runContinued(
 ): Promise<ContinuedResult | undefined> {
 	const totals = (site.continuation ??= { cuts: 0, resumes: 0, finished: 0, lost: 0, failed: 0 });
 	const held = step.cont;
+	const sliceAt = Date.now();
+	const tracing = continuationTrace(site.env);
+	const trace = (at: string, extra?: Record<string, unknown>): void => {
+		if (!tracing) return;
+		const live = (site.php?.binary as unknown as SliceBinary | undefined)?.wasmMemory;
+		console.log(
+			traceLine(at, Date.now(), live?.buffer.byteLength ?? 0, spareMemoryBytes(), extra)
+		);
+	};
+	trace('slice-start', { slice: step.attempt.k, polls: step.polls, held: held !== undefined });
 	if (held) {
 		const identity = contIdentity(site);
 		const mismatch = identityMismatch(held.identity, identity);
@@ -313,6 +441,8 @@ export async function runContinued(
 		await site.ensurePhp({ skipRestore: true, memoryPages: held.pages });
 	}
 	const inst = await site.ensurePhp();
+	const bootMs = Date.now() - sliceAt;
+	trace('booted', { ms: bootMs });
 	const binary = inst.binary as unknown as SliceBinary;
 	const park = await site.parkState();
 	const capable =
@@ -330,30 +460,38 @@ export async function runContinued(
 	if (held) {
 		restoreInto(site, binary, held);
 		totals.resumes += 1;
+		trace('restored', { pages: held.pages, epoch: held.epoch });
 	} else {
 		const names = captureHandles(site.handleIndex(binary as never) as never, binary as never);
 		if (names.unnameable.length > 0) return undefined;
 	}
+	const attemptAt = Date.now();
+	trace('attempt-start');
 	await step.markAttempt(step.attempt);
+	const attemptMs = Date.now() - attemptAt;
+	trace('attempt-done', { ms: attemptMs });
 
 	let finished = false;
 	let cut: ContRecord | undefined;
-	let report: Omit<SliceReport, 'slice'> | undefined;
+	let report: Omit<SliceReport, 'slice' | 'phases'> | undefined;
 	const refusalsBefore = stat(binary, 8);
 	const kind = held?.store ?? continuationStore(site.env);
 
 	const hook = (out: string): void => {
 		const state = stateOf(out);
 		if (state === 'DONE') {
+			trace('done');
 			step.onFinish(splitControl(out).program);
 			finished = true;
 		} else if (state === 'PARKED_INTERRUPT') {
+			trace('interrupt');
 			arm(binary, 0);
 			const refusals = stat(binary, 8) - refusalsBefore;
 			const captured = captureState(site, binary);
 			const blobs = { n: 0 };
 			const rowsAt = site.rowsSinceFlush ?? 0;
-			const saved = saveCheckpoint(
+			trace('save-start');
+			const saved = saveInPlace(
 				openStore(site, kind, blobs),
 				binary.wasmMemory as WebAssembly.Memory
 			);
@@ -379,10 +517,13 @@ export async function runContinued(
 				bytes: blobs.n,
 				rows: (site.rowsSinceFlush ?? 0) - rowsAt
 			};
+			trace('save-done', { epoch: saved.epoch, pages, bytes: blobs.n, rows: report.rows });
 			step.onCut(cut);
+			trace('cut-recorded');
 		}
 	};
 
+	trace('run-start');
 	arm(binary, step.polls);
 	let run;
 	let left = 0;
@@ -404,29 +545,36 @@ export async function runContinued(
 		// a step that finished leaves its interpreter resident, and a later render must not tick
 		if (site.php?.binary) arm(site.php.binary as unknown as SliceBinary, 0);
 	}
+	if (!(cut && report) && !finished) return step.onNoState(run.output);
+	// synced here, not at the response, so the wait is read and the clock has moved for the total
+	// open before the wait: a request landing in it must not reach the parked interpreter
+	if (cut) site.contOpen = true;
+	const commitAt = Date.now();
+	trace('sync-start');
+	await site.storage.sync();
+	const commitMs = Date.now() - commitAt;
+	const phases: SlicePhases = { bootMs, attemptMs, commitMs, sliceMs: Date.now() - sliceAt };
+	trace('slice-end', { ...phases, state: cut ? 'cut' : 'finished' });
 	if (cut && report) {
 		totals.cuts += 1;
-		const slice: SliceReport = { slice: cut.slices, ...report };
+		const slice: SliceReport = { slice: cut.slices, ...report, phases };
 		totals.last = { ...slice, state: 'cut' };
 		return { state: 'cut', report: slice, cont: cut };
 	}
-	if (finished) {
-		const refusals = refusalsNow - refusalsBefore;
-		const polls = Math.max(0, step.polls - left) + refusals;
-		totals.finished += 1;
-		const done = { polls, budget: step.polls, refusals };
-		totals.last = {
-			slice: (held?.slices ?? 0) + 1,
-			...done,
-			pages: 0,
-			epoch: 0,
-			bytes: 0,
-			rows: 0,
-			state: 'finished'
-		};
-		return { state: 'finished', report: done };
-	}
-	return step.onNoState(run.output);
+	const refusals = refusalsNow - refusalsBefore;
+	const polls = Math.max(0, step.polls - left) + refusals;
+	totals.finished += 1;
+	const done = { polls, budget: step.polls, refusals, phases };
+	totals.last = {
+		slice: (held?.slices ?? 0) + 1,
+		...done,
+		pages: 0,
+		epoch: 0,
+		bytes: 0,
+		rows: 0,
+		state: 'finished'
+	};
+	return { state: 'finished', report: done };
 }
 
 /** the state a restore needs besides the memory; refuses when a handle has no name */
@@ -464,9 +612,9 @@ function restoreInto(site: SitePhpDurableObject, binary: SliceBinary, held: Cont
 				JSON.stringify(handles.failed.slice(0, 2))
 			);
 		}
-		let loaded: ReturnType<typeof loadCheckpoint>;
+		let loaded: ReturnType<typeof loadByBatch>;
 		try {
-			loaded = loadCheckpoint(
+			loaded = loadByBatch(
 				openStore(site, held.store),
 				binary.wasmMemory as WebAssembly.Memory
 			);

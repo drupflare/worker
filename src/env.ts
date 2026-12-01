@@ -70,6 +70,8 @@ export interface SiteEnv extends BaseSiteEnv {
 	CONTINUATION_POLLS?: string | number;
 	/** `plain` writes whole pages at a cut, about eleven times the bytes at a third of the CPU; default `derived` */
 	CONTINUATION_STORE?: string;
+	/** `1` logs a `cont:` line at each phase boundary of a continuation slice; default off */
+	CONTINUATION_TRACE?: string;
 	/** headroom the build holds with the interpreter resident, measured; default 36 MiB */
 	GROWTH_HEADROOM_BYTES?: string | number;
 	/** bytes held back below the headroom; default 4 MiB */

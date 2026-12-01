@@ -3,6 +3,7 @@ import { WASM_PAGE_BYTES } from '../../src/db/heap-store';
 import { restoreBootImage } from '../../src/do/boot/image';
 import { takeSpareMemory } from '../../src/do/isolate';
 import { BOOT_KERNEL } from '../../src/drupal/php/site';
+import { planInterpreterExtent, readLayout, type LayoutBinary } from '../../src/ops/extent';
 import type { SitePhpDurableObject } from '../../src/site-do';
 import { freshSite, inObject, type ServeDo } from '../helpers/serve-do';
 
@@ -353,6 +354,58 @@ describe('an extent image from a binary that exports its layout', () => {
 			const restored = await arm(published, true);
 			const booted = await inObject(restored.stub, (site) => site.runJson(BOOT_KERNEL));
 			expect(booted).toBeTruthy();
+		},
+		TIMEOUT
+	);
+});
+
+describe('the sbrk word of a real interpreter', () => {
+	it(
+		'is found without growing the memory when the break sits within a page of its end',
+		async (ctx) => {
+			if (!(await hasLayout())) return ctx.skip();
+			const stub = freshSite();
+			await migrated(stub, { BOOT_IMAGE: '0', RECONCILE: '0' });
+			const found = await inObject(stub, async (site) => {
+				const { binary } = await real(site).ensurePhp({ skipRestore: true });
+				const heap = real(site).heapBytes(binary)!;
+				const layout = readLayout(binary as LayoutBinary)!;
+				// the word is the one aligned cell below the heap that holds the break and moves it
+				const view = new DataView(heap.buffer, heap.byteOffset, heap.byteLength);
+				const at: number[] = [];
+				for (let i = 0; i + 4 <= layout.heap_base; i += 4)
+					if (view.getUint32(i, true) === layout.brk) at.push(i);
+				real(site).resetPhp();
+				return { at, brk: layout.brk };
+			});
+			expect(found.at.length).toBeGreaterThan(0);
+			const out = await inObject(stub, async (site) => {
+				const { binary } = await real(site).ensurePhp({ skipRestore: true });
+				const heap = real(site).heapBytes(binary)!;
+				const view = new DataView(heap.buffer, heap.byteOffset, heap.byteLength);
+				const memory = (binary as { wasmMemory: WebAssembly.Memory }).wasmMemory;
+				const length = memory.buffer.byteLength;
+				// the break a long enable leaves: inside the last page, aligned to a word
+				const near = length - 4_096;
+				const words = found.at.map((i) => i);
+				for (const i of words) view.setUint32(i, near, true);
+				let threw: string | undefined;
+				let outcome: unknown;
+				try {
+					outcome = planInterpreterExtent(binary as LayoutBinary, heap);
+				} catch (e) {
+					threw = String(e);
+				}
+				const after = memory.buffer.byteLength;
+				const view2 = new DataView(memory.buffer);
+				const holds = words.map((i) => view2.getUint32(i, true));
+				real(site).resetPhp();
+				return { threw, outcome, length, after, holds, near };
+			});
+			expect(out.threw).toBeUndefined();
+			expect(out.after).toBe(out.length);
+			// whatever the probe found, it left every candidate word as it was
+			for (const held of out.holds) expect(held).toBe(out.near);
 		},
 		TIMEOUT
 	);

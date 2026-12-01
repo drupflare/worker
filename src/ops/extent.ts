@@ -67,30 +67,46 @@ function factsOf(layout: ExtentLayout, sbrkAddress?: number): DlmallocFacts {
 	};
 }
 
+/** how far below the break the probe writes; a value above it would ask `sbrk` for more memory */
+const SBRK_PROBE_DROP = 16;
+
+/** the sbrk word of each interpreter found so far; it is a static of the binary */
+const sbrkWords = new WeakMap<object, number>();
+
 /**
  * The address of the word `sbrk` keeps its break in, or how many candidates there were.
  *
- * Every aligned word below the heap that equals the break is a candidate; one is confirmed when
- * writing a different value there changes what `_cfw_layout(1)` reports. The probe write is undone.
+ * The word is a static of the binary, so it is found once, at the bake or the boot, and a later
+ * call reads the cached word back and writes nothing. A scan writes a value below the break,
+ * never above it: a value past the end of the Memory makes `_cfw_layout(1)` grow it, which
+ * detaches the buffer and leaves the word wrong. The probe write is undone.
  */
 export function findSbrkWord(
 	binary: Required<LayoutBinary>,
 	heap: Uint8Array,
 	layout: ExtentLayout
-): { address?: number; candidates: number; confirmed: number } {
+): { address?: number; candidates: number; confirmed: number; cached?: true } {
 	const view = new DataView(heap.buffer, heap.byteOffset, heap.byteLength);
+	const known = sbrkWords.get(binary);
+	if (known !== undefined) {
+		if (known + 4 <= layout.heap_base && view.getUint32(known, true) === layout.brk)
+			return { address: known, candidates: 1, confirmed: 1, cached: true };
+		sbrkWords.delete(binary);
+	}
+	const probe = layout.brk - SBRK_PROBE_DROP;
 	const confirmed: number[] = [];
 	let candidates = 0;
 	for (let at = 0; at + 4 <= layout.heap_base; at += 4) {
 		if (view.getUint32(at, true) !== layout.brk) continue;
 		candidates++;
-		view.setUint32(at, layout.brk + WASM_PAGE_BYTES, true);
+		view.setUint32(at, probe, true);
 		try {
-			if (binary._cfw_layout(1) >>> 0 === layout.brk + WASM_PAGE_BYTES) confirmed.push(at);
+			if (binary._cfw_layout(1) >>> 0 === probe) confirmed.push(at);
 		} finally {
 			view.setUint32(at, layout.brk, true);
 		}
 	}
+	if (confirmed.length === 1) sbrkWords.set(binary, confirmed[0] as number);
 	return {
 		address: confirmed.length === 1 ? confirmed[0] : undefined,
 		candidates,

@@ -32,8 +32,13 @@ function heap(top: number, pages = 8): Uint8Array {
 	return memory;
 }
 
-/** the layout export of a build whose break lives at `SBRK`, read from whatever memory it runs over */
-function binaryOver(memory: Uint8Array): LayoutBinary {
+/**
+ * The layout export of a build whose break lives at `SBRK`, read from whatever memory it runs over.
+ *
+ * A break written past the end of the memory makes the real export grow it, which detaches the
+ * buffer; the stand-in throws at that point and counts it in `grew`.
+ */
+function binaryOver(memory: Uint8Array): LayoutBinary & { grew: number } {
 	const fields: Record<string, number> = {
 		heap_base: HEAP_BASE,
 		stack_lo: 0x9004,
@@ -51,14 +56,22 @@ function binaryOver(memory: Uint8Array): LayoutBinary {
 		chunk_overhead: 4,
 		chunk_offset: 8
 	};
-	return {
-		_cfw_layout: (which) => {
+	const binary = {
+		grew: 0,
+		_cfw_layout: (which: number) => {
 			const name = LAYOUT_FIELDS[which]!;
-			if (name === 'brk')
-				return new DataView(memory.buffer, memory.byteOffset).getUint32(SBRK, true);
+			if (name === 'brk') {
+				const word = new DataView(memory.buffer, memory.byteOffset).getUint32(SBRK, true);
+				if (word > memory.length) {
+					binary.grew++;
+					throw new RangeError('the memory grew under the probe');
+				}
+				return word;
+			}
 			return fields[name]!;
 		}
 	};
+	return binary;
 }
 
 const plan = (memory: Uint8Array) => planInterpreterExtent(binaryOver(memory), memory);
@@ -92,6 +105,71 @@ describe('planning the smallest memory', () => {
 		const memory = heap(0x30000);
 		plan(memory);
 		expect(new DataView(memory.buffer).getUint32(SBRK, true)).toBe(8 * PAGE);
+	});
+
+	it('finds the word without growing the memory when the break sits at its end', () => {
+		// every helper heap ends at its break, which is the state a cut finds after a long enable
+		const memory = heap(0x30000);
+		const binary = binaryOver(memory);
+		const out = planInterpreterExtent(binary, memory);
+		expect(binary.grew).toBe(0);
+		expect('plan' in out && out.facts.sbrkAddress).toBe(SBRK);
+		expect(new DataView(memory.buffer).getUint32(SBRK, true)).toBe(8 * PAGE);
+	});
+
+	it('probes below the break only', () => {
+		const memory = heap(0x30000);
+		const seen: number[] = [];
+		const base = binaryOver(memory);
+		const watching: LayoutBinary = {
+			_cfw_layout: (which) => {
+				const value = base._cfw_layout!(which);
+				if (which === 1) seen.push(value);
+				return value;
+			}
+		};
+		planInterpreterExtent(watching, memory);
+		expect(seen.length).toBeGreaterThan(1);
+		expect(Math.max(...seen)).toBe(8 * PAGE);
+		expect(seen.some((v) => v < 8 * PAGE)).toBe(true);
+	});
+
+	it('finds the word once per binary and writes nothing on a later plan', () => {
+		const memory = heap(0x30000);
+		const base = binaryOver(memory);
+		let probes = 0;
+		const binary: LayoutBinary = {
+			_cfw_layout: (which) => {
+				const value = base._cfw_layout!(which);
+				if (which === 1 && value !== 8 * PAGE) probes++;
+				return value;
+			}
+		};
+		const first = planInterpreterExtent(binary, memory);
+		expect(probes).toBe(1);
+		const second = planInterpreterExtent(binary, memory);
+		expect(probes).toBe(1);
+		expect('plan' in second && second.facts.sbrkAddress).toBe(
+			'plan' in first && first.facts.sbrkAddress
+		);
+	});
+
+	it('drops a cached word that no longer holds the break and finds it again', () => {
+		const memory = heap(0x30000);
+		const view = new DataView(memory.buffer);
+		const base = binaryOver(memory);
+		let at = SBRK;
+		const binary: LayoutBinary = {
+			_cfw_layout: (which) =>
+				which === 1 ? view.getUint32(at, true) : base._cfw_layout!(which)
+		};
+		const first = planInterpreterExtent(binary, memory);
+		expect('plan' in first && first.facts.sbrkAddress).toBe(SBRK);
+		view.setUint32(SBRK, 0, true);
+		view.setUint32(0x700, 8 * PAGE, true);
+		at = 0x700;
+		const second = planInterpreterExtent(binary, memory);
+		expect('plan' in second && second.facts.sbrkAddress).toBe(0x700);
 	});
 
 	it('rewrites the break, the top chunk and the fencepost in the image', () => {
@@ -147,7 +225,7 @@ describe('the refusals', () => {
 			_cfw_layout: (which) => {
 				const view = new DataView(memory.buffer);
 				return which === 1
-					? Math.max(view.getUint32(SBRK, true), view.getUint32(0x600, true))
+					? Math.min(view.getUint32(SBRK, true), view.getUint32(0x600, true))
 					: base._cfw_layout!(which);
 			}
 		};

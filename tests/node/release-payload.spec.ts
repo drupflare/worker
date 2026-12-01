@@ -98,6 +98,14 @@ function checkout(seam: string, ignore?: string): string {
 				'!/wordpress/pf/core.pf.json',
 				'!/wordpress/pf/core.pf.bin',
 				'!/wordpress/sql/',
+				'!/joomla/',
+				'/joomla/*',
+				'!/joomla/driver.json',
+				'!/joomla/pf/',
+				'/joomla/pf/*',
+				'!/joomla/pf/core.pf.json',
+				'!/joomla/pf/core.pf.bin',
+				'!/joomla/sql/',
 				'!/spool-sw.js',
 				'!/.spool/'
 			].join('\n')

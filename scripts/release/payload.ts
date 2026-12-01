@@ -94,6 +94,11 @@ export const PAYLOAD_ASSETS: readonly PlanEntry[] = [
 	{ path: 'assets/wordpress/pf/core.pf.json', optional: true },
 	{ path: 'assets/wordpress/pf/core.pf.bin', optional: true },
 	{ path: 'assets/wordpress/sql', dir: true, optional: true },
+	// Joomla's pack; optional for the same reason
+	{ path: 'assets/joomla/driver.json', optional: true },
+	{ path: 'assets/joomla/pf/core.pf.json', optional: true },
+	{ path: 'assets/joomla/pf/core.pf.bin', optional: true },
+	{ path: 'assets/joomla/sql', dir: true, optional: true },
 	// spool's worker script and page scripts, written by scripts/pack/spool.ts and tracked
 	{ path: 'assets/spool-sw.js', tracked: true },
 	{ path: 'assets/.spool', dir: true, tracked: true }

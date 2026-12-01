@@ -191,6 +191,11 @@
 					"description": "What runs, how it differs from Drupal, the measurements read so far, plugin evidence and where Joomla stands."
 				},
 				{
+					"title": "Joomla",
+					"path": "docs/architecture/joomla.md",
+					"description": "How Joomla 6.2.0 runs in a Durable Object, the database driver, the baked pack and the readings taken."
+				},
+				{
 					"title": "Compatibility",
 					"path": "docs/architecture/compatibility.md",
 					"description": "The codebases run against the worker, generated from the compatibility record."

@@ -723,7 +723,8 @@ async function main(): Promise<void> {
 	}
 
 	const before = await inventory();
-	const base = JSON.parse(readFileSync(join(root, 'wrangler.jsonc'), 'utf8'));
+	// `--base=wrangler.paged.jsonc` deploys the build that carries the paged interpreter
+	const base = JSON.parse(readFileSync(join(root, flag('base') ?? 'wrangler.jsonc'), 'utf8'));
 	base.name = name;
 	base.d1_databases = [{ binding: 'FLEET_DB', database_name: `${name}-fleet` }];
 	// a paid account can raise the per-invocation CPU ceiling past the 30 s default

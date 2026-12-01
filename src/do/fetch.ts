@@ -3,6 +3,7 @@ import { noteLimit } from '../ops/meters/platform-limits';
 import { ReplicaRequiresPrimary } from '../ops/replica/policy';
 import type { SitePhpDurableObject } from '../site-do';
 import { jsonError } from '../util/reply';
+import { elasticAsk, serveElastic } from './elastic-diag';
 import { recordInDeployment } from './fleet';
 import { FRESH_FIRST_RETRY_HEADER, FRESH_FIRST_RETRY_VALUE } from './fresh/first';
 import {
@@ -62,7 +63,10 @@ export async function fetchRequest(
 		const linearBefore = site.heapNow();
 		const reusedBefore = site.heapsReused ?? 0;
 		site.resetBridgeBytes();
-		const res = await routeImpl(site, request);
+		const ask = elasticAsk(site, request);
+		const res = ask
+			? await serveElastic(site, ask, () => routeImpl(site, request))
+			: await routeImpl(site, request);
 		if (site.env.COMMIT_SYNC === '1') await site.storage.sync();
 		// the wipe is done; anything below would write into the emptied storage
 		if (site.retired) return res;

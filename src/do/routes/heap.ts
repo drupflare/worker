@@ -23,6 +23,7 @@ import {
 	takeBootCapture,
 	wordpressBootContext
 } from '../boot/image';
+import { dbdigest } from '../elastic-diag';
 import { HEAP_IMAGE_ATTEMPTS_KEY, HEAP_IMAGE_KEY } from '../keys';
 import type { Payload } from '../types';
 
@@ -76,6 +77,8 @@ export async function heap(
 	url: URL
 ): Promise<Response> {
 	const op = url.searchParams.get('op') ?? 'status';
+	if (op === 'dbdigest') return dbdigest(site);
+	if (op === 'elasticlast') return Response.json(site.lastElastic ?? null);
 	if (op === 'snapshot') {
 		// `fresh=1` refuses to snapshot a restored heap; a restored boot never mints a vrzno
 		// handle, so the snapshot would inherit an empty handle table and look fine

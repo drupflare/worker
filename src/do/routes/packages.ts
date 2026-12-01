@@ -562,7 +562,8 @@ export async function enable(
 			name,
 			async () => steps ?? [name],
 			(m) =>
-				`<?php $GLOBALS['__cfw_enable_module'] = ${phpSingle(m)}; $GLOBALS['__cfw_enable_with'] = []; $GLOBALS['__cfw_enable_dry'] = false; $GLOBALS['__cfw_enable_stop'] = '';\n${body}`
+				`<?php $GLOBALS['__cfw_enable_module'] = ${phpSingle(m)}; $GLOBALS['__cfw_enable_with'] = []; $GLOBALS['__cfw_enable_dry'] = false; $GLOBALS['__cfw_enable_stop'] = '';\n${body}`,
+			BOOT_KERNEL
 		);
 		site.suppressBump = priorSuppress;
 		if (stepped.state === 'done') {

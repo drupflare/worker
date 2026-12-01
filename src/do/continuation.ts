@@ -26,8 +26,10 @@ import { DRIVER_DIGEST } from '../ops/driver-digest';
 import { drivePark, splitControl } from '../ops/park-drive';
 import { FOLIO_CODEC } from '../runtime/folio-codec';
 import type { SitePhpDurableObject } from '../site-do';
+import { startPaged, type ElasticConfig, type PagedSession } from './elastic';
 import { INTERPRETER_IDENTITY, spareMemoryBytes } from './isolate';
 import { sleepBudgetMs } from './levers';
+import { loadPaged, savePaged } from './paged-cut';
 
 /** polls of PHP per second on the machine the default was measured on; the deployed rate is unmeasured */
 export const LOCAL_POLLS_PER_SECOND = 3_700_000;
@@ -83,6 +85,8 @@ export interface ContRecord {
 	slices: number;
 	/** polls this step has run across its slices */
 	polls: number;
+	/** present when the checkpoint is a paged guest's logical pages, with the frames it ran on */
+	paged?: { frames: number };
 }
 
 /** an attempt written and flushed before PHP runs; one still present at the next entry means it died */
@@ -222,9 +226,11 @@ export function halvedPolls(polls: number): number {
 }
 
 /** what the running binary, driver and pack are; a checkpoint is loaded only under the same */
-export function contIdentity(site: SitePhpDurableObject): ContIdentity {
+export function contIdentity(site: SitePhpDurableObject, paged?: PagedSession): ContIdentity {
 	return {
-		binary: INTERPRETER_IDENTITY,
+		binary: paged
+			? `${INTERPRETER_IDENTITY}+elastic:${paged.arm.layout.moduleSha256.slice(0, 16)}`
+			: INTERPRETER_IDENTITY,
 		driver: DRIVER_DIGEST,
 		pack: site.packGeneration() ?? ''
 	};
@@ -385,6 +391,10 @@ export interface ContinuedStep {
 	fragment: string;
 	/** the poll budget of this slice */
 	polls: number;
+	/** runs the step on the paged interpreter with this configuration; absent runs it flat */
+	paged?: ElasticConfig;
+	/** PHP run on a fresh paged interpreter before a first slice, which has no resident one to inherit */
+	prepare?: string;
 	/** the checkpoint to restore first; absent on a first slice */
 	cont?: ContRecord;
 	/** the job's slice number, for the attempt row */
@@ -404,6 +414,8 @@ export type ContinuedResult =
 	| {
 			state: 'finished';
 			report: Omit<SliceReport, 'slice' | 'pages' | 'epoch' | 'bytes' | 'rows'>;
+			/** the step ran paged, so no interpreter is resident and the caller must not boot beside it */
+			paged?: true;
 	  }
 	| { state: 'cut'; report: SliceReport; cont: ContRecord };
 
@@ -421,6 +433,33 @@ export async function runContinued(
 	site: SitePhpDurableObject,
 	step: ContinuedStep
 ): Promise<ContinuedResult | undefined> {
+	// a chain finishes on the interpreter it began on: a flat checkpoint cannot restore a paged guest
+	const paged = step.cont ? step.cont.paged !== undefined : step.paged !== undefined;
+	if (!paged) return runSlice(site, step, undefined);
+	if (!step.paged)
+		throw new ContinuationFailed(
+			'checkpoint-identity',
+			'the checkpoint is paged and paging is off'
+		);
+	if (!site.elasticArm)
+		throw new ContinuationFailed(
+			'checkpoint-identity',
+			'the checkpoint is paged and this bundle carries no paged interpreter'
+		);
+	const session = startPaged(site, step.paged);
+	try {
+		return await runSlice(site, step, session);
+	} finally {
+		session.end();
+	}
+}
+
+/** one slice, flat or over a paged session; the caller owns the session's end */
+async function runSlice(
+	site: SitePhpDurableObject,
+	step: ContinuedStep,
+	session: PagedSession | undefined
+): Promise<ContinuedResult | undefined> {
 	const totals = (site.continuation ??= { cuts: 0, resumes: 0, finished: 0, lost: 0, failed: 0 });
 	const held = step.cont;
 	const sliceAt = Date.now();
@@ -434,13 +473,20 @@ export async function runContinued(
 	};
 	trace('slice-start', { slice: step.attempt.k, polls: step.polls, held: held !== undefined });
 	if (held) {
-		const identity = contIdentity(site);
+		const identity = contIdentity(site, session);
 		const mismatch = identityMismatch(held.identity, identity);
 		if (mismatch) throw new ContinuationFailed('checkpoint-identity', mismatch);
-		site.dropInterpreter();
-		await site.ensurePhp({ skipRestore: true, memoryPages: held.pages });
+		// a paged session dropped the interpreter when it started and sized its own memory
+		if (!session) {
+			site.dropInterpreter();
+			await site.ensurePhp({ skipRestore: true, memoryPages: held.pages });
+		}
 	}
-	const inst = await site.ensurePhp();
+	const inst = await site.ensurePhp(session ? { skipRestore: true } : undefined);
+	if (session && !held && step.prepare) {
+		const prepared = await site.runJson(step.prepare);
+		if (prepared?.['ok'] === false) step.onNoState(JSON.stringify(prepared));
+	}
 	const bootMs = Date.now() - sliceAt;
 	trace('booted', { ms: bootMs });
 	const binary = inst.binary as unknown as SliceBinary;
@@ -458,7 +504,7 @@ export async function runContinued(
 		return undefined;
 	}
 	if (held) {
-		restoreInto(site, binary, held);
+		restoreInto(site, binary, held, session);
 		totals.resumes += 1;
 		trace('restored', { pages: held.pages, epoch: held.epoch });
 	} else {
@@ -475,7 +521,7 @@ export async function runContinued(
 	let cut: ContRecord | undefined;
 	let report: Omit<SliceReport, 'slice' | 'phases'> | undefined;
 	const refusalsBefore = stat(binary, 8);
-	const kind = held?.store ?? continuationStore(site.env);
+	const kind = session ? 'derived' : (held?.store ?? continuationStore(site.env));
 
 	const hook = (out: string): void => {
 		const state = stateOf(out);
@@ -491,22 +537,27 @@ export async function runContinued(
 			const blobs = { n: 0 };
 			const rowsAt = site.rowsSinceFlush ?? 0;
 			trace('save-start');
-			const saved = saveInPlace(
-				openStore(site, kind, blobs),
-				binary.wasmMemory as WebAssembly.Memory
-			);
-			const pages =
-				(binary.wasmMemory as WebAssembly.Memory).buffer.byteLength / WASM_PAGE_BYTES;
+			// a paged guest's checkpoint is its logical pages, so `pages` is the logical size
+			const saved = session
+				? savePaged(site, session.pager, blobs)
+				: saveInPlace(
+						openStore(site, kind, blobs),
+						binary.wasmMemory as WebAssembly.Memory
+					);
+			const pages = session
+				? session.pager.logicalBytes / WASM_PAGE_BYTES
+				: (binary.wasmMemory as WebAssembly.Memory).buffer.byteLength / WASM_PAGE_BYTES;
 			cut = {
 				epoch: saved.epoch,
 				pages,
 				cwd: captured.cwd,
 				streams: captured.streams,
 				handles: captured.handles,
-				identity: contIdentity(site),
+				identity: contIdentity(site, session),
 				store: kind,
 				slices: (held?.slices ?? 0) + 1,
-				polls: (held?.polls ?? 0) + step.polls + refusals
+				polls: (held?.polls ?? 0) + step.polls + refusals,
+				...(session ? { paged: { frames: session.config.frames } } : {})
 			};
 			report = {
 				polls: step.polls + refusals,
@@ -565,6 +616,7 @@ export async function runContinued(
 	const polls = Math.max(0, step.polls - left) + refusals;
 	totals.finished += 1;
 	const done = { polls, budget: step.polls, refusals, phases };
+	const pagedMark = session ? { paged: true as const } : {};
 	totals.last = {
 		slice: (held?.slices ?? 0) + 1,
 		...done,
@@ -574,7 +626,7 @@ export async function runContinued(
 		rows: 0,
 		state: 'finished'
 	};
-	return { state: 'finished', report: done };
+	return { state: 'finished', report: done, ...pagedMark };
 }
 
 /** the state a restore needs besides the memory; refuses when a handle has no name */
@@ -591,7 +643,12 @@ function captureState(
 }
 
 /** puts a checkpoint's state into a freshly booted interpreter; a half-restored one is dropped */
-function restoreInto(site: SitePhpDurableObject, binary: SliceBinary, held: ContRecord): void {
+function restoreInto(
+	site: SitePhpDurableObject,
+	binary: SliceBinary,
+	held: ContRecord,
+	session: PagedSession | undefined
+): void {
 	try {
 		binary.FS.chdir(held.cwd);
 		const streams = replayStreams(binary.FS, held.streams);
@@ -614,10 +671,9 @@ function restoreInto(site: SitePhpDurableObject, binary: SliceBinary, held: Cont
 		}
 		let loaded: ReturnType<typeof loadByBatch>;
 		try {
-			loaded = loadByBatch(
-				openStore(site, held.store),
-				binary.wasmMemory as WebAssembly.Memory
-			);
+			loaded = session
+				? loadPaged(site, session.pager)
+				: loadByBatch(openStore(site, held.store), binary.wasmMemory as WebAssembly.Memory);
 		} catch (e) {
 			if (e instanceof CheckpointError)
 				throw new ContinuationFailed('checkpoint-corrupt', e.message);

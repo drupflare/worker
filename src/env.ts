@@ -72,6 +72,18 @@ export interface SiteEnv extends BaseSiteEnv {
 	CONTINUATION_STORE?: string;
 	/** `1` logs a `cont:` line at each phase boundary of a continuation slice; default off */
 	CONTINUATION_TRACE?: string;
+	/** frames of 64 KiB the paged interpreter keeps resident, 64 or more; unset is off. Needs a `wrangler.paged.jsonc` bundle */
+	ELASTIC_FRAMES?: string | number;
+	/** the paged interpreter; only `call` exists, and it is the default */
+	ELASTIC_ARM?: string;
+	/** `tiered` or `tiered:<MiB>` spills evicted pages to rows past an isolate pool, default `tiered:8`; `derived` keeps them all in the isolate */
+	ELASTIC_STORE?: string;
+	/** the logical size in MiB past which a paged guest's grow is refused; default 384 */
+	ELASTIC_CAP_MIB?: string | number;
+	/** spill rows one paged slice may write; default 50,000 */
+	ELASTIC_SPILL_ROWS?: string | number;
+	/** `refusal` re-runs a stepped step the governor refused on the paged interpreter, `always` pages every step; default off */
+	ELASTIC_TRIGGER?: string;
 	/** headroom the build holds with the interpreter resident, measured; default 36 MiB */
 	GROWTH_HEADROOM_BYTES?: string | number;
 	/** bytes held back below the headroom; default 4 MiB */

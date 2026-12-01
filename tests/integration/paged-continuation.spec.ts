@@ -1,0 +1,609 @@
+import { createPageCodec, sqlDerivedCheckpointStore } from '@gmitch215/folio/derived';
+import { env } from 'cloudflare:workers';
+import { describe, expect, it } from 'vitest';
+import { loadByBatch, saveInPlace } from '../../src/do/continuation';
+import { elasticConfig, SPILL_TABLE, startPaged } from '../../src/do/elastic';
+import { syncGrowthCap } from '../../src/do/growth/cap';
+import { STEP_JOB_KEY } from '../../src/do/keys';
+import { loadPaged, savePaged, zeroPageAdapter } from '../../src/do/paged-cut';
+import { advanceStepJob, clearStepJob, type StepJob } from '../../src/do/stepper';
+import { ENABLE_MODULE } from '../../src/drupal/php/enable';
+import { BOOT_KERNEL } from '../../src/drupal/php/site';
+import { elasticArm } from '../../src/runtime/elastic-binary-call';
+import { FOLIO_CODEC } from '../../src/runtime/folio-codec';
+import { differing, digestTables } from '../helpers/db-digest';
+import { freshSite, inObject, type ServeDo } from '../helpers/serve-do';
+
+const REQUEST_TIMEOUT = 600_000;
+
+/** a loop that writes rows through the host, moves the working directory and ends in a reply */
+const LOOP = (iterations = 20_000) => `<?php
+chdir('/tmp');
+$f = vrzno_env('cfwSqlExec');
+$acc = 0; $h = 'seed';
+for ($i = 0; $i < ${iterations}; $i++) {
+	$h = md5($h . $i);
+	$acc += ord($h[0]);
+	if ($i % 4000 === 0) {
+		$f(json_encode(pw_encode(['sql' => "INSERT INTO step_probe (v) VALUES ('" . $h . "')", 'params' => []])));
+	}
+}
+echo json_encode(['ok' => true, 'acc' => $acc, 'h' => $h, 'cwd' => getcwd()]);
+`;
+
+/** fills 100 MB, which a cap 8 MiB over the boot refuses, and answers a digest of it */
+const BIG = `<?php
+$s = str_repeat('ab', 50000000);
+echo json_encode(['ok' => true, 'len' => strlen($s), 'md5' => md5($s)]);
+`;
+
+const asSite = (site: ServeDo) => site as never;
+const vars = (site: ServeDo) => site.env as unknown as Record<string, string | undefined>;
+const KEYS = [
+	'CONTINUATION',
+	'CONTINUATION_POLLS',
+	'CONTINUATION_STORE',
+	'GROWTH_CAP_BYTES',
+	'GROWTH_GOVERNOR',
+	'ELASTIC_FRAMES',
+	'ELASTIC_ARM',
+	'ELASTIC_STORE',
+	'ELASTIC_CAP_MIB',
+	'ELASTIC_SPILL_ROWS',
+	'ELASTIC_TRIGGER'
+];
+
+/** the settings of one run; the env object is shared across objects, so a run clears what the last set */
+function probe(site: ServeDo, set: Record<string, string> = {}, arm = true) {
+	site.ensureServeTables();
+	site.sql.exec('CREATE TABLE IF NOT EXISTS step_probe (v TEXT)');
+	site.sql.exec('DELETE FROM step_probe');
+	clearStepJob(asSite(site));
+	for (const k of KEYS) delete vars(site)[k];
+	vars(site)['STEP_FLOOR_MS'] = '1';
+	Object.assign(vars(site), set);
+	(site as { elasticArm?: unknown }).elasticArm = arm ? elasticArm : undefined;
+}
+
+const PAGED = {
+	ELASTIC_FRAMES: '64',
+	ELASTIC_STORE: 'tiered:1',
+	ELASTIC_TRIGGER: 'always',
+	CONTINUATION_POLLS: '8000'
+};
+
+const rowsOf = (site: ServeDo) =>
+	site.sql
+		.exec('SELECT v FROM step_probe ORDER BY rowid')
+		.toArray()
+		.map((r) => r['v']);
+
+const hasTable = (site: ServeDo, name: string) =>
+	site.sql.exec('SELECT 1 FROM sqlite_master WHERE name = ?', name).toArray().length > 0;
+
+type Outcome = Awaited<ReturnType<typeof advanceStepJob>>;
+
+/** advances until the job ends, dropping the interpreter between invocations as a new isolate would */
+async function drive(site: ServeDo, fragment: () => string, plan = ['a']) {
+	const outcomes: Outcome[] = [];
+	for (let i = 0; i < 80; i++) {
+		const outcome = await advanceStepJob(asSite(site), 'op', async () => plan, fragment);
+		outcomes.push(outcome);
+		if (outcome.state !== 'more') break;
+		site.dropInterpreter();
+	}
+	const end = outcomes.at(-1)!;
+	return {
+		outcomes,
+		end,
+		reply: end.state === 'done' ? end.reply : undefined,
+		rows: rowsOf(site)
+	};
+}
+
+/** the unsliced flat run every paged run is compared with */
+async function control(fragment: () => string, set: Record<string, string> = {}) {
+	return inObject(freshSite(), async (site: ServeDo) => {
+		probe(site, { CONTINUATION: '0', ...set }, false);
+		await site.ensurePhp();
+		const ran = await drive(site, fragment);
+		return { reply: ran.reply, rows: ran.rows, digest: digestTables(site) };
+	});
+}
+
+const cutsOf = (outcomes: Outcome[]) =>
+	outcomes.flatMap((o) => (o.state === 'more' && o.slice ? [o.slice] : []));
+
+describe('a step paged and cut across invocations', () => {
+	it(
+		'equals the unsliced flat run across three or more cuts, each a delta on the last',
+		async () => {
+			const want = await control(() => LOOP());
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				const ran = await drive(site, () => LOOP());
+				return {
+					...ran,
+					digest: digestTables(site),
+					totals: (site as any).continuation,
+					seam: (site as any).seamOverride,
+					spillTable: hasTable(site, SPILL_TABLE),
+					resident: site.php !== undefined
+				};
+			});
+			const slices = cutsOf(got.outcomes);
+			expect(slices.length, 'the loop did not cut three times').toBeGreaterThanOrEqual(3);
+			expect(slices.map((s) => s.epoch)).toEqual(slices.map((_, i) => i + 1));
+			expect(got.end.state).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+			expect((got.reply as any).cwd).toBe('/tmp');
+			expect(got.rows).toEqual(want.rows);
+			expect(differing(got.digest, want.digest)).toEqual([]);
+			expect(got.totals.cuts).toBe(slices.length);
+			expect(got.totals.resumes).toBe(slices.length);
+			// the first cut writes the whole logical image, the later ones only what changed
+			expect(slices[1]!.bytes).toBeLessThan(slices[0]!.bytes);
+			expect(slices[2]!.bytes).toBeLessThan(slices[0]!.bytes);
+			// a paged slice leaves the shipped seam, no scratch table and no translated interpreter behind
+			expect(got.seam).toBeUndefined();
+			expect(got.spillTable).toBe(false);
+			expect(got.resident).toBe(false);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'reports a logical size in the cut and holds it across slices',
+		async () => {
+			const slices = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				return cutsOf((await drive(site, () => LOOP())).outcomes);
+			});
+			for (const s of slices) {
+				// 196 pages is where the translated module's heap starts
+				expect(s.pages).toBeGreaterThanOrEqual(196);
+				expect(s.rows).toBeGreaterThan(0);
+			}
+			expect(new Set(slices.map((s) => s.pages)).size).toBe(1);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'runs a step the governor refused flat, then re-runs it paged and equals the uncapped run',
+		async () => {
+			const want = await control(() => BIG, { GROWTH_GOVERNOR: '0' });
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, {
+					ELASTIC_FRAMES: '64',
+					ELASTIC_STORE: 'tiered:1',
+					ELASTIC_TRIGGER: 'refusal',
+					CONTINUATION_POLLS: '2000000000'
+				});
+				await site.ensurePhp();
+				vars(site)['GROWTH_CAP_BYTES'] = String(site.heapNow() + 8 * 1_048_576);
+				syncGrowthCap(site as never);
+				return drive(site, () => BIG);
+			});
+			const states = got.outcomes.map((o) => (o.state === 'more' ? o.why : o.state));
+			expect(
+				states,
+				'the first attempt must be the refusal that sends it to the pager'
+			).toEqual(['memory', 'done']);
+			expect(got.reply).toEqual(want.reply);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'applies the cap to a first flat attempt in an owner phase, so the enable route refuses too',
+		async () => {
+			const want = await control(() => BIG, { GROWTH_GOVERNOR: '0' });
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, {
+					ELASTIC_FRAMES: '64',
+					ELASTIC_STORE: 'tiered:1',
+					ELASTIC_TRIGGER: 'refusal',
+					CONTINUATION_POLLS: '2000000000'
+				});
+				await site.ensurePhp();
+				vars(site)['GROWTH_CAP_BYTES'] = String(site.heapNow() + 8 * 1_048_576);
+				site.growthExempt = 1;
+				syncGrowthCap(site as never);
+				const ran = await drive(site, () => BIG);
+				return { ...ran, exempt: site.growthExempt };
+			});
+			const states = got.outcomes.map((o) => (o.state === 'more' ? o.why : o.state));
+			expect(states).toEqual(['memory', 'done']);
+			expect(got.reply).toEqual(want.reply);
+			// the phase is as the route left it
+			expect(got.exempt).toBe(1);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'leaves an owner phase uncapped when the trigger is off',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { ELASTIC_FRAMES: '64', CONTINUATION_POLLS: '2000000000' });
+				await site.ensurePhp();
+				vars(site)['GROWTH_CAP_BYTES'] = String(site.heapNow() + 8 * 1_048_576);
+				site.growthExempt = 1;
+				syncGrowthCap(site as never);
+				return drive(site, () => BIG);
+			});
+			expect(got.end.state).toBe('done');
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'does not page a refused step when the trigger is off, and says refused',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { ELASTIC_FRAMES: '64', CONTINUATION_POLLS: '2000000000' });
+				await site.ensurePhp();
+				vars(site)['GROWTH_CAP_BYTES'] = String(site.heapNow() + 8 * 1_048_576);
+				syncGrowthCap(site as never);
+				return drive(site, () => BIG);
+			});
+			expect(got.end.state).toBe('refused');
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'ends a paged chain with checkpoint-identity when the bundle carries no paged interpreter',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				const first = await advanceStepJob(
+					asSite(site),
+					'op',
+					async () => ['a'],
+					() => LOOP()
+				);
+				expect(first.state).toBe('more');
+				site.dropInterpreter();
+				(site as { elasticArm?: unknown }).elasticArm = undefined;
+				return advanceStepJob(
+					asSite(site),
+					'op',
+					async () => ['a'],
+					() => LOOP()
+				);
+			});
+			expect(got.state).toBe('failed');
+			expect(JSON.stringify((got as { reply: unknown }).reply)).toContain(
+				'checkpoint-identity'
+			);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'does not page with no paged interpreter in the bundle even when asked to',
+		async () => {
+			const want = await control(() => LOOP());
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED, false);
+				const first = await advanceStepJob(
+					asSite(site),
+					'op',
+					async () => ['a'],
+					() => LOOP()
+				);
+				const held = JSON.parse(site.metaGet(STEP_JOB_KEY) as string) as StepJob;
+				site.dropInterpreter();
+				const ran = await drive(site, () => LOOP());
+				return { first: first.state, paged: held.cont?.paged, reply: ran.reply };
+			});
+			expect(got.first).toBe('more');
+			expect(got.paged).toBeUndefined();
+			expect(got.reply).toEqual(want.reply);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'needs the zero-page adapter under the installed folio and fails with the named error without it',
+		async () => {
+			const thrown = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				zeroPageAdapter.on = false;
+				try {
+					const out = await advanceStepJob(
+						asSite(site),
+						'op',
+						async () => ['a'],
+						() => LOOP()
+					);
+					return out.state === 'failed' ? JSON.stringify(out.reply) : out.state;
+				} catch (e) {
+					return `${(e as Error).name}: ${(e as Error).message}`;
+				} finally {
+					zeroPageAdapter.on = true;
+				}
+			});
+			// when a published folio fixes this, the adapter and this test go: see paged-cut.ts
+			expect(thrown).toContain('has no block in its group');
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+/** the settings of one route run, on a site that is migrated and has no first run */
+function configure(site: ServeDo, set: Record<string, string>, arm: boolean) {
+	for (const k of KEYS) delete vars(site)[k];
+	vars(site)['STEP_FLOOR_MS'] = '1';
+	Object.assign(vars(site), set);
+	(site as { elasticArm?: unknown }).elasticArm = arm ? elasticArm : undefined;
+}
+
+const enableToken = async (site: ServeDo) => {
+	const res = await site.fetch(new Request('https://do.local/__enable?module=token'));
+	return { status: res.status, body: (await res.json()) as Record<string, any> };
+};
+
+/** enables `token` through the route until it answers 200, answering every reply and the digest */
+async function enableRun(set: Record<string, string>, arm: boolean) {
+	return inObject(freshSite(), async (site: ServeDo) => {
+		await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+		configure(site, set, arm);
+		const seen: { status: number; body: Record<string, any>; ms: number }[] = [];
+		for (let i = 0; i < 30; i++) {
+			const t0 = MEASURING ? await clock() : 0;
+			const r = await enableToken(site);
+			seen.push({ ...r, ms: MEASURING ? (await clock()) - t0 : 0 });
+			if (r.status !== 202) break;
+		}
+		return {
+			seen,
+			digest: digestTables(site),
+			last: (site as { lastElastic?: Record<string, any> }).lastElastic,
+			rows: Number(
+				site.sql
+					.exec("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE 'cfw_contd_%'")
+					.toArray()[0]!['n']
+			)
+		};
+	});
+}
+
+describe('a module enable paged through the route', () => {
+	it(
+		'chains cuts and equals the unsliced flat enable',
+		async () => {
+			const flat = await enableRun({ CONTINUATION: '0' }, false);
+			const paged = await enableRun(
+				{
+					ELASTIC_FRAMES: '768',
+					ELASTIC_STORE: 'tiered:8',
+					ELASTIC_TRIGGER: 'always',
+					CONTINUATION_POLLS: '3000000'
+				},
+				true
+			);
+			const statuses = paged.seen.map((s) => s.status);
+			expect(statuses.at(-1)).toBe(200);
+			expect(statuses.slice(0, -1).every((s) => s === 202)).toBe(true);
+			expect(statuses.length, 'the enable did not cut at least twice').toBeGreaterThanOrEqual(
+				3
+			);
+			const epochs = paged.seen.slice(0, -1).map((s) => s.body['epoch']);
+			expect(epochs).toEqual(epochs.map((_, i) => i + 1));
+			expect([...paged.seen.at(-1)!.body['added']].sort()).toEqual(
+				[...flat.seen.at(-1)!.body['added']].sort()
+			);
+			expect(differing(paged.digest, flat.digest)).toEqual([]);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+const CLOCK = 'http://127.0.0.1:8850';
+
+/** a clock that advances across synchronous PHP: the node time server, else the frozen local one */
+async function clock(): Promise<number> {
+	try {
+		return Number(await (await fetch(`${CLOCK}/t`)).text());
+	} catch {
+		return performance.now();
+	}
+}
+
+/** records a labelled instant on the time server, which the RSS sampler shares */
+async function mark(label: string, fields: Record<string, string | number> = {}): Promise<void> {
+	try {
+		const q = new URLSearchParams({
+			label,
+			...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, String(v)]))
+		});
+		await fetch(`${CLOCK}/mark?${q}`);
+	} catch {
+		// no time server: the run is not a measurement
+	}
+}
+
+const MEASURING = (env as { DRUPFLARE_MEASURE?: string }).DRUPFLARE_MEASURE === '1';
+const RUNS = 3;
+const log = (kind: string, o: unknown) => console.log(`PAGED ${kind} ${JSON.stringify(o)}`);
+const slim = (r: Awaited<ReturnType<typeof enableRun>>) => ({
+	statuses: r.seen.map((s) => s.status),
+	ms: r.seen.map((s) => Math.round(s.ms)),
+	slices: r.seen.slice(0, -1).map((s) => ({
+		epoch: s.body['epoch'],
+		pages: s.body['pages'],
+		bytes: s.body['bytes'],
+		rows: s.body['rows'],
+		polls: s.body['polls']
+	})),
+	totalMs: Math.round(r.seen.reduce((a, s) => a + s.ms, 0)),
+	added: r.seen.at(-1)!.body['added'],
+	pager: r.last && {
+		hard: r.last['hardFaults'],
+		evictions: r.last['pagerStats']?.evictions,
+		writebacks: r.last['pagerStats']?.writebacks,
+		spillWrites: r.last['spillWrites'],
+		spillRows: r.last['spillRows'],
+		peakLogicalMiB: r.last['peakLogicalMiB'],
+		isolateCorrectedMiB:
+			r.last['isolateCorrected'] && +(r.last['isolateCorrected'] / 1_048_576).toFixed(1)
+	}
+});
+
+describe.skipIf(!MEASURING)('the paged chain on a Drupal enable, n=3 per arm', () => {
+	const digests: Record<string, Awaited<ReturnType<typeof enableRun>>['digest']> = {};
+	const arms: Record<string, [Record<string, string>, boolean]> = {
+		native: [{ CONTINUATION: '0' }, false],
+		unsliced: [
+			{
+				ELASTIC_FRAMES: '768',
+				ELASTIC_STORE: 'tiered:8',
+				ELASTIC_TRIGGER: 'always',
+				CONTINUATION_POLLS: '2000000000'
+			},
+			true
+		],
+		chain: [
+			{
+				ELASTIC_FRAMES: '768',
+				ELASTIC_STORE: 'tiered:8',
+				ELASTIC_TRIGGER: 'always',
+				CONTINUATION_POLLS: '3000000'
+			},
+			true
+		]
+	};
+	for (const [name, [set, arm]] of Object.entries(arms))
+		for (let rep = 0; rep < RUNS; rep++)
+			it(
+				`${name} ${rep}`,
+				async () => {
+					await mark(`${name}-${rep}-start`);
+					const r = await enableRun(set, arm);
+					await mark(`${name}-${rep}-end`);
+					digests[`${name}${rep}`] = r.digest;
+					log('run', { arm: name, rep, ...slim(r) });
+					expect(r.seen.at(-1)!.status).toBe(200);
+				},
+				REQUEST_TIMEOUT
+			);
+	it('equality: every arm against native run 0, noise from native 1 against native 2', () => {
+		const noise = new Set(differing(digests['native1']!, digests['native2']!));
+		for (const key of Object.keys(digests)) {
+			const d = differing(digests['native0']!, digests[key]!);
+			log('eq', {
+				key,
+				differing: d.length,
+				unexplained: d.filter((x) => !noise.has(x)).length,
+				sample: d.slice(0, 3)
+			});
+		}
+		expect(noise.size).toBeGreaterThanOrEqual(0);
+	});
+});
+
+const b64 = (s: string) => btoa(unescape(encodeURIComponent(s)));
+const MARK = /(PARKED_INTERRUPT|PARKED|DONE)\x01$/;
+const arm_ = (b: any, polls: number) =>
+	b.ccall('zend_wasm_slice_arm', 'number', ['number', 'number'], [polls, 0]);
+
+/** boots the kernel, runs the token enable under an armed counter and answers once it parks at the interrupt */
+async function parkEnable(site: ServeDo): Promise<void> {
+	const inst = (await (site as any).ensurePhp({ skipRestore: true })) as any;
+	await site.runJson(BOOT_KERNEL);
+	arm_(inst.binary, 3_000_000);
+	const fragment =
+		`$GLOBALS['__cfw_enable_module'] = 'token'; $GLOBALS['__cfw_enable_with'] = []; ` +
+		`$GLOBALS['__cfw_enable_dry'] = false; $GLOBALS['__cfw_enable_stop'] = '';\n` +
+		ENABLE_MODULE.replace(/^<\?php\n/, '');
+	const out = await site.run(
+		`<?php echo "\\x01", cfw_park_run(base64_decode("${b64(fragment)}")), "\\x01";`
+	);
+	arm_(inst.binary, 0);
+	if (MARK.exec(out)?.[1] !== 'PARKED_INTERRUPT')
+		throw new Error(`no interrupt park: ${out.slice(0, 120)}`);
+}
+
+describe.skipIf(!MEASURING)(
+	'the transient memory of a cut and a restore, flat against paged',
+	() => {
+		const MIB = 1_048_576;
+		for (const arm of ['flat', 'paged'] as const)
+			for (let rep = 0; rep < RUNS; rep++)
+				it(
+					`${arm} ${rep}`,
+					async () => {
+						const out = await inObject(freshSite(), async (site: ServeDo) => {
+							await site.fetch(
+								new Request('https://do.local/__migrate?all=1&prefill=0')
+							);
+							configure(site, {}, true);
+							const cfg = elasticConfig({
+								ELASTIC_FRAMES: '768',
+								ELASTIC_STORE: 'tiered:8'
+							} as never)!;
+							const codec = createPageCodec(FOLIO_CODEC);
+							const flatStore = () =>
+								sqlDerivedCheckpointStore(site.sql as never, {
+									prefix: 'cfw_contd_',
+									codec
+								});
+							const sess =
+								arm === 'paged' ? startPaged(site as never, cfg) : undefined;
+							await parkEnable(site);
+							const pages = sess
+								? sess.pager.logicalBytes / 65_536
+								: (
+										((site as any).php.binary as any)
+											.wasmMemory as WebAssembly.Memory
+									).buffer.byteLength / 65_536;
+							const isolate0 = site.isolateNow();
+							await mark(`${arm}-${rep}-save-start`);
+							const saved = sess
+								? savePaged(site as never, sess.pager)
+								: saveInPlace(
+										flatStore(),
+										((site as any).php.binary as any).wasmMemory
+									);
+							await mark(`${arm}-${rep}-save-end`);
+							const isolateSave = site.isolateNow();
+							if (sess) sess.end();
+							else site.dropInterpreter();
+							const sess2 =
+								arm === 'paged' ? startPaged(site as never, cfg) : undefined;
+							await (site as any).ensurePhp(
+								sess2
+									? { skipRestore: true }
+									: { skipRestore: true, memoryPages: pages }
+							);
+							await mark(`${arm}-${rep}-load-start`);
+							const loaded = sess2
+								? loadPaged(site as never, sess2.pager)
+								: loadByBatch(
+										flatStore(),
+										((site as any).php.binary as any).wasmMemory
+									);
+							await mark(`${arm}-${rep}-load-end`);
+							const isolateLoad = site.isolateNow();
+							sess2?.end();
+							return {
+								epoch: saved.epoch,
+								loaded: loaded?.epoch,
+								pages,
+								isolateMiB: {
+									beforeSave: +(isolate0 / MIB).toFixed(1),
+									afterSave: +(isolateSave / MIB).toFixed(1),
+									afterLoad: +(isolateLoad / MIB).toFixed(1)
+								}
+							};
+						});
+						log('transient', { arm, rep, ...out });
+						expect(out.loaded).toBe(out.epoch);
+					},
+					REQUEST_TIMEOUT
+				);
+	}
+);

@@ -16,7 +16,8 @@ import {
 	type ContRecord,
 	type SliceReport
 } from './continuation';
-import { GrowthRefused } from './growth/cap';
+import { elasticConfig } from './elastic';
+import { GrowthRefused, syncGrowthCap } from './growth/cap';
 import { STEP_JOB_KEY } from './keys';
 import type { Payload } from './types';
 
@@ -87,6 +88,14 @@ export interface StepJob {
 	failure?: { reason: ContReason; detail: string };
 	/** the step that holds a handle with no name, which runs without a cut */
 	plain?: number;
+	/** the step a governor refusal sent to the paged interpreter; cleared when it commits */
+	paged?: number;
+}
+
+/** what `ELASTIC_TRIGGER` asks for: `refusal` pages a step the governor refused, `always` every step */
+export function elasticTrigger(env: SiteEnv | undefined): 'off' | 'refusal' | 'always' {
+	const v = String(env?.ELASTIC_TRIGGER ?? '').trim();
+	return v === 'refusal' || v === 'always' ? v : 'off';
 }
 
 /** how an advance ended */
@@ -209,12 +218,15 @@ function failureReply(failure: { reason: ContReason; detail: string }): Payload 
  * @param name - the key of the job
  * @param plan - the steps, asked for only when no job is stored
  * @param fragment - the PHP one step runs
+ * @param prepare - PHP a first slice on a fresh paged interpreter runs before the step, the way the
+ *   caller prepared the flat interpreter the step would otherwise have found resident
  */
 export async function advanceStepJob(
 	site: SitePhpDurableObject,
 	name: string,
 	plan: () => Promise<string[]>,
-	fragment: (step: string) => string
+	fragment: (step: string) => string,
+	prepare?: string
 ): Promise<StepOutcome> {
 	let job = readStepJob(site, name);
 	if (!job) {
@@ -277,16 +289,41 @@ export async function advanceStepJob(
 				next: index + 1,
 				added: [...(before.added ?? []), ...added],
 				cont: undefined,
-				attempt: undefined
+				attempt: undefined,
+				paged: undefined
 			};
 			site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 		};
+		// a paged chain finishes paged even when the trigger is off now; the trigger decides new ones
+		const trigger = elasticTrigger(site.env);
+		const pagedConfig =
+			site.elasticArm && (trigger !== 'off' || before.cont?.paged)
+				? elasticConfig(site.env)
+				: undefined;
+		const runPaged =
+			pagedConfig !== undefined &&
+			(trigger === 'always' || before.paged === index || before.cont?.paged !== undefined);
+		// the enable route is an owner phase, so the growth cap is off for it and nothing would be
+		// refused; under `refusal` a first flat attempt runs with the cap on, so what it refuses is paged
+		const exemptWas =
+			trigger === 'refusal' &&
+			pagedConfig !== undefined &&
+			!runPaged &&
+			(site.growthExempt ?? 0) > 0
+				? site.growthExempt
+				: undefined;
+		if (exemptWas !== undefined) {
+			site.growthExempt = 0;
+			syncGrowthCap(site);
+		}
 		try {
 			const ran =
 				armed && before.plain !== index
 					? await runContinued(site, {
 							fragment: fragment(step),
 							polls,
+							paged: runPaged ? pagedConfig : undefined,
+							prepare,
 							cont: before.cont,
 							attempt: {
 								k: (before.cont?.slices ?? 0) + 1,
@@ -321,10 +358,27 @@ export async function advanceStepJob(
 				};
 			} else {
 				polls -= ran.report.polls;
+				// a paged step leaves no interpreter, and a boot cannot share its invocation with a drop
+				if (ran.paged && job.next < job.plan.length) {
+					site.contOpen = false;
+					return { state: 'more', job, steps: steps + 1, why: 'memory', reply: last };
+				}
 			}
 		} catch (e) {
 			site.contOpen = undefined;
 			if (e instanceof GrowthRefused) {
+				// the refused step rolled back whole, so it can run again on the paged interpreter
+				if (
+					trigger === 'refusal' &&
+					pagedConfig &&
+					!before.cont &&
+					before.paged !== index
+				) {
+					job = { ...before, paged: index, attempt: undefined };
+					site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
+					site.dropInterpreter();
+					return { state: 'more', job, steps, why: 'memory', reply: last };
+				}
 				leaveJob(site, before);
 				return { state: 'refused', job: before, steps, step, error: e };
 			}
@@ -345,6 +399,11 @@ export async function advanceStepJob(
 				return { state: 'failed', job: before, steps, reply: e.reply };
 			}
 			throw e;
+		} finally {
+			if (exemptWas !== undefined) {
+				site.growthExempt = exemptWas;
+				syncGrowthCap(site);
+			}
 		}
 		site.contOpen = false;
 		steps += 1;

@@ -255,14 +255,14 @@ describe('wordpress in a durable object', () => {
 
 	it('is a control: a Drupal site answers nothing from this pack', async () => {
 		const out = await inObject(freshSite(), async (site: ServeDo) => {
-			Object.assign(site.env, { CMS: 'joomla' });
+			Object.assign(site.env, { CMS: 'typo3' });
 			return (await site
 				.fillOne('/', undefined, undefined, { origin: ORIGIN })
 				.catch((e: Error) => ({
 					error: e.message
 				}))) as { error?: string };
 		});
-		expect(out.error).toContain('CMS=joomla has no boot yet');
+		expect(out.error).toContain('CMS=typo3 has no boot yet');
 	}, 60_000);
 });
 

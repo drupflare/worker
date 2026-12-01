@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CmsHasNoBootError, phasesFor, treeBootFor } from '../../../../src/do/boot/tree';
 import { bootDrupalTree } from '../../../../src/drupal/boot';
+import { bootJoomlaTree } from '../../../../src/joomla/boot';
 import { bootWordpressTree } from '../../../../src/wordpress/boot';
 
 describe('treeBootFor', () => {
@@ -15,11 +16,14 @@ describe('treeBootFor', () => {
 		expect(treeBootFor('wordpress')).not.toBe(bootDrupalTree);
 	});
 
+	it('answers the Joomla boot for joomla', () => {
+		expect(treeBootFor('joomla')).toBe(bootJoomlaTree);
+		expect(treeBootFor('joomla')).not.toBe(bootDrupalTree);
+	});
+
 	it('names the CMS and refuses it when it has no boot, instead of booting Drupal', () => {
-		for (const cms of ['joomla', 'typo3']) {
-			expect(() => treeBootFor(cms)).toThrow(CmsHasNoBootError);
-			expect(() => treeBootFor(cms)).toThrow(`CMS=${cms} has no boot yet`);
-		}
+		expect(() => treeBootFor('typo3')).toThrow(CmsHasNoBootError);
+		expect(() => treeBootFor('typo3')).toThrow('CMS=typo3 has no boot yet');
 	});
 });
 

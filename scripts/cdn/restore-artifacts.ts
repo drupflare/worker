@@ -25,6 +25,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { emitElasticCall } from '../build/elastic-call';
 import { emitTunedGlue, glueFor } from '../measure/growth/glue';
 import { emitTunedWasm, INITIAL_PAGES, mib } from '../measure/initial/memory';
 import {
@@ -168,6 +169,20 @@ if (import.meta.main) {
 		console.log(`restore-artifacts: folio codec -> ${await emitFolioCodec(ROOT)}`);
 	} catch (e) {
 		console.warn(`restore-artifacts: could not emit the folio codec: ${(e as Error).message}`);
+		if (strict) process.exit(1);
+	}
+	// a missing folio checkout is a skip, since only wrangler.paged.jsonc bundles the arm
+	try {
+		const elastic = await emitElasticCall(ROOT);
+		console.log(
+			elastic.state === 'built'
+				? `restore-artifacts: elastic call arm -> ${elastic.module} (${elastic.bytes} bytes)`
+				: `restore-artifacts: elastic call arm ${elastic.reason}`
+		);
+	} catch (e) {
+		console.warn(
+			`restore-artifacts: could not build the elastic call arm: ${(e as Error).message}`
+		);
 		if (strict) process.exit(1);
 	}
 	// the wasm64 arm, when its build is present. Never fetched -- `phasm` publishes it separately

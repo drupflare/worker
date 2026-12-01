@@ -1,0 +1,31 @@
+{
+	"name": "drupflare-elastic-pin",
+	"version": 1,
+	"arm": "call",
+	"source": {
+		"path": ".interp/php8.5.tuned.wasm",
+		"bytes": 14216425,
+		"sha256": "ca8d9d6c8a2512c3b67ac17c76446429f6684319b9e2852335023e3da95cb0c0"
+	},
+	"glueSource": {
+		"path": ".interp/php8.5-worker.tuned.mjs",
+		"bytes": 433995,
+		"sha256": "898d32e3e16d0f799918a1c7b9d52449f630806c25012b96414753fe47f1e906"
+	},
+	"pass": {
+		"repo": "gmitch215/folio",
+		"commit": "4f41400",
+		"sha256": "94c8b4e54b94ed4aa8a68a653f6c158f8c0bfc80be42c9bad5664c9883ac8929"
+	},
+	"module": {
+		"path": ".interp/php8.5.elastic-call.wasm",
+		"bytes": 18607966,
+		"sha256": "2389a4d4a8282ddaf4f2c832ed12054ae700e0c6b3896b9d4b31c8797d649907"
+	},
+	"glue": {
+		"path": ".interp/php8.5-worker.elastic.mjs",
+		"bytes": 434426,
+		"sha256": "fcdc96ca0d86e5394ed8af7751d148b16017733e1dede04a95178cd5b6e9e559"
+	},
+	"exports": 4876
+}

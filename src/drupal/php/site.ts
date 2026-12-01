@@ -41,6 +41,7 @@ import {
 	OPS_RUN_PHP,
 	PACK_CONSISTENCY_PHP,
 	PACK_CONSISTENCY_RUN_PHP,
+	PACK_MODULE_INSTALL_PHP,
 	PROBE_RUNTIME_PHP,
 	PW_SERVE_INLINE_PHP,
 	RENDER_FRAGMENTS_PHP,
@@ -55,6 +56,7 @@ import {
 import { FIBER_SHIM } from '../../site/shims/fiber-shim';
 import { HOST_HELPERS } from '../../site/shims/host-helpers';
 import { phpDouble, phpRender, phpScript, phpWhen } from '../../util/php';
+import { renderTemplate } from '../../util/template';
 
 /**
  * Asks the runtime questions a PDO stand-in cannot answer, one statement each.
@@ -458,7 +460,9 @@ const SCHEMA_REPAIR = SCHEMA_REPAIR_PHP;
  * and router. `node.body` is missing from `entity.definitions.installed`, which blocks later field
  * changes; the fix is a metadata write.
  */
-const PACK_CONSISTENCY = PACK_CONSISTENCY_PHP;
+const PACK_CONSISTENCY = renderTemplate(PACK_CONSISTENCY_PHP, {
+	MODULE_INSTALL: PACK_MODULE_INSTALL_PHP
+});
 
 /** the kernel boot a claim needs, shared by its two invocations */
 const CLAIM_BOOT = CLAIM_BOOT_PHP;

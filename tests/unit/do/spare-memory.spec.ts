@@ -32,6 +32,31 @@ describe('the spare memory slot', () => {
 		expect(takeSpareMemory()!.buffer.byteLength).toBe(1088 * 65_536);
 	});
 
+	it('hands over a spare of exactly the pages an exact boot needs', () => {
+		const php = interpreter(1161);
+		keepSpareMemory(php);
+		const taken = takeSpareMemory(1161);
+		expect(taken).toBe(php.binary.wasmMemory);
+		expect(taken!.buffer.byteLength).toBe(1161 * 65_536);
+		expect(spareMemoryBytes()).toBe(0);
+	});
+
+	it('grows a smaller spare to the pages an exact boot needs', () => {
+		const php = interpreter(1024);
+		keepSpareMemory(php);
+		const taken = takeSpareMemory(1100);
+		expect(taken).toBe(php.binary.wasmMemory);
+		expect(taken!.buffer.byteLength).toBe(1100 * 65_536);
+	});
+
+	it('leaves a larger spare kept, since a memory cannot shrink to an exact size', () => {
+		const php = interpreter(1200);
+		keepSpareMemory(php);
+		expect(takeSpareMemory(1100)).toBeUndefined();
+		expect(spareMemoryBytes()).toBe(1200 * 65_536);
+		expect(takeSpareMemory()).toBe(php.binary.wasmMemory);
+	});
+
 	it('ignores a drop that carried no memory', () => {
 		takeSpareMemory();
 		keepSpareMemory(undefined);

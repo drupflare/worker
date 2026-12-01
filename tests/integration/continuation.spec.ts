@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { fillOne } from '../../src/do/fill';
+import { spareMemoryBytes } from '../../src/do/isolate';
 import { STEP_JOB_KEY } from '../../src/do/keys';
 import {
 	abandonStepJob,
@@ -37,7 +38,13 @@ const env_ = (site: ServeDo) => site.env as unknown as Record<string, string | u
 /** the settings of one run; the env object is shared across objects, so a run clears what the last set */
 const setEnv = (site: ServeDo, vars: Record<string, string> = {}) => {
 	const target = env_(site);
-	for (const k of ['CONTINUATION', 'CONTINUATION_POLLS', 'CONTINUATION_STORE']) delete target[k];
+	for (const k of [
+		'CONTINUATION',
+		'CONTINUATION_POLLS',
+		'CONTINUATION_STORE',
+		'CONTINUATION_TRACE'
+	])
+		delete target[k];
 	target['STEP_FLOOR_MS'] = '1';
 	Object.assign(target, vars);
 };
@@ -163,6 +170,142 @@ describe('a step cut across invocations', () => {
 				expect(s.bytes).toBeGreaterThan(0);
 				expect(s.rows).toBeGreaterThan(0);
 			}
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'times the phases of a slice across awaited calls and reports them in the totals',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { CONTINUATION_POLLS: '8000' });
+				await site.ensurePhp();
+				const ran = await drive(site, () => LOOP());
+				return {
+					slices: ran.outcomes.flatMap((o) =>
+						o.state === 'more' && o.slice ? [o.slice] : []
+					),
+					last: (site as any).continuation.last
+				};
+			});
+			expect(got.slices.length).toBeGreaterThanOrEqual(3);
+			for (const s of got.slices) {
+				expect(Object.keys(s.phases).sort()).toEqual([
+					'attemptMs',
+					'bootMs',
+					'commitMs',
+					'sliceMs'
+				]);
+				for (const ms of Object.values(s.phases)) {
+					expect(Number.isInteger(ms)).toBe(true);
+					expect(ms).toBeGreaterThanOrEqual(0);
+				}
+				const { bootMs, attemptMs, commitMs, sliceMs } = s.phases;
+				expect(sliceMs).toBeGreaterThanOrEqual(bootMs + attemptMs + commitMs);
+			}
+			// the last slice finished, and its phases are in the totals beside the polls
+			expect(got.last.state).toBe('finished');
+			expect(Object.keys(got.last.phases).sort()).toEqual([
+				'attemptMs',
+				'bootMs',
+				'commitMs',
+				'sliceMs'
+			]);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'logs a cont: line at each phase boundary under CONTINUATION_TRACE and nothing by default',
+		async () => {
+			const run = (vars: Record<string, string>) =>
+				inObject(freshSite(), async (site: ServeDo) => {
+					probe(site, { CONTINUATION_POLLS: '8000', ...vars });
+					await site.ensurePhp();
+					const lines: string[] = [];
+					const log = console.log;
+					console.log = (...args: unknown[]) => {
+						lines.push(args.map(String).join(' '));
+					};
+					try {
+						await drive(site, () => LOOP());
+					} finally {
+						console.log = log;
+					}
+					return lines
+						.filter((l) => l.startsWith('cont: '))
+						.map((l) => JSON.parse(l.slice(6)));
+				});
+			expect(await run({})).toEqual([]);
+			const traced = await run({ CONTINUATION_TRACE: '1' });
+			const ats = traced.map((l) => l.at);
+			// a cut slice, then the resume that follows it
+			const first = ats.slice(0, ats.indexOf('slice-end') + 1);
+			expect(first).toEqual([
+				'slice-start',
+				'booted',
+				'attempt-start',
+				'attempt-done',
+				'run-start',
+				'interrupt',
+				'save-start',
+				'save-done',
+				'cut-recorded',
+				'sync-start',
+				'slice-end'
+			]);
+			expect(ats).toContain('restored');
+			expect(ats.at(-1)).toBe('slice-end');
+			expect(ats).toContain('done');
+			for (const l of traced) {
+				expect(typeof l.t).toBe('number');
+				expect(l.memory).toBeGreaterThanOrEqual(0);
+				expect(l.spare).toBeGreaterThanOrEqual(0);
+			}
+			const save = traced.find((l) => l.at === 'save-done')!;
+			expect(save.bytes).toBeGreaterThan(0);
+			expect(save.memory).toBe(save.pages * 65_536);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'restores into the memory the last slice dropped, so no second one is allocated beside it',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { CONTINUATION_POLLS: '8000' });
+				await site.ensurePhp();
+				const first = await advanceStepJob(
+					asSite(site),
+					'op',
+					async () => ['a'],
+					() => LOOP()
+				);
+				expect(first.state).toBe('more');
+				// held here so a collection cannot take the spare between the drop and the resume
+				const dropped = (site.php as any).binary.wasmMemory as WebAssembly.Memory;
+				const pages = dropped.buffer.byteLength / 65_536;
+				site.dropInterpreter();
+				const spareBefore = spareMemoryBytes();
+				const second = await advanceStepJob(
+					asSite(site),
+					'op',
+					async () => ['a'],
+					() => LOOP()
+				);
+				return {
+					pages,
+					spareBefore,
+					spareAfter: spareMemoryBytes(),
+					reused: (site.php as any).binary.wasmMemory === dropped,
+					resumed: (site as any).continuation.resumes,
+					state: second.state
+				};
+			});
+			expect(got.spareBefore).toBe(got.pages * 65_536);
+			expect(got.resumed).toBe(1);
+			expect(got.spareAfter).toBe(0);
+			expect(got.reused).toBe(true);
 		},
 		REQUEST_TIMEOUT
 	);

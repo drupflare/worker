@@ -1,14 +1,21 @@
+import type { CheckpointManifest, CheckpointStore } from '@gmitch215/folio/continuation';
+import { CheckpointError, memoryCheckpointStore } from '@gmitch215/folio/continuation';
 import { describe, expect, it } from 'vitest';
 import {
 	continuationEnabled,
 	continuationPolls,
 	continuationStore,
+	continuationTrace,
 	halvedPolls,
 	identityMismatch,
+	LOAD_BATCH_PAGES,
+	loadByBatch,
 	LOCAL_POLLS_PER_SECOND,
 	MAX_POLLS,
 	MIN_POLLS,
-	POLLS_SAFETY
+	POLLS_SAFETY,
+	saveInPlace,
+	traceLine
 } from '../../../src/do/continuation';
 import type { SiteEnv } from '../../../src/env';
 
@@ -20,6 +27,22 @@ describe('the continuation levers', () => {
 		expect(continuationEnabled(env({}))).toBe(true);
 		expect(continuationEnabled(env({ CONTINUATION: '1' }))).toBe(true);
 		expect(continuationEnabled(env({ CONTINUATION: '0' }))).toBe(false);
+	});
+
+	it('traces only when CONTINUATION_TRACE is 1, in a line of cont: and one JSON object', () => {
+		expect(continuationTrace(undefined)).toBe(false);
+		expect(continuationTrace(env({ CONTINUATION_TRACE: '0' }))).toBe(false);
+		expect(continuationTrace(env({ CONTINUATION_TRACE: '1' }))).toBe(true);
+		const line = traceLine('save-start', 1234, 76_087_296, 0, { slice: 2 });
+		expect(line.startsWith('cont: ')).toBe(true);
+		expect(line).not.toContain('\n');
+		expect(JSON.parse(line.slice(6))).toEqual({
+			at: 'save-start',
+			t: 1234,
+			memory: 76_087_296,
+			spare: 0,
+			slice: 2
+		});
 	});
 
 	it('derives the poll budget from the step budget at the local rate over the safety factor', () => {
@@ -74,5 +97,94 @@ describe('the identity a checkpoint is valid under', () => {
 		expect(identityMismatch(held, { ...held, binary: 'b:1024' })).toContain('binary');
 		expect(identityMismatch(held, { ...held, driver: 'd2' })).toContain('driver');
 		expect(identityMismatch(held, { ...held, pack: 'p2' })).toContain('pack');
+	});
+});
+
+const PAGE = 65_536;
+
+/** a memory whose page p holds one distinct byte, so pages hash differently */
+function filled(pages: number): WebAssembly.Memory {
+	const memory = new WebAssembly.Memory({ initial: pages });
+	const bytes = new Uint8Array(memory.buffer);
+	for (let p = 0; p < pages; p++) bytes.fill((p % 250) + 1, p * PAGE, (p + 1) * PAGE);
+	return memory;
+}
+
+/** the in-memory store with a spy on what each call hands it; it copies pages like a SQL store */
+function spyStore() {
+	const inner = memoryCheckpointStore();
+	const seen = { committed: [] as Uint8Array[], pageCalls: [] as number[][] };
+	const store: CheckpointStore = {
+		latest: () => inner.latest(),
+		pages(epoch, indexes) {
+			seen.pageCalls.push(indexes);
+			return inner.pages(epoch, indexes);
+		},
+		commit(manifest: CheckpointManifest, pages) {
+			seen.committed.push(...pages.values());
+			inner.commit(
+				manifest,
+				new Map([...pages].map(([i, b]) => [i, b.slice()] as [number, Uint8Array]))
+			);
+		}
+	};
+	return { store, seen, inner };
+}
+
+describe('saveInPlace', () => {
+	it('hands the store views of the live memory, not copies of its pages', () => {
+		const memory = filled(40);
+		const { store, seen } = spyStore();
+		expect(saveInPlace(store, memory).epoch).toBe(1);
+		expect(seen.committed).toHaveLength(40);
+		for (const view of seen.committed) expect(view.buffer).toBe(memory.buffer);
+	});
+
+	it('writes only the pages that changed since the last epoch', () => {
+		const memory = filled(40);
+		const { store, seen } = spyStore();
+		saveInPlace(store, memory);
+		new Uint8Array(memory.buffer)[3 * PAGE + 5] = 0xff;
+		seen.committed.length = 0;
+		expect(saveInPlace(store, memory).epoch).toBe(2);
+		expect(seen.committed).toHaveLength(1);
+	});
+});
+
+describe('loadByBatch', () => {
+	it('round-trips a memory and reads no more than a batch of pages per call', () => {
+		const source = filled(40);
+		const { store, seen } = spyStore();
+		saveInPlace(store, source);
+		const target = new WebAssembly.Memory({ initial: 40 });
+		expect(loadByBatch(store, target)).toEqual({ epoch: 1 });
+		expect(new Uint8Array(target.buffer)).toEqual(new Uint8Array(source.buffer));
+		expect(seen.pageCalls).toHaveLength(Math.ceil(40 / LOAD_BATCH_PAGES));
+		for (const call of seen.pageCalls)
+			expect(call.length).toBeLessThanOrEqual(LOAD_BATCH_PAGES);
+	});
+
+	it('grows a smaller memory to the checkpoint and refuses a larger one', () => {
+		const { store } = spyStore();
+		saveInPlace(store, filled(20));
+		const small = new WebAssembly.Memory({ initial: 4 });
+		loadByBatch(store, small);
+		expect(small.buffer.byteLength).toBe(20 * PAGE);
+		expect(() => loadByBatch(store, new WebAssembly.Memory({ initial: 21 }))).toThrow(
+			CheckpointError
+		);
+	});
+
+	it('answers undefined for an empty store and refuses a page that fails its hash', () => {
+		expect(
+			loadByBatch(spyStore().store, new WebAssembly.Memory({ initial: 1 }))
+		).toBeUndefined();
+		const { store, inner } = spyStore();
+		saveInPlace(store, filled(20));
+		const copy = inner.pages(1, [7]).get(7)!;
+		copy[0] = copy[0]! ^ 1;
+		expect(() => loadByBatch(store, new WebAssembly.Memory({ initial: 20 }))).toThrow(
+			/page 7 fails its hash/
+		);
 	});
 });

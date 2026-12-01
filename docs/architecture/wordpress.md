@@ -99,7 +99,24 @@ The registry in `config/wp-plugins.yml` holds one plugin, Classic Editor, at 1.6
 
 ## Joomla
 
-Joomla has local proofs and no running site. Its installer SQL (147 statements) runs through the translator after five bake-time rewrites, with data equal to native MySQL in all 76 tables. A running site is blocked by the SQL Joomla sends at runtime: nested-set writes send `LOCK TABLES`, and the translator refuses `LOCK TABLES`, `START TRANSACTION` and `SAVEPOINT`. 13 of 50 statements in its update scripts are refused today. No Joomla request or memory reading exists.
+Joomla 6.2.0 installs through its own CLI installer and answers a front page and the administrator login from a local PHP server, with the database a SQLite file behind the translator. It is not wired into a Durable Object: there is no `CMS=joomla` pack, boot or memory reading yet. `bun run fetch:joomla` unpacks the pinned Full Package into `joomla-src/`.
+
+The driver is `Joomla\Database\Cfw\CfwDriver` in the `drupflare` sibling (`src/Joomla/`). It reports itself as a `mysql` server so extension SQL takes its MySQL branch, sends each statement through the same bridge `wpdb` uses, and replaces Joomla's `mysqli` driver through Composer's class map, with no change to a Joomla file.
+
+| reading                                                 | figure                                                                                                        | n and spread                                                              | environment, date | label      |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------- | ---------- |
+| installer SQL through the translator                    | 147 of 147 statements after five rewrites; four constructs are refused before them                            | 3 files                                                                   | local, 2026-11-30 | `measured` |
+| CLI install through the bridge driver                   | 928 statements, 2 refused (`ALTER DATABASE`, which the installer ignores), 76 tables                          | one install                                                               | local, 2026-11-30 | `measured` |
+| baked tables against the same installer on native MySQL | 75 of 75 equal; the session table is skipped; three columns blanked (password hash, two scheduler seed times) | one install each; 73 of 75 equal with nothing blanked beyond install time | local, 2026-11-30 | `measured` |
+| front page and administrator login                      | 200 each, 0 refused statements; a session cookie and `Cache-Control: no-store` on both                        | one request each                                                          | local, 2026-11-30 | `measured` |
+| `/api/index.php/v1/*` routes                            | 404 `Resource not found` on three routes, 0 refused statements; cause not found                               | three requests                                                            | local, 2026-11-30 | `measured` |
+| update scripts through the translator                   | 13 of 50 statements refused: 7 `JSON_*` functions, 5 `ALTER TABLE ... ADD COLUMN`, 1 `LIKE` over 50 bytes     | 25 scripts                                                                | local, 2026-11-30 | `measured` |
+
+The five rewrites are in `scripts/joomla/bake/rewrites.ts`, each with the number of places it must change and what it changes in the schema. Two make a key cover a whole column where Joomla indexes its first 100 characters; one drops `ON UPDATE CURRENT_TIMESTAMP` from `tag_date`; one turns `DEFAULT FALSE` into `DEFAULT 0`; one replaces the scheduler seed's `DATE_FORMAT(NOW(), ...)` times with times computed from a fixed stamp.
+
+The translator now takes `LOCK TABLES`, `UNLOCK TABLES`, transactions and savepoints. `LOCK TABLES` does nothing, and it is safe only because one PHP run is one synchronous call into the object, so no other request runs between the lock and the unlock. A request that parks between them (outbound HTTP) is not protected, and the same lock on a real MySQL would also exclude a second connection. A transaction holds its writes in the session and replays them at `COMMIT`; a read after a held write replays them inside a host transaction that is rolled back, so it costs their rows, and a transaction holds at most 100 writes. DDL, `LOCK TABLES` and a second `START TRANSACTION` commit the open one, as MySQL does. `COMMIT AND CHAIN`, `RELEASE` and `WITH CONSISTENT SNAPSHOT` are refused by name.
+
+Not read: a Joomla request inside a Durable Object, the memory census, the `Image` class against the shim, the 10,000-request isolation soak, and the API routes under a real web server.
 
 ## Not Yet Read
 

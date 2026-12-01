@@ -443,6 +443,13 @@ try {
 		$cfwCron = (string) file_get_contents($cfwRoot . $cfwScript);
 		$cfwCron = str_replace('die();', "throw new CfwWpStop('cron');", $cfwCron);
 		$cfwCron = str_replace('__DIR__', var_export($cfwRoot, true), $cfwCron);
+		// the script loads WordPress only while ABSPATH is undefined, and a restored heap defines it
+		// before the tail of wp-settings.php has run; pluggable.php loads in that tail
+		$cfwCron = str_replace(
+			"if ( ! defined( 'ABSPATH' ) ) {",
+			"if ( ! function_exists( 'wp_get_current_user' ) ) {",
+			$cfwCron,
+		);
 		eval('?>' . $cfwCron);
 	} else {
 		require $cfwRoot . $cfwScript;

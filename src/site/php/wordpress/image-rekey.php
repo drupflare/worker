@@ -20,7 +20,9 @@ $step('config', function () {
 	file_put_contents('/wordpress/wp-config.php', __CFW_CONFIG__);
 });
 
-// the tail takes the place of wp-settings.php, after the steps of the head that read the request
+// the tail takes the place of wp-settings.php, after the steps of the head that read the request.
+// wp_installing() keeps the first answer it gave, which the head asked before an entry script such
+// as install.php defined WP_INSTALLING, so the tail asks it again
 $step('settings', function () {
 	$split = cfw_wp_settings_split((string) file_get_contents('/wordpress/wp-settings.php'));
 	if ($split === null) {
@@ -28,7 +30,8 @@ $step('settings', function () {
 	}
 	file_put_contents(
 		'/wordpress/wp-settings.php',
-		"<?php\nwp_fix_server_vars();\nwp_maintenance();\ntimer_start();\nwp_debug_mode();\n" .
+		"<?php\nwp_fix_server_vars();\nwp_installing( defined( 'WP_INSTALLING' ) && WP_INSTALLING );\n" .
+			"wp_maintenance();\ntimer_start();\nwp_debug_mode();\n" .
 			$split['tail'],
 	);
 });

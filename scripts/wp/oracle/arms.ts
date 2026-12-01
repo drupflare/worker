@@ -289,7 +289,8 @@ export function runOurs(statements: Captured[]): {
 		}
 		last = state;
 		classes.push(translationOf(s.sql, state).classes);
-		outcomes.push(fromReply(run(state, s.sql)));
+		// a statement the recording marks refused did not run on MySQL, so it does not run here either
+		outcomes.push(s.refused === undefined ? fromReply(run(state, s.sql)) : { kind: 'none' });
 	}
 	if (last !== undefined && lastScenario !== undefined) {
 		dumps.push({ scenario: lastScenario, tables: dump(last) });

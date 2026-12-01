@@ -52,6 +52,12 @@ declare module '*/package.json' {
 	export const schema: { version: number; accepts: number };
 }
 
+/** the layout the paged interpreter's build writes beside its module; a clean clone has none */
+declare module '*/php8.5.elastic-call.json' {
+	const layout: Record<string, unknown>;
+	export default layout;
+}
+
 /**
  * JSPI as the probes read it; absent from `lib.dom` and workers-types (flagged proposal), so guard
  * every use with `typeof`.

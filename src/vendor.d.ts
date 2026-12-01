@@ -52,6 +52,12 @@ declare module '*/package.json' {
 	export const schema: { version: number; accepts: number };
 }
 
+/** the interpreter pin, of which `src/do/isolate.ts` reads only the file shas */
+declare module '*/interp.lock.json' {
+	const lock: { files: { path: string; sha256: string }[] };
+	export default lock;
+}
+
 /** the layout the paged interpreter's build writes beside its module; a clean clone has none */
 declare module '*/php8.5.elastic-call.json' {
 	const layout: Record<string, unknown>;

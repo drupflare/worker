@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { censusPackages } from '../../scripts/census/install';
 import {
 	readModulesConfig,
@@ -163,5 +164,39 @@ describe('the generated WordPress package registry', () => {
 
 	it('rejects a kind that is neither plugin nor theme', () => {
 		expect(read('widget', `sha256:${'a'.repeat(64)}`)).toThrow(/not plugin or theme/);
+	});
+
+	it('pins every version to a sha256 digest and none is pending', () => {
+		for (const [slug, pkg] of Object.entries(readWpPackagesConfig())) {
+			for (const [version, row] of Object.entries(pkg.versions)) {
+				expect(row.digest, `${slug} ${version}`).toMatch(/^sha256:[0-9a-f]{64}$/);
+			}
+		}
+	});
+});
+
+describe('the WordPress corpus registry', () => {
+	const corpus = parse(readFileSync(join(ROOT, 'config', 'wp-corpus.yml'), 'utf8')) as {
+		rows: string[];
+		repos: { id: string; sha: string }[];
+	};
+
+	it('parses, with the Drupal corpus check names and at least one repository', () => {
+		const drupal = parse(readFileSync(join(ROOT, 'config', 'corpus.yml'), 'utf8')) as {
+			rows: string[];
+		};
+		expect(corpus.rows).toEqual(drupal.rows);
+		expect(corpus.repos.length).toBeGreaterThan(0);
+	});
+
+	it('pins every repository to a 40 hex commit', () => {
+		for (const repo of corpus.repos) {
+			expect(repo.sha, repo.id).toMatch(/^[0-9a-f]{40}$/);
+		}
+	});
+
+	it('gives every repository a unique id', () => {
+		const ids = corpus.repos.map((repo) => repo.id);
+		expect(new Set(ids).size).toBe(ids.length);
 	});
 });

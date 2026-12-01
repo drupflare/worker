@@ -1,5 +1,6 @@
 import { putFile, readFile } from '../db/file-store';
 import { drupalOp, renderPage, type RenderRequest } from '../drupal/php/site';
+import { joomlaRender } from '../joomla/site-php';
 import { substituteAggregates } from '../ops/aggregates';
 import { crossingsSince, emptyCrossings, snapshotCrossings } from '../ops/crossings';
 import { isIdempotent } from '../ops/deferred-post';
@@ -22,11 +23,13 @@ import { errorMessage } from '../util/errors';
 import { phpDouble } from '../util/php';
 import { firstRow } from '../util/sql';
 import { wordpressRender } from '../wordpress/site-php';
+import { rerunPagedAfterRefusal } from './elastic';
+import { GrowthRefused } from './growth/cap';
 import { pageTagList, passThroughHeaders, variesByRequest } from './helpers';
 import { httpDrainEnabled } from './levers';
 import { FILL_BINS } from './limits';
 import { noteOneShotDemand } from './stats';
-import { continuationOpen } from './stepper';
+import { continuationOpen, elasticTrigger } from './stepper';
 import type { FillOutcome, Payload, Row } from './types';
 
 /**
@@ -120,14 +123,25 @@ export async function fillOne(
 	if (attempt) site.markAttempt(attempt);
 	// WordPress cannot run a second request in the interpreter it ran its first in (every function
 	// and ABSPATH are declared once), so the interpreter goes after each one
-	const oneShot = cmsOf(site.env) === 'wordpress';
+	const cms = cmsOf(site.env);
+	const oneShot = cms === 'wordpress' || cms === 'joomla';
 	const fragment = (): string =>
-		oneShot
-			? wordpressRender(path, { ...request, origin })
-			: renderPage(path, bins, destruct, { ...request, origin });
+		cms === 'joomla'
+			? joomlaRender(path, { ...request, origin })
+			: oneShot
+				? wordpressRender(path, { ...request, origin })
+				: renderPage(path, bins, destruct, { ...request, origin });
 	const heapBefore = site.heapNow();
 	const reusedBefore = site.heapsReused ?? 0;
-	let result = await site.runJsonMaybeParked(fragment());
+	const render = () => site.runJsonMaybeParked(fragment());
+	let result: Payload;
+	try {
+		result = await render();
+	} catch (e) {
+		// a targeted fill is a request, so its effects ledger started with it; an alarm fill's did not
+		if (!(e instanceof GrowthRefused) || targetPath === undefined) throw e;
+		result = await rerunPagedAfterRefusal(site, e, elasticTrigger(site.env), render);
+	}
 	if (oneShot) {
 		noteOneShotDemand(site, path, request.method ?? 'GET', heapBefore, reusedBefore);
 		site.resetPhp();

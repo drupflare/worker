@@ -96,6 +96,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/git/delivery.ts': 'mixed',
 	'src/do/git/remotes.ts': 'mixed',
 	'src/do/git/handler.ts': 'mixed',
+	'src/do/arena.ts': 'host',
 	'src/do/growth/cap.ts': 'host',
 	'src/do/growth/log.ts': 'host',
 	'src/do/growth/retry.ts': 'host',

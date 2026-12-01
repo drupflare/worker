@@ -1,4 +1,5 @@
 import { bootDrupalTree } from '../../drupal/boot';
+import { bootJoomlaTree } from '../../joomla/boot';
 import type { SitePhpDurableObject } from '../../site-do';
 import { bootWordpressTree } from '../../wordpress/boot';
 import type { SiteBinary } from '../types';
@@ -26,7 +27,8 @@ export type CmsPhases = {
 
 const PHASES: Record<string, CmsPhases> = {
 	drupal: { reconcile: true, prefill: true, cron: 'drupal' },
-	wordpress: { reconcile: false, prefill: false, cron: 'wordpress' }
+	wordpress: { reconcile: false, prefill: false, cron: 'wordpress' },
+	joomla: { reconcile: false, prefill: false, cron: 'none' }
 };
 
 /** a CMS the table lacks takes no phase, so none of Drupal's PHP can run on its tree */
@@ -47,5 +49,6 @@ export function treeBootFor(cms: string | undefined): TreeBoot {
 	const value = cms === undefined || cms === '' ? 'drupal' : cms;
 	if (value === 'drupal') return bootDrupalTree;
 	if (value === 'wordpress') return bootWordpressTree;
+	if (value === 'joomla') return bootJoomlaTree;
 	throw new CmsHasNoBootError(value);
 }

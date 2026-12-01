@@ -75,6 +75,16 @@
 !/wordpress/pf/core.pf.bin
 !/wordpress/sql/
 
+# Joomla's pack, when a build made one: the same three parts as WordPress's
+!/joomla/
+/joomla/*
+!/joomla/driver.json
+!/joomla/pf/
+/joomla/pf/*
+!/joomla/pf/core.pf.json
+!/joomla/pf/core.pf.bin
+!/joomla/sql/
+
 # spool's worker script and the page scripts of the installed library, which a device fetches with
 # no Worker invocation. The paths under /.spool/ that are not files stay with the Worker.
 # scripts/pack/spool.ts writes them

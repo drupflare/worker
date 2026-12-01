@@ -35,7 +35,17 @@ import { ZSTD_FIX, installZstd } from '../../site/shims/zstd-fix';
 import { errorMessage } from '../../util/errors';
 import { installTagBridge } from '../../wordpress/tags/bridge';
 import { HeapRestoreIncomplete, heapRestoreChunkBudget, heapSnapshotEnabled } from '../alarm';
+import {
+	acquireArena,
+	arenaBytesOf,
+	currentArenaBytes,
+	initialBytesOf,
+	newMemory,
+	noteGrant,
+	watermarkBytesOf
+} from '../arena';
 import { installGrowthCap, noteGrowthRefusal, syncGrowthCap } from '../growth/cap';
+import { loadedWeightsOf, plannerOn } from '../growth/weights';
 import { forwardTo } from '../helpers';
 import { INTERPRETER_MEMORY, isolateResidency, shimGlobals, takeSpareMemory } from '../isolate';
 import { installMysqlBridge } from '../mysql-bridge';
@@ -160,7 +170,8 @@ export class PhpStatic extends PhpBase {
 function newInterpreterMemory(
 	seam: PhpSeam,
 	pages = 0,
-	exact = false
+	exact = false,
+	beside = false
 ): WebAssembly.Memory | undefined {
 	let imports: WebAssembly.ModuleImportDescriptor[] = [];
 	try {
@@ -169,11 +180,14 @@ function newInterpreterMemory(
 		// a stub binary in a spec has no import table; it defines nothing and imports nothing
 	}
 	return imports.some((i) => i.kind === 'memory')
-		? new WebAssembly.Memory({
-				...INTERPRETER_MEMORY,
-				// an extent image runs in exactly its pages, which may be fewer than a plain boot
-				initial: exact ? pages : Math.max(INTERPRETER_MEMORY.initial, pages)
-			})
+		? newMemory(
+				{
+					...INTERPRETER_MEMORY,
+					// an extent image runs in exactly its pages, which may be fewer than a plain boot
+					initial: exact ? pages : Math.max(INTERPRETER_MEMORY.initial, pages)
+				},
+				beside
+			)
 		: undefined;
 }
 
@@ -191,16 +205,47 @@ export async function bootPhp(
 	// the heap a drop left behind, if any, so this boot never holds a second one beside it
 	// a boot asked for exact pages (a continuation restore, the bake's second pass) takes a spare
 	// that is that size or smaller, so the new memory never sits beside one of its own size
-	const spare = seam.elastic ? undefined : takeSpareMemory(opts.memoryPages || undefined);
+	// an arena is the isolate's whole memory, so no spare is taken and no second one made beside it
+	const planner = seam.elastic || !plannerOn(site.env) ? undefined : loadedWeightsOf(site);
+	// the arena has one owner: a boot asks for it, and is denied when another object still holds it
+	const wanted = seam.elastic
+		? undefined
+		: (currentArenaBytes() ??
+			arenaBytesOf(site.env) ??
+			planner?.plannedBytes(site.growthRoute));
+	const grant =
+		wanted === undefined
+			? undefined
+			: acquireArena(wanted, site.ctx.id.toString(), {
+					initialBytes: initialBytesOf(site.env, wanted),
+					watermarkBytes: watermarkBytesOf(site.env, wanted),
+					route: () => site.growthRoute,
+					onCross: (mib, route) => {
+						if (route !== undefined) planner?.note(route, mib, true);
+					}
+				});
+	const arena = grant && 'memory' in grant ? wanted : undefined;
+	const denied = grant !== undefined && 'denied' in grant;
+	noteGrant(site, arena);
+	const spare =
+		seam.elastic || arena !== undefined
+			? undefined
+			: takeSpareMemory(opts.memoryPages || undefined);
 	if (spare) {
 		site.heapsReused = (site.heapsReused ?? 0) + 1;
 		site.lastReuse = { at: site.nowMs(), bytes: spare.buffer.byteLength };
 	}
 	const exactPages = opts.memoryPages ?? (plan.index?.extent ? planPages(plan) : 0);
+	// an arena cannot grow, so an image larger than it is refused before any byte lands
+	if (arena !== undefined && plan.index && planPages(plan) * 65_536 > arena)
+		plan = { reason: 'the image is larger than the arena' };
+	// a denied boot runs as if the arena were unset, beside the arena another object holds
 	const memory =
 		seam.elastic?.memory ??
-		spare ??
-		newInterpreterMemory(seam, exactPages || planPages(plan), exactPages > 0);
+		(grant && 'memory' in grant
+			? grant.memory
+			: (spare ??
+				newInterpreterMemory(seam, exactPages || planPages(plan), exactPages > 0, denied)));
 	if (plan.index && !memory) plan = { reason: 'the binary defines its own memory' };
 	// the image's heap is larger than the boot memory once the bake's render has grown it
 	const missing = memory ? planPages(plan) - memory.buffer.byteLength / 65_536 : 0;

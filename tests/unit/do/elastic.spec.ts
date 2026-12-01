@@ -1,10 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CAP_MIB, DEFAULT_SPILL_ROWS, elasticConfig } from '../../../src/do/elastic';
+import {
+	checkWriteTable,
+	DEFAULT_CAP_MIB,
+	DEFAULT_SPILL_ROWS,
+	elasticConfig,
+	refusalDecision,
+	rerunPagedAfterRefusal,
+	WriteTableUnsupported,
+	type RefusalFacts
+} from '../../../src/do/elastic';
+import { GrowthRefused } from '../../../src/do/growth/cap';
 import { elasticTrigger } from '../../../src/do/stepper';
 import type { SiteEnv } from '../../../src/env';
 
 const env = (vars: Record<string, string | number>) => vars as unknown as SiteEnv;
 const MIB = 1_048_576;
+
+// what WebAssembly.Module.imports reports; the pinned call arm imports no folio.slow_w
+const pinnedImports = [
+	{ module: 'folio', name: 'slow' },
+	{ module: 'folio', name: 'stack_miss' }
+];
+const writingImports = [...pinnedImports, { module: 'folio', name: 'slow_w' }];
 
 describe('elasticConfig', () => {
 	it('is off without a frame count', () => {
@@ -49,6 +66,18 @@ describe('elasticConfig', () => {
 		});
 	});
 
+	it('reads the packed store with a six MiB pool unless it names one', () => {
+		expect(elasticConfig(env({ ELASTIC_FRAMES: 512, ELASTIC_STORE: 'packed' }))?.store).toEqual(
+			{ kind: 'packed', poolBytes: 6 * MIB }
+		);
+		expect(
+			elasticConfig(env({ ELASTIC_FRAMES: 512, ELASTIC_STORE: 'packed:3' }))?.store
+		).toEqual({ kind: 'packed', poolBytes: 3 * MIB });
+		expect(
+			elasticConfig(env({ ELASTIC_FRAMES: 512, ELASTIC_STORE: 'packed:x' }))
+		).toBeUndefined();
+	});
+
 	it('is off for an arm or a store it does not know', () => {
 		expect(elasticConfig(env({ ELASTIC_FRAMES: 512, ELASTIC_ARM: 'inline' }))).toBeUndefined();
 		expect(elasticConfig(env({ ELASTIC_FRAMES: 512, ELASTIC_STORE: 'raw' }))).toBeUndefined();
@@ -68,5 +97,123 @@ describe('elasticTrigger', () => {
 		expect(elasticTrigger(env({ ELASTIC_TRIGGER: '1' }))).toBe('off');
 		expect(elasticTrigger(env({ ELASTIC_TRIGGER: 'refusal' }))).toBe('refusal');
 		expect(elasticTrigger(env({ ELASTIC_TRIGGER: ' always ' }))).toBe('always');
+	});
+});
+
+describe('checkWriteTable', () => {
+	it('refuses a write table on a module that imports no folio.slow_w', () => {
+		expect(() => checkWriteTable(pinnedImports, { writeTableBase: 4718592 })).toThrow(
+			WriteTableUnsupported
+		);
+		expect(() => checkWriteTable(pinnedImports, { writeTableBase: 4718592 })).toThrow(
+			/folio\.slow_w/
+		);
+	});
+
+	it('refuses folio.slow_w imported from another module', () => {
+		expect(() =>
+			checkWriteTable([{ module: 'env', name: 'slow_w' }], { writeTableBase: 1 })
+		).toThrow(WriteTableUnsupported);
+	});
+
+	it('accepts a write table when the module imports folio.slow_w', () => {
+		expect(() => checkWriteTable(writingImports, { writeTableBase: 4718592 })).not.toThrow();
+	});
+
+	it('accepts a layout that names no write table', () => {
+		expect(() => checkWriteTable(pinnedImports, {})).not.toThrow();
+	});
+});
+
+describe('refusalDecision', () => {
+	const good: RefusalFacts = {
+		trigger: 'refusal',
+		arm: true,
+		config: true,
+		alreadyPaged: false,
+		rolledBack: true,
+		effects: 'none'
+	};
+
+	it('re-runs a rolled-back render that left nothing outbound', () => {
+		expect(refusalDecision(good)).toEqual({ retry: true });
+	});
+
+	it('names the class of every fact that refuses, in order', () => {
+		const cases: [Partial<RefusalFacts>, string][] = [
+			[{ trigger: 'off' }, 'trigger-off'],
+			[{ trigger: 'always' }, 'trigger-off'],
+			[{ arm: false }, 'no-paged-arm'],
+			[{ config: false }, 'no-paged-config'],
+			[{ alreadyPaged: true }, 'already-paged'],
+			[{ rolledBack: false }, 'not-rolled-back'],
+			[{ effects: 'some' }, 'effects-some'],
+			[{ effects: 'unknown' }, 'effects-unknown']
+		];
+		for (const [patch, refused] of cases) {
+			expect(refusalDecision({ ...good, ...patch })).toEqual({ retry: false, refused });
+		}
+	});
+});
+
+describe('rerunPagedAfterRefusal', () => {
+	/** a site with only what the refusal path reads; a re-run would need a real object */
+	const fakeSite = (crossings: Record<string, number>) => {
+		let drops = 0;
+		const site = {
+			env: env({ ELASTIC_FRAMES: 64, ELASTIC_TRIGGER: 'refusal' }),
+			elasticArm: {},
+			seamOverride: undefined,
+			effectBase: { boots: 0, counts: {} },
+			bootCount: 0,
+			crossings: { byName: crossings, total: 0 },
+			dropInterpreter: () => drops++
+		};
+		return { site, drops: () => drops };
+	};
+
+	it('answers the original refusal and counts the class when a render sent something outbound', async () => {
+		const { site, drops } = fakeSite({ cfwFetch: 1 });
+		const refusal = new GrowthRefused(undefined, undefined, true);
+		let ran = false;
+		await expect(
+			rerunPagedAfterRefusal(site as never, refusal, 'refusal', async () => {
+				ran = true;
+				return {};
+			})
+		).rejects.toBe(refusal);
+		expect(ran).toBe(false);
+		expect(drops()).toBe(0);
+		expect(site.seamOverride).toBeUndefined();
+		expect((site as { serveRetry?: unknown }).serveRetry).toEqual({
+			retried: 0,
+			failed: 0,
+			refused: { 'effects-some': 1 }
+		});
+	});
+
+	it('answers the refusal without counting it when the trigger is off', async () => {
+		const { site } = fakeSite({});
+		site.env = env({ ELASTIC_FRAMES: 64 });
+		const refusal = new GrowthRefused(undefined, undefined, true);
+		await expect(
+			rerunPagedAfterRefusal(site as never, refusal, 'off', async () => ({}))
+		).rejects.toBe(refusal);
+		expect((site as { serveRetry?: unknown }).serveRetry).toEqual({
+			retried: 0,
+			failed: 0,
+			refused: {}
+		});
+	});
+
+	it('names a refusal whose writes were not rolled back', async () => {
+		const { site } = fakeSite({});
+		const refusal = new GrowthRefused(undefined, undefined, false);
+		await expect(
+			rerunPagedAfterRefusal(site as never, refusal, 'refusal', async () => ({}))
+		).rejects.toBe(refusal);
+		expect((site as { serveRetry?: { refused: object } }).serveRetry?.refused).toEqual({
+			'not-rolled-back': 1
+		});
 	});
 });

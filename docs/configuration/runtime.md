@@ -122,6 +122,20 @@ The cap is the boot size, plus the headroom, plus the JS-side bytes the ledger c
 
 On stock Drupal that is 64 + 36 + 0 - 4 = 96 MiB with the resident set at 4 MiB. A freshly booted object holds about 1 MiB of resident files, so its cap reads about 99 MiB and falls as files are opened. A staged `COLD_PACK` (the blob and its index out of the ledger) would raise the cap by the bytes it frees, 13,012,361 + 1,980,912 = 14,993,273 bytes, and a larger resident set lowers it byte for byte. The ledger is read at boot and again at the start of every governed request.
 
+### Arena
+
+`ARENA_MIB` sets the isolate's one interpreter memory's maximum, from 64 to 104 MiB. The memory starts at `ARENA_INITIAL_MIB` (64 by default) and the governor grows it on demand. A second memory in the same isolate is refused. Unset, the memory grows as it always has.
+
+The cap is the arena. Growth past it is refused and the request ends as a growth refusal (`GrowthRefused`, a 503 to the caller). The top of the arena is not held back for anything, because the native heap and the table pages of the paged interpreter are not yet separated.
+
+`ARENA_WATERMARK_MIB` (default the arena less 10) is recorded, not acted on. The first successful grow that reaches it records the MiB and the route class, which `/serve-stats` reports as `escalatedAtMiB` and `escalatedRoute`. It arms no park: the serve path does not handle an interrupted run yet (see the paged interpreter's architecture page).
+
+`ARENA_PLANNER=1` sizes the arena of each new isolate from its route's stored peak. The table `cfw_weight` lives in the object's SQLite. A row is written when a route's logical peak (the guest's heap end, `brk`) rises 8 MiB or more over the stored value, and once when a route escalates, so a site writes a handful of rows over its life and none on a repeated render. An arena's size is fixed for its isolate, so a route's size takes effect at the next isolate, the next time the platform replaces it.
+
+The arena has one owner at a time, the object that booted on it. A second object in the same isolate that asks for it while the owner still holds its interpreter boots plain, as if `ARENA_MIB` were unset, and `/serve-stats` counts it in `arenaDenied`. The arena passes to the next object only when the owner drops its interpreter, and is zeroed then. A denied boot holds a second memory beside the arena, which the arena does not account for. `arenaOwner` shows the owner as a short hash.
+
+With an arena the native heap can use the whole arena. The 512 KiB the paged interpreter's tables will need is not held back yet: a probe under `ARENA_MIB=80` wrote into the top 512 KiB, and an allocation past the arena ends as a growth refusal (`GrowthRefused`, a 503 to the caller). An arena is fixed for the life of its isolate. Measured locally with `ARENA_MIB=80` on stock Drupal, `/user/login` rendered equal to the unset arm on three renders per arm after normalising per-install tokens. `/serve-stats` reads `logicalPeakMiB` as the arena size under an arena, because the whole arena is resident from the start.
+
 **The derived cap stops at 108 MiB** (113,246,208 bytes, `GROWTH_CAP_CEILING_BYTES`). The formula with a staged pack gives about 111 MiB, and a probe on a deployed paid worker on 2026-11-12 read a retained limit of 228 MiB with linear memory grown to 108 MiB and 192 MiB at 112 MiB, for a cause nobody has found. The ceiling keeps the default on the 108 MiB side of that step. An explicit `GROWTH_CAP_BYTES` is not clamped. Lift the ceiling only after a cap sweep with cold pack on shows the step is gone. The worker pins cartridge 1.0.0, the first release that supports `SQL_PACK_SOURCE`; with 0.3.1 and earlier, `COLD_PACK` stages nothing and the formula reads about 96 to 99 MiB.
 
 **WordPress is not measured.** Its headroom has no ladder reading. Its pack blob is smaller (7.07 MiB read locally against 12.41), so the formula gives it a higher cap than Drupal's, which assumes its headroom is at least 36 MiB. A smaller JS side suggests more room, so the Drupal-derived figure is probably conservative there, but nothing shows it. Set `GROWTH_HEADROOM_BYTES` from a ladder reading before relying on the number.
@@ -187,16 +201,18 @@ A job ends `failed` with a named reason in the 500 body, keeps the rows its fini
 
 ### Paged Interpreter
 
-A stepped step that needs more memory than the isolate holds can run on a second interpreter that pages its memory to the object's SQLite. See [The Paged Interpreter](../architecture/paged-interpreter.md). A worker carries it only when built from `wrangler.paged.jsonc`; on any other build every var below is read and ignored.
+A stepped step that needs more memory than the isolate holds can run on a second interpreter that pages its memory to the object's SQLite. See [Keel](../architecture/paged-interpreter.md). A worker carries it only when built from `wrangler.paged.jsonc`; on any other build every var below is read and ignored.
 
-| var                  | default    | what it does                                                                                                                            |
-| -------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `ELASTIC_TRIGGER`    | `off`      | `refusal` re-runs a step the governor refused on the paged interpreter; `always` pages every stepped step                               |
-| `ELASTIC_FRAMES`     | unset      | frames of 64 KiB kept resident, 64 or more; unset is off, and under 64 the pager thrashed 59x on one render                             |
-| `ELASTIC_ARM`        | `call`     | the paged interpreter; only `call` exists                                                                                               |
-| `ELASTIC_STORE`      | `tiered:8` | `tiered:<MiB>` keeps that many MiB of evicted pages in the isolate and spills the rest to rows; `derived` keeps them all in the isolate |
-| `ELASTIC_CAP_MIB`    | 384        | the logical size past which the guest's grow is refused                                                                                 |
-| `ELASTIC_SPILL_ROWS` | 50,000     | spill rows one slice may write; each is a billed write                                                                                  |
+The packed store's pool is JavaScript memory outside the wasm memory, so a larger `packed:<MiB>` costs isolate memory one for one. On paisley-park (Linux, one run, not the deployed Worker) at 512 frames, a 12 MiB pool wrote 39% fewer rows than the 6 MiB default and read 15% fewer, with 4.7 writebacks per row against 2.9 at 6 MiB. The default stays 6 MiB. Compare arms inside one run only.
+
+| var                  | default    | what it does                                                                                                                                                                                                                                           |
+| -------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ELASTIC_TRIGGER`    | `off`      | `refusal` re-runs a stepped step, or an inline serve render, that the governor refused on the paged interpreter; `always` pages every stepped step                                                                                                     |
+| `ELASTIC_FRAMES`     | unset      | frames of 64 KiB kept resident, 64 or more; unset is off, and under 64 the pager thrashed 59x on one render                                                                                                                                            |
+| `ELASTIC_ARM`        | `call`     | the paged interpreter; only `call` exists                                                                                                                                                                                                              |
+| `ELASTIC_STORE`      | `tiered:8` | `tiered:<MiB>` keeps that many MiB of evicted pages in the isolate and spills the rest to rows; `packed:<MiB>` holds dirty pages in a write-behind pool and writes up to eight pages per row (off by default); `derived` keeps them all in the isolate |
+| `ELASTIC_CAP_MIB`    | 384        | the logical size past which the guest's grow is refused                                                                                                                                                                                                |
+| `ELASTIC_SPILL_ROWS` | 50,000     | spill rows one slice may write; each is a billed write                                                                                                                                                                                                 |
 
 `refusal` applies the growth cap to a step's first flat attempt even in an owner phase, because the enable route has no cap and would reset the isolate instead of refusing. It needs `CONTINUATION` on. A paged chain finishes paged even if the trigger is turned off meanwhile. On a `PW_DIAGNOSTICS=1` site, `x-elastic-frames` (a count, or `native`), `x-elastic-store`, `x-elastic-cap-mib` and `x-elastic-spill-rows` serve one request on the paged interpreter and answer `x-elastic-run`; `/heap?op=elasticlast` repeats it and `/heap?op=dbdigest` hashes the rows a request can change.
 

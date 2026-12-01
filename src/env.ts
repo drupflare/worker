@@ -34,6 +34,14 @@ export interface SiteEnv extends BaseSiteEnv {
 	 * run fails instead of the isolate being reset. Wins over the ledger.
 	 */
 	GROWTH_CAP_BYTES?: string | number;
+	/** the isolate's one memory in MiB, 64 to 104, grown on demand up to that size; unset is off */
+	ARENA_MIB?: string | number;
+	/** the size the arena starts at in MiB, 64 up to the arena size; default 64 */
+	ARENA_INITIAL_MIB?: string | number;
+	/** the growth size in MiB that records the crossing for `/serve-stats`; default the arena less 10 */
+	ARENA_WATERMARK_MIB?: string | number;
+	/** `1` sizes each isolate's arena from the stored peak of its route; needs no `ARENA_MIB` */
+	ARENA_PLANNER?: string;
 	/** the cap is derived from the ledger and on unless this is `0` */
 	GROWTH_GOVERNOR?: string;
 	/** a governed run is one transaction that a refused grow rolls back; `0` keeps partial writes */
@@ -76,13 +84,13 @@ export interface SiteEnv extends BaseSiteEnv {
 	ELASTIC_FRAMES?: string | number;
 	/** the paged interpreter; only `call` exists, and it is the default */
 	ELASTIC_ARM?: string;
-	/** `tiered` or `tiered:<MiB>` spills evicted pages to rows past an isolate pool, default `tiered:8`; `derived` keeps them all in the isolate */
+	/** `tiered:<MiB>` spills evicted pages to rows past an isolate pool, default `tiered:8`; `packed:<MiB>` writes eight pages to a row, default `packed:6`; `derived` keeps them all in the isolate */
 	ELASTIC_STORE?: string;
 	/** the logical size in MiB past which a paged guest's grow is refused; default 384 */
 	ELASTIC_CAP_MIB?: string | number;
 	/** spill rows one paged slice may write; default 50,000 */
 	ELASTIC_SPILL_ROWS?: string | number;
-	/** `refusal` re-runs a stepped step the governor refused on the paged interpreter, `always` pages every step; default off */
+	/** `refusal` re-runs a stepped step or an inline serve render the governor refused on the paged interpreter, `always` pages every step; default off */
 	ELASTIC_TRIGGER?: string;
 	/** headroom the build holds with the interpreter resident, measured; default 36 MiB */
 	GROWTH_HEADROOM_BYTES?: string | number;

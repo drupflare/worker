@@ -2,7 +2,14 @@ import { createPageCodec, sqlDerivedCheckpointStore } from '@gmitch215/folio/der
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { loadByBatch, saveInPlace } from '../../src/do/continuation';
-import { elasticConfig, SPILL_TABLE, startPaged } from '../../src/do/elastic';
+import {
+	DEFAULT_CAP_MIB,
+	DEFAULT_SPILL_ROWS,
+	elasticConfig,
+	SPILL_TABLE,
+	startPaged,
+	WriteTableUnsupported
+} from '../../src/do/elastic';
 import { syncGrowthCap } from '../../src/do/growth/cap';
 import { STEP_JOB_KEY } from '../../src/do/keys';
 import { loadPaged, savePaged, zeroPageAdapter } from '../../src/do/paged-cut';
@@ -15,6 +22,43 @@ import { differing, digestTables } from '../helpers/db-digest';
 import { freshSite, inObject, type ServeDo } from '../helpers/serve-do';
 
 const REQUEST_TIMEOUT = 600_000;
+
+describe('write table guard on the pinned call arm', () => {
+	const pinned = elasticArm!;
+	const config = {
+		frames: 64,
+		store: { kind: 'derived' as const },
+		capBytes: DEFAULT_CAP_MIB * 1_048_576,
+		spillRows: DEFAULT_SPILL_ROWS
+	};
+	const siteStub = (counter: { dropped: number }) =>
+		({
+			dropInterpreter: () => {
+				counter.dropped++;
+			}
+		}) as unknown as Parameters<typeof startPaged>[0];
+
+	it('reads no folio.slow_w import from the pinned module', () => {
+		const names = WebAssembly.Module.imports(pinned.module).map((i) => i.name);
+		expect(names).toContain('slow');
+		expect(names).not.toContain('slow_w');
+	});
+
+	it('refuses a writeTableBase before the resident interpreter is dropped', () => {
+		const counter = { dropped: 0 };
+		const layout = { ...pinned.layout, writeTableBase: 4718592 };
+		expect(() => startPaged(siteStub(counter), config, { ...pinned, layout })).toThrow(
+			WriteTableUnsupported
+		);
+		expect(counter.dropped).toBe(0);
+	});
+
+	it('boots the pinned call arm when its layout names no write table', () => {
+		const counter = { dropped: 0 };
+		expect(() => startPaged(siteStub(counter), config, pinned)).not.toThrow();
+		expect(counter.dropped).toBe(1);
+	});
+});
 
 /** a loop that writes rows through the host, moves the working directory and ends in a reply */
 const LOOP = (iterations = 20_000) => `<?php

@@ -821,6 +821,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	effectBase?: import('./do/growth/retry').EffectBase;
 	/** whether the request in flight is the front worker's repeat of a refusal */
 	growthRetry?: boolean;
+	/** the serve path's paged re-runs of a refused render; see `rerunPagedAfterRefusal` */
+	serveRetry?: import('./do/elastic').ServeRetryTally;
 	/** what the last `_run()` returned: 0 for a normal end or an exit, 1 or 2 for a fatal */
 	lastRet?: number;
 	/** consecutive failing batches, for the capped backoff; reset by any batch that progressed */

@@ -13,8 +13,21 @@ import { cmsOf } from '../util/cms';
 import { errorMessage } from '../util/errors';
 import { wordpressBootStats } from '../wordpress/boot';
 import { unclassifiedCookieStats } from '../wordpress/cookies';
+import {
+	arenaCrossing,
+	arenaDeniedCount,
+	arenaMibOf,
+	arenaOwnerHash,
+	arenaWatermarkMibOf,
+	guestBrkOf,
+	logicalPeaksOf,
+	memoryCreates,
+	mibTable,
+	recordLogicalPeak
+} from './arena';
 import { readFreshFirst } from './fresh/first-log';
 import { readGrowthLog } from './growth/log';
+import { loadedWeightsOf, plannerOn } from './growth/weights';
 import { laneTimingSummary } from './helpers';
 import { isolateAboveBytes, shimGlobals, spareMemoryBytes } from './isolate';
 import { DEMAND_WINDOWS_KEY, MAIL_FAILURES_KEY } from './keys';
@@ -83,6 +96,16 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		recentErrors: site.recentErrors,
 		demand: site.demandLog,
 		demandByPath: site.demandByPath,
+		arenaMiB: arenaMibOf(site.env),
+		arenaDenied: arenaDeniedCount(),
+		arenaOwner: arenaOwnerHash(),
+		arenaWatermarkMiB: arenaWatermarkMibOf(site.env),
+		memoryCreates: memoryCreates(),
+		interpreterLane: site.php ? 'native' : null,
+		escalatedAtMiB: arenaCrossing()?.atMiB ?? null,
+		escalatedRoute: arenaCrossing()?.route ?? null,
+		logicalPeakMiB: mibTable(logicalPeaksOf(site)),
+		weightRowsWritten: plannerOn(site.env) ? loadedWeightsOf(site).writes : null,
 		growth: (globalThis as { __cfwGrow?: unknown[] }).__cfwGrow ?? [],
 		decodeFailures: (globalThis as { __cfwSub?: unknown[] }).__cfwSub ?? [],
 		// names only; a value is a secret
@@ -112,6 +135,8 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		governedRuns: site.governedRuns ?? 0,
 		rolledBackRuns: site.rolledBackRuns ?? 0,
 		lastGoverned: site.lastGoverned ?? null,
+		// the paged re-runs of refused serve renders, and the classes that were not re-run
+		serveRetry: site.serveRetry ?? null,
 		// the durable log: still readable after the object restarted (`growthRefusals` is the count)
 		growthRefusalLog: readGrowthLog(site.sql),
 		// the stored record of the last abort of the fresh-first registry
@@ -359,6 +384,11 @@ export function noteOneShotDemand(
 	const reused = (site.heapsReused ?? 0) > reusedBefore;
 	const bridge = site.crossings?.bytes ? { ...site.crossings.bytes } : undefined;
 	recordDemand(site, { path, method, before, after, reused, bridge });
+	const brk = guestBrkOf(site.php?.binary);
+	if (brk !== undefined) {
+		recordLogicalPeak(site, path, brk);
+		if (plannerOn(site.env)) loadedWeightsOf(site).note(path, brk / 1_048_576);
+	}
 	if (after > before) {
 		console.info('cfw-demand', { path, method, before, after, reused, ...bridge });
 	}

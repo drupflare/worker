@@ -1,5 +1,6 @@
 import { DerivedPageStore } from '../elastic/derived-store';
 import { glueArgs } from '../elastic/glue';
+import { PACKED_TABLE, PackedPageStore, SpillBudgetSpent } from '../elastic/packed-store';
 import {
 	LogicalHeap,
 	Pager,
@@ -10,6 +11,9 @@ import {
 import { SqlBlockSpill, TieredPageStore, type SqlLike } from '../elastic/tiered-store';
 import type { SiteEnv } from '../env';
 import type { SitePhpDurableObject } from '../site-do';
+import { errorMessage } from '../util/errors';
+import { GrowthRefused } from './growth/cap';
+import { effectsSince } from './growth/retry';
 import { isolateResidency } from './isolate';
 
 const MIB = 1_048_576;
@@ -24,6 +28,8 @@ export interface ElasticArm {
 	/** `php8.5.elastic-call.json`, whose open frame run ends in null */
 	layout: {
 		tableBase: number;
+		/** set only when the module imports `folio.slow_w` */
+		writeTableBase?: number;
 		identity: [number, number][];
 		heapStart: number;
 		frameRuns: [number, number | null][];
@@ -45,6 +51,9 @@ export const DEFAULT_SPILL_ROWS = 50_000;
 /** the tiered store's pool in MiB when `ELASTIC_STORE` names none */
 export const DEFAULT_POOL_MIB = 8;
 
+/** the packed store's write-behind pool in MiB when `ELASTIC_STORE=packed` names none */
+export const DEFAULT_PACKED_POOL_MIB = 6;
+
 /** the scratch table the tiered store spills into; dropped when a session ends */
 export const SPILL_TABLE = 'cfw_pager_blocks';
 
@@ -52,19 +61,37 @@ export const SPILL_TABLE = 'cfw_pager_blocks';
 export interface ElasticConfig {
 	/** frames the pager keeps resident, 64 KiB each */
 	frames: number;
-	/** `tiered` keeps `poolBytes` of evicted pages in the isolate and spills the rest to rows */
-	store: { kind: 'tiered'; poolBytes: number } | { kind: 'derived' };
+	/** `tiered` keeps `poolBytes` of evicted pages in the isolate and spills the rest to rows; `packed` writes groups of eight pages per row */
+	store:
+		| { kind: 'tiered'; poolBytes: number }
+		| { kind: 'packed'; poolBytes: number }
+		| { kind: 'derived' };
 	/** the logical size past which the guest's grow is refused */
 	capBytes: number;
 	/** spill rows one slice may write before it stops with {@link SpillBudgetSpent} */
 	spillRows: number;
 }
 
-/** thrown from the spill when a slice has written its row budget; the slice rolls back */
-export class SpillBudgetSpent extends Error {
-	constructor(readonly rows: number) {
-		super(`ELASTIC_SPILL_ROWS: ${rows} spill rows written`);
+export { SpillBudgetSpent };
+
+/** thrown at boot when a write table is named for a module that cannot mark its stores dirty */
+export class WriteTableUnsupported extends Error {
+	constructor(readonly reason: string) {
+		super(`elastic: ${reason}`);
+		this.name = 'WriteTableUnsupported';
 	}
+}
+
+/** refuses a write table unless the module imports `folio.slow_w`; without it stores drop silently */
+export function checkWriteTable(
+	imports: { module: string; name: string }[],
+	layout: { writeTableBase?: number }
+) {
+	if (layout.writeTableBase === undefined) return;
+	if (!imports.some((i) => i.module === 'folio' && i.name === 'slow_w'))
+		throw new WriteTableUnsupported(
+			'writeTableBase is set but the module imports no folio.slow_w, so its stores never mark a page dirty'
+		);
 }
 
 /** the positive integer a var holds, or undefined */
@@ -85,8 +112,13 @@ export function elasticConfig(env: SiteEnv | undefined): ElasticConfig | undefin
 	const [kind, size] = String(env?.ELASTIC_STORE ?? 'tiered').split(':');
 	let store: ElasticConfig['store'];
 	if (kind === 'derived' && size === undefined) store = { kind };
-	else if (kind === 'tiered') {
-		const pool = size === undefined ? DEFAULT_POOL_MIB : whole(size);
+	else if (kind === 'tiered' || kind === 'packed') {
+		const pool =
+			size === undefined
+				? kind === 'tiered'
+					? DEFAULT_POOL_MIB
+					: DEFAULT_PACKED_POOL_MIB
+				: whole(size);
 		if (pool === undefined) return undefined;
 		store = { kind, poolBytes: pool * MIB };
 	} else return undefined;
@@ -140,9 +172,11 @@ export function startPaged(
 	arm: ElasticArm | undefined = site.elasticArm
 ): PagedSession {
 	if (!arm) throw new Error('this bundle carries no paged interpreter');
+	checkWriteTable(WebAssembly.Module.imports(arm.module), arm.layout);
 	site.dropInterpreter();
 	const layout: Layout = {
 		tableBase: arm.layout.tableBase,
+		writeTableBase: arm.layout.writeTableBase,
 		identity: arm.layout.identity,
 		heapStart: arm.layout.heapStart,
 		frameRuns: arm.layout.frameRuns.map(([lo, hi]) => [lo, hi ?? Infinity])
@@ -162,6 +196,13 @@ export function startPaged(
 			put(page, block);
 		};
 		store = new TieredPageStore(spill, { poolBytes: config.store.poolBytes });
+	} else if (config.store.kind === 'packed') {
+		const packed = new PackedPageStore(site.sql as unknown as SqlLike, 'pager', {
+			poolBytes: config.store.poolBytes,
+			rowBudget: config.spillRows
+		});
+		packed.clear();
+		store = packed;
 	} else {
 		store = new DerivedPageStore();
 	}
@@ -238,7 +279,114 @@ export function startPaged(
 			site.dropInterpreter();
 			site.seamOverride = undefined;
 			if (spill) site.sql.exec(`DROP TABLE IF EXISTS ${SPILL_TABLE}`);
+			if (config.store.kind === 'packed')
+				site.sql.exec(`DROP TABLE IF EXISTS ${PACKED_TABLE}`);
 		}
 	};
 	return session;
+}
+
+/** the serve path's retry counters, which `/serve-stats` reports */
+export interface ServeRetryTally {
+	/** refused renders re-run on the paged interpreter */
+	retried: number;
+	/** re-runs that failed, after which the original refusal was answered */
+	failed: number;
+	/** refusals that were not re-run, by class; `trigger-off` is not counted */
+	refused: Partial<Record<RefusalClass, number>>;
+	/** the last failed re-run and its error */
+	lastFailure?: { at: number; error: string };
+}
+
+/** why a refused serve render is not re-run paged; each name is what `/serve-stats` reports */
+export type RefusalClass =
+	| 'trigger-off'
+	| 'no-paged-arm'
+	| 'no-paged-config'
+	| 'already-paged'
+	| 'not-rolled-back'
+	| 'effects-some'
+	| 'effects-unknown';
+
+/** what {@link refusalDecision} reads, built from the object and the refusal alone */
+export interface RefusalFacts {
+	/** the value of `ELASTIC_TRIGGER`; only `refusal` re-runs on the serve path */
+	trigger: 'off' | 'refusal' | 'always';
+	/** the bundle carries the translated interpreter */
+	arm: boolean;
+	/** `ELASTIC_FRAMES` and the rest parse to a paged configuration */
+	config: boolean;
+	/** a paged session is already active for this request */
+	alreadyPaged: boolean;
+	/** the refused run's slice transaction undid its writes */
+	rolledBack: boolean;
+	/** what left the object during the refused run, from the effects ledger */
+	effects: 'none' | 'some' | 'unknown';
+}
+
+/**
+ * Whether a refused serve render is re-run on the paged interpreter, or the class it is refused under.
+ *
+ * A rolled-back run with no effect capability called leaves nothing the re-run would repeat: its SQL
+ * went back with the slice transaction, and nothing outbound was sent. Every other fact refuses by
+ * name. Option (a), the watermark park with a native cut, replaces this function.
+ */
+export function refusalDecision(
+	facts: RefusalFacts
+): { retry: true } | { retry: false; refused: RefusalClass } {
+	if (facts.trigger !== 'refusal') return { retry: false, refused: 'trigger-off' };
+	if (!facts.arm) return { retry: false, refused: 'no-paged-arm' };
+	if (!facts.config) return { retry: false, refused: 'no-paged-config' };
+	if (facts.alreadyPaged) return { retry: false, refused: 'already-paged' };
+	if (!facts.rolledBack) return { retry: false, refused: 'not-rolled-back' };
+	if (facts.effects === 'some') return { retry: false, refused: 'effects-some' };
+	if (facts.effects === 'unknown') return { retry: false, refused: 'effects-unknown' };
+	return { retry: true };
+}
+
+/**
+ * Re-runs a render the governor refused on the paged interpreter, from the start, or throws the refusal.
+ *
+ * The refused run was rolled back and its interpreter dropped, so the re-run starts from the database
+ * as it was before the request. A re-run that fails in any way throws the original refusal, which is
+ * the answer the request gave before this path existed, and the paged session ends either way. The
+ * render must be the fragment the refused run ran.
+ */
+export async function rerunPagedAfterRefusal<T>(
+	site: SitePhpDurableObject,
+	refusal: GrowthRefused,
+	trigger: RefusalFacts['trigger'],
+	render: () => Promise<T>
+): Promise<T> {
+	const config = elasticConfig(site.env);
+	// read before the paged boot, which is a second boot and makes the ledger answer unknown
+	const verdict = refusalDecision({
+		trigger,
+		arm: site.elasticArm !== undefined,
+		config: config !== undefined,
+		alreadyPaged: site.seamOverride !== undefined,
+		rolledBack: refusal.rolledBack,
+		effects: effectsSince(site, site.effectBase)
+	});
+	const tally = (site.serveRetry ??= { retried: 0, failed: 0, refused: {} });
+	if (!verdict.retry || config === undefined) {
+		if (!verdict.retry && verdict.refused !== 'trigger-off') {
+			tally.refused[verdict.refused] = (tally.refused[verdict.refused] ?? 0) + 1;
+		}
+		throw refusal;
+	}
+	tally.retried += 1;
+	site.deferredInRender = 0;
+	const session = startPaged(site, config);
+	try {
+		// a boot restores no native heap: the paged memory is a different layout
+		await site.ensurePhp({ skipRestore: true });
+		return await render();
+	} catch (e) {
+		tally.failed += 1;
+		tally.lastFailure = { at: site.nowMs(), error: errorMessage(e) };
+		throw refusal;
+	} finally {
+		session.end({ serveRetry: true });
+	}
 }

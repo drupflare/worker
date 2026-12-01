@@ -1,6 +1,7 @@
 import { MemoryPool } from '@gmitch215/folio/memory';
 import lock from '../../interp.lock.json';
 import type { SiteEnv } from '../env';
+import { isArena, releaseArena } from './arena';
 
 /** globals the deleted runtime shim installed; nothing sets them now, so both read as absent */
 export const shimGlobals = globalThis as unknown as {
@@ -29,7 +30,13 @@ const SPARE_KEY = 'interpreter';
 /** remembers a dropped interpreter's memory for the next boot; nothing may run in it afterwards */
 export function keepSpareMemory(php: object | undefined): void {
 	const memory = (php as { binary?: { wasmMemory?: unknown } } | undefined)?.binary?.wasmMemory;
-	if (memory instanceof WebAssembly.Memory) spareMemory.keep(SPARE_KEY, memory);
+	if (!(memory instanceof WebAssembly.Memory)) return;
+	// the arena is handed to its next owner, never to the spare pool, which has no owner to check
+	if (isArena(memory)) {
+		releaseArena(memory);
+		return;
+	}
+	spareMemory.keep(SPARE_KEY, memory);
 }
 
 /**

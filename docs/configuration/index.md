@@ -122,6 +122,10 @@ Every variable and binding on the configuration pages, once each.
 | `ISOLATE_ABOVE_BYTES`           | 130023424                             | [Runtime](runtime.md)                                    |
 | `GROWTH_CAP_BYTES`              | unset (derived)                       | [Runtime](runtime.md#growth-governor)                    |
 | `GROWTH_GOVERNOR`               | on                                    | [Runtime](runtime.md#growth-governor)                    |
+| `ARENA_MIB`                     | unset (grown as needed)               | [Runtime](runtime.md#arena)                              |
+| `ARENA_INITIAL_MIB`             | 64                                    | [Runtime](runtime.md#arena)                              |
+| `ARENA_WATERMARK_MIB`           | arena less 10                         | [Runtime](runtime.md#arena)                              |
+| `ARENA_PLANNER`                 | off (`1` on)                          | [Runtime](runtime.md#arena)                              |
 | `GROWTH_ROLLBACK`               | on                                    | [Runtime](runtime.md#refusal-tiers)                      |
 | `GROWTH_RETRY`                  | on                                    | [Runtime](runtime.md#repeating-a-refusal)                |
 | `GROWTH_RETRY_ALLOWANCE_BYTES`  | 8388608                               | [Runtime](runtime.md#repeating-a-refusal)                |
@@ -138,7 +142,7 @@ Every variable and binding on the configuration pages, once each.
 | `ELASTIC_TRIGGER`               | off (`refusal`, `always`)             | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_FRAMES`                | unset                                 | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_ARM`                   | `call`                                | [Runtime](runtime.md#paged-interpreter)                  |
-| `ELASTIC_STORE`                 | `tiered:8` (`derived`)                | [Runtime](runtime.md#paged-interpreter)                  |
+| `ELASTIC_STORE`                 | `tiered:8` (`packed:6`, `derived`)    | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_CAP_MIB`               | 384                                   | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_SPILL_ROWS`            | 50000                                 | [Runtime](runtime.md#paged-interpreter)                  |
 | `GROWTH_HEADROOM_BYTES`         | 37748736                              | [Runtime](runtime.md#growth-governor)                    |

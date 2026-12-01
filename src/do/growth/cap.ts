@@ -1,5 +1,6 @@
 import { governGrowth, type GrowthGovernor } from '@gmitch215/folio/memory';
 import type { SiteEnv } from '../../env';
+import { grantedArenaOf } from '../arena';
 import { INTERPRETER_MEMORY } from '../isolate';
 import { PACK_INDEX_BYTES, lazyMountBytes, type SiteMountInfo } from '../lazy-mount';
 import { EFFECTS_HEADER, retryCap } from './retry';
@@ -81,9 +82,15 @@ function positiveBytes(v: unknown): number | undefined {
  * never above `GROWTH_CAP_CEILING_BYTES`. A staged pack (blob gone) raises the cap by the freed bytes
  * up to that ceiling and a larger resident set lowers it.
  */
-export function growthCapBytes(env: SiteEnv | undefined, ledger: GrowthLedger): number | undefined {
+export function growthCapBytes(
+	env: SiteEnv | undefined,
+	ledger: GrowthLedger,
+	arena?: number
+): number | undefined {
 	const explicit = positiveBytes(env?.GROWTH_CAP_BYTES);
 	if (explicit !== undefined) return explicit;
+	// the memory is host-grown, so the arena this object holds is the cap: growth past it is refused
+	if (arena !== undefined) return arena;
 	if (String(env?.GROWTH_GOVERNOR ?? '') === '0') return undefined;
 	const headroom = positiveBytes(env?.GROWTH_HEADROOM_BYTES) ?? STEADY_HEADROOM_BYTES;
 	const set = env?.GROWTH_MARGIN_BYTES;
@@ -177,7 +184,7 @@ export interface GrowthSite extends GrowthHost {
  * while an exempt phase is running.
  */
 export function syncGrowthCap(site: GrowthSite): void {
-	const cap = growthCapBytes(site.env, growthLedger(site.mountInfo));
+	const cap = growthCapBytes(site.env, growthLedger(site.mountInfo), grantedArenaOf(site));
 	// the front worker's repeat of a fully rolled-back refusal gets the fresh-attempt allowance
 	site.growthCap = cap !== undefined && site.growthRetry ? retryCap(site.env, cap) : cap;
 	const binary = site.php?.binary;

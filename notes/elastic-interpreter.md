@@ -47,4 +47,4 @@ A route whose native demand on a fresh interpreter exceeds the isolate's capacit
 
 ## Reopened 2026-11-30
 
-The mechanism above is closed for the unsliced, inline build. A call-shaped build, a tiered store and the continuation cut are wired as an opt-in arm: see [The Paged Interpreter](../docs/architecture/paged-interpreter.md). Continuations answer the wall-time reasons; the memory reasons (compiled module size, a native heap beside the translated one) are deployed unknowns listed there.
+The mechanism above is closed for the unsliced, inline build. A call-shaped build, a tiered store and the continuation cut are wired as an opt-in arm: see [Keel](../docs/architecture/paged-interpreter.md). Continuations answer the wall-time reasons; the memory reasons (compiled module size, a native heap beside the translated one) are deployed unknowns listed there.

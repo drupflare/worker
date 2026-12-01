@@ -181,7 +181,7 @@
 					"description": "The four classes a number belongs to, and what each class allows an instrument to do."
 				},
 				{
-					"title": "The Paged Interpreter",
+					"title": "Keel",
 					"path": "docs/architecture/paged-interpreter.md",
 					"description": "The second interpreter that pages its memory to SQLite for a stepped step that outgrows the isolate."
 				},

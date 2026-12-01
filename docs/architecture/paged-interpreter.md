@@ -1,18 +1,40 @@
-# The Paged Interpreter
+# Keel
 
-A second build of the PHP interpreter whose linear memory is larger than the memory it holds. It exists for a step that needs more memory than the isolate allows, and it runs only for stepped steps, cut across invocations by the same continuations that cut a flat one. It is off by default, and a worker carries it only when built from `wrangler.paged.jsonc`.
+Keel is the memory mechanism for work that needs more memory than one isolate holds. It is a set of parts that share one idea: the interpreter's memory is bounded by a size the worker chooses, and what does not fit goes to the object's SQLite instead of resetting the isolate. Every part is off by default. A worker carries the paged interpreter only when built from `wrangler.paged.jsonc`.
 
-Labels: measured (instrument named), derived (arithmetic from measured numbers), unknown. Local figures come from `wrangler dev`-class workerd on a laptop, not from the platform.
+Labels: measured (instrument named), derived (arithmetic from measured numbers), unknown. Local figures come from `wrangler dev`-class workerd on a laptop or on paisley-park, not from the platform. Deployed figures say so.
 
-## What it is
+## The parts
 
-Folio's call-shaped pass rewrites every load and store of the tuned interpreter that is not stack-relative through a page table. A miss calls a host import that brings a 64 KiB page in from a store, evicting another. The pass needs no PHP rebuild: `scripts/build/elastic-call.ts` runs it over `.interp/php8.5.tuned.wasm` and writes `.interp/php8.5.elastic-call.wasm` (18,607,966 bytes, all 4,876 exports of the source kept), its layout and a glue patched to read a logical heap. The same three builds produced the same bytes. `config/elastic.lock.json` pins the source, the pass and the output, and the build fails when it does not reproduce them.
+| part                                                  | what it does                                                                                                                                              | state                                                                 |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Paged lane                                            | A second build of the interpreter whose linear memory is larger than the memory it holds. A miss brings a 64 KiB page in from a store.                    | Built, committed, off by default.                                     |
+| Page stores                                           | Evicted pages go to the isolate (`derived`), to a pool then SQLite rows (`tiered`), or to packed rows of eight pages with one column per page (`packed`). | Built. `packed` is uncommitted at the time of writing.                |
+| Cuts                                                  | A paged step is cut across invocations by the continuation layer and finishes on the arm it began on.                                                     | Built and measured locally.                                           |
+| Serve-path re-run                                     | An inline serve render the governor refuses runs again on the paged lane.                                                                                 | Built, off by default. Not exercised against a real governor refusal. |
+| Arena                                                 | One interpreter memory per isolate, owned by one object, grown on demand to `ARENA_MIB`, with a watermark that records the crossing.                      | Built behind `ARENA_MIB`. No park is armed.                           |
+| Weight planner                                        | Learns a route class's logical peak and sizes the next isolate's arena from it.                                                                           | Built behind `ARENA_PLANNER=1`.                                       |
+| Hybrid pass, escalation in flight, journal, lean heap | The design's other parts.                                                                                                                                 | Not built.                                                            |
+
+The design that names these parts lives in `.remember/keel/KEEL.md`. This page records what the worker holds and what it measured.
+
+## The paged lane
+
+Folio's call-shaped pass rewrites every load and store of the tuned interpreter that is not stack-relative through a page table. A miss calls a host import that brings a page in from a store, evicting another. The pass needs no PHP rebuild: `scripts/build/elastic-call.ts` runs it over `.interp/php8.5.tuned.wasm` and writes `.interp/php8.5.elastic-call.wasm` (18,607,966 bytes, all 4,876 exports of the source kept), its layout and a glue patched to read a logical heap. Three builds produced the same bytes. `config/elastic.lock.json` pins the source, the pass and the output, and the build fails when it does not reproduce them.
 
 The pass is not published. It lives in a Folio checkout (`FOLIO_SRC`, or `../../js/folio`), so a clean clone skips the build and cannot bundle `wrangler.paged.jsonc`. The pager and the page stores are copies of Folio's research code in `src/elastic/`; the checkpoint calls are the published `@gmitch215/folio/continuation` and `/derived` exports.
 
+Dirty pages are found by a CRC32 on every fill and eviction. Folio built a call-shaped dirty pass that tracks stores in a write table. On stock Drupal's flush and `token` enable (local, n=3, 512 and 384 frames) it was no faster than CRC, and with `verify` on it wrote the same pages. The write table is not wired.
+
 ## What it holds
 
-Evicted pages go to a tiered store: encoded blocks in the isolate up to a pool (8 MiB by default), then rows in the object's SQLite. The store stays at its pool size whatever the heap, at the price of a billed row write per spilled page. `ELASTIC_STORE=derived` keeps every evicted page in the isolate instead; it measured 0.21 to 0.28 of the logical heap and so saves little.
+Evicted pages go to a store chosen by `ELASTIC_STORE`:
+
+- `derived` keeps every evicted page in the isolate. It held 0.21 to 0.28 of the logical heap, so it saves little, and the isolate's own estimate does not count it.
+- `tiered` (the default, 8 MiB) keeps encoded blocks in the isolate up to a pool, then writes one row per page to the object's SQLite.
+- `packed` writes address-aligned groups of eight pages per row, one blob column per page, so a fault reads one column. Dirty pages wait in a pool and the group with the most dirty pages is written first.
+
+Measured on paisley, stock Drupal, n=3, equal to native on body and database: the flush at 512 frames took 11.7 s and wrote 11,764 rows on `packed`, against 18.2 s and 27,710 rows on `tiered`; at 384 frames, 15.7 s and 20,761 rows against 29.2 s and 48,268. Page writes per row reached 2.9 at a 6 MiB pool and 4.7 at 12 MiB, short of eight. A larger pool costs isolate memory one for one.
 
 ## How a step runs on it
 
@@ -26,26 +48,75 @@ Measured locally, a `token` enable cut every 3,000,000 polls, n=3: three cuts an
 | paged at 768 frames, one slice   | 7,326 to 7,618   |
 | paged at 768 frames, four slices | 10,679 to 11,376 |
 
-Wall time here is read from a node-side time server, because the workerd clock does not advance across synchronous PHP.
+Wall time here is read from a node-side time server, because the workerd clock does not advance across synchronous PHP. The paged lane's wall against native on stock Drupal is 2.3 to 2.9 times on the front page and 2.7 to 7.7 times on the flush, depending on frames.
+
+## The arena
+
+With `ARENA_MIB` set (64 to 104), an isolate holds one interpreter memory. It starts at `ARENA_INITIAL_MIB` (64 by default) and the governor grows it on demand up to the arena size, which is also its cap. A second `WebAssembly.Memory` is refused while the arena is held. The arena has one owner. A second object in the same isolate does not get it: that object boots as if `ARENA_MIB` were unset, and `/serve-stats` counts the denial in `arenaDenied`. The arena is released when its owner drops its interpreter, and zeroed when it is granted again.
+
+The watermark (`ARENA_WATERMARK_MIB`, default the arena less 10) records the first successful grow past it, with the route class. It arms no park.
+
+Deployed, on the paid account, n=5 per arm with no spread across objects: a memory grown from 64 to 80 MiB reads 82.0 MiB on the platform meter, against 81.5 for one declared at 80, and a memory grown to 96 reads 98.0. Grown memory is counted one for one, and the earlier belief that declaring at size costs more is not supported. A module bundled and never instantiated costs 3.13 MiB whatever its size, and one instantiated with a 64 MiB memory and no work reads about 4.3 MiB above the memory.
+
+## The weight planner
+
+With `ARENA_PLANNER=1`, a table `cfw_weight` in the object's SQLite records each route class's peak. A row is written only for a new class, a peak that rises 8 MiB or more, or a first escalation, so a repeated peak writes nothing. The next isolate's arena is the stored peak plus 10 MiB, clamped to 64 to 104; a class that escalated gets 104. The choice is made when an isolate starts. A long-lived object never reconsiders it.
 
 ## When it runs
 
-`ELASTIC_TRIGGER` decides, and it defaults to off. `refusal` runs a stepped step flat first with the growth cap applied, and when the governor refuses it, the step has rolled back whole and is run again on the paged interpreter in the next invocation. The cap is applied on purpose: the enable route is an owner phase with no cap, so without it nothing is refused and the platform resets the isolate instead. `always` pages every stepped step and exists to measure. Settings are on [Runtime](../configuration/runtime.md#paged-interpreter).
+`ELASTIC_TRIGGER` decides, and it defaults to off. `refusal` runs a stepped step flat first with the growth cap applied, and when the governor refuses it, the step has rolled back whole and is run again on the paged interpreter in the next invocation. An inline serve render the governor refuses is re-run on the paged interpreter in the same invocation; see [The serve path](#the-serve-path). The cap is applied on purpose: the enable route is an owner phase with no cap, so without it nothing is refused and the platform resets the isolate instead. `always` pages every stepped step and exists to measure. Settings are on [Runtime](../configuration/runtime.md#paged-interpreter).
 
 ## What it does not cover
 
-Only stepped steps page. A first run, a cache flush, an export and an import run flat, so a route that needs more memory than the isolate holds and is not stepped is not helped. A chain that began flat cannot move to the pager mid-step.
+Only stepped steps and inline serve renders page. A first run, a cache flush, an export and an import run flat, so a route that needs more memory than the isolate holds and is neither stepped nor served inline is not helped. A chain that began flat cannot move to the pager mid-step. No request moves from the native lane to the paged lane in flight: a refused grow is not a park point, because the allocator raises a PHP fatal before the host can park.
+
+## The serve path
+
+With `ELASTIC_TRIGGER=refusal`, a render that serves a request and that the governor refuses is run again on the paged interpreter, from the start. The refused run has rolled back and its interpreter is gone, so the re-run begins from the database as it was before the request. It boots without the boot image, because a native heap restore does not fit the paged layout. If the re-run fails, the request gets the original refusal, and the paged session ends: its interpreter, its seam and its scratch spill table are all dropped.
+
+The discard is real only for what the refused run could not have sent out. Where each write lives:
+
+- SQL the render wrote (cached pages, cache bins, `key_value`, `config`, sessions, the watchdog, queue rows): rolled back with the slice transaction. The spec compares the database digest before and after a refused render and expects no difference.
+- The growth log row: written after the rollback, on purpose, so the refusal stays on record.
+- Outbound calls (HTTP, sockets, mail, file writes, settings writes): not undone by anything. A render that made one is not re-run. The effects ledger decides this, through `effectsSince`.
+- In-memory counters: the deferred-fetch count is reset before the re-run. Rows the rolled-back run wrote still count toward `rowsSinceFlush`, so they are billed.
+- Interpreter state, including PHP's in-memory filesystem: dropped with the interpreter. This follows from the continuation layer's design. It is not measured here.
+
+A refusal is answered as it was before, with the class in `/serve-stats` under `serveRetry.refused`, when:
+
+- `trigger-off`: the trigger is not `refusal`. Not counted.
+- `no-paged-arm`: the bundle has no translated interpreter.
+- `no-paged-config`: `ELASTIC_FRAMES` does not parse to a paged configuration.
+- `already-paged`: a paged session is already active for the request.
+- `not-rolled-back`: the slice transaction did not undo the run's writes (`GROWTH_ROLLBACK=0`, or an exempt phase).
+- `effects-some`: an outbound capability ran during the refused run.
+- `effects-unknown`: the ledger cannot tell (no base, or the interpreter booted again).
+
+Only a fill with a path is re-run: the inline serve and the owner's targeted fill. An alarm or queue fill is not, because its effects ledger does not start with a request.
+
+`run()` rolls back a slice on a wasm trap, a refused grow, and an error that sets `abortsSlice`: the spill budget refusal and a translation miss. Those two leave the interpreter's frames half unwound, so the interpreter is dropped too. Any other error a host import throws commits the slice's writes, as an unwrapped run does.
+
+### Two hazards for the watermark park
+
+These are the reason the serve path does not yet park. The watermark would arm the interrupt before the cap is reached, so a render would yield at a poll site and then resume paged. Neither hazard is handled today.
+
+1. `runJsonMaybeParked` (`src/do/outbound.ts`) does not handle the `interrupted` state. `drivePark` returns `interrupted` at a poll and leaves the chain parked, so the caller gets partial output and answers "the park ended interrupted". The next `drivePark` unwinds that chain. No serve render arms the interrupt today, so this path never runs. Arming the interrupt on the serve path before this is handled fails the render.
+2. An armed interrupt inside a plain `_run` is not characterised. `runJsonMaybeParked` calls `site.runJson` when the park state is not `installed`, which skips `cfw_park_run`. What a poll does there is unknown and needs a measurement before any watermark is armed on that path.
 
 ## The first deployed attempt, and what repeats
 
 The earlier build ended in four deployed runs. Run 1 refused nothing. Run 2 escalated inside the isolate that had just refused and died on memory resets for about 25 requests: the dropped native heap was still charged. That can repeat. The refusal path drops the interpreter and answers, and the paged boot happens in a later invocation, but a later invocation can land in the same isolate. Runs 3 and 4 ended `exceededWallTime` because a translated step ran as one invocation. A cut bounds a slice by polls rather than by wall time, and the paged interpreter spends more wall per poll, so a slice can still overrun. The default poll budget was set for native speed and is untested on the platform at 2.4 to 4.7 times the wall. Routes that were not stepped, such as the first run and the flush, cannot reach the pager through the trigger.
 
+## Varbase
+
+Varbase has not run on any part of Keel. Its first render needs about 95 MiB of heap, which is the point where the governor refuses at its 108 MiB cap. The deployed varbase runs failed first in `/__firstrun`, which runs flat, so the serve-path re-run does not cover it. Before a varbase read can say anything, its first run, its cache flush and its module enables have to be pageable, and a varbase fixture has to render at all.
+
 ## What a deployed read must settle
 
 - The platform's memory reading for the paged arm. Locally the compiled module decodes to 20.7 MiB and the pager structures are about 0.5 MiB; whether the platform charges the module, the frames and the pool as measured here is unknown.
-- Whether importing the module compiles it at startup, which is why the default bundle does not import it.
-- The spill rows a step writes at the frame count chosen for a real site. Stock Drupal wrote 6,213 to 24,998 per step at 512 and 384 frames.
+- Whether V8's tier-up compile memory, about 65 MiB at its peak on the tuned interpreter locally, is charged by the meter. A deployed series reads about 24 MiB more with a workload than without, which fits but does not prove it.
 - Whether a slice of the default poll budget fits the invocation at the paged rate.
 - Whether the `x-elastic-*` headers survive the front worker.
+- The spill rows a step writes at the frame count chosen for a real site. Stock Drupal wrote 6,213 to 24,998 per step on `tiered` at 512 and 384 frames, and 11,764 and 20,761 on `packed`.
 
 The derived frame count for varbase's heaviest phase is about 1,390 frames at the middle overhead. That figure comes from stock Drupal and Thunder, not from varbase.

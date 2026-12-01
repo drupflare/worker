@@ -14,7 +14,7 @@
 <section class="tsd-panel">
 <ul class="tsd-signatures">
 <li class="">
-<div class="tsd-signature tsd-anchor-link" id="warminghtml"><span class="tsd-kind-call-signature">warmingHtml</span><span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">stage</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;warming&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;migrating&quot;</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">retrySeconds</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">refresh</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><a href="#warminghtml" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-signature tsd-anchor-link" id="warminghtml"><span class="tsd-kind-call-signature">warmingHtml</span><span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">stage</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;warming&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;migrating&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;installing&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;rebuilding&quot;</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">retrySeconds</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">refresh</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><a href="#warminghtml" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
 <div class="tsd-comment tsd-typography"><p>The HTML a browser gets.</p>
 <p>Inline everything and reference nothing: the site cannot render yet, so it could not answer an
@@ -23,14 +23,14 @@ asset request either.</p>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
 <ul class="tsd-parameter-list">
-<li><span><span class="tsd-kind-parameter">stage</span>: <span class="tsd-signature-type">&quot;warming&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;migrating&quot;</span></span></li>
+<li><span><span class="tsd-kind-parameter">stage</span>: <span class="tsd-signature-type">&quot;warming&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;migrating&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;installing&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;rebuilding&quot;</span></span></li>
 <li><span><span class="tsd-kind-parameter">retrySeconds</span>: <span class="tsd-signature-type">number</span></span></li>
 <li><span><span class="tsd-kind-parameter">refresh</span>: <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol"> = true</span></span>
 <div class="tsd-comment tsd-typography"><p>whether to auto-retry; false for a submission (see <a href="ops_warm_page.warmingResponse.html" class="tsd-kind-function">warmingResponse</a>)</p>
 </div></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">string</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/2c9c8df473e95babcfc62d9335021c176553c778/src/ops/warm/page.ts#L57">src/ops/warm/page.ts:57</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/ops/warm/page.ts#L65">src/ops/warm/page.ts:65</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

@@ -14,13 +14,19 @@
 <section class="tsd-panel">
 <ul class="tsd-signatures">
 <li class="">
-<div class="tsd-signature tsd-anchor-link" id="takesparememory"><span class="tsd-kind-call-signature">takeSpareMemory</span><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Memory</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><a href="#takesparememory" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-signature tsd-anchor-link" id="takesparememory"><span class="tsd-kind-call-signature">takeSpareMemory</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">pages</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Memory</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><a href="#takesparememory" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
-<div class="tsd-comment tsd-typography"><p>the dropped memory if V8 has not collected it yet, zeroed, since the module assumes zeros</p>
+<div class="tsd-comment tsd-typography"><p>The dropped memory if V8 has not collected it yet, zeroed, since the module assumes zeros.</p>
+<p>With <code>pages</code> the boot needs exactly that size: a smaller spare grows to it, and a larger one stays
+kept (a memory cannot shrink), so that boot allocates its own.</p>
 </div>
+<div class="tsd-parameters">
+<h4 class="tsd-parameters-title">Parameters</h4>
+<ul class="tsd-parameter-list">
+<li><span><code class="tsd-tag">Optional</code><span class="tsd-kind-parameter">pages</span>: <span class="tsd-signature-type">number</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Memory</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/2c9c8df473e95babcfc62d9335021c176553c778/src/do/isolate.ts#L34">src/do/isolate.ts:34</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/isolate.ts#L48">src/do/isolate.ts:48</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

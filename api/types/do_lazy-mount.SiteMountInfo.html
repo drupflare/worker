@@ -11,7 +11,7 @@
 <li><a href="../modules/do_lazy-mount.html">do/lazy-mount</a></li>
 <li><a href="" aria-current="page">SiteMountInfo</a></li></ul>
 <h1>Type Alias SiteMountInfo</h1></div>
-<div class="tsd-signature"><span class="tsd-kind-type-alias">SiteMountInfo</span><span class="tsd-signature-symbol">:</span> (<span class="tsd-signature-type">MountResult</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">LazyMountResult</span>) <span class="tsd-signature-symbol">&amp;</span> <span class="tsd-signature-symbol">{</span><br/>    <span class="tsd-kind-property">driver</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">DriverMountResult</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-kind-property">opcachePack</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div>
+<div class="tsd-signature"><span class="tsd-kind-type-alias">SiteMountInfo</span><span class="tsd-signature-symbol">:</span> (<span class="tsd-signature-type">MountResult</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">LazyMountResult</span>) <span class="tsd-signature-symbol">&amp;</span> <span class="tsd-signature-symbol">{</span><br/>    <span class="tsd-kind-property">driver</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">DriverMountResult</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-kind-property">liveBlobBytes</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">()</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-kind-property">opcachePack</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div>
 <div class="tsd-comment tsd-typography"><p>What a mount reported, plus the driver overlay written on top of it.</p>
 </div>
 <div class="tsd-type-declaration">
@@ -23,11 +23,15 @@
 <li class="tsd-parameter">
 <h5><code class="tsd-tag">Optional</code><span class="tsd-kind-property">driver</span><span class="tsd-signature-symbol">?: </span><span class="tsd-signature-type">DriverMountResult</span></h5></li>
 <li class="tsd-parameter">
+<h5><code class="tsd-tag">Optional</code><span class="tsd-kind-property">liveBlobBytes</span><span class="tsd-signature-symbol">?: </span><span class="tsd-signature-symbol">()</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">number</span></h5>
+<div class="tsd-comment tsd-typography"><p>the blob bytes the mount holds now, set when a layer is served from storage; see <code>liveBlobBytes</code></p>
+</div></li>
+<li class="tsd-parameter">
 <h5><code class="tsd-tag">Optional</code><span class="tsd-kind-property">opcachePack</span><span class="tsd-signature-symbol">?: </span><span class="tsd-signature-type">string</span></h5>
 <div class="tsd-comment tsd-typography"><p>the shipped opcache cache's system id when the <code>pack</code> arm linked one, else absent</p>
 </div></li></ul></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/2c9c8df473e95babcfc62d9335021c176553c778/src/do/lazy-mount.ts#L19">src/do/lazy-mount.ts:19</a></li></ul></aside></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/lazy-mount.ts#L20">src/do/lazy-mount.ts:20</a></li></ul></aside></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

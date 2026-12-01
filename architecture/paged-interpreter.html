@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta
+			name="viewport"
+			content="width=device-width, initial-scale=1"
+		/>
+		<title>Keel - Drupflare</title>
+		<meta
+			name="description"
+			content="The second interpreter that pages its memory to SQLite for a stepped step that outgrows the isolate."
+		/>
+		<link
+			rel="icon"
+			href="../drupflare.ico"
+			sizes="any"
+		/>
+		<link
+			rel="icon"
+			type="image/png"
+			sizes="128x128"
+			href="../drupflare_128.png"
+		/>
+		<link
+			rel="apple-touch-icon"
+			href="../drupflare_128.png"
+		/>
+		<link
+			rel="canonical"
+			href="https://docs.drupflare.com/architecture/paged-interpreter.html"
+		/>
+		<meta
+			property="og:type"
+			content="website"
+		/>
+		<meta
+			property="og:site_name"
+			content="Drupflare"
+		/>
+		<meta
+			property="og:url"
+			content="https://docs.drupflare.com/architecture/paged-interpreter.html"
+		/>
+		<meta
+			property="og:title"
+			content="Keel - Drupflare"
+		/>
+		<meta
+			property="og:description"
+			content="The second interpreter that pages its memory to SQLite for a stepped step that outgrows the isolate."
+		/>
+		<meta
+			property="og:image"
+			content="https://docs.drupflare.com/drupflare.png"
+		/>
+		<style>
+			:root {
+				color-scheme: light dark;
+				--fg: #1a1510;
+				--muted: #6a5f52;
+				--bg: #fffdfa;
+				--card: #ffffff;
+				--line: #ece3d8;
+				--accent: #c2540a;
+				--accent-strong: #f07a1a;
+				--glow: color-mix(in oklab, #f07a1a 18%, transparent);
+				--code-bg: #f8f2ea;
+			}
+			@media (prefers-color-scheme: dark) {
+				:root {
+					--fg: #f3ede5;
+					--muted: #b0a494;
+					--bg: #100d09;
+					--card: #181410;
+					--line: #2c251c;
+					--accent: #ff9a3c;
+					--accent-strong: #ff8a1f;
+					--glow: color-mix(in oklab, #ff8a1f 22%, transparent);
+					--code-bg: #1d1812;
+				}
+			}
+			* {
+				box-sizing: border-box;
+			}
+			body {
+				margin: 0;
+				padding: 0 1.5rem 6rem;
+				background:
+					radial-gradient(60rem 30rem at 50% -10rem, var(--glow), transparent 70%),
+					var(--bg);
+				color: var(--fg);
+				font:
+					16px/1.7 ui-sans-serif,
+					system-ui,
+					-apple-system,
+					Segoe UI,
+					Roboto,
+					sans-serif;
+			}
+			.layout,
+			.site .bar,
+			footer {
+				max-width: 78rem;
+				margin: 0 auto;
+			}
+			main {
+				min-width: 0;
+				max-width: 52rem;
+			}
+			main:focus {
+				outline: none;
+			}
+			.docs-skip {
+				position: absolute;
+				left: 1rem;
+				top: -4rem;
+				z-index: 30;
+				padding: 0.5rem 1rem;
+				border-radius: 0.5rem;
+				background: var(--card);
+				color: var(--accent);
+			}
+			.docs-skip:focus {
+				top: 0.5rem;
+			}
+			.docs-sr {
+				position: absolute;
+				width: 1px;
+				height: 1px;
+				overflow: hidden;
+				clip-path: inset(50%);
+				white-space: nowrap;
+			}
+			:focus-visible {
+				outline: 2px solid var(--accent);
+				outline-offset: 2px;
+			}
+			.site {
+				margin: 0 -1.5rem 3rem;
+				padding: 0.75rem 1.5rem;
+				border-bottom: 1px solid var(--line);
+			}
+			.site .bar {
+				display: flex;
+				flex-wrap: wrap;
+				align-items: center;
+				gap: 0.25rem 1.25rem;
+			}
+			.site .brand {
+				display: flex;
+				align-items: center;
+				gap: 0.5rem;
+				margin-right: auto;
+				font-weight: 700;
+				letter-spacing: -0.01em;
+			}
+			.site .brand img {
+				width: 1.75rem;
+				height: 1.75rem;
+			}
+			.site a {
+				color: var(--muted);
+				font-size: 0.925rem;
+				text-decoration: none;
+			}
+			.site a:hover,
+			.site a[aria-current] {
+				color: var(--accent);
+			}
+			.site a.brand {
+				color: var(--fg);
+				font-size: 1.05rem;
+			}
+			.site .menu {
+				position: relative;
+			}
+			.site .menu summary {
+				color: var(--muted);
+				font-size: 0.925rem;
+				list-style: none;
+				cursor: pointer;
+			}
+			.site .menu summary::-webkit-details-marker {
+				display: none;
+			}
+			.site .menu summary::after {
+				content: ' \25BE';
+				font-size: 0.75em;
+			}
+			.site .menu summary:hover,
+			.site .menu[open] summary,
+			.site .menu[data-current] summary {
+				color: var(--accent);
+			}
+			.site .menu .panel {
+				position: absolute;
+				z-index: 10;
+				top: 1.9rem;
+				left: -0.75rem;
+				display: flex;
+				flex-direction: column;
+				min-width: 12rem;
+				padding: 0.5rem;
+				border: 1px solid var(--line);
+				border-radius: 0.7rem;
+				background: var(--card);
+				box-shadow: 0 0.75rem 2rem var(--glow);
+			}
+			.site .menu .panel a {
+				padding: 0.4rem 0.75rem;
+				border-radius: 0.4rem;
+			}
+			.site .menu .panel a:hover {
+				background: var(--code-bg);
+			}
+			.docs-menu,
+			.docs-close {
+				padding: 0.3rem 0.8rem;
+				border: 1px solid var(--line);
+				border-radius: 0.5rem;
+				background: var(--card);
+				color: var(--fg);
+				font: inherit;
+				font-size: 0.9rem;
+				cursor: pointer;
+			}
+			.docs-sidebar {
+				inset: 0 auto 0 0;
+				width: min(22rem, 88vw);
+				height: 100%;
+				max-height: none;
+				margin: 0;
+				padding: 1rem 1.25rem 2rem;
+				border: 0;
+				border-right: 1px solid var(--line);
+				overflow-y: auto;
+				background: var(--card);
+				color: var(--fg);
+			}
+			.docs-sidebar::backdrop {
+				background: rgb(0 0 0 / 0.45);
+			}
+			.docs-sidebar-head {
+				display: flex;
+				align-items: center;
+				justify-content: space-between;
+				margin-bottom: 1rem;
+				font-weight: 700;
+			}
+			.docs-nav details {
+				margin: 0;
+			}
+			.docs-nav summary {
+				padding: 0.35rem 0;
+				list-style: none;
+				cursor: pointer;
+			}
+			.docs-nav summary::-webkit-details-marker {
+				display: none;
+			}
+			.docs-nav summary::before {
+				content: '\25B8';
+				display: inline-block;
+				width: 1rem;
+				color: var(--muted);
+				font-size: 0.8rem;
+			}
+			.docs-nav details[open] > summary::before {
+				content: '\25BE';
+			}
+			.docs-group > summary {
+				margin-top: 0.5rem;
+				color: var(--muted);
+				font-size: 0.8rem;
+				font-weight: 600;
+				letter-spacing: 0.06em;
+				text-transform: uppercase;
+			}
+			.docs-section {
+				margin-left: 0.75rem;
+			}
+			.docs-section > summary {
+				font-size: 0.9rem;
+				font-weight: 600;
+			}
+			.docs-nav ul {
+				margin: 0 0 0.5rem;
+				padding: 0 0 0 1rem;
+				list-style: none;
+			}
+			.docs-nav li {
+				margin: 0;
+			}
+			.docs-nav li a {
+				display: block;
+				padding: 0.25rem 0.6rem;
+				border-left: 2px solid var(--line);
+				color: var(--muted);
+				font-size: 0.9rem;
+				line-height: 1.4;
+				text-decoration: none;
+			}
+			.docs-nav li a:hover {
+				color: var(--accent);
+			}
+			.docs-nav li a[aria-current] {
+				border-left-color: var(--accent-strong);
+				color: var(--accent);
+				font-weight: 600;
+			}
+			.docs-nav .docs-ext::after {
+				content: ' \2197';
+				font-size: 0.8em;
+			}
+			.docs-desc {
+				display: block;
+				padding: 0 0.6rem 0.4rem;
+				border-left: 2px solid var(--line);
+				color: var(--muted);
+				font-size: 0.78rem;
+				line-height: 1.4;
+			}
+			@media (min-width: 64rem) {
+				.layout {
+					display: grid;
+					grid-template-columns: 17rem minmax(0, 1fr);
+					gap: 3rem;
+				}
+				.docs-menu,
+				.docs-close {
+					display: none;
+				}
+				.docs-sidebar {
+					position: sticky;
+					top: 1.5rem;
+					display: block;
+					inset: auto;
+					align-self: start;
+					width: auto;
+					height: auto;
+					max-height: calc(100vh - 3rem);
+					padding: 0 0.5rem 1rem 0;
+					border: 0;
+					background: transparent;
+				}
+				.docs-sidebar-head {
+					display: none;
+				}
+			}
+			@media (prefers-reduced-motion: no-preference) and (max-width: 63.99rem) {
+				.docs-sidebar {
+					transform: translateX(-100%);
+					transition:
+						transform 0.2s ease,
+						overlay 0.2s allow-discrete,
+						display 0.2s allow-discrete;
+				}
+				.docs-sidebar:popover-open {
+					transform: none;
+				}
+				@starting-style {
+					.docs-sidebar:popover-open {
+						transform: translateX(-100%);
+					}
+				}
+			}
+			@media (prefers-reduced-motion: reduce) {
+				* {
+					transition: none !important;
+					animation: none !important;
+				}
+			}
+			.docs-pager {
+				display: grid;
+				grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+				gap: 0.85rem;
+				margin: 3rem 0 0;
+			}
+			.docs-pager a {
+				display: block;
+				padding: 0.85rem 1.1rem;
+				border: 1px solid var(--line);
+				border-radius: 0.8rem;
+				background: var(--card);
+				color: inherit;
+				text-decoration: none;
+			}
+			.docs-pager a:hover {
+				border-color: var(--accent-strong);
+			}
+			.docs-pager-next {
+				text-align: right;
+			}
+			.docs-pager .docs-pager-label {
+				display: block;
+				color: var(--accent);
+				font-size: 0.78rem;
+				font-weight: 600;
+				letter-spacing: 0.06em;
+				text-transform: uppercase;
+			}
+			.docs-pager strong {
+				display: block;
+			}
+			.docs-pager a > span:last-child {
+				color: var(--muted);
+				font-size: 0.85rem;
+				line-height: 1.45;
+			}
+			h1 {
+				margin: 0 0 0.5rem;
+				font-size: 2.5rem;
+				letter-spacing: -0.03em;
+			}
+			.badges {
+				display: flex;
+				flex-wrap: wrap;
+				gap: 0.4rem;
+				margin: 0 0 2rem;
+			}
+			.badges img {
+				vertical-align: middle;
+			}
+			.links {
+				display: grid;
+				gap: 0.85rem;
+				grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+				margin: 0 0 1.5rem;
+			}
+			h2.group {
+				margin: 2rem 0 0.75rem;
+				color: var(--muted);
+				font-size: 0.95rem;
+				font-weight: 600;
+				letter-spacing: 0.06em;
+				text-transform: uppercase;
+			}
+			a.card {
+				display: block;
+				padding: 1rem 1.25rem;
+				border: 1px solid var(--line);
+				border-radius: 0.8rem;
+				background: var(--card);
+				color: inherit;
+				text-decoration: none;
+				transition:
+					border-color 0.15s,
+					box-shadow 0.15s;
+			}
+			a.card:hover {
+				border-color: var(--accent-strong);
+				box-shadow: 0 0 36px -10px var(--glow);
+			}
+			a.card strong {
+				display: block;
+				font-size: 1.02rem;
+			}
+			a.card span {
+				color: var(--muted);
+				font-size: 0.875rem;
+				line-height: 1.5;
+			}
+
+			.readme {
+				overflow-wrap: break-word;
+			}
+			.readme h1 {
+				margin: 0 0 1.25rem;
+			}
+			.readme h2 {
+				margin: 3rem 0 1rem;
+				padding-bottom: 0.4rem;
+				border-bottom: 1px solid var(--line);
+				font-size: 1.55rem;
+				letter-spacing: -0.01em;
+			}
+			.readme h3 {
+				margin: 2rem 0 0.75rem;
+				font-size: 1.2rem;
+			}
+			.readme a {
+				color: var(--accent);
+				text-underline-offset: 0.2em;
+			}
+			.readme hr {
+				margin: 3rem 0;
+				border: 0;
+				border-top: 1px solid var(--line);
+			}
+			.readme blockquote {
+				margin: 1.5rem 0;
+				padding: 0.25rem 0 0.25rem 1.25rem;
+				border-left: 3px solid var(--accent-strong);
+				color: var(--muted);
+			}
+			.readme ul,
+			.readme ol {
+				padding-left: 1.4rem;
+			}
+			.readme li {
+				margin: 0.35rem 0;
+			}
+			.readme li::marker {
+				color: var(--accent-strong);
+			}
+			.readme .toc {
+				margin: 1.5rem 0 2rem;
+				padding: 1rem 1.25rem;
+				border: 1px solid var(--line);
+				border-radius: 0.8rem;
+				background: var(--card);
+			}
+			.readme .crumbs {
+				margin: -1.5rem 0 1.5rem;
+				color: var(--muted);
+				font-size: 0.875rem;
+			}
+			.readme .toc ol {
+				columns: 2 15rem;
+				margin: 0.5rem 0 0;
+			}
+			.readme code {
+				font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+			}
+			.readme :not(pre) > code {
+				padding: 0.15em 0.4em;
+				border-radius: 0.35rem;
+				background: var(--code-bg);
+				font-size: 0.85em;
+				overflow-wrap: anywhere;
+			}
+			.readme pre {
+				margin: 1.25rem 0;
+				padding: 1rem 1.25rem;
+				border: 1px solid var(--line);
+				border-radius: 0.8rem;
+				overflow-x: auto;
+				background: var(--code-bg);
+				font-size: 0.85rem;
+				line-height: 1.6;
+			}
+			.readme pre code {
+				display: block;
+			}
+
+			.readme .shiki,
+			.readme .shiki span {
+				color: var(--shiki-light);
+				background-color: var(--shiki-light-bg);
+			}
+			@media (prefers-color-scheme: dark) {
+				.readme .shiki,
+				.readme .shiki span {
+					color: var(--shiki-dark);
+					background-color: var(--shiki-dark-bg);
+				}
+			}
+
+			.readme .table {
+				overflow-x: auto;
+				margin: 1.25rem 0;
+				border: 1px solid var(--line);
+				border-radius: 0.8rem;
+			}
+			.readme table {
+				width: 100%;
+				border-collapse: collapse;
+				font-size: 0.925rem;
+			}
+			.readme th,
+			.readme td {
+				padding: 0.55rem 0.9rem;
+				border-bottom: 1px solid var(--line);
+				text-align: left;
+				vertical-align: top;
+			}
+			.readme th {
+				background: var(--code-bg);
+				font-weight: 600;
+				white-space: nowrap;
+			}
+			.readme tbody tr:last-child td {
+				border-bottom: 0;
+			}
+			.readme p img {
+				max-width: 100%;
+				vertical-align: middle;
+			}
+			.readme .docs-render {
+				margin: 1.25rem 0;
+				overflow-x: auto;
+				text-align: center;
+			}
+			.readme .docs-render svg {
+				max-width: 100%;
+				height: auto;
+			}
+			.readme details {
+				margin: 1.25rem 0;
+				padding: 0.25rem 1.25rem;
+				border: 1px solid var(--line);
+				border-radius: 0.8rem;
+				background: var(--card);
+			}
+			.readme summary {
+				margin: 0.5rem 0;
+				font-weight: 600;
+				cursor: pointer;
+			}
+
+			footer {
+				margin-top: 4rem;
+				padding-top: 1.5rem;
+				border-top: 1px solid var(--line);
+				color: var(--muted);
+				font-size: 0.9rem;
+			}
+			footer a {
+				color: inherit;
+			}
+		</style>
+	</head>
+	<body>
+		<a
+			class="docs-skip"
+			href="#docs-main"
+			>Skip to content</a
+		>
+		<header class="site">
+			<div class="bar">
+				<button
+					type="button"
+					class="docs-menu"
+					popovertarget="docs-sidebar"
+				>
+					Menu
+				</button>
+				<a
+					class="brand"
+					href="../index.html"
+				>
+					<img
+						src="../drupflare_128.png"
+						alt=""
+					/>
+					Drupflare
+				</a>
+				<details class="menu"><summary>Run</summary><div class="panel"><a href="../getting-started/index.html">Getting Started</a><a href="../operating/index.html">Operating</a><a href="../configuration/index.html">Configuration</a></div></details>
+				<details class="menu" data-current><summary>Understand</summary><div class="panel"><a href="index.html">Architecture</a><a href="../security/index.html">Security</a><a href="../impact/index.html">Impact</a><a href="../audiences/index.html">Audiences</a></div></details>
+				<details class="menu"><summary>Reference</summary><div class="panel"><a href="../technical-report.html">Technical Report</a><a href="../api/index.html">API Reference</a><a href="../php/index.html">PHP Reference</a></div></details>
+				<a href="https://github.com/drupflare/worker">GitHub</a>
+			</div>
+		</header>
+		<div class="layout">
+			<div class="docs-sidebar" id="docs-sidebar" popover>
+<div class="docs-sidebar-head"><span>Documentation</span><button type="button" class="docs-close" popovertarget="docs-sidebar" popovertargetaction="hide">Close</button></div>
+<nav class="docs-nav" aria-label="Documentation"><details class="docs-group"><summary>Getting Started</summary><ul><li><a href="../index.html">Overview</a></li><li><a href="../getting-started/index.html">Getting Started</a></li><li><a href="../getting-started/claim-and-log-in.html">Claiming and Managing a Site</a></li><li><a href="../getting-started/updating.html">Updating a Site</a></li><li><a href="../getting-started/testing.html">Testing</a></li><li><a href="../getting-started/reproduce-panopoly.html">Reproducing Panopoly</a></li><li><a href="../getting-started/reproduce-thunder.html">Reproducing Thunder</a></li></ul><details class="docs-section"><summary>Building From Source</summary><ul><li><a href="../getting-started/building-from-source/index.html">Building From Source</a></li><li><a href="../getting-started/building-from-source/steps.html">The Steps</a></li><li><a href="../getting-started/building-from-source/build-order.html">Build Order and Caching</a></li><li><a href="../getting-started/building-from-source/upgrading-core.html">Upgrading Drupal Core</a></li></ul></details><details class="docs-section"><summary>Repository Layout</summary><ul><li><a href="../getting-started/repository-layout/index.html">Repository Layout</a></li><li><a href="../getting-started/repository-layout/paths.html">Tracked and Generated Paths</a></li><li><a href="../getting-started/repository-layout/automation.html">Scripts and Automation</a></li></ul></details></details><details class="docs-group"><summary>Operating</summary><ul><li><a href="../operating/index.html">Operating</a></li><li><a href="../operating/administration.html">Administration</a></li><li><a href="../operating/recovery.html">Recovery</a></li><li><a href="../operating/git-remotes.html">Git Remotes</a></li><li><a href="../operating/replica-lanes.html">Replica Lanes</a></li></ul><details class="docs-section"><summary>External Databases</summary><ul><li><a href="../operating/external-database/index.html">External Databases and Hyperdrive</a></li><li><a href="../operating/external-database/why-not-default.html">Why the Default Is Not External</a></li></ul></details><details class="docs-section"><summary>PHP Interpreter Updates</summary><ul><li><a href="../operating/php-update-delivery/index.html">PHP Interpreter Update Delivery</a></li><li><a href="../operating/php-update-delivery/verification.html">Verification and Output</a></li><li><a href="../operating/php-update-delivery/rollback.html">Rollback and Staged Rollout</a></li><li><a href="../operating/php-update-delivery/trust-and-cost.html">Trust, Cost and Scope</a></li></ul></details></details><details class="docs-group" open><summary>Architecture</summary><ul><li><a href="index.html">Architecture</a></li><li><a href="database.html">The Site Database</a></li><li><a href="measurement-classes.html">Measurement Classes</a></li><li><a href="paged-interpreter.html" aria-current="page">Keel</a><span class="docs-desc">The second interpreter that pages its memory to SQLite for a stepped step that outgrows the isolate.</span></li><li><a href="wordpress.html">WordPress</a></li><li><a href="joomla.html">Joomla</a></li><li><a href="compatibility.html">Compatibility</a></li><li><a href="modules.html">Modules</a></li><li><a href="limitations.html">Limitations</a></li></ul></details><details class="docs-group"><summary>Configuration</summary><ul><li><a href="../configuration/index.html">Configuration</a></li><li><a href="../configuration/site-identity.html">Site Identity and Origin</a></li><li><a href="../configuration/runtime.html">Runtime Settings</a></li><li><a href="../configuration/replicas.html">Replica Settings</a></li><li><a href="../configuration/plan-and-routes.html">Plan and Extensibility Routes</a></li><li><a href="../configuration/diagnostics.html">Diagnostics</a></li><li><a href="../configuration/migrated-settings.html">Migrated Project Settings</a></li></ul><details class="docs-section"><summary>Serving and Caching</summary><ul><li><a href="../configuration/serving/index.html">Serving and Caching Settings</a></li><li><a href="../configuration/serving/page-cache.html">Page Cache Settings</a></li><li><a href="../configuration/serving/static-assets.html">Static Asset Settings</a></li><li><a href="../configuration/serving/files-and-images.html">Files, Images and Prefill</a></li><li><a href="../configuration/serving/r2-page-origin.html">R2 Page Origin Caching</a></li><li><a href="../configuration/serving/request-limits.html">Request Limits</a></li></ul></details><details class="docs-section"><summary>Operations</summary><ul><li><a href="../configuration/operations/index.html">Operations Settings</a></li><li><a href="../configuration/operations/overrides.html">Runtime Overrides</a></li><li><a href="../configuration/operations/owner-access.html">Owner Access and Audit</a></li><li><a href="../configuration/operations/updates.html">Updates and Reconciliation</a></li><li><a href="../configuration/operations/discovery.html">Discovery Document</a></li><li><a href="../configuration/operations/wordpress-packages.html">WordPress Packages</a></li></ul></details><details class="docs-section"><summary>Integrations</summary><ul><li><a href="../configuration/integrations/index.html">Integration Settings</a></li><li><a href="../configuration/integrations/mail.html">Outbound Mail</a></li><li><a href="../configuration/integrations/tcp.html">Outbound TCP</a></li><li><a href="../configuration/integrations/workers-ai.html">Workers AI</a></li><li><a href="../configuration/integrations/oidc-login.html">OIDC Login</a></li><li><a href="../configuration/integrations/spool.html">Spool</a></li></ul></details></details><details class="docs-group"><summary>Security</summary><ul><li><a href="../security/index.html">Security</a></li><li><a href="../security/how-much-safer.html">How Much Safer</a></li><li><a href="../security/not-removed.html">What It Does Not Remove</a></li><li><a href="../security/incidents.html">Security Incidents and Planned Work</a></li></ul><details class="docs-section"><summary>Controls</summary><ul><li><a href="../security/controls/index.html">Security Controls</a></li><li><a href="../security/controls/requests.html">Request Controls</a></li><li><a href="../security/controls/credentials.html">Credentials and Persistence</a></li><li><a href="../security/controls/build-and-patching.html">Build and Patching Controls</a></li></ul></details></details><details class="docs-group"><summary>Impact</summary><ul><li><a href="../impact/index.html">Impact</a></li><li><a href="../impact/limits.html">What This Does Not Claim</a></li><li><a href="../impact/carbon.html">Carbon</a></li><li><a href="../impact/water.html">Water</a></li><li><a href="../impact/embodied.html">Embodied Carbon</a></li><li><a href="../impact/reproducing.html">Reproducing the Numbers</a></li><li><a href="../impact/references.html">References</a></li></ul><details class="docs-section"><summary>Energy</summary><ul><li><a href="../impact/energy/index.html">Energy</a></li><li><a href="../impact/energy/per-request.html">Energy Per Request</a></li><li><a href="../impact/energy/views.html">Energy Per View</a></li><li><a href="../impact/energy/inputs.html">Where the Figures Come From</a></li><li><a href="../impact/energy/operating-states.html">Operating States</a></li><li><a href="../impact/energy/production-baseline.html">Production Baseline</a></li><li><a href="../impact/energy/fleet.html">Fleet Energy</a></li></ul></details><details class="docs-section"><summary>Economics</summary><ul><li><a href="../impact/economics/index.html">Economics</a></li><li><a href="../impact/economics/bills.html">The Shape of the Bills</a></li><li><a href="../impact/economics/conventional-hosts.html">Conventional Hosts</a></li><li><a href="../impact/economics/vps-comparison.html">Drupflare vs a Traditional VPS</a></li><li><a href="../impact/economics/free-plan-and-warming.html">The Free Plan and Warming</a></li></ul></details><details class="docs-section"><summary>Free vs Paid</summary><ul><li><a href="../impact/economics/free-vs-paid/index.html">Free vs Paid</a></li><li><a href="../impact/economics/free-vs-paid/off-worker-arms.html">The Off-Worker Arms</a></li></ul></details></details><details class="docs-group"><summary>Audiences</summary><ul><li><a href="../audiences/index.html">Audiences</a></li><li><a href="../audiences/government.html">Federal Sites</a></li></ul></details><details class="docs-group"><summary>Reference</summary><ul><li><a href="../technical-report.html">Technical Report</a></li><li><a href="../api/index.html">API Reference</a><span class="docs-desc">The TypeScript modules under src/, generated by TypeDoc.</span></li><li><a href="../php/index.html">PHP Reference</a><span class="docs-desc">The PHP the interpreter runs, under src/site/php/, generated by phpDocumentor.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/worker/releases" rel="noopener">Releases<span class="docs-sr"> (external link)</span></a><span class="docs-desc">Published versions of the worker, with their notes.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/worker/issues" rel="noopener">Issues<span class="docs-sr"> (external link)</span></a><span class="docs-desc">Open and closed issues for the worker.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/worker/blob/master/SECURITY.md" rel="noopener">Security Policy<span class="docs-sr"> (external link)</span></a><span class="docs-desc">The supported versions, and how to report a vulnerability privately.</span></li><li><a class="docs-ext" href="https://drupflare.com" rel="noopener">Website<span class="docs-sr"> (external link)</span></a><span class="docs-desc">The Drupflare project site.</span></li></ul></details><details class="docs-group"><summary>On GitHub</summary><ul><li><a class="docs-ext" href="https://github.com/drupflare/worker" rel="noopener">worker<span class="docs-sr"> (external link)</span></a><span class="docs-desc">This repository: the deployable worker, its build and these docs.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/drupflare" rel="noopener">drupflare<span class="docs-sr"> (external link)</span></a><span class="docs-desc">The Cloudflare Workers compatibility layer plugin for the CMS.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/rom" rel="noopener">rom<span class="docs-sr"> (external link)</span></a><span class="docs-desc">The database driver that stores a CMS in Durable Objects SQLite.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/phasm" rel="noopener">phasm<span class="docs-sr"> (external link)</span></a><span class="docs-desc">The PHP WebAssembly interpreter for the workerd runtime.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/anachron" rel="noopener">anachron<span class="docs-sr"> (external link)</span></a><span class="docs-desc">The backwards compatibility layer for older CMS versions.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/stream-http" rel="noopener">stream-http<span class="docs-sr"> (external link)</span></a><span class="docs-desc">The HTTP stream wrapper for PHP.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/spool" rel="noopener">spool<span class="docs-sr"> (external link)</span></a><span class="docs-desc">Client-side page rendering and execution framework.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/drangler" rel="noopener">drangler<span class="docs-sr"> (external link)</span></a><span class="docs-desc">The command line tool for handling and maintaining Drupflare workers.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/bastion" rel="noopener">bastion<span class="docs-sr"> (external link)</span></a><span class="docs-desc">Self-hostable Drupflare workers.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/dashboard" rel="noopener">dashboard<span class="docs-sr"> (external link)</span></a><span class="docs-desc">The Drupflare control plane.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/workforce" rel="noopener">workforce<span class="docs-sr"> (external link)</span></a><span class="docs-desc">Management and fleet library for Cloudflare Workers.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/burrow" rel="noopener">burrow<span class="docs-sr"> (external link)</span></a><span class="docs-desc">Parallelism and arbitrary codegen on Cloudflare Workers.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/cartridge" rel="noopener">cartridge<span class="docs-sr"> (external link)</span></a><span class="docs-desc">Universal runtime for language interpreters inside a Durable Object.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/durabledb" rel="noopener">durabledb<span class="docs-sr"> (external link)</span></a><span class="docs-desc">SQLite for Durable Objects.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/untarl" rel="noopener">untarl<span class="docs-sr"> (external link)</span></a><span class="docs-desc">Tar extraction library for Cloudflare Workers.</span></li><li><a class="docs-ext" href="https://github.com/drupflare/website" rel="noopener">website<span class="docs-sr"> (external link)</span></a><span class="docs-desc">Source of the static project site.</span></li></ul></details></nav>
+</div>
+			<main
+				id="docs-main"
+				tabindex="-1"
+			>
+				
+				<div class="readme">
+					<p class="crumbs"><a href="index.html">Architecture</a></p>
+<h1 id="keel">Keel</h1>
+<p>Keel is the memory mechanism for work that needs more memory than one isolate holds. It is a set of parts that share one idea: the interpreter&#39;s memory is bounded by a size the worker chooses, and what does not fit goes to the object&#39;s SQLite instead of resetting the isolate. Every part is off by default. A worker carries the paged interpreter only when built from <code>wrangler.paged.jsonc</code>.</p>
+<p>Labels: measured (instrument named), derived (arithmetic from measured numbers), unknown. Local figures come from <code>wrangler dev</code>-class workerd on a laptop or on paisley-park, not from the platform. Deployed figures say so.</p>
+<nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#the-parts">The parts</a></li><li><a href="#the-paged-lane">The paged lane</a></li><li><a href="#what-it-holds">What it holds</a></li><li><a href="#how-a-step-runs-on-it">How a step runs on it</a></li><li><a href="#the-arena">The arena</a></li><li><a href="#the-weight-planner">The weight planner</a></li><li><a href="#when-it-runs">When it runs</a></li><li><a href="#what-it-does-not-cover">What it does not cover</a></li><li><a href="#the-container-rebuild">The container rebuild</a></li><li><a href="#the-serve-path">The serve path</a></li><li><a href="#the-first-deployed-attempt-and-what-repeats">The first deployed attempt, and what repeats</a></li><li><a href="#varbase">Varbase</a></li><li><a href="#what-a-deployed-read-must-settle">What a deployed read must settle</a></li></ol></nav><h2 id="the-parts">The parts</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>part</th>
+<th>what it does</th>
+<th>state</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Paged lane</td>
+<td>A second build of the interpreter whose linear memory is larger than the memory it holds. A miss brings a 64 KiB page in from a store.</td>
+<td>Built, committed, off by default.</td>
+</tr>
+<tr>
+<td>Page stores</td>
+<td>Evicted pages go to the isolate (<code>derived</code>), to a pool then SQLite rows (<code>tiered</code>), or to packed rows of eight pages with one column per page (<code>packed</code>).</td>
+<td>Built. <code>packed</code> is uncommitted at the time of writing.</td>
+</tr>
+<tr>
+<td>Cuts</td>
+<td>A paged step is cut across invocations by the continuation layer and finishes on the arm it began on.</td>
+<td>Built and measured locally.</td>
+</tr>
+<tr>
+<td>Serve-path re-run</td>
+<td>An inline serve render the governor refuses runs again on the paged lane.</td>
+<td>Built, off by default. Not exercised against a real governor refusal.</td>
+</tr>
+<tr>
+<td>Arena</td>
+<td>One interpreter memory per isolate, owned by one object, grown on demand to <code>ARENA_MIB</code>, with a watermark that records the crossing.</td>
+<td>Built behind <code>ARENA_MIB</code>. No park is armed.</td>
+</tr>
+<tr>
+<td>Weight planner</td>
+<td>Learns a route class&#39;s logical peak and sizes the next isolate&#39;s arena from it.</td>
+<td>Built behind <code>ARENA_PLANNER=1</code>.</td>
+</tr>
+<tr>
+<td>Hybrid pass, escalation in flight, journal, lean heap</td>
+<td>The design&#39;s other parts.</td>
+<td>Not built.</td>
+</tr>
+</tbody></table></div>
+<p>The design that names these parts lives in <code>.remember/keel/KEEL.md</code>. This page records what the worker holds and what it measured.</p>
+<h2 id="the-paged-lane">The paged lane</h2>
+<p>Folio&#39;s call-shaped pass rewrites every load and store of the tuned interpreter that is not stack-relative through a page table. A miss calls a host import that brings a page in from a store, evicting another. The pass needs no PHP rebuild: <code>scripts/build/elastic-call.ts</code> runs it over <code>.interp/php8.5.tuned.wasm</code> and writes <code>.interp/php8.5.elastic-call.wasm</code> (18,607,966 bytes, all 4,876 exports of the source kept), its layout and a glue patched to read a logical heap. Three builds produced the same bytes. <code>config/elastic.lock.json</code> pins the source, the pass and the output, and the build fails when it does not reproduce them.</p>
+<p>The pass is not published. It lives in a Folio checkout (<code>FOLIO_SRC</code>, or <code>../../js/folio</code>), so a clean clone skips the build and cannot bundle <code>wrangler.paged.jsonc</code>. The pager and the page stores are copies of Folio&#39;s research code in <code>src/elastic/</code>; the checkpoint calls are the published <code>@gmitch215/folio/continuation</code> and <code>/derived</code> exports.</p>
+<p>Dirty pages are found by a CRC32 on every fill and eviction. Folio built a call-shaped dirty pass that tracks stores in a write table. On stock Drupal&#39;s flush and <code>token</code> enable (local, n=3, 512 and 384 frames) it was no faster than CRC, and with <code>verify</code> on it wrote the same pages. The write table is not wired.</p>
+<h2 id="what-it-holds">What it holds</h2>
+<p>Evicted pages go to a store chosen by <code>ELASTIC_STORE</code>:</p>
+<ul>
+<li><code>derived</code> keeps every evicted page in the isolate. It held 0.21 to 0.28 of the logical heap, so it saves little, and the isolate&#39;s own estimate does not count it.</li>
+<li><code>tiered</code> (the default, 8 MiB) keeps encoded blocks in the isolate up to a pool, then writes one row per page to the object&#39;s SQLite.</li>
+<li><code>packed</code> writes address-aligned groups of eight pages per row, one blob column per page, so a fault reads one column. Dirty pages wait in a pool and the group with the most dirty pages is written first.</li>
+</ul>
+<p>Measured on paisley, stock Drupal, n=3, equal to native on body and database: the flush at 512 frames took 11.7 s and wrote 11,764 rows on <code>packed</code>, against 18.2 s and 27,710 rows on <code>tiered</code>; at 384 frames, 15.7 s and 20,761 rows against 29.2 s and 48,268. Page writes per row reached 2.9 at a 6 MiB pool and 4.7 at 12 MiB, short of eight. A larger pool costs isolate memory one for one.</p>
+<h2 id="how-a-step-runs-on-it">How a step runs on it</h2>
+<p>A cut writes the logical pages that changed since the last cut, with the cursor, in the slice&#39;s own transaction. A restore boots a fresh memory and pager, replays descriptors and handles, copies the identity pages and reads every other page from the checkpoint on first touch. A chain finishes on the arm it began on. A paged step leaves no interpreter behind, so the invocation ends after it and the next one boots native.</p>
+<p>Measured locally, a <code>token</code> enable cut every 3,000,000 polls, n=3: three cuts and a fourth slice that finished, epochs 1, 2 and 3. The cuts wrote 12.1, 1.2 and 6.8 MB and 264, 82 and 454 rows, so each is a delta on the last. The database after the chain equals the unsliced native enable on every digested table in 3 of 3 runs, with a native-against-native control of zero differing keys.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>arm</th>
+<th>wall ms, n=3</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>native, one slice</td>
+<td>3,002 to 3,405</td>
+</tr>
+<tr>
+<td>paged at 768 frames, one slice</td>
+<td>7,326 to 7,618</td>
+</tr>
+<tr>
+<td>paged at 768 frames, four slices</td>
+<td>10,679 to 11,376</td>
+</tr>
+</tbody></table></div>
+<p>Wall time here is read from a node-side time server, because the workerd clock does not advance across synchronous PHP. The paged lane&#39;s wall against native on stock Drupal is 2.3 to 2.9 times on the front page and 2.7 to 7.7 times on the flush, depending on frames.</p>
+<h2 id="the-arena">The arena</h2>
+<p>With <code>ARENA_MIB</code> set (64 to 104), an isolate holds one interpreter memory. It starts at <code>ARENA_INITIAL_MIB</code> (64 by default) and the governor grows it on demand up to the arena size, which is also its cap. A second <code>WebAssembly.Memory</code> is refused while the arena is held. The arena has one owner. A second object in the same isolate does not get it: that object boots as if <code>ARENA_MIB</code> were unset, and <code>/serve-stats</code> counts the denial in <code>arenaDenied</code>. The arena is released when its owner drops its interpreter, and zeroed when it is granted again.</p>
+<p>The watermark (<code>ARENA_WATERMARK_MIB</code>, default the arena less 10) records the first successful grow past it, with the route class. It arms no park.</p>
+<p>Deployed, on the paid account, n=5 per arm with no spread across objects: a memory grown from 64 to 80 MiB reads 82.0 MiB on the platform meter, against 81.5 for one declared at 80, and a memory grown to 96 reads 98.0. Grown memory is counted one for one, and the earlier belief that declaring at size costs more is not supported. A module bundled and never instantiated costs 3.13 MiB whatever its size, and one instantiated with a 64 MiB memory and no work reads about 4.3 MiB above the memory.</p>
+<h2 id="the-weight-planner">The weight planner</h2>
+<p>With <code>ARENA_PLANNER=1</code>, a table <code>cfw_weight</code> in the object&#39;s SQLite records each route class&#39;s peak. A row is written only for a new class, a peak that rises 8 MiB or more, or a first escalation, so a repeated peak writes nothing. The next isolate&#39;s arena is the stored peak plus 10 MiB, clamped to 64 to 104; a class that escalated gets 104. The choice is made when an isolate starts. A long-lived object never reconsiders it.</p>
+<h2 id="when-it-runs">When it runs</h2>
+<p><code>ELASTIC_TRIGGER</code> decides, and it defaults to off. <code>refusal</code> runs a stepped step flat first with the growth cap applied, and when the governor refuses it, the step has rolled back whole and is run again on the paged interpreter in the next invocation. An inline serve render the governor refuses is re-run on the paged interpreter in the same invocation; see <a href="#the-serve-path">The serve path</a>. The cap is applied on purpose: the enable route is an owner phase with no cap, so without it nothing is refused and the platform resets the isolate instead. <code>always</code> pages every stepped step and exists to measure. Settings are on <a href="../configuration/runtime.html#paged-interpreter">Runtime</a>.</p>
+<h2 id="what-it-does-not-cover">What it does not cover</h2>
+<p>Only stepped steps and inline serve renders page, and with <code>REBUILD_STEPPED=1</code> the container compile, the owner&#39;s cache flush and a claim&#39;s module install (when a module is still owed) are stepped (see <a href="#the-container-rebuild">The container rebuild</a>). The admin form&#39;s &quot;Clear all caches&quot; (an inline serve), an export and an import run flat, so a route that needs more memory than the isolate holds and is neither stepped nor served inline is not helped. A chain that began flat cannot move to the pager mid-step. No request moves from the native lane to the paged lane in flight: a refused grow is not a park point, because the allocator raises a PHP fatal before the host can park.</p>
+<h2 id="the-container-rebuild">The container rebuild</h2>
+<p>The container compile is the peak of every heavy varbase phase: a first boot of a claimed site, a cache flush and a module enable each end in <code>DrupalKernel::boot()</code> or <code>rebuildContainer()</code> compiling it. With <code>REBUILD_STEPPED=1</code> the compile runs as a stepped job named <code>cfw_rebuild</code>, in the same job slot and through the same runner as a module enable, so it takes a first attempt flat under the growth cap, a paged re-run after a refusal, and cuts at the poll budget.</p>
+<ul>
+<li><code>/__rebuild?kind=container</code> (the default) runs one step, <code>rebuild_container</code>: a fresh kernel is flagged for rebuild before it boots, so <code>boot()</code> compiles and overwrites the stored row and never reads it. A run that does not finish leaves the old row in place.</li>
+<li><code>/__rebuild?kind=flush</code> runs the eleven steps of <code>drupal_flush_all_caches()</code> as the update chain already splits them (<code>UPDB_FLUSH_STEPS</code>), the <code>container</code> step among them. A finished flush bumps the page generation.</li>
+<li><code>/__firstrun</code> starts <code>claim_install</code> when the driver module or drupflare is not yet enabled. The step boots the kernel and runs the claim&#39;s module install; the install reboots the kernel, which compiles and stores the container. The claim answers 503 while the step runs, and a later <code>/__firstrun</code> finishes the claim. The admin password is minted only by the call that finishes the claim, so a held call mints nothing.</li>
+<li>Each call advances the job one invocation and answers 202 with <code>retry-after</code> until it ends, as <code>/__enable</code> does. <code>status=1</code> reads the job and how the last one ended; <code>abandon=1</code> removes the job.</li>
+<li>A job that ends refused or failed is abandoned and recorded in <code>rebuild_last</code>. The committed steps stay, a rolled-back step leaves nothing, and an automatic start is skipped until <code>abandon=1</code> clears the record, so a site that cannot page keeps today&#39;s behaviour.</li>
+</ul>
+<p>While a job is stored, a request that needs the container answers 503 with <code>retry-after</code> and <code>x-cfw-rebuild: running</code>, and <code>/__enable</code> answers 409. A cached page still answers. Two starts are automatic: a render or an alarm that finds <code>cache_container</code> empty stores the job, and the alarm drives it one invocation per firing; <code>/__firstrun</code> answers 503 the same way while the module install or the container is owed, and the claim runs once the job ends. Reconciliation&#39;s <code>container-driver-digest</code> step empties the row when the driver pack moves, which is the usual way a site reaches the first case.</p>
+<p>What it does not cover: the admin form&#39;s flush is still an inline serve; <code>/__ops</code>, <code>/__updb</code> and <code>/__enable</code> boot a kernel themselves; and a claim that finds another stepped job holding the slot runs its module install inline.</p>
+<p>Measured on stock Drupal in workerd on a Mac (n=1 for the cut counts): the compile cut five times at 1,000,000 polls on the paged interpreter and stored the same row as the native compile, byte for byte. Stock Drupal compiles its container inside the 64 MiB the interpreter boots with, so no cap refuses the compile there, and a cap at the boot size refused the router step of a flush in a direct run but not in a cut chain (65.4 MiB against 64, near the line). The specs inject the refusal at the step that holds the peak on a varbase-sized site. A varbase-sized site refusing the compile itself is a deployed read.</p>
+<h2 id="the-serve-path">The serve path</h2>
+<p>With <code>ELASTIC_TRIGGER=refusal</code>, a render that serves a request and that the governor refuses is run again on the paged interpreter, from the start. The refused run has rolled back and its interpreter is gone, so the re-run begins from the database as it was before the request. It boots without the boot image, because a native heap restore does not fit the paged layout. If the re-run fails, the request gets the original refusal, and the paged session ends: its interpreter, its seam and its scratch spill table are all dropped.</p>
+<p>The discard is real only for what the refused run could not have sent out. Where each write lives:</p>
+<ul>
+<li>SQL the render wrote (cached pages, cache bins, <code>key_value</code>, <code>config</code>, sessions, the watchdog, queue rows): rolled back with the slice transaction. The spec compares the database digest before and after a refused render and expects no difference.</li>
+<li>The growth log row: written after the rollback, on purpose, so the refusal stays on record.</li>
+<li>Outbound calls (HTTP, sockets, mail, file writes, settings writes): not undone by anything. A render that made one is not re-run. The effects ledger decides this, through <code>effectsSince</code>.</li>
+<li>In-memory counters: the deferred-fetch count is reset before the re-run. Rows the rolled-back run wrote still count toward <code>rowsSinceFlush</code>, so they are billed.</li>
+<li>Interpreter state, including PHP&#39;s in-memory filesystem: dropped with the interpreter. This follows from the continuation layer&#39;s design. It is not measured here.</li>
+</ul>
+<p>A refusal is answered as it was before, with the class in <code>/serve-stats</code> under <code>serveRetry.refused</code>, when:</p>
+<ul>
+<li><code>trigger-off</code>: the trigger is not <code>refusal</code>. Not counted.</li>
+<li><code>no-paged-arm</code>: the bundle has no translated interpreter.</li>
+<li><code>no-paged-config</code>: <code>ELASTIC_FRAMES</code> does not parse to a paged configuration.</li>
+<li><code>already-paged</code>: a paged session is already active for the request.</li>
+<li><code>not-rolled-back</code>: the slice transaction did not undo the run&#39;s writes (<code>GROWTH_ROLLBACK=0</code>, or an exempt phase).</li>
+<li><code>effects-some</code>: an outbound capability ran during the refused run.</li>
+<li><code>effects-unknown</code>: the ledger cannot tell (no base, or the interpreter booted again).</li>
+</ul>
+<p>Only a fill with a path is re-run: the inline serve and the owner&#39;s targeted fill. An alarm or queue fill is not, because its effects ledger does not start with a request.</p>
+<p><code>run()</code> rolls back a slice on a wasm trap, a refused grow, and an error that sets <code>abortsSlice</code>: the spill budget refusal and a translation miss. Those two leave the interpreter&#39;s frames half unwound, so the interpreter is dropped too. Any other error a host import throws commits the slice&#39;s writes, as an unwrapped run does.</p>
+<h3 id="two-hazards-for-the-watermark-park">Two hazards for the watermark park</h3>
+<p>These are the reason the serve path does not yet park. The watermark would arm the interrupt before the cap is reached, so a render would yield at a poll site and then resume paged. Neither hazard is handled today.</p>
+<ol>
+<li><code>runJsonMaybeParked</code> (<code>src/do/outbound.ts</code>) does not handle the <code>interrupted</code> state. <code>drivePark</code> returns <code>interrupted</code> at a poll and leaves the chain parked, so the caller gets partial output and answers &quot;the park ended interrupted&quot;. The next <code>drivePark</code> unwinds that chain. No serve render arms the interrupt today, so this path never runs. Arming the interrupt on the serve path before this is handled fails the render.</li>
+<li>An armed interrupt inside a plain <code>_run</code> is not characterised. <code>runJsonMaybeParked</code> calls <code>site.runJson</code> when the park state is not <code>installed</code>, which skips <code>cfw_park_run</code>. What a poll does there is unknown and needs a measurement before any watermark is armed on that path.</li>
+</ol>
+<h2 id="the-first-deployed-attempt-and-what-repeats">The first deployed attempt, and what repeats</h2>
+<p>The earlier build ended in four deployed runs. Run 1 refused nothing. Run 2 escalated inside the isolate that had just refused and died on memory resets for about 25 requests: the dropped native heap was still charged. That can repeat. The refusal path drops the interpreter and answers, and the paged boot happens in a later invocation, but a later invocation can land in the same isolate. Runs 3 and 4 ended <code>exceededWallTime</code> because a translated step ran as one invocation. A cut bounds a slice by polls rather than by wall time, and the paged interpreter spends more wall per poll, so a slice can still overrun. The default poll budget was set for native speed and is untested on the platform at 2.4 to 4.7 times the wall. Routes that were not stepped, such as the first run and the flush, cannot reach the pager through the trigger.</p>
+<h2 id="varbase">Varbase</h2>
+<p>Varbase has not run on any part of Keel. Its first render needs about 95 MiB of heap, which is the point where the governor refuses at its 108 MiB cap. The deployed varbase runs failed first in <code>/__firstrun</code>, which runs flat, so the serve-path re-run does not cover it. Before a varbase read can say anything, its first run, its cache flush and its module enables have to be pageable, and a varbase fixture has to render at all.</p>
+<h2 id="what-a-deployed-read-must-settle">What a deployed read must settle</h2>
+<ul>
+<li>The platform&#39;s memory reading for the paged arm. Locally the compiled module decodes to 20.7 MiB and the pager structures are about 0.5 MiB; whether the platform charges the module, the frames and the pool as measured here is unknown.</li>
+<li>Whether V8&#39;s tier-up compile memory, about 65 MiB at its peak on the tuned interpreter locally, is charged by the meter. A deployed series of 17 objects could not say: boot-only objects read 124 and 135 MiB against a 93.7 MiB isolate total, meter rows arrive 6 to 15 minutes late with no minute alignment, and neither alignment rule covered the drive in 8 of 17 objects. A read that holds the object alive and drives at a known second is needed.</li>
+<li>Whether a slice of the default poll budget fits the invocation at the paged rate.</li>
+<li>Whether the <code>x-elastic-*</code> headers survive the front worker.</li>
+<li>The spill rows a step writes at the frame count chosen for a real site. Stock Drupal wrote 6,213 to 24,998 per step on <code>tiered</code> at 512 and 384 frames, and 11,764 and 20,761 on <code>packed</code>.</li>
+</ul>
+<p>The derived frame count for varbase&#39;s heaviest phase is about 1,390 frames at the middle overhead. That figure comes from stock Drupal and Thunder, not from varbase.</p>
+				</div>
+				<nav class="docs-pager" aria-label="Previous and next pages"><a rel="prev" class="docs-pager-prev" href="measurement-classes.html"><span class="docs-pager-label">Previous</span><strong>Measurement Classes</strong><span>The four classes a number belongs to, and what each class allows an instrument to do.</span></a><a rel="next" class="docs-pager-next" href="wordpress.html"><span class="docs-pager-label">Next</span><strong>WordPress</strong><span>What runs, how it differs from Drupal, the measurements read so far, plugin evidence and where Joomla stands.</span></a></nav>
+			</main>
+		</div>
+		<footer>
+			<a href="https://github.com/drupflare/worker">github.com/drupflare/worker</a>
+		</footer>
+		<script
+			src="../render.js"
+			defer
+		></script>
+	</body>
+</html>

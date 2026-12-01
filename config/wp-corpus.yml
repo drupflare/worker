@@ -1,0 +1,127 @@
+rows:
+  - install
+  - container build
+  - anon render
+  - auth render
+  - entity crud
+  - form submit
+  - file rw
+  - queue cron
+  - outbound http
+  - update
+  - cache rebuild
+  - config import
+  - module workflow
+repos:
+  - id: bedrock
+    repo: https://github.com/roots/bedrock
+    sha: c64c80e6c95eedfb5b2ab4c5fd88c82653c70566
+    shape: project
+    wordpress: '7.1.5'
+    install: composer
+    assessment: pending
+    licence: MIT
+  - id: pantheon-wordpress-composer
+    repo: https://github.com/pantheon-systems/wordpress-composer
+    sha: 30900e7e389a1bc811a710208f74c30cb495101f
+    shape: project
+    wordpress: '7.1.5'
+    install: composer
+    assessment: pending
+    licence: NOASSERTION
+  - id: underscores
+    repo: https://github.com/Automattic/_s
+    sha: a783f9786c5474b9fe62babeb63eefc7763ac658
+    shape: theme
+    wordpress: unknown
+    install: unzip
+    assessment: pending
+    licence: GPL-2.0
+  - id: hpmv4
+    repo: https://github.com/Houston-Public-Media/hpmv4
+    sha: 146ee07309ada3d3f3da2a39a8e7f098ebbe0802
+    shape: project
+    wordpress: '7.1.5'
+    install: composer
+    assessment: pending
+    licence: MIT
+  - id: yardinternet-brave
+    repo: https://github.com/yardinternet/brave
+    sha: f0dcc0f8043250e4b1b0b86f684cb9ab41cabe21
+    shape: project
+    wordpress: '7.1.*'
+    install: composer
+    assessment: pending
+    licence: MIT
+  - id: smededwards-portfolio
+    repo: https://github.com/smededwards/portfolio
+    sha: 6664afa195119c9ec7742c8f2818d8a502b9b6eb
+    shape: project
+    wordpress: '~7.1.3'
+    install: composer
+    assessment: pending
+    licence: MIT
+  - id: bedwind
+    repo: https://github.com/Toms15/bedwind
+    sha: b28e86be1c4f719654eb8fdd7ffe619084f53b59
+    shape: project
+    wordpress: '~7.1.0'
+    install: composer, npm
+    assessment: pending
+    licence: MIT
+  - id: sparkpress
+    repo: https://github.com/sparkbox/sparkpress-wordpress-starter
+    sha: 1e55a60586cfcde13b3ff426a528f9f69a638533
+    shape: project
+    wordpress: '6.4'
+    install: docker
+    assessment: pending
+    licence: GPL-3.0
+  - id: vip-go-skeleton
+    repo: https://github.com/Automattic/vip-go-skeleton
+    sha: 05eb1b12fa9a3b64263f7f3bf60e39f24675c5bc
+    shape: project
+    wordpress: unknown
+    install: composer (PHPCS only)
+    assessment: pending
+    licence: unknown
+  - id: timber-starter-theme
+    repo: https://github.com/timber/starter-theme
+    sha: c3977b7522dfcc222bb73234606dcfbc4fc3166d
+    shape: theme
+    wordpress: unknown
+    install: unzip
+    assessment: pending
+    licence: MIT
+  - id: webredone-theme-redone
+    repo: https://github.com/webredone/theme-redone
+    sha: 1b016b92c4593563c030e995870b9fb6d102cc6e
+    shape: theme
+    wordpress: unknown
+    install: unknown
+    assessment: pending
+    licence: MIT
+  - id: themakercity
+    repo: https://github.com/WenderHost/themakercity
+    sha: dd9e60fc75d376ba0a2737bec9f77d743b983283
+    shape: project
+    wordpress: '^7'
+    install: composer
+    assessment: pending
+    licence: MIT
+  - id: bedrock-demo-northwind
+    repo: https://github.com/goranstosic/bedrock-demo
+    sha: 0b9fa94deebab31423904d4bace11e7028a5ea70
+    shape: project
+    wordpress: '~7.1.5'
+    install: composer
+    assessment: pending
+    licence: NOASSERTION
+  - id: universsensoriel-store
+    repo: https://github.com/HassanNdam/universsensoriel
+    sha: fc5b851b09f1558986b3f53f81fd1c3c8a682319
+    shape: project
+    wordpress: '7.1.4'
+    install: composer
+    assessment: pending
+    licence: MIT

@@ -61,6 +61,7 @@ import { wordpressClaim, type WordpressClaim } from '../../wordpress/claim';
 import { DEPLOYMENT_RECORDED_KEY } from '../keys';
 import { migrateEngine } from '../levers';
 import { OPS_DRIVERS } from '../limits';
+import { claimRebuildKind, rebuildOpen, startRebuild } from '../rebuild';
 import { dropHeapImages } from '../reconcile';
 import type { Payload, Row } from '../types';
 
@@ -799,6 +800,21 @@ export async function firstrun(
 					'x-cfw-migrate-state': replaying?.state ?? 'queued'
 				}
 			}
+		);
+	}
+
+	// a claim boots the kernel, and the module install it runs reboots that kernel, compiling the
+	// container: the first run's peak, so it runs as the rebuild job when one is owed
+	const owed = wordpress ? undefined : claimRebuildKind(site);
+	if (!wordpress && (rebuildOpen(site) || (owed !== undefined && startRebuild(site, owed).ok))) {
+		await site.setAlarmAt(site.nowMs() + 1, true);
+		return Response.json(
+			{
+				ok: false,
+				error: 'rebuilding',
+				how: 'the container is being compiled; retry shortly'
+			},
+			{ status: 503, headers: { 'retry-after': '2', 'x-cfw-rebuild': 'running' } }
 		);
 	}
 

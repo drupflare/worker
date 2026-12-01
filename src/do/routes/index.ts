@@ -54,6 +54,7 @@ import {
 	modify,
 	moduleasset
 } from './packages';
+import { rebuild } from './rebuild';
 import { replica } from './replica';
 import { restoreParts } from './restore-parts';
 import { queue, serve, serveStats } from './serve';
@@ -107,6 +108,7 @@ export const ROUTES: Record<string, Route> = {
 	'/__filebytes': filebytes,
 	'/__files': files,
 	'/__enable': enable,
+	'/__rebuild': rebuild,
 	'/__ops': ops,
 	'/__firstrun': firstrun,
 	'/__capability': capability,

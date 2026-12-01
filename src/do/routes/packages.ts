@@ -27,6 +27,7 @@ import { GIT_TOKEN_HEADER } from '../git/handler';
 import { GROWTH_REFUSED_HEADER } from '../growth/cap';
 import { installLockPost, installLockRollback } from '../install-lock';
 import { lazyMountBytes } from '../lazy-mount';
+import { rebuildJob } from '../rebuild';
 import {
 	ENABLE_PLAN_PHP,
 	abandonStepJob,
@@ -477,6 +478,10 @@ export async function enable(
 	}
 	if (!wantVerify && !/^[a-z_]*$/.test(stopAt)) {
 		return jsonError('invalid stop stage', 400);
+	}
+	// the job slot is one row, so an enable would overwrite a rebuild and an abandon would end it
+	if (!wantVerify && rebuildJob(site) !== undefined) {
+		return jsonError('a rebuild job is open; finish or abandon it at /__rebuild first', 409);
 	}
 	// the owner's way out of a job that cannot continue: the job and any checkpoint go, and the
 	// rows the finished slices wrote stay

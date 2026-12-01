@@ -1,5 +1,12 @@
 import { updbAlarmDelayMs, updbOptions } from '../../ops/updb';
 import type { SitePhpDurableObject } from '../../site-do';
+import {
+	advanceRebuild,
+	containerOwed,
+	rebuildOpen,
+	rebuildStepped,
+	startRebuild
+} from '../rebuild';
 import { updbActive } from '../reconcile';
 import type { AlarmContext, AlarmEnd } from './context';
 
@@ -18,6 +25,28 @@ async function updbFiring(site: SitePhpDurableObject): Promise<AlarmEnd> {
 	site.alarmFirings = (site.alarmFirings ?? 0) + 1;
 	site.alarmRearms = (site.alarmRearms ?? 0) + 1;
 	await site.setAlarmAt(site.nowMs() + updbAlarmDelayMs(outcome?.updb, updbOptions(site.env)));
+	return { outcome };
+}
+
+/**
+ * A container rebuild owns the chain while it runs (a fill would compile the container inline,
+ * which is what the job exists to avoid), and starts when the container is missing.
+ */
+export function rebuildPhase({ site }: AlarmContext): Promise<AlarmEnd> | undefined {
+	if (!rebuildStepped(site.env)) return undefined;
+	if (!rebuildOpen(site) && !(containerOwed(site) && startRebuild(site, 'container').ok)) {
+		return undefined;
+	}
+	return rebuildFiring(site);
+}
+
+async function rebuildFiring(site: SitePhpDurableObject): Promise<AlarmEnd> {
+	const answer = await advanceRebuild(site);
+	const outcome = { rebuild: { status: answer.status, ...answer.body } };
+	site.lastAlarmOutcome = outcome;
+	site.alarmFirings = (site.alarmFirings ?? 0) + 1;
+	site.alarmRearms = (site.alarmRearms ?? 0) + 1;
+	await site.setAlarmAt(site.nowMs() + (answer.open ? 1 : 1_000));
 	return { outcome };
 }
 

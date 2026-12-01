@@ -35,6 +35,7 @@ import { runFreshFirst } from '../fresh/first-run';
 import { incarnation, isolateResidency, retainInterpreterEnabled } from '../isolate';
 import { alarmDelayMs, alarmShape, fillSettleMs, shellAssemblyEnabled } from '../levers';
 import { CFW_HEADER_VERSION, FILL_QUEUE_MAX, SERVE_REQUESTS_FLUSH } from '../limits';
+import { containerOwed, rebuildOpen, startRebuild } from '../rebuild';
 import { handsBackSession } from '../replica/role';
 import { continuationOpen } from '../stepper';
 import type { PageRow } from '../types';
@@ -180,6 +181,17 @@ export async function serve(
 		return site.pageResponse(hit, 'HIT', Date.now() - t0, {
 			// the gated lane answered (tables not ready, or `lane=gate` forced it)
 			'x-cfw-lane': 'php-gate'
+		});
+	}
+
+	// a render needs the container, and compiling it inline is what a rebuild job exists to avoid
+	if (rebuildOpen(site) || (containerOwed(site) && startRebuild(site, 'container').ok)) {
+		await site.setAlarmAt(site.nowMs() + 1, true);
+		return warmingResponse({
+			stage: 'rebuilding',
+			retryAfterSeconds: 2,
+			request,
+			headers: { 'x-cfw-rebuild': 'running' }
 		});
 	}
 

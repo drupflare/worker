@@ -291,6 +291,10 @@ export function auditedRoute(
 		case '/__firstrun':
 			audited = params.get('force') === '1';
 			break;
+		// a status read is not recorded; each poll of a running job is, as an enable's is
+		case '/__rebuild':
+			audited = params.get('status') !== '1';
+			break;
 		// a part is not recorded: a dump of many parts would push every older entry out of the ring
 		case '/__restore-parts':
 			audited = action === 'begin' || action === 'commit' || action === 'abort';

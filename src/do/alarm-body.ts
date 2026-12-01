@@ -15,7 +15,7 @@ import { rearmPhase } from './alarm/rearm';
 import { reconcilePhase } from './alarm/reconcile';
 import { restorePhase } from './alarm/restore';
 import { restorePartsPhase } from './alarm/restore-parts';
-import { opsJobPhase, updbPhase } from './alarm/stepped';
+import { opsJobPhase, rebuildPhase, updbPhase } from './alarm/stepped';
 import { recordInDeployment } from './fleet';
 import { enterGrowthExempt, leaveGrowthExempt } from './growth/cap';
 import { fillBatchSize, sleepBudgetMs } from './levers';
@@ -34,6 +34,7 @@ const GATES: GatePhase[] = [
 	migratePhase,
 	updbPhase,
 	opsJobPhase,
+	rebuildPhase,
 	quarantinePhase,
 	migratePartialPhase,
 	autoscalePhase,

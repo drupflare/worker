@@ -88,6 +88,7 @@ const DIAGNOSTIC_ROUTES = new Set([
 	'/replica',
 	'/files',
 	'/enable',
+	'/rebuild',
 	'/fleet',
 	'/health',
 	'/setup/oidc'
@@ -118,6 +119,8 @@ export const OWNER_ROUTES = new Set([
 	// WordPress plugin and theme install, rollback and delete; the files it stores run as code
 	'/wp-packages',
 	'/enable',
+	// compiles the container or flushes every cache as a stepped job; writes the site's own caches
+	'/rebuild',
 	// site maintenance (cache purge, migration, fill); the owner token is per site, the flag is not
 	'/armfill',
 	'/invalidate',
@@ -228,6 +231,7 @@ export const DO_ROUTE: Record<string, string> = {
 	'/replica': '/__replica',
 	'/files': '/__files',
 	'/enable': '/__enable',
+	'/rebuild': '/__rebuild',
 	'/php': '/__php',
 	'/opcache': '/__opcache',
 	'/backend': '/__backend',

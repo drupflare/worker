@@ -151,6 +151,7 @@ automatic.
 
 - [Measurement Classes](measurement-classes.md): the four classes a number belongs to, and which instrument each allows.
 - [The Site Database](database.md): how the database every new site starts from is built.
+- [The Paged Interpreter](paged-interpreter.md): the second interpreter that pages its memory to SQLite for a stepped step that outgrows the isolate, what it measured and what a deployed read must settle.
 - [WordPress](wordpress.md): what runs, how it differs from Drupal, the measurements read so far, plugin evidence and where Joomla stands.
 - [Compatibility](compatibility.md): which Drupal codebases run, per codebase, from the corpus lane. It is generated from the Drupal corpus; WordPress compatibility is on the WordPress page.
 - [Limitations](limitations.md): what does not run, what runs differently, and the limit behind each.

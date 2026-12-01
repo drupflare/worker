@@ -135,6 +135,12 @@ Every variable and binding on the configuration pages, once each.
 | `CONTINUATION_POLLS`            | 9250000 (from `STEP_BUDGET_MS`)       | [Runtime](runtime.md#continuations)                      |
 | `CONTINUATION_STORE`            | `derived` (`plain`)                   | [Runtime](runtime.md#continuations)                      |
 | `CONTINUATION_TRACE`            | off (`1` logs each slice phase)       | [Runtime](runtime.md#continuations)                      |
+| `ELASTIC_TRIGGER`               | off (`refusal`, `always`)             | [Runtime](runtime.md#paged-interpreter)                  |
+| `ELASTIC_FRAMES`                | unset                                 | [Runtime](runtime.md#paged-interpreter)                  |
+| `ELASTIC_ARM`                   | `call`                                | [Runtime](runtime.md#paged-interpreter)                  |
+| `ELASTIC_STORE`                 | `tiered:8` (`derived`)                | [Runtime](runtime.md#paged-interpreter)                  |
+| `ELASTIC_CAP_MIB`               | 384                                   | [Runtime](runtime.md#paged-interpreter)                  |
+| `ELASTIC_SPILL_ROWS`            | 50000                                 | [Runtime](runtime.md#paged-interpreter)                  |
 | `GROWTH_HEADROOM_BYTES`         | 37748736                              | [Runtime](runtime.md#growth-governor)                    |
 | `GROWTH_MARGIN_BYTES`           | 4194304                               | [Runtime](runtime.md#growth-governor)                    |
 | `FILL_SETTLE_MS`                | 60,000                                | [Runtime](runtime.md)                                    |

@@ -181,6 +181,11 @@
 					"description": "The four classes a number belongs to, and what each class allows an instrument to do."
 				},
 				{
+					"title": "The Paged Interpreter",
+					"path": "docs/architecture/paged-interpreter.md",
+					"description": "The second interpreter that pages its memory to SQLite for a stepped step that outgrows the isolate."
+				},
+				{
 					"title": "WordPress",
 					"path": "docs/architecture/wordpress.md",
 					"description": "What runs, how it differs from Drupal, the measurements read so far, plugin evidence and where Joomla stands."

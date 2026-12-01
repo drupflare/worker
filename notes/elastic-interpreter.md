@@ -44,3 +44,7 @@ A route whose native demand on a fresh interpreter exceeds the isolate's capacit
 ## Where the pieces are
 
 `experiments/elastic-tier/` holds the build, the size matrix, the compression timings, the timing spec, and copies of the pager, the binary wrapper and the executor, with the steps to restore them. The earlier gmux probe that paged 64 to 256 MiB strings on a translated 44 MB module read 20 to 62 s per paged Thunder render with CPU-limit resets (read from its notes, not re-measured here).
+
+## Reopened 2026-11-30
+
+The mechanism above is closed for the unsliced, inline build. A call-shaped build, a tiered store and the continuation cut are wired as an opt-in arm: see [The Paged Interpreter](../docs/architecture/paged-interpreter.md). Continuations answer the wall-time reasons; the memory reasons (compiled module size, a native heap beside the translated one) are deployed unknowns listed there.

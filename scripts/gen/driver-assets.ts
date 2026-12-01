@@ -122,7 +122,7 @@ export const MODULES: ModuleRow[] = [
 		src: DRUPFLARE_SRC,
 		mount: 'modules/custom/drupflare',
 		parts: MODULE_PARTS,
-		skip: ['src/Wp']
+		skip: ['src/Wp', 'src/Joomla']
 	},
 	// drupflare/stream-http, read from the SIBLING REPO rather than copied under drupal/.
 	//
@@ -168,10 +168,23 @@ export const WORDPRESS_MODULES: ModuleRow[] = [
 	}
 ];
 
+/**
+ * The Joomla database driver, the bridge it talks through and the shim classes, under `cfw/`.
+ *
+ * `Joomla/autoload.php` finds the bridge at `../Wp` by directory, so the two keep their names and
+ * stay siblings. Nothing lands inside Joomla's own tree, which the tree pack owns.
+ */
+export const JOOMLA_MODULES: ModuleRow[] = [
+	{ src: `${DRUPFLARE_SRC}/src/Joomla`, mount: 'cfw/Joomla' },
+	{ src: `${DRUPFLARE_SRC}/src/Wp`, mount: 'cfw/Wp', parts: ['Bridge.php'] },
+	{ src: `${DRUPFLARE_SRC}/src`, mount: 'cfw/lib', parts: SHIM_CLASSES }
+];
+
 /** the module set each CMS packs */
 const CMS_MODULES: Partial<Record<Cms, ModuleRow[]>> = {
 	drupal: MODULES,
-	wordpress: WORDPRESS_MODULES
+	wordpress: WORDPRESS_MODULES,
+	joomla: JOOMLA_MODULES
 };
 
 /**

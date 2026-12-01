@@ -317,9 +317,9 @@ describe('a module row can skip subtrees another CMS owns', () => {
 	it('is set on the two Drupal rows, so the CMS-owned code under src stays out of the pack', async () => {
 		const skips = Object.fromEntries(DRUPAL_MODULES.map((row) => [row.mount, row.skip ?? []]));
 		expect(skips['modules/custom/cfw_do_sqlite']).toEqual(['src/Sql']);
-		expect(skips['modules/custom/drupflare']).toEqual(['src/Wp']);
+		expect(skips['modules/custom/drupflare']).toEqual(['src/Wp', 'src/Joomla']);
 		const paths = Object.keys(await buildDriverAssets());
-		expect(paths.filter((p) => /\/src\/(Sql|Wp)\//.test(p))).toEqual([]);
+		expect(paths.filter((p) => /\/src\/(Sql|Wp|Joomla)\//.test(p))).toEqual([]);
 	});
 });
 
@@ -467,12 +467,14 @@ describe('the build packs the CMS the shipping config selects', () => {
 		expect([...CMS_VALUES]).toEqual(['drupal', 'wordpress', 'joomla']);
 	});
 
-	it('accepts wordpress and joomla by name but refuses to pack a CMS with no module set', async () => {
+	it('accepts wordpress and joomla by name, and every CMS in the list has a module set to pack', async () => {
 		for (const name of ['wordpress', 'joomla'] as const) {
 			expect(cmsSelection(name)).toBe(name);
 			expect(buildCms(name)).toBe(name);
 		}
-		await expect(buildDriverAssets('joomla')).rejects.toThrow(/no module set/);
+		for (const name of CMS_VALUES) {
+			expect(Object.keys(await buildDriverAssets(name)).length, name).toBeGreaterThan(0);
+		}
 	});
 
 	it('keeps the Drupal outputs where the edge reads them and puts other CMSs under assets', () => {

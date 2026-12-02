@@ -1,13 +1,20 @@
 import { runDurableObjectAlarm } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { fillOne } from '../../src/do/fill';
 import { GrowthRefused, syncGrowthCap } from '../../src/do/growth/cap';
 import { takeSpareMemory } from '../../src/do/isolate';
-import { REBUILD_JOB, containerOwed, lastRebuild, rebuildJob } from '../../src/do/rebuild';
+import {
+	REBUILD_JOB,
+	claimRebuildKind,
+	containerOwed,
+	lastRebuild,
+	rebuildJob
+} from '../../src/do/rebuild';
 import type { StepJob } from '../../src/do/stepper';
 import { BOOT_KERNEL, drupalOp } from '../../src/drupal/php/site';
 import { updbUnit } from '../../src/drupal/php/updb';
 import { PACKED_TABLE } from '../../src/elastic/packed-store';
+import { enabledModules } from '../../src/ops/reconcile';
 import { FIRST_RUN_KEY } from '../../src/ops/setup-page';
 import { elasticArm } from '../../src/runtime/elastic-binary-call';
 import { differing, digestTables, type TableDigest } from '../helpers/db-digest';
@@ -48,6 +55,11 @@ const PAGED = {
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 /** the asset query string a flush resets; a time-based value that differs on every flush */
 const NOISE_KEYS = new Set(['state/asset.css_js_query_string']);
+
+// a paged case leaves its memory kept, and the next flat boot in this isolate would claim it
+beforeEach(() => {
+	takeSpareMemory();
+});
 
 const vars = (site: ServeDo) => site.env as unknown as Record<string, string | undefined>;
 const host = (site: ServeDo) => site as any;
@@ -128,10 +140,29 @@ function reset(site: ServeDo): void {
 	syncGrowthCap(host(site));
 }
 
+const HOUR_MS = 3_600_000;
+const alarmsHeld = new WeakSet<object>();
+
+/**
+ * Pushes every alarm the object arms an hour out, so only `alarms()` fires one. The pool fires a
+ * due alarm by itself, and a firing it starts overlaps the one a spec forces on the same job
+ * (a platform alarm never overlaps itself), which resurrects a closed job or runs a slice twice.
+ */
+async function holdAlarms(site: ServeDo): Promise<void> {
+	await site.ctx.storage.deleteAlarm();
+	host(site).alarmDueMs = undefined;
+	const raw = site.ctx.storage;
+	if (alarmsHeld.has(raw)) return;
+	alarmsHeld.add(raw);
+	const arm = raw.setAlarm.bind(raw);
+	raw.setAlarm = (at: number) => arm(Math.max(at, Date.now() + HOUR_MS));
+}
+
 /** a migrated site, claimed unless `claim` is false */
 async function install(site: ServeDo, claim = true): Promise<void> {
 	reset(site);
 	await site.fetch(new Request('https://do.local/__migrate?all=1'));
+	await holdAlarms(site);
 	if (!claim) return;
 	const res = await site.fetch(
 		new Request('https://do.local/__firstrun', {
@@ -157,6 +188,8 @@ async function native(site: ServeDo, kind: 'container' | 'flush'): Promise<void>
 	host(site).dropInterpreter();
 	takeSpareMemory();
 	if (kind === 'container') {
+		// an image boot carries its own container, so the emptied row would rebuild nothing
+		vars(site)['BOOT_IMAGE'] = '0';
 		site.sql.exec('DELETE FROM cache_container');
 		await host(site).runJson(BOOT_KERNEL);
 		return;
@@ -252,12 +285,45 @@ function expectEqual(got: Arm[], want: Arm[], flush: boolean): void {
 	}
 }
 
+/** the parts of a held job a failing expectation needs to name the state it stopped in */
+const jobState = (job: StepJob | undefined) =>
+	job && {
+		next: job.next,
+		total: job.plan.length,
+		attempt: job.attempt,
+		failure: job.failure,
+		cont: job.cont && { slices: job.cont.slices, paged: job.cont.paged !== undefined }
+	};
+
+/** what each firing of the last `alarms()` run did, so a failure names where the job stopped */
+let firingLog: unknown[] = [];
+
+/** the firing trace as a failure message */
+const trace = () => JSON.stringify(firingLog);
+
 /** drives the alarm until the job is gone or `limit` firings have run */
 async function alarms(stub: DurableObjectStub, limit = 12) {
+	firingLog = [];
 	for (let i = 0; i < limit; i++) {
-		await runDurableObjectAlarm(stub);
-		const open = await inObject(stub, (site: ServeDo) => rebuildJob(host(site)) !== undefined);
-		if (!open) return i + 1;
+		const ran = await runDurableObjectAlarm(stub);
+		const state = await inObject(stub, async (site: ServeDo) => {
+			const job = rebuildJob(host(site));
+			const outcome = host(site).lastAlarmOutcome?.rebuild;
+			return {
+				ran,
+				open: job !== undefined,
+				job: jobState(job),
+				answered: outcome && {
+					status: outcome.status,
+					why: outcome.why,
+					error: outcome.error
+				},
+				last: lastRebuild(host(site)),
+				alarmAt: await site.ctx.storage.getAlarm()
+			};
+		});
+		firingLog.push(state);
+		if (!state.open) return i + 1;
 	}
 	return limit;
 }
@@ -472,6 +538,43 @@ describe('requests while a rebuild is stored', () => {
 			expect(out.during.text).toContain('rebuilding');
 			expect(out.done).toEqual([200]);
 			expect(out.after.status, out.after.text).toBe(200);
+		},
+		TIMEOUT
+	);
+
+	it(
+		'reports the open job and the last outcome under rebuild in /serve-stats',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await install(site);
+				Object.assign(vars(site), { REBUILD_STEPPED: '1', STEP_FLOOR_MS: '1' });
+				host(site).dropInterpreter();
+				const stats = async () =>
+					(
+						(await (
+							await site.fetch(new Request('https://do.local/__serve-stats'))
+						).json()) as any
+					).rebuild;
+				const idle = await stats();
+				host(site).metaSet(
+					'step_job',
+					JSON.stringify({
+						name: REBUILD_JOB,
+						plan: ['rebuild_container'],
+						next: 0,
+						startedAt: Date.now()
+					})
+				);
+				const open = await stats();
+				const done = await drive(site, 'container');
+				return { idle, open, done: done.map((d) => d.status), ended: await stats() };
+			});
+			expect(out.idle).toEqual({ job: null, last: null });
+			expect(out.open.job.name).toBe(REBUILD_JOB);
+			expect(out.open.last).toBeNull();
+			expect(out.done).toEqual([200]);
+			expect(out.ended.job).toBeNull();
+			expect(out.ended.last).toMatchObject({ state: 'done', kind: 'container' });
 		},
 		TIMEOUT
 	);
@@ -707,9 +810,18 @@ async function heldClaim(stub: DurableObjectStub, set: Record<string, string>) {
 	});
 }
 
-/** the parts of a held job a failing expectation needs to name the state it stopped in */
-const jobState = (job: StepJob | undefined) =>
-	job && { next: job.next, total: job.plan.length, attempt: job.attempt, failure: job.failure };
+/** why a claim answers 503: the job it would start, the container rows and the modules it owes */
+function owedState(site: ServeDo) {
+	const modules = enabledModules(site.sql);
+	return {
+		starts: claimRebuildKind(host(site)),
+		rows: containerOf(site).length,
+		driverOn: modules?.includes('cfw_do_sqlite'),
+		drupflareOn: modules?.includes('drupflare'),
+		job: jobState(rebuildJob(host(site))),
+		last: lastRebuild(host(site))
+	};
+}
 
 /** the claim once the job has ended: its answer and the site it leaves */
 async function finishClaim(stub: DurableObjectStub) {
@@ -721,6 +833,7 @@ async function finishClaim(stub: DurableObjectStub) {
 			body,
 			job: rebuildJob(host(site)),
 			last: lastRebuild(host(site)),
+			owed: owedState(site),
 			claimed: res.status === 200 ? await claimedOf(site) : undefined
 		};
 	});
@@ -739,9 +852,10 @@ describe("the first run's module install as a stepped job", () => {
 			expect(held.body['error']).toBe('rebuilding');
 			expect(held.job).toBe(REBUILD_JOB);
 			expect(held.claimed).toBeNull();
-			expect(await alarms(stub)).toBeLessThan(12);
+			const settled = await alarms(stub);
+			expect(settled, trace()).toBeLessThan(12);
 			const done = await finishClaim(stub);
-			expect(done.status).toBe(200);
+			expect(done.status, JSON.stringify({ trace: firingLog, owed: done.owed })).toBe(200);
 			expect(done.body['ok']).toBe(true);
 			const want = await plain();
 			const claimed = done.claimed!;
@@ -773,7 +887,8 @@ describe("the first run's module install as a stepped job", () => {
 			});
 			expect(held.status).toBe(503);
 			expect(held.body['adminPass']).toBeUndefined();
-			expect(await alarms(stub)).toBeLessThan(12);
+			const settled = await alarms(stub);
+			expect(settled, trace()).toBeLessThan(12);
 			const first = await inObject(stub, async (site: ServeDo) => {
 				const res = await claimPost(site, '', { siteName: 'Rebuild' });
 				return { status: res.status, body: (await res.json()) as Record<string, any> };
@@ -801,12 +916,13 @@ describe("the first run's module install as a stepped job", () => {
 			const held = await heldClaim(stub, { ...PAGED, ELASTIC_TRIGGER: 'always' });
 			expect(held.status).toBe(503);
 			const firings = await alarms(stub, 40);
-			expect(firings, 'the install did not cut twice').toBeGreaterThanOrEqual(3);
+			expect(firings, `the install did not cut twice: ${trace()}`).toBeGreaterThanOrEqual(3);
 			const done = await finishClaim(stub);
 			expect(
 				done.status,
 				JSON.stringify({
 					firings,
+					trace: firingLog,
 					body: done.body,
 					job: jobState(done.job),
 					last: done.last
@@ -857,11 +973,28 @@ describe("the first run's module install as a stepped job", () => {
 				container: containerOf(site),
 				digest: digestTables(site)
 			}));
-			expect(failed.last?.['state']).toBe('failed');
-			expect(failed.held).toBeUndefined();
+			expect(failed.last?.['state'], trace()).toBe('failed');
+			expect(failed.held, trace()).toBeUndefined();
 			expect(failed.claimed).toBeNull();
 			// the module install can clear the container row in a cut that committed before the failure
 			expect(failed.container.length).toBeLessThanOrEqual(1);
+
+			// retryable: the same isolate runs the claim again under a budget that holds
+			const retried = await inObject(stub, async (site: ServeDo) => {
+				for (const key of Object.keys(failing)) delete vars(site)[key];
+				Object.assign(vars(site), PAGED, { ELASTIC_TRIGGER: 'always' });
+				host(site).dropInterpreter();
+				takeSpareMemory();
+				return (await claimPost(site)).status;
+			});
+			expect(retried).toBe(503);
+			const firings = await alarms(stub, 40);
+			const done = await finishClaim(stub);
+			expect(
+				done.status,
+				JSON.stringify({ firings, trace: firingLog, body: done.body, last: done.last })
+			).toBe(200);
+			expect(done.claimed?.state).toMatchObject({ adminOk: true });
 		},
 		TIMEOUT
 	);
@@ -900,7 +1033,8 @@ describe('the automatic starts', () => {
 			expect(held.rebuild).toBe('running');
 			expect(Number(held.retryAfter)).toBeGreaterThanOrEqual(1);
 			expect(held.job).toBe(REBUILD_JOB);
-			expect(await alarms(stub)).toBeLessThan(12);
+			const settled = await alarms(stub);
+			expect(settled, trace()).toBeLessThan(12);
 			const after = await inObject(stub, async (site: ServeDo) => {
 				const res = await site.fetch(new Request('https://do.local/__serve?path=/&edge=0'));
 				return {
@@ -975,16 +1109,23 @@ describe('the automatic starts', () => {
 			expect(held.rebuild).toBe('running');
 			expect(held.body['error']).toBe('rebuilding');
 			expect(held.job).toBe(REBUILD_JOB);
-			expect(await alarms(stub)).toBeLessThan(12);
+			const settled = await alarms(stub);
+			expect(settled, trace()).toBeLessThan(12);
 			const after = await inObject(stub, async (site: ServeDo) => {
 				const res = await claim(site);
 				return {
 					status: res.status,
 					ok: ((await res.json()) as Record<string, any>)['ok'],
-					rows: containerOf(site).length
+					rows: containerOf(site).length,
+					owed: owedState(site)
 				};
 			});
-			expect(after).toEqual({ status: 200, ok: true, rows: 1 });
+			const { owed, ...answer } = after;
+			expect(answer, JSON.stringify({ trace: firingLog, owed })).toEqual({
+				status: 200,
+				ok: true,
+				rows: 1
+			});
 		},
 		TIMEOUT
 	);
@@ -1008,6 +1149,82 @@ describe('the automatic starts', () => {
 			expect(out.rebuild).toBeNull();
 			expect(out.job).toBeUndefined();
 			expect(out.rows).toBe(1);
+		},
+		TIMEOUT
+	);
+});
+
+describe('the admin routes that boot a kernel', () => {
+	const routes: Record<string, [string, RequestInit]> = {
+		'/__enable': ['/__enable?module=ab_missing_module', {}],
+		'/__updb': ['/__updb', { method: 'POST' }],
+		'/__ops': ['/__ops?op=status', {}]
+	};
+
+	for (const [name, [path, init]] of Object.entries(routes)) {
+		it(
+			`${name} starts the rebuild job and holds with a 503 when the container is missing, instead of compiling inline`,
+			async () => {
+				const out = await inObject(freshSite(), async (site: ServeDo) => {
+					await install(site);
+					Object.assign(vars(site), { REBUILD_STEPPED: '1', STEP_FLOOR_MS: '1' });
+					host(site).dropInterpreter();
+					site.sql.exec('DELETE FROM cache_container');
+					const res = await site.fetch(new Request(`https://do.local${path}`, init));
+					await res.text();
+					return {
+						status: res.status,
+						rebuild: res.headers.get('x-cfw-rebuild'),
+						retryAfter: Number(res.headers.get('retry-after')),
+						job: rebuildJob(host(site))?.name,
+						rows: containerOf(site).length,
+						booted: host(site).php !== undefined
+					};
+				});
+				expect(out.status).toBe(503);
+				expect(out.rebuild).toBe('running');
+				expect(out.retryAfter).toBeGreaterThanOrEqual(1);
+				expect(out.job).toBe(REBUILD_JOB);
+				expect(out.rows).toBe(0);
+				expect(out.booted).toBe(false);
+			},
+			TIMEOUT
+		);
+
+		it(
+			`${name} with the var off boots as before: no job, no hold header`,
+			async () => {
+				const out = await inObject(freshSite(), async (site: ServeDo) => {
+					await install(site);
+					host(site).dropInterpreter();
+					site.sql.exec('DELETE FROM cache_container');
+					const res = await site.fetch(new Request(`https://do.local${path}`, init));
+					await res.text();
+					return {
+						rebuild: res.headers.get('x-cfw-rebuild'),
+						job: rebuildJob(host(site))
+					};
+				});
+				expect(out.rebuild).toBeNull();
+				expect(out.job).toBeUndefined();
+			},
+			TIMEOUT
+		);
+	}
+
+	it(
+		'with the container present and the var on a route boots without a job',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await install(site);
+				Object.assign(vars(site), { REBUILD_STEPPED: '1', STEP_FLOOR_MS: '1' });
+				host(site).dropInterpreter();
+				const res = await site.fetch(new Request('https://do.local/__ops?op=status'));
+				await res.text();
+				return { status: res.status, job: rebuildJob(host(site)) };
+			});
+			expect(out.status).toBe(200);
+			expect(out.job).toBeUndefined();
 		},
 		TIMEOUT
 	);

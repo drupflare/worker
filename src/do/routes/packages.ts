@@ -27,7 +27,7 @@ import { GIT_TOKEN_HEADER } from '../git/handler';
 import { GROWTH_REFUSED_HEADER } from '../growth/cap';
 import { installLockPost, installLockRollback } from '../install-lock';
 import { lazyMountBytes } from '../lazy-mount';
-import { rebuildJob } from '../rebuild';
+import { holdForRebuild, rebuildJob } from '../rebuild';
 import {
 	ENABLE_PLAN_PHP,
 	abandonStepJob,
@@ -493,6 +493,10 @@ export async function enable(
 	}
 	// a cut step restores its checkpoint, which holds the booted kernel, so it boots nothing here
 	const resuming = !wantVerify && name !== '' && readStepJob(site, name)?.cont !== undefined;
+	if (!wantVerify && name !== '' && !resuming) {
+		const held = await holdForRebuild(site);
+		if (held) return held;
+	}
 	// an install runs on a fresh interpreter: linear memory only grows, and an enable ends at 92.2
 	// MB fresh against 110.6 MB after four renders (`keep=1` reproduces the failing order)
 	const keepInterpreter = url.searchParams.get('keep') === '1';

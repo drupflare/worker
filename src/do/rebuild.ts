@@ -149,6 +149,24 @@ export function startRebuild(
 	return { ok: true, job };
 }
 
+/**
+ * The 503 a route that boots a kernel answers while a rebuild job is stored, or right after it
+ * starts one because the container is owed, so the compile runs as the job and not inline. Undefined
+ * when the route may boot. `owed` is the kind the caller already worked out (a claim's install).
+ */
+export async function holdForRebuild(
+	site: SitePhpDurableObject,
+	owed: RebuildKind | undefined = containerOwed(site) ? 'container' : undefined
+): Promise<Response | undefined> {
+	if (!rebuildOpen(site) && !(owed !== undefined && startRebuild(site, owed).ok))
+		return undefined;
+	await site.setAlarmAt(site.nowMs() + 1, true);
+	return Response.json(
+		{ ok: false, error: 'rebuilding', how: 'the container is being compiled; retry shortly' },
+		{ status: 503, headers: { 'retry-after': '2', 'x-cfw-rebuild': 'running' } }
+	);
+}
+
 /** what one advance of a rebuild job answers */
 export interface RebuildAnswer {
 	status: number;

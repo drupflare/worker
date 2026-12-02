@@ -61,7 +61,7 @@ import { wordpressClaim, type WordpressClaim } from '../../wordpress/claim';
 import { DEPLOYMENT_RECORDED_KEY } from '../keys';
 import { migrateEngine } from '../levers';
 import { OPS_DRIVERS } from '../limits';
-import { claimRebuildKind, rebuildOpen, startRebuild } from '../rebuild';
+import { claimRebuildKind, holdForRebuild } from '../rebuild';
 import { dropHeapImages } from '../reconcile';
 import type { Payload, Row } from '../types';
 
@@ -499,6 +499,8 @@ export async function updb(
 	if (request.method !== 'POST') {
 		return Response.json(updbStatus(site.sql));
 	}
+	const held = await holdForRebuild(site);
+	if (held) return held;
 	// not gated: the router already holds the gate, and taking it again deadlocks
 	// `run` is the spelling the Operate page sends for a beat; never repurpose an existing verb
 	const action = url.searchParams.get('action');
@@ -554,6 +556,8 @@ export async function ops(
 	request: Request,
 	url: URL
 ): Promise<Response> {
+	const held = await holdForRebuild(site);
+	if (held) return held;
 	const registry = await site.runJson(OPS_REGISTRY);
 	if (!registry?.ok) {
 		return Response.json(registry ?? { ok: false, error: 'no reply' }, {
@@ -805,18 +809,8 @@ export async function firstrun(
 
 	// a claim boots the kernel, and the module install it runs reboots that kernel, compiling the
 	// container: the first run's peak, so it runs as the rebuild job when one is owed
-	const owed = wordpress ? undefined : claimRebuildKind(site);
-	if (!wordpress && (rebuildOpen(site) || (owed !== undefined && startRebuild(site, owed).ok))) {
-		await site.setAlarmAt(site.nowMs() + 1, true);
-		return Response.json(
-			{
-				ok: false,
-				error: 'rebuilding',
-				how: 'the container is being compiled; retry shortly'
-			},
-			{ status: 503, headers: { 'retry-after': '2', 'x-cfw-rebuild': 'running' } }
-		);
-	}
+	const held = wordpress ? undefined : await holdForRebuild(site, claimRebuildKind(site));
+	if (held) return held;
 
 	// the claim's first invocations come from the front worker; the CPU limit is per invocation, so
 	// caches fill and the install runs here

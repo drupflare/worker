@@ -34,6 +34,7 @@ import { DEMAND_WINDOWS_KEY, MAIL_FAILURES_KEY } from './keys';
 import { lazyMountBytes } from './lazy-mount';
 import { alarmShape } from './levers';
 import { LANE_TIMING_RING, RECENT_ERROR_STACK_CHARS, RECENT_ERRORS_MAX } from './limits';
+import { lastRebuild, rebuildJob } from './rebuild';
 import { updbActive } from './reconcile';
 import { laneOf, roleName } from './replica/role';
 import type { ErrorNote, Payload } from './types';
@@ -137,6 +138,8 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		lastGoverned: site.lastGoverned ?? null,
 		// the paged re-runs of refused serve renders, and the classes that were not re-run
 		serveRetry: site.serveRetry ?? null,
+		// the stored rebuild job and how the last one ended; null while there is none
+		rebuild: { job: rebuildJob(site) ?? null, last: lastRebuild(site) ?? null },
 		// the durable log: still readable after the object restarted (`growthRefusals` is the count)
 		growthRefusalLog: readGrowthLog(site.sql),
 		// the stored record of the last abort of the fresh-first registry

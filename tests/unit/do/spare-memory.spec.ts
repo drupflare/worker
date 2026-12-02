@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { keepSpareMemory, spareMemoryBytes, takeSpareMemory } from '../../../src/do/isolate';
+import {
+	keepSpareMemory,
+	markFixedMemory,
+	spareMemoryBytes,
+	takeSpareMemory
+} from '../../../src/do/isolate';
 
 const interpreter = (pages: number) => ({
 	binary: { wasmMemory: new WebAssembly.Memory({ initial: pages, maximum: 65_536 }) }
@@ -55,6 +60,17 @@ describe('the spare memory slot', () => {
 		expect(takeSpareMemory(1100)).toBeUndefined();
 		expect(spareMemoryBytes()).toBe(1200 * 65_536);
 		expect(takeSpareMemory()).toBe(php.binary.wasmMemory);
+	});
+
+	it('does not keep a fixed-size memory, which a boot cannot grow to its own size', () => {
+		takeSpareMemory();
+		const php = {
+			binary: { wasmMemory: new WebAssembly.Memory({ initial: 512, maximum: 512 }) }
+		};
+		markFixedMemory(php.binary.wasmMemory);
+		keepSpareMemory(php);
+		expect(spareMemoryBytes()).toBe(0);
+		expect(takeSpareMemory()).toBeUndefined();
 	});
 
 	it('ignores a drop that carried no memory', () => {

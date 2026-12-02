@@ -27,10 +27,20 @@ const residentInterpreters = new Map<string, WeakRef<object>>();
 const spareMemory = new MemoryPool();
 const SPARE_KEY = 'interpreter';
 
+const fixedMemories = new WeakSet<WebAssembly.Memory>();
+
+/** marks a memory whose maximum equals its start size, which a boot cannot grow to its own size */
+export function markFixedMemory(memory: WebAssembly.Memory): void {
+	fixedMemories.add(memory);
+}
+
 /** remembers a dropped interpreter's memory for the next boot; nothing may run in it afterwards */
 export function keepSpareMemory(php: object | undefined): void {
 	const memory = (php as { binary?: { wasmMemory?: unknown } } | undefined)?.binary?.wasmMemory;
 	if (!(memory instanceof WebAssembly.Memory)) return;
+	// a paged interpreter dropped by a failed slice reaches here before its session clears it, and
+	// a flat boot claiming it would grow past its fixed maximum
+	if (fixedMemories.has(memory)) return;
 	// the arena is handed to its next owner, never to the spare pool, which has no owner to check
 	if (isArena(memory)) {
 		releaseArena(memory);

@@ -14,7 +14,7 @@ import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
 import { GrowthRefused } from './growth/cap';
 import { effectsSince } from './growth/retry';
-import { isolateResidency } from './isolate';
+import { isolateResidency, markFixedMemory } from './isolate';
 
 const MIB = 1_048_576;
 const PAGE = 65_536;
@@ -183,6 +183,7 @@ export function startPaged(
 	};
 	const physical = physicalPagesFor(layout, config.frames);
 	const memory = new WebAssembly.Memory({ initial: physical, maximum: physical });
+	markFixedMemory(memory);
 	let spill: SqlBlockSpill | undefined;
 	let store: PageStore;
 	if (config.store.kind === 'tiered') {

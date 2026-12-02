@@ -99,6 +99,15 @@ boot, because a reused memory starts large and a drop cannot shrink it; without 
 every invocation. Interleaved speed against the defined-memory binary: 0.984 and 0.995 (A/A 0.998).
 `/serve-stats` reports `heapsReused` and `spareMemoryBytes`.
 
+**The paged interpreter's memory is never kept as the spare.** `startPaged()` builds it with `maximum`
+equal to `initial` (the frame count, below the 1,024-page boot size), so `MemoryPool.claim()` growing
+it to a flat boot's size throws `RangeError: WebAssembly.Memory.grow(): Maximum memory size exceeded`
+(`reuse.js:62`, via `takeSpareMemory()`). `session.end()` cleared the handle, but a failed slice drops
+the interpreter first (`continuation.ts:692`, `advanceRebuild`'s catch), so the failed paged case left
+its memory kept and the next boot in the isolate threw. Measured 2026-12-01 on paisley: the first case
+after each failing paged case in `rebuild-step.spec.ts` died at 2 to 3 ms. `markFixedMemory()` in
+`src/do/isolate.ts` makes `keepSpareMemory()` skip such a memory.
+
 **The pressure-buffer trick it replaced was watching the wrong object.** `collectByPressure()` allocated
 48 MiB to provoke a collection and read success off a `WeakRef` to the small `{php, binary, out}`
 wrapper. The wrapper dies in a scavenge while the heap needs a full collection, so it reported `freed`
@@ -646,8 +655,12 @@ and shutdown functions, output-buffer callbacks and `header_register_callback` f
 
 - Shutdown functions run in registration order, and one registered during shutdown runs after all the
   others. A shutdown function that exits skips the rest of the list.
-- A shutdown function registered in a run that returned normally stays queued and fires at the next
-  exit, in whichever run that is. A fatal (ret 1) or an uncaught exception (ret 2) runs none.
+- A shutdown function registered in a run that returned normally stayed queued on the builds up to
+  the 2026-11-23 pin and fired at the next exit. The 2026-11-30 pin (artifact 15406740181) frees it
+  with the run, so it never fires later; a parked resume keeps the list. Measured n=3 on each: the
+  exit-lifecycle spec passes on the `pibfix1` and `ci1` builds and failed four cases on the new pin,
+  and an interpreter that had served one page answered the next exit page with `the park ended absent`.
+  A fatal (ret 1) or an uncaught exception (ret 2) runs none.
 - Output-buffer callbacks run after the shutdown functions, over everything the shutdown functions
   printed. A reply echoed from a shutdown function lands inside the buffer unless the buffers are
   flushed first.
@@ -656,8 +669,10 @@ and shutdown functions, output-buffer callbacks and `header_register_callback` f
 
 The harness answer is `cfw_reply_arm()` in `src/site/php/exit-reply.php`, included in every fragment
 that carries `PW_SERVE_INLINE` and called by `render/page.php` (the fill and served-page render). It
-keeps the closure in a global and registers a named hook once per 16 arms until one has fired, so a
-render that returns normally leaves no closure behind. On exit the hook queues the printing function
+keeps the closure in a global and registers a named hook on every arm, so a render that returns
+normally leaves no closure behind. It registered once per 16 arms until 2026-12-01; that read as
+a fault only after the pin change, and a boot image made it show on the first request, because the
+image carries the arm counter the bake left at 14 and not the shutdown list. On exit the hook queues the printing function
 (last in the list), which flushes every buffer above the harness's own level, prints
 `EXIT_REPLY_MARK` and then the reply JSON. The reply has the page shape: status, headers and cookies
 from `http_response_code()` and `headers_list()`, `cacheTags` empty (so the fill never stores it), an

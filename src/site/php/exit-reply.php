@@ -48,7 +48,6 @@ function cfw_exit_fields(): array
  */
 function cfw_reply_hook(): void
 {
-	$GLOBALS['__cfw_reply_hook'] = 0;
 	register_shutdown_function('cfw_reply_exit');
 }
 
@@ -69,9 +68,9 @@ function cfw_reply_exit(): void
  * where the page PHP printed stops.
  *
  * The hook is a named function and the closure sits in a global, so a render that returns
- * normally leaves no closure behind for the next one. The hook is registered again every 16th
- * arm until one has run: a shutdown function that itself calls exit() skips the rest of the
- * list, this hook included, and without that the hook would stay lost.
+ * normally leaves no closure behind for the next one. Every arm registers the hook: the pinned
+ * interpreter frees the user shutdown functions of an earlier run, so a hook registered by one
+ * render is gone when the next one exits. A parked resume keeps the list.
  *
  * @param Closure $build
  *   Takes true when PHP ended in exit() and returns the reply array.
@@ -111,11 +110,6 @@ function cfw_reply_arm(Closure $build): Closure
 		echo json_encode($reply);
 	};
 	$GLOBALS['__cfw_reply'] = $emit;
-	$left = $GLOBALS['__cfw_reply_hook'] ?? 0;
-	if ($left <= 0) {
-		register_shutdown_function('cfw_reply_hook');
-		$left = 16;
-	}
-	$GLOBALS['__cfw_reply_hook'] = $left - 1;
+	register_shutdown_function('cfw_reply_hook');
 	return $emit;
 }

@@ -132,16 +132,7 @@ describe.skipIf(skip)('exit() on the pinned interpreter', () => {
 		expect(got.out).toBe('main;A;B;A2;');
 	});
 
-	it('runs a shutdown function once, on the first exit after it was registered', async () => {
-		const php = boot();
-		await php.run('<?php register_shutdown_function(function () { echo "S;"; }); echo "one";');
-		expect((await php.run('<?php echo "two"; exit(0);')).out).toBe('twoS;');
-		expect((await php.run('<?php echo "three"; exit(0);')).out).toBe('three');
-	});
-
-	// the wanted behaviour, which the build cannot give until pib_run frees the user shutdown
-	// functions at the start of a run that is not a parked resume; it passes when that lands
-	it.fails('does not run a shutdown function an earlier run registered', async () => {
+	it('does not run a shutdown function an earlier run registered', async () => {
 		const php = boot();
 		await php.run('<?php register_shutdown_function(function () { echo "S;"; }); echo "one";');
 		expect((await php.run('<?php echo "two"; exit(0);')).out).toBe('two');

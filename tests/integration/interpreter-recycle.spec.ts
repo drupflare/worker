@@ -1310,4 +1310,38 @@ describe('a served page whose PHP ends in exit()', () => {
 		},
 		REQUEST_TIMEOUT
 	);
+
+	// the pin frees a run's shutdown functions, so every arm has to register its own hook; an
+	// interpreter that already served a page (or restored a boot image that did) failed here
+	it(
+		'answers the 500 page after the interpreter already served a page, twice in a row',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await provision(site);
+				const inst = await site.ensurePhp();
+				await serveDirect(site, '/', '&inline=1&edge=0');
+				const fatal = (php: string) =>
+					php.replace(
+						'$response = cfw_serve(',
+						'_drupal_exception_handler(new Exception("cfw exit probe")); $response = cfw_serve('
+					);
+				let armed = true;
+				wrapPibRun(inst, (code, real) => real(armed ? patchRender(code, fatal) : code));
+				const first = await serveDirect(site, '/filter/tips', '&inline=1&edge=0');
+				const second = await serveDirect(site, '/filter/tips', '&inline=1&edge=0');
+				armed = false;
+				const exited = Number((await stats(site)).exitedRuns);
+				const next = await serveDirect(site, '/filter/tips', '&inline=1&edge=0');
+				return { first, second, exited, next };
+			});
+
+			for (const served of [out.first, out.second]) {
+				expect(served.status).toBe(500);
+				expect(served.body).toContain('The website encountered an unexpected error');
+			}
+			expect(out.exited).toBe(2);
+			expect(out.next.status).toBe(200);
+		},
+		REQUEST_TIMEOUT
+	);
 });

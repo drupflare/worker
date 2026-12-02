@@ -127,7 +127,17 @@ The earlier build ended in four deployed runs. Run 1 refused nothing. Run 2 esca
 
 ## Varbase
 
-Varbase has not run on any part of Keel. Its first render needs about 95 MiB of heap, which is the point where the governor refuses at its 108 MiB cap. The deployed varbase runs failed first in `/__firstrun`, which runs flat, so the serve-path re-run does not cover it. Before a varbase read can say anything, its first run, its cache flush and its module enables have to be pageable, and a varbase fixture has to render at all.
+On 2026-12-01, a paid-account smoke used the pinned call arm, 800 frames, the shared arena
+(`KEEL_ONE_MEMORY=1`) and the existing checkpoint writer. The first run reached the paged claim
+with one lost slice and no committed cut. Before the run was stopped, observability returned four
+object invocations marked `exceededWallTime`, two marked `exception`, four isolate-memory reset
+messages and four storage-timeout reset messages. This was one run; it does not isolate the cause
+of the resets. The worker and its namespaces were removed after the run. The bounded streaming cut
+and lane-specific poll budget were not in this deployed build.
+
+The claim, flush and module enables can now reach the paged stepper, but the smoke has not shown
+that they complete without resets. Varbase's first render needs about 95 MiB of heap; the serve-path
+re-run does not cover the claim's module install.
 
 ## What a deployed read must settle
 

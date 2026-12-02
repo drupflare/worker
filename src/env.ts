@@ -42,6 +42,12 @@ export interface SiteEnv extends BaseSiteEnv {
 	ARENA_WATERMARK_MIB?: string | number;
 	/** `1` sizes each isolate's arena from the stored peak of its route; needs no `ARENA_MIB` */
 	ARENA_PLANNER?: string;
+	/** `1` reuses the arena for native and paged interpreters */
+	KEEL_ONE_MEMORY?: string;
+	/** `1` holds a failed paged claim until the owner abandons it */
+	KEEL_NO_FLAT_RETRY?: string;
+	/** `1` reduces the paged lane's initial poll budget */
+	KEEL_PAGED_BUDGET?: string;
 	/** the cap is derived from the ledger and on unless this is `0` */
 	GROWTH_GOVERNOR?: string;
 	/** a governed run is one transaction that a refused grow rolls back; `0` keeps partial writes */

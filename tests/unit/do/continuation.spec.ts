@@ -6,6 +6,7 @@ import {
 	continuationPolls,
 	continuationStore,
 	continuationTrace,
+	halvedPagedPolls,
 	halvedPolls,
 	identityMismatch,
 	LOAD_BATCH_PAGES,
@@ -13,6 +14,7 @@ import {
 	LOCAL_POLLS_PER_SECOND,
 	MAX_POLLS,
 	MIN_POLLS,
+	pagedPolls,
 	POLLS_SAFETY,
 	saveInPlace,
 	traceLine
@@ -78,6 +80,14 @@ describe('the continuation levers', () => {
 });
 
 describe('a slice that died', () => {
+	it('reduces a fresh paged budget without reducing a retry a second time', () => {
+		const fresh = pagedPolls(2_200_000, false);
+		expect(fresh).toBe(1_000_000);
+		expect(pagedPolls(halvedPolls(fresh), true)).toBe(halvedPolls(fresh));
+		expect(halvedPagedPolls(fresh)).toBe(500_000);
+		expect(halvedPagedPolls(500_000)).toBe(pagedPolls(MIN_POLLS, false));
+	});
+
 	it('halves the budget, and never below the floor or the configured value', () => {
 		expect(halvedPolls(9_250_000)).toBe(4_625_000);
 		expect(halvedPolls(1_500_000)).toBe(MIN_POLLS);

@@ -85,8 +85,9 @@ export function newMemory(
 	beside = false
 ): WebAssembly.Memory {
 	if (arena && !beside) throw new Error('a second interpreter memory beside the arena');
+	const memory = new WebAssembly.Memory(descriptor);
 	created += 1;
-	return new WebAssembly.Memory(descriptor);
+	return memory;
 }
 
 /** the watermark's growth hook; installed under the governor so a refused grow never reaches it */

@@ -88,6 +88,11 @@ describe('the arena memory', () => {
 		expect(memoryCreates()).toBe(1);
 	});
 
+	it('does not count a failed memory allocation', () => {
+		expect(() => newMemory({ initial: 2, maximum: 1 })).toThrow();
+		expect(memoryCreates()).toBe(0);
+	});
+
 	it('keeps a sentinel and reports a denial when a second object asks while the first holds it', () => {
 		const memory = granted(acquireArena(80 * MIB, 'object-a', options()));
 		new Uint8Array(memory.buffer)[1024] = 0x5a;

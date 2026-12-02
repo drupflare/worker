@@ -7,8 +7,10 @@ import {
 	ContinuationFailed,
 	continuationPolls,
 	CutRefused,
+	halvedPagedPolls,
 	halvedPolls,
 	MAX_LOST_SLICES,
+	pagedPolls,
 	pruneCheckpoints,
 	runContinued,
 	type ContAttempt,
@@ -261,7 +263,12 @@ export async function advanceStepJob(
 				`${lost - 1} slices in a row did not commit`
 			);
 		}
-		polls = halvedPolls(job.attempt.polls);
+		const pagedRetry =
+			String(site.env?.KEEL_PAGED_BUDGET ?? '') === '1' &&
+			(job.cont?.paged !== undefined ||
+				job.paged === job.next ||
+				elasticTrigger(site.env) === 'always');
+		polls = pagedRetry ? halvedPagedPolls(job.attempt.polls) : halvedPolls(job.attempt.polls);
 		job = { ...job, attempt: { ...job.attempt, lost } };
 	}
 	let spent = 0;
@@ -303,6 +310,8 @@ export async function advanceStepJob(
 		const runPaged =
 			pagedConfig !== undefined &&
 			(trigger === 'always' || before.paged === index || before.cont?.paged !== undefined);
+		if (runPaged && String(site.env?.KEEL_PAGED_BUDGET ?? '') === '1')
+			polls = pagedPolls(polls, before.attempt !== undefined);
 		// the enable route is an owner phase, so the growth cap is off for it and nothing would be
 		// refused; under `refusal` a first flat attempt runs with the cap on, so what it refuses is paged
 		const exemptWas =

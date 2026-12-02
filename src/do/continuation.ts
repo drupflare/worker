@@ -225,6 +225,16 @@ export function halvedPolls(polls: number): number {
 	return Math.max(Math.min(MIN_POLLS, polls), Math.floor(polls / 2));
 }
 
+/** Sizes a fresh call-shaped paged slice; retries already carry their reduced budget. */
+export function pagedPolls(polls: number, retry: boolean): number {
+	return retry ? polls : Math.max(1, Math.floor((polls * 5) / 11));
+}
+
+/** Shortens a lost paged slice down to the paged floor. */
+export function halvedPagedPolls(polls: number): number {
+	return Math.max(Math.min(pagedPolls(MIN_POLLS, false), polls), Math.floor(polls / 2));
+}
+
 /** what the running binary, driver and pack are; a checkpoint is loaded only under the same */
 export function contIdentity(site: SitePhpDurableObject, paged?: PagedSession): ContIdentity {
 	return {

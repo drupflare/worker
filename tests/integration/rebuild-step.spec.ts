@@ -7,6 +7,7 @@ import {
 	REBUILD_JOB,
 	claimRebuildKind,
 	containerOwed,
+	holdForRebuild,
 	lastRebuild,
 	rebuildJob
 } from '../../src/do/rebuild';
@@ -42,7 +43,9 @@ const KEYS = [
 	'ELASTIC_STORE',
 	'ELASTIC_TRIGGER',
 	'ELASTIC_SPILL_ROWS',
-	'ELASTIC_CAP_MIB'
+	'ELASTIC_CAP_MIB',
+	'KEEL_NO_FLAT_RETRY',
+	'KEEL_PAGED_BUDGET'
 ];
 const BOOT_BYTES = 1024 * 65_536;
 const PAGED = {
@@ -414,7 +417,11 @@ describe('the container rebuild as a stepped job', () => {
 				1,
 				async () => {},
 				async (site) => {
-					Object.assign(vars(site), PAGED, { ELASTIC_TRIGGER: 'refusal' });
+					Object.assign(vars(site), PAGED, {
+						ELASTIC_TRIGGER: 'refusal',
+						CONTINUATION_POLLS: '2200000',
+						KEEL_PAGED_BUDGET: '1'
+					});
 					host(site).dropInterpreter();
 					takeSpareMemory();
 					// stock Drupal compiles inside the boot memory, so the first attempt is refused here
@@ -429,12 +436,14 @@ describe('the container rebuild as a stepped job', () => {
 					host(site).run = real;
 					return {
 						whys: seen.map((s) => s.body['why']),
+						budgets: seen.map((s) => s.body['budget']),
 						statuses: seen.map((s) => s.status)
 					};
 				}
 			);
 			const [arm] = got;
 			expect(arm!.extra!['whys'][0]).toBe('memory');
+			expect(arm!.extra!['budgets']).toContain(1_000_000);
 			expect(
 				arm!.extra!['whys'].filter((w: unknown) => w === 'continuation').length
 			).toBeGreaterThanOrEqual(2);
@@ -455,7 +464,8 @@ describe('the container rebuild as a stepped job', () => {
 					ELASTIC_TRIGGER: 'always',
 					ELASTIC_FRAMES: '64',
 					ELASTIC_STORE: 'tiered:1',
-					ELASTIC_SPILL_ROWS: '1'
+					ELASTIC_SPILL_ROWS: '1',
+					KEEL_NO_FLAT_RETRY: '1'
 				});
 				host(site).dropInterpreter();
 				takeSpareMemory();
@@ -465,6 +475,7 @@ describe('the container rebuild as a stepped job', () => {
 				const after = { digest: digestTables(site), container: containerOf(site) };
 				// a request is not held, and a missing row is not rebuilt in the background again
 				site.sql.exec('DELETE FROM cache_container');
+				const response = await holdForRebuild(host(site));
 				return {
 					seen,
 					last,
@@ -473,6 +484,7 @@ describe('the container rebuild as a stepped job', () => {
 					container,
 					after,
 					owed: containerOwed(host(site)),
+					hold: response?.headers.get('x-cfw-rebuild'),
 					seam: host(site).seamOverride !== undefined
 				};
 			});
@@ -482,6 +494,7 @@ describe('the container rebuild as a stepped job', () => {
 			expect(out.after.container).toEqual(out.container);
 			expect(differing(out.after.digest, out.before.before)).toEqual([]);
 			expect(out.owed).toBe(false);
+			expect(out.hold).toBe('failed');
 			expect(out.seam).toBe(false);
 		},
 		TIMEOUT
@@ -954,7 +967,8 @@ describe("the first run's module install as a stepped job", () => {
 				ELASTIC_TRIGGER: 'always',
 				ELASTIC_FRAMES: '64',
 				ELASTIC_STORE: 'tiered:1',
-				ELASTIC_SPILL_ROWS: '1'
+				ELASTIC_SPILL_ROWS: '1',
+				KEEL_NO_FLAT_RETRY: '1'
 			};
 			const before = await inObject(stub, async (site: ServeDo) => {
 				await install(site, false);
@@ -978,6 +992,16 @@ describe("the first run's module install as a stepped job", () => {
 			expect(failed.claimed).toBeNull();
 			// the module install can clear the container row in a cut that committed before the failure
 			expect(failed.container.length).toBeLessThanOrEqual(1);
+
+			const held = await inObject(stub, async (site: ServeDo) => {
+				vars(site).KEEL_NO_FLAT_RETRY = '1';
+				const response = await claimPost(site);
+				return { status: response.status, reason: response.headers.get('x-cfw-rebuild') };
+			});
+			expect(held).toEqual({ status: 503, reason: 'failed' });
+			await inObject(stub, async (site: ServeDo) => {
+				await site.fetch(new Request('https://do.local/__rebuild?abandon=1'));
+			});
 
 			// retryable: the same isolate runs the claim again under a budget that holds
 			const retried = await inObject(stub, async (site: ServeDo) => {

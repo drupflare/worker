@@ -1,6 +1,7 @@
 import { createPageCodec, sqlDerivedCheckpointStore } from '@gmitch215/folio/derived';
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
+import { acquireArena, memoryCreates, releaseArena, resetArenaForTest } from '../../src/do/arena';
 import { loadByBatch, saveInPlace } from '../../src/do/continuation';
 import {
 	DEFAULT_CAP_MIB,
@@ -55,10 +56,92 @@ describe('write table guard on the pinned call arm', () => {
 
 	it('boots the pinned call arm when its layout names no write table', () => {
 		const counter = { dropped: 0 };
+		const before = memoryCreates();
 		expect(() => startPaged(siteStub(counter), config, pinned)).not.toThrow();
 		expect(counter.dropped).toBe(1);
+		expect(memoryCreates()).toBe(before + 1);
+	});
+
+	it('reuses and releases the native arena for the paged interpreter', () => {
+		resetArenaForTest();
+		const mib = 1_048_576;
+		const grant = acquireArena(80 * mib, 'site', {
+			initialBytes: 64 * mib,
+			watermarkBytes: 70 * mib,
+			route: () => undefined,
+			onCross: () => undefined
+		});
+		if ('denied' in grant) throw new Error('arena denied');
+		const site = {
+			env: { KEEL_ONE_MEMORY: '1', ARENA_MIB: '80' },
+			ctx: { id: { toString: () => 'site' } },
+			dropInterpreter: () => releaseArena(grant.memory),
+			isolateNow: () => 0,
+			heapNow: () => 0
+		} as unknown as Parameters<typeof startPaged>[0];
+		try {
+			const session = startPaged(site, config, pinned);
+			expect(session.memory).toBe(grant.memory);
+			expect(session.config.frames).toBeGreaterThan(config.frames);
+			expect(memoryCreates()).toBe(1);
+			session.end();
+			expect(memoryCreates()).toBe(1);
+			const next = acquireArena(80 * mib, 'other', {
+				initialBytes: 64 * mib,
+				watermarkBytes: 70 * mib,
+				route: () => undefined,
+				onCross: () => undefined
+			});
+			expect('memory' in next).toBe(true);
+			if ('memory' in next) releaseArena(next.memory);
+			const failing = startPaged(site, config, pinned);
+			site.isolateNow = () => {
+				throw new Error('report failed');
+			};
+			expect(() => failing.end()).toThrow('report failed');
+			const afterFailure = acquireArena(80 * mib, 'other', {
+				initialBytes: 64 * mib,
+				watermarkBytes: 70 * mib,
+				route: () => undefined,
+				onCross: () => undefined
+			});
+			expect('memory' in afterFailure).toBe(true);
+		} finally {
+			resetArenaForTest();
+		}
 	});
 });
+
+it(
+	'boots native and paged interpreters over one arena',
+	async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			resetArenaForTest();
+			vars(site)['KEEL_ONE_MEMORY'] = '1';
+			vars(site)['ARENA_MIB'] = '80';
+			try {
+				const native = await site.ensurePhp();
+				const memory = (native.binary as { wasmMemory: WebAssembly.Memory }).wasmMemory;
+				const config = elasticConfig({
+					ELASTIC_FRAMES: '64',
+					ELASTIC_STORE: 'derived'
+				} as never)!;
+				const session = startPaged(site as never, config, elasticArm);
+				expect(session.memory).toBe(memory);
+				await site.ensurePhp();
+				expect(await site.run('<?php echo 1 + 1;')).toContain('2');
+				session.end();
+				expect(memoryCreates()).toBe(1);
+			} finally {
+				site.dropInterpreter();
+				delete vars(site)['KEEL_ONE_MEMORY'];
+				delete vars(site)['ARENA_MIB'];
+				resetArenaForTest();
+			}
+		});
+	},
+	REQUEST_TIMEOUT
+);
 
 /** a loop that writes rows through the host, moves the working directory and ends in a reply */
 const LOOP = (iterations = 20_000) => `<?php

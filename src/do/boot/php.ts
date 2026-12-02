@@ -212,7 +212,8 @@ export async function bootPhp(
 		? undefined
 		: (currentArenaBytes() ??
 			arenaBytesOf(site.env) ??
-			planner?.plannedBytes(site.growthRoute));
+			planner?.plannedBytes(site.growthRoute) ??
+			(String(site.env?.KEEL_ONE_MEMORY ?? '') === '1' ? 104 * 1_048_576 : undefined));
 	const grant =
 		wanted === undefined
 			? undefined
@@ -226,6 +227,8 @@ export async function bootPhp(
 				});
 	const arena = grant && 'memory' in grant ? wanted : undefined;
 	const denied = grant !== undefined && 'denied' in grant;
+	if (denied && String(site.env?.KEEL_ONE_MEMORY ?? '') === '1')
+		throw new Error('the interpreter arena is held by another object');
 	noteGrant(site, arena);
 	const spare =
 		seam.elastic || arena !== undefined

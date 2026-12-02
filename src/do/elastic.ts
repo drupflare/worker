@@ -12,6 +12,15 @@ import { SqlBlockSpill, TieredPageStore, type SqlLike } from '../elastic/tiered-
 import type { SiteEnv } from '../env';
 import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
+import {
+	acquireArena,
+	arenaBytesOf,
+	currentArenaBytes,
+	initialBytesOf,
+	newMemory,
+	releaseArena,
+	watermarkBytesOf
+} from './arena';
 import { GrowthRefused } from './growth/cap';
 import { effectsSince } from './growth/retry';
 import { isolateResidency, markFixedMemory } from './isolate';
@@ -182,109 +191,150 @@ export function startPaged(
 		frameRuns: arm.layout.frameRuns.map(([lo, hi]) => [lo, hi ?? Infinity])
 	};
 	const physical = physicalPagesFor(layout, config.frames);
-	const memory = new WebAssembly.Memory({ initial: physical, maximum: physical });
-	markFixedMemory(memory);
-	let spill: SqlBlockSpill | undefined;
-	let store: PageStore;
-	if (config.store.kind === 'tiered') {
-		const sql = site.sql as unknown as SqlLike;
-		spill = new SqlBlockSpill(sql, SPILL_TABLE);
-		const put = spill.put.bind(spill);
-		let written = 0;
-		spill.put = (page, block) => {
-			if (written >= config.spillRows) throw new SpillBudgetSpent(written);
-			written++;
-			put(page, block);
-		};
-		store = new TieredPageStore(spill, { poolBytes: config.store.poolBytes });
-	} else if (config.store.kind === 'packed') {
-		const packed = new PackedPageStore(site.sql as unknown as SqlLike, 'pager', {
-			poolBytes: config.store.poolBytes,
-			rowBudget: config.spillRows
+	const shared = String(site.env?.KEEL_ONE_MEMORY ?? '') === '1';
+	let memory: WebAssembly.Memory;
+	if (shared) {
+		const bytes = currentArenaBytes() ?? arenaBytesOf(site.env) ?? 104 * MIB;
+		if (bytes > 104 * MIB || physical * PAGE > bytes)
+			throw new RangeError('paged interpreter exceeds the arena');
+		const grant = acquireArena(bytes, site.ctx.id.toString(), {
+			initialBytes: initialBytesOf(site.env, bytes),
+			watermarkBytes: watermarkBytesOf(site.env, bytes),
+			route: () => site.growthRoute,
+			onCross: () => undefined
 		});
-		packed.clear();
-		store = packed;
+		if ('denied' in grant) throw new Error('the interpreter arena is held by another object');
+		memory = grant.memory;
+		try {
+			const missing = physical - memory.buffer.byteLength / PAGE;
+			if (missing > 0) memory.grow(missing);
+			const top = memory.buffer.byteLength / (1 << (layout.pageShift ?? 16));
+			const frames = layout.frameRuns.reduce(
+				(n, [lo, hi]) => n + Math.max(0, Math.min(hi, top) - lo),
+				0
+			);
+			config = { ...config, frames };
+		} catch (error) {
+			releaseArena(memory);
+			throw error;
+		}
 	} else {
-		store = new DerivedPageStore();
+		memory = newMemory({ initial: physical, maximum: physical }, true);
+		markFixedMemory(memory);
 	}
-	const pager = new Pager({
-		memory,
-		layout,
-		frames: config.frames,
-		store,
-		logicalBytes: layout.heapStart * PAGE
-	});
-	const heap = new LogicalHeap(pager);
-	const refusals: PagedSession['refusals'] = [];
-	site.seamOverride = {
-		factory: arm.factory,
-		module: arm.module,
-		elastic: {
-			memory,
-			moduleArgs: glueArgs(heap),
-			imports: pager.imports as unknown as Record<string, Record<string, unknown>>,
-			resize(requested: number) {
-				const want = Math.ceil((requested >>> 0) / PAGE) * PAGE;
-				// memory.size stays at the physical size, so a request below the logical size is a yes
-				if (want <= pager.logicalBytes) return 1;
-				if (want > config.capBytes) {
-					refusals.push({ from: pager.logicalBytes, to: want, cap: config.capBytes });
-					return 0;
-				}
-				pager.logicalBytes = want;
-				return 1;
-			}
-		}
-	};
-	const session: PagedSession = {
-		config,
-		arm,
-		pager,
-		heap,
-		store,
-		memory,
-		refusals,
-		spill,
-		report(extra = {}) {
-			const s = store as PageStore & Record<string, unknown>;
-			return {
-				frames: config.frames,
-				physicalBytes: memory.buffer.byteLength,
-				logicalBytes: pager.logicalBytes,
-				peakLogicalMiB: +(pager.logicalBytes / MIB).toFixed(2),
-				store: config.store.kind,
-				storedBytes: store.storedBytes,
-				storePeakBytes: s['peakBytes'],
-				spillWrites: s['spillWrites'],
-				spillReads: s['spillReads'],
-				poolHits: s['poolHits'],
-				spillRows: spill?.rows,
-				pagerStats: { ...pager.stats },
-				hardFaults: pager.stats.slow + pager.stats.wslow,
-				residentFrames: pager.residentFrames(),
-				refusals,
-				moduleBytes: arm.layout.moduleBytes,
-				isolateNow: site.isolateNow(),
-				heapNow: site.heapNow(),
-				// heapNow reads the logical size on a paged interpreter, so isolateNow overstates by the gap
-				isolateCorrected: site.isolateNow() - site.heapNow() + memory.buffer.byteLength,
-				residency: isolateResidency(),
-				...extra
+	try {
+		let spill: SqlBlockSpill | undefined;
+		let store: PageStore;
+		if (config.store.kind === 'tiered') {
+			const sql = site.sql as unknown as SqlLike;
+			spill = new SqlBlockSpill(sql, SPILL_TABLE);
+			const put = spill.put.bind(spill);
+			let written = 0;
+			spill.put = (page, block) => {
+				if (written >= config.spillRows) throw new SpillBudgetSpent(written);
+				written++;
+				put(page, block);
 			};
-		},
-		end(extra) {
-			site.lastElastic = session.report(extra);
-			// the pager memory has maximum == initial; kept as the spare it would fail the next boot's grow
-			const resident = site.php?.binary as { wasmMemory?: unknown } | undefined;
-			if (resident) resident.wasmMemory = undefined;
-			site.dropInterpreter();
-			site.seamOverride = undefined;
-			if (spill) site.sql.exec(`DROP TABLE IF EXISTS ${SPILL_TABLE}`);
-			if (config.store.kind === 'packed')
-				site.sql.exec(`DROP TABLE IF EXISTS ${PACKED_TABLE}`);
+			store = new TieredPageStore(spill, { poolBytes: config.store.poolBytes });
+		} else if (config.store.kind === 'packed') {
+			const packed = new PackedPageStore(site.sql as unknown as SqlLike, 'pager', {
+				poolBytes: config.store.poolBytes,
+				rowBudget: config.spillRows
+			});
+			packed.clear();
+			store = packed;
+		} else {
+			store = new DerivedPageStore();
 		}
-	};
-	return session;
+		const pager = new Pager({
+			memory,
+			layout,
+			frames: config.frames,
+			store,
+			logicalBytes: layout.heapStart * PAGE
+		});
+		const heap = new LogicalHeap(pager);
+		const refusals: PagedSession['refusals'] = [];
+		site.seamOverride = {
+			factory: arm.factory,
+			module: arm.module,
+			elastic: {
+				memory,
+				moduleArgs: glueArgs(heap),
+				imports: pager.imports as unknown as Record<string, Record<string, unknown>>,
+				resize(requested: number) {
+					const want = Math.ceil((requested >>> 0) / PAGE) * PAGE;
+					// memory.size stays at the physical size, so a request below the logical size is a yes
+					if (want <= pager.logicalBytes) return 1;
+					if (want > config.capBytes) {
+						refusals.push({ from: pager.logicalBytes, to: want, cap: config.capBytes });
+						return 0;
+					}
+					pager.logicalBytes = want;
+					return 1;
+				}
+			}
+		};
+		const session: PagedSession = {
+			config,
+			arm,
+			pager,
+			heap,
+			store,
+			memory,
+			refusals,
+			spill,
+			report(extra = {}) {
+				const s = store as PageStore & Record<string, unknown>;
+				return {
+					frames: config.frames,
+					physicalBytes: memory.buffer.byteLength,
+					logicalBytes: pager.logicalBytes,
+					peakLogicalMiB: +(pager.logicalBytes / MIB).toFixed(2),
+					store: config.store.kind,
+					storedBytes: store.storedBytes,
+					storePeakBytes: s['peakBytes'],
+					spillWrites: s['spillWrites'],
+					spillReads: s['spillReads'],
+					poolHits: s['poolHits'],
+					spillRows: spill?.rows,
+					pagerStats: { ...pager.stats },
+					hardFaults: pager.stats.slow + pager.stats.wslow,
+					residentFrames: pager.residentFrames(),
+					refusals,
+					moduleBytes: arm.layout.moduleBytes,
+					isolateNow: site.isolateNow(),
+					heapNow: site.heapNow(),
+					// heapNow reads the logical size on a paged interpreter, so isolateNow overstates by the gap
+					isolateCorrected: site.isolateNow() - site.heapNow() + memory.buffer.byteLength,
+					residency: isolateResidency(),
+					...extra
+				};
+			},
+			end(extra) {
+				try {
+					site.lastElastic = session.report(extra);
+					if (spill) site.sql.exec(`DROP TABLE IF EXISTS ${SPILL_TABLE}`);
+					if (config.store.kind === 'packed')
+						site.sql.exec(`DROP TABLE IF EXISTS ${PACKED_TABLE}`);
+				} finally {
+					const resident = site.php?.binary as { wasmMemory?: unknown } | undefined;
+					if (resident) resident.wasmMemory = undefined;
+					try {
+						site.dropInterpreter();
+					} finally {
+						site.seamOverride = undefined;
+						if (shared) releaseArena(memory);
+					}
+				}
+			}
+		};
+		return session;
+	} catch (error) {
+		site.seamOverride = undefined;
+		if (shared) releaseArena(memory);
+		throw error;
+	}
 }
 
 /** the serve path's retry counters, which `/serve-stats` reports */

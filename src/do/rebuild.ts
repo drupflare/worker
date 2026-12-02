@@ -158,6 +158,17 @@ export async function holdForRebuild(
 	site: SitePhpDurableObject,
 	owed: RebuildKind | undefined = containerOwed(site) ? 'container' : undefined
 ): Promise<Response | undefined> {
+	const last = String(site.env?.KEEL_NO_FLAT_RETRY ?? '') === '1' ? lastRebuild(site) : undefined;
+	if (
+		last !== undefined &&
+		last['state'] !== 'done' &&
+		last['paged'] === true &&
+		(owed === 'claim' || site.containerMissing())
+	)
+		return Response.json(
+			{ ok: false, error: 'paged rebuild failed; abandon it before retrying' },
+			{ status: 503, headers: { 'retry-after': '60', 'x-cfw-rebuild': 'failed' } }
+		);
 	if (!rebuildOpen(site) && !(owed !== undefined && startRebuild(site, owed).ok))
 		return undefined;
 	await site.setAlarmAt(site.nowMs() + 1, true);
@@ -208,6 +219,12 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 		site.suppressBump = prior;
 	}
 	const at = site.nowMs();
+	const paged =
+		job.paged !== undefined ||
+		job.cont?.paged !== undefined ||
+		String(site.env?.ELASTIC_TRIGGER ?? '') === 'always';
+	const pagedOutcome =
+		String(site.env?.KEEL_NO_FLAT_RETRY ?? '') === '1' && paged ? { paged: true } : {};
 	const progress = {
 		job: REBUILD_JOB,
 		kind,
@@ -247,7 +264,7 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 	if (stepped.state === 'refused') {
 		site.metaSet(
 			REBUILD_LAST_KEY,
-			JSON.stringify({ state: 'refused', kind, at, step: stepped.step })
+			JSON.stringify({ state: 'refused', kind, at, step: stepped.step, ...pagedOutcome })
 		);
 		return {
 			status: 503,
@@ -264,7 +281,13 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 	}
 	site.metaSet(
 		REBUILD_LAST_KEY,
-		JSON.stringify({ state: 'failed', kind, at, error: String(stepped.reply['error'] ?? '') })
+		JSON.stringify({
+			state: 'failed',
+			kind,
+			at,
+			...pagedOutcome,
+			error: String(stepped.reply['error'] ?? '')
+		})
 	);
 	return { status: 500, body: { ...stepped.reply, ...progress }, open: false };
 }

@@ -4,28 +4,28 @@
 	"arm": "call",
 	"source": {
 		"path": ".interp/php8.5.tuned.wasm",
-		"bytes": 14216425,
-		"sha256": "ca8d9d6c8a2512c3b67ac17c76446429f6684319b9e2852335023e3da95cb0c0"
+		"bytes": 14046752,
+		"sha256": "0d4a813d88e4c6a208baea05f147b0e0070a373703b17f32009601d90b4d5eb9"
 	},
 	"glueSource": {
 		"path": ".interp/php8.5-worker.tuned.mjs",
-		"bytes": 433995,
-		"sha256": "898d32e3e16d0f799918a1c7b9d52449f630806c25012b96414753fe47f1e906"
+		"bytes": 433993,
+		"sha256": "b61fbd636cf65bc2c592e937ea9ff7a0a4700e1d77a63b765fab762685760ff5"
 	},
 	"pass": {
 		"repo": "gmitch215/folio",
-		"commit": "4f41400",
-		"sha256": "94c8b4e54b94ed4aa8a68a653f6c158f8c0bfc80be42c9bad5664c9883ac8929"
+		"commit": "7221835",
+		"sha256": "d4151080c3cccf9f77693a4e09a945ad67c49371dfc3113c3af837bc56c64fb7"
 	},
 	"module": {
 		"path": ".interp/php8.5.elastic-call.wasm",
-		"bytes": 18607966,
-		"sha256": "2389a4d4a8282ddaf4f2c832ed12054ae700e0c6b3896b9d4b31c8797d649907"
+		"bytes": 18254095,
+		"sha256": "da07540d3ea5e51ff00aa9656b84b9286a0473d9dd68fb03eff3e884d8d71de4"
 	},
 	"glue": {
 		"path": ".interp/php8.5-worker.elastic.mjs",
-		"bytes": 434426,
-		"sha256": "fcdc96ca0d86e5394ed8af7751d148b16017733e1dede04a95178cd5b6e9e559"
+		"bytes": 434424,
+		"sha256": "abbde49e6fb1d454aa696de182650da30e99e16ffa0aace2351013b4f775ef54"
 	},
 	"exports": 4876
 }

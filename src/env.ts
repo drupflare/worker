@@ -56,6 +56,8 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_PREWARM?: string;
 	/** wall ms after which a slice parks at its next await boundary; default 8000 */
 	KEEL_SLICE_WALL_MS?: string | number;
+	/** `1` logs a `keel:` line at each Keel phase with the isolate readings; default off */
+	KEEL_TRACE?: string;
 	/** names the limit model the frame planner bounds frames by; unset leaves `ELASTIC_FRAMES` alone */
 	KEEL_FRAMES_MODEL?: string;
 	/** the cap is derived from the ledger and on unless this is `0` */

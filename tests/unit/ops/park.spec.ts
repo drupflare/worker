@@ -716,6 +716,64 @@ describe('the drive loop', () => {
 		expect(parkTrapInstall(['fetch'])).not.toContain('fwrite');
 	});
 
+	// open, write and read: three performed trips, each answered by one resume
+	const ROUND_TRIP = (): Array<[string, string]> => [
+		['cfw_park_run', '{"state":"PARKED"}'],
+		[
+			'cfw_park_pending',
+			`{"fn":"stream_socket_client","args":[{"b64":"${btoa('tcp://cache.test:6379')}"}]}`
+		],
+		['fopen("php://memory", "r")', '{"id":2}'],
+		['cfw_park_trap($fn)', '{"armed":true}'],
+		['cfw_park_resume($GLOBALS["CFW_PARK_TOKENS"][2])', '{"state":"PARKED"}'],
+		['cfw_park_pending', `{"fn":"fwrite","args":[{"res":2},{"b64":"${btoa(PING)}"}]}`],
+		['cfw_park_resume(14)', '{"state":"PARKED"}'],
+		['cfw_park_pending', '{"fn":"fgets","args":[{"res":2}]}'],
+		['cfw_park_resume(base64_decode(', '{"state":"DONE"}']
+	];
+
+	it('calls beforeResume once per trip, before each answer is delivered', async () => {
+		const events: string[] = [];
+		const binary = parkingBinary(ROUND_TRIP());
+		const run = binary.runText.bind(binary);
+		binary.runText = async (code: string) => {
+			if (code.includes('cfw_park_resume')) events.push('resume');
+			return run(code);
+		};
+		const { socket } = socketOf(['+PONG\r\n']);
+		const out = await drivePark(
+			binary,
+			new ParkSockets(async () => socket),
+			REDIS,
+			'<?php ping();',
+			fetch,
+			undefined,
+			{ beforeResume: () => events.push('before') }
+		);
+		expect(out.state).toBe('done');
+		expect(out.trips).toHaveLength(3);
+		expect(events).toEqual(['before', 'resume', 'before', 'resume', 'before', 'resume']);
+	});
+
+	it('does not swallow a beforeResume that throws', async () => {
+		const { socket } = socketOf(['+PONG\r\n']);
+		await expect(
+			drivePark(
+				parkingBinary(ROUND_TRIP()),
+				new ParkSockets(async () => socket),
+				REDIS,
+				'<?php ping();',
+				fetch,
+				undefined,
+				{
+					beforeResume: () => {
+						throw new Error('wall limit read failed');
+					}
+				}
+			)
+		).rejects.toThrow('wall limit read failed');
+	});
+
 	it('stops at a park the poll made and leaves the chain held for the host', async () => {
 		const binary = parkingBinary([['cfw_park_run', '{"state":"PARKED_INTERRUPT"}']]);
 		const out = await drivePark(binary, new ParkSockets(), REDIS, '<?php slow();');

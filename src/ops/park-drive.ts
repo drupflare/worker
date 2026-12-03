@@ -453,6 +453,10 @@ export type ParkRun = {
 	why?: string;
 };
 
+/** waits `ms` of wall clock; the one place the object arms a timer inside an invocation */
+export const sleep = (ms: number): Promise<void> =>
+	new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
  * Runs `code` with the traps armed, answering every park until the chain finishes. A refusal
  * ends the run, and a chain left parked is unwound (`cfw_park_run` would throw on later renders).
@@ -464,7 +468,7 @@ export async function drivePark(
 	code: string,
 	doFetch: typeof fetch = fetch,
 	budget: SleepBudget = { remainingMs: 0 },
-	opts: { resume?: boolean } = {}
+	opts: { resume?: boolean; beforeResume?: () => void } = {}
 ): Promise<ParkRun> {
 	const trips: ParkTrip[] = [];
 	const printed: string[] = [];
@@ -515,6 +519,8 @@ export async function drivePark(
 		});
 		if (op.kind === 'refused') return await stop('refused', op.why);
 
+		// the clock moves only across an await, so this is the one place a wall limit can be read
+		opts.beforeResume?.();
 		state = stateOf(await perform(collect, sockets, op, doFetch, budget));
 		if (state === null) return await stop('refused', 'a resume answered nothing');
 	}
@@ -536,7 +542,7 @@ async function perform(
 	if (op.kind === 'sleep') {
 		// past the allowance the wait is cut short, not refused (a refusal unwinds the whole chain)
 		const slept = Math.max(0, Math.min(op.ms, budget.remainingMs));
-		if (slept > 0) await new Promise((resolve) => setTimeout(resolve, slept));
+		if (slept > 0) await sleep(slept);
 		budget.remainingMs -= slept;
 		const reply = { slept, requested: op.ms, remaining: budget.remainingMs };
 		return await collect(parkResumeBytes(new TextEncoder().encode(JSON.stringify(reply))));

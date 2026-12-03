@@ -9,9 +9,17 @@ import {
 	sqlDerivedCheckpointStore,
 	type DerivedCheckpointStore
 } from '@gmitch215/folio/derived';
+import { EpochCheckpointAdapter } from '../elastic/epoch-checkpoint';
+import { epochRootKey, EpochRootStore } from '../elastic/epoch-root';
+import type { EpochPageStore } from '../elastic/epoch-store';
 import type { Pager } from '../elastic/pager';
+import type { SqlLike } from '../elastic/tiered-store';
+import type { SiteEnv } from '../env';
 import { FOLIO_CODEC } from '../runtime/folio-codec';
 import type { SitePhpDurableObject } from '../site-do';
+import type { PagedSession } from './elastic';
+import { loadPagedStreaming, savePagedStreaming } from './paged-stream';
+import { secretStore } from './secrets';
 
 const PAGE = 65_536;
 
@@ -114,3 +122,100 @@ export function loadPaged(site: SitePhpDurableObject, pager: Pager): { epoch: nu
 	const loaded = loadPagedCheckpoint(pagedStore(site), pager as never);
 	return loaded ? { epoch: loaded.epoch } : undefined;
 }
+
+/** the op name the streaming cut's page rows and root are keyed by */
+export const STREAM_OP = 'cut';
+
+/** whether a chain cuts into the epoch store: an open chain keeps its start, a new one follows KEEL_CUT */
+export function streamCutOn(
+	env: SiteEnv | undefined,
+	held?: { paged?: { stream?: true } }
+): boolean {
+	if (held) return held.paged?.stream === true;
+	return String(env?.KEEL_CUT ?? '') === 'stream';
+}
+
+/** the adapter over the epoch store and the sealed root; builds the key with `epochRootKey` */
+export function streamAdapter(
+	site: SitePhpDurableObject,
+	pages: EpochPageStore
+): EpochCheckpointAdapter {
+	const sql = site.sql as unknown as SqlLike;
+	const sealed = secretStore(site).sealed;
+	return new EpochCheckpointAdapter(
+		pages,
+		new EpochRootStore(sql, STREAM_OP, epochRootKey(sql, sealed), sealed)
+	);
+}
+
+/** what a streaming cut committed */
+export interface StreamSave {
+	/** the epoch the root published */
+	epoch: number;
+	/** the logical size at the cut, in bytes */
+	logicalBytes: number;
+	/** pages the pager's evictions wrote before the cut */
+	evictionPages: number;
+	/** pages the cut wrote: the frames it flushed and the identity pages that changed */
+	cutPages: number;
+	/** identity pages the cut wrote */
+	identityWritten: number;
+	/** heap pages the cut hashed */
+	pagesHashed: number;
+}
+
+/**
+ * Flushes the frames and publishes the root of a streaming cut. The evictions already went to the
+ * epoch store; the caller's transaction covers the rows and the root.
+ */
+export function saveStream(
+	site: SitePhpDurableObject,
+	session: PagedSession,
+	identity: Record<string, string>
+): StreamSave {
+	const pages = session.epochStore;
+	if (!pages) throw new Error('saveStream needs a session with an epoch store');
+	const evictionPages = pages.pagesWritten;
+	const cut = savePagedStreaming(streamAdapter(site, pages), session.pager as never, {
+		identity
+	});
+	cut.committed();
+	return {
+		epoch: cut.epoch,
+		logicalBytes: session.pager.logicalBytes,
+		evictionPages,
+		cutPages: pages.pagesWritten - evictionPages,
+		identityWritten: cut.identityWritten,
+		pagesHashed: cut.pagesHashed
+	};
+}
+
+/** restores the newest streaming root into a fresh paged guest; undefined when none exists */
+export function loadStream(
+	site: SitePhpDurableObject,
+	session: PagedSession,
+	identity: Record<string, string>,
+	expectEpoch: number
+): { epoch: number } | undefined {
+	const pages = session.epochStore;
+	if (!pages) throw new Error('loadStream needs a session with an epoch store');
+	const root = loadPagedStreaming(streamAdapter(site, pages), session.pager as never, {
+		identity,
+		expectEpoch
+	});
+	return root ? { epoch: root.epoch } : undefined;
+}
+
+/** removes the root row and its sealed binding, and every page row of the op; a table never created is skipped */
+export function pruneStream(site: SitePhpDurableObject): void {
+	if (site.hasTable('cfw_pg_root')) {
+		const sql = site.sql as unknown as SqlLike;
+		const sealed = secretStore(site).sealed;
+		new EpochRootStore(sql, STREAM_OP, epochRootKey(sql, sealed), sealed).clear();
+	}
+	if (site.hasTable('cfw_pg_epoch'))
+		site.sql.exec('DELETE FROM cfw_pg_epoch WHERE op = ?', STREAM_OP);
+}
+
+/** the same as {@link pruneStream}, run at a first slice to drop what an abandoned job left */
+export const clearStream = pruneStream;

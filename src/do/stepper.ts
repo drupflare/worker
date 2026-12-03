@@ -268,7 +268,10 @@ export async function advanceStepJob(
 			(job.cont?.paged !== undefined ||
 				job.paged === job.next ||
 				elasticTrigger(site.env) === 'always');
-		polls = pagedRetry ? halvedPagedPolls(job.attempt.polls) : halvedPolls(job.attempt.polls);
+		const frames = job.cont?.paged?.frames ?? elasticConfig(site.env)?.frames ?? 0;
+		polls = pagedRetry
+			? halvedPagedPolls(job.attempt.polls, frames)
+			: halvedPolls(job.attempt.polls);
 		job = { ...job, attempt: { ...job.attempt, lost } };
 	}
 	let spent = 0;
@@ -311,7 +314,7 @@ export async function advanceStepJob(
 			pagedConfig !== undefined &&
 			(trigger === 'always' || before.paged === index || before.cont?.paged !== undefined);
 		if (runPaged && String(site.env?.KEEL_PAGED_BUDGET ?? '') === '1')
-			polls = pagedPolls(polls, before.attempt !== undefined);
+			polls = pagedPolls(polls, before.attempt !== undefined, pagedConfig.frames);
 		// the enable route is an owner phase, so the growth cap is off for it and nothing would be
 		// refused; under `refusal` a first flat attempt runs with the cap on, so what it refuses is paged
 		const exemptWas =

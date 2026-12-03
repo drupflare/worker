@@ -11,6 +11,7 @@ import {
 	lastRebuild,
 	rebuildJob
 } from '../../src/do/rebuild';
+import { pagedPollBudget } from '../../src/do/slice-budget';
 import type { StepJob } from '../../src/do/stepper';
 import { BOOT_KERNEL, drupalOp } from '../../src/drupal/php/site';
 import { updbUnit } from '../../src/drupal/php/updb';
@@ -443,7 +444,9 @@ describe('the container rebuild as a stepped job', () => {
 			);
 			const [arm] = got;
 			expect(arm!.extra!['whys'][0]).toBe('memory');
-			expect(arm!.extra!['budgets']).toContain(1_000_000);
+			expect(arm!.extra!['budgets']).toContain(
+				pagedPollBudget(2_200_000, Number(PAGED.ELASTIC_FRAMES))
+			);
 			expect(
 				arm!.extra!['whys'].filter((w: unknown) => w === 'continuation').length
 			).toBeGreaterThanOrEqual(2);

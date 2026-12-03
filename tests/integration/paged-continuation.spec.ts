@@ -1,7 +1,8 @@
 import { createPageCodec, sqlDerivedCheckpointStore } from '@gmitch215/folio/derived';
 import { env } from 'cloudflare:workers';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { acquireArena, memoryCreates, releaseArena, resetArenaForTest } from '../../src/do/arena';
+import { PREWARM_TRIGGERS, prewarmPaged, resetPrewarmForTest } from '../../src/do/boot/prewarm';
 import { loadByBatch, saveInPlace } from '../../src/do/continuation';
 import {
 	DEFAULT_CAP_MIB,
@@ -12,11 +13,16 @@ import {
 	WriteTableUnsupported
 } from '../../src/do/elastic';
 import { syncGrowthCap } from '../../src/do/growth/cap';
+import { keelStats, resetKeelStats } from '../../src/do/keel-stats';
 import { STEP_JOB_KEY } from '../../src/do/keys';
 import { loadPaged, savePaged, zeroPageAdapter } from '../../src/do/paged-cut';
+import { secretStore } from '../../src/do/secrets';
+import { serveStatsSync } from '../../src/do/stats';
 import { advanceStepJob, clearStepJob, type StepJob } from '../../src/do/stepper';
 import { ENABLE_MODULE } from '../../src/drupal/php/enable';
 import { BOOT_KERNEL } from '../../src/drupal/php/site';
+import { epochRootKey, EpochRootStore } from '../../src/elastic/epoch-root';
+import type { SqlLike } from '../../src/elastic/tiered-store';
 import { elasticArm } from '../../src/runtime/elastic-binary-call';
 import { FOLIO_CODEC } from '../../src/runtime/folio-codec';
 import { differing, digestTables } from '../helpers/db-digest';
@@ -38,6 +44,30 @@ describe('write table guard on the pinned call arm', () => {
 				counter.dropped++;
 			}
 		}) as unknown as Parameters<typeof startPaged>[0];
+
+	it('counts a shared memory over the 104 MiB cap before it refuses it', () => {
+		resetArenaForTest();
+		resetKeelStats();
+		const oneMemory = () =>
+			({
+				env: { KEEL_ONE_MEMORY: '1' },
+				ctx: { id: { toString: () => 'site' } },
+				dropInterpreter: () => undefined,
+				isolateNow: () => 0,
+				heapNow: () => 0
+			}) as unknown as Parameters<typeof startPaged>[0];
+		try {
+			expect(() => startPaged(oneMemory(), { ...config, frames: 1700 }, pinned)).toThrow(
+				RangeError
+			);
+			expect(keelStats.memoryOverCap).toBe(1);
+			const session = startPaged(oneMemory(), { ...config, frames: 64 }, pinned);
+			session.end();
+			expect(keelStats.memoryOverCap).toBe(1);
+		} finally {
+			resetArenaForTest();
+		}
+	});
 
 	it('reads no folio.slow_w import from the pinned module', () => {
 		const names = WebAssembly.Module.imports(pinned.module).map((i) => i.name);
@@ -177,7 +207,10 @@ const KEYS = [
 	'ELASTIC_STORE',
 	'ELASTIC_CAP_MIB',
 	'ELASTIC_SPILL_ROWS',
-	'ELASTIC_TRIGGER'
+	'ELASTIC_TRIGGER',
+	'KEEL_CUT',
+	'KEEL_WRITE_BUDGET',
+	'KEEL_PREWARM'
 ];
 
 /** the settings of one run; the env object is shared across objects, so a run clears what the last set */
@@ -208,14 +241,25 @@ const rowsOf = (site: ServeDo) =>
 const hasTable = (site: ServeDo, name: string) =>
 	site.sql.exec('SELECT 1 FROM sqlite_master WHERE name = ?', name).toArray().length > 0;
 
+const rowCount = (site: ServeDo, table: string) =>
+	hasTable(site, table)
+		? Number(site.sql.exec(`SELECT count(*) AS n FROM ${table}`).toArray()[0]!['n'])
+		: 0;
+
 type Outcome = Awaited<ReturnType<typeof advanceStepJob>>;
 
-/** advances until the job ends, dropping the interpreter between invocations as a new isolate would */
-async function drive(site: ServeDo, fragment: () => string, plan = ['a']) {
+/** advances until the job ends, dropping the interpreter between invocations as a new isolate would; `after` runs once per outcome */
+async function drive(
+	site: ServeDo,
+	fragment: () => string,
+	plan = ['a'],
+	after?: (outcome: Outcome, i: number) => void
+) {
 	const outcomes: Outcome[] = [];
 	for (let i = 0; i < 80; i++) {
 		const outcome = await advanceStepJob(asSite(site), 'op', async () => plan, fragment);
 		outcomes.push(outcome);
+		after?.(outcome, i);
 		if (outcome.state !== 'more') break;
 		site.dropInterpreter();
 	}
@@ -460,6 +504,397 @@ describe('a step paged and cut across invocations', () => {
 	);
 });
 
+const STREAM = { ...PAGED, KEEL_CUT: 'stream' };
+
+describe('a step cut into the epoch store', () => {
+	it(
+		'equals the flat control across three or more cuts, n=3',
+		async () => {
+			const want = await control(() => LOOP());
+			const runs = [];
+			for (let n = 0; n < 3; n++)
+				runs.push(
+					await inObject(freshSite(), async (site: ServeDo) => {
+						probe(site, STREAM);
+						resetKeelStats();
+						const ran = await drive(site, () => LOOP());
+						return {
+							...ran,
+							digest: digestTables(site),
+							totals: (site as any).continuation,
+							seam: (site as any).seamOverride,
+							spillTable: hasTable(site, SPILL_TABLE),
+							resident: site.php !== undefined,
+							rootRows: rowCount(site, 'cfw_pg_root'),
+							epochRows: rowCount(site, 'cfw_pg_epoch'),
+							sealed: secretStore(site as never).sealed.list('keel-root:').length,
+							streamCuts: keelStats.streamCuts
+						};
+					})
+				);
+			for (const got of runs) {
+				const slices = cutsOf(got.outcomes);
+				expect(slices.length, 'the loop did not cut three times').toBeGreaterThanOrEqual(3);
+				expect(slices.map((s) => s.epoch)).toEqual(slices.map((_, i) => i + 1));
+				expect(got.end.state).toBe('done');
+				expect(got.reply).toEqual(want.reply);
+				expect((got.reply as any).cwd).toBe('/tmp');
+				expect(got.rows).toEqual(want.rows);
+				expect(differing(got.digest, want.digest)).toEqual([]);
+				expect(got.totals.cuts).toBe(slices.length);
+				expect(got.totals.resumes).toBe(slices.length);
+				expect(slices[1]!.bytes).toBeLessThan(slices[0]!.bytes);
+				expect(slices[2]!.bytes).toBeLessThan(slices[0]!.bytes);
+				expect(got.streamCuts).toBe(slices.length);
+				expect(got.rootRows).toBe(0);
+				expect(got.epochRows).toBe(0);
+				expect(got.sealed).toBe(0);
+				expect(got.seam).toBeUndefined();
+				expect(got.spillTable).toBe(false);
+				expect(got.resident).toBe(false);
+			}
+			expect(differing(runs[1]!.digest, runs[0]!.digest)).toEqual([]);
+			expect(differing(runs[2]!.digest, runs[0]!.digest)).toEqual([]);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'the flag off is the old cut: no root row ever, digest equal to control',
+		async () => {
+			const want = await control(() => LOOP());
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				resetKeelStats();
+				let rootsAfterFirst = -1;
+				const ran = await drive(
+					site,
+					() => LOOP(),
+					['a'],
+					(_, i) => {
+						if (i === 0) rootsAfterFirst = rowCount(site, 'cfw_pg_root');
+					}
+				);
+				return {
+					...ran,
+					digest: digestTables(site),
+					rootsAfterFirst,
+					rootRows: rowCount(site, 'cfw_pg_root'),
+					streamCuts: keelStats.streamCuts
+				};
+			});
+			expect(cutsOf(got.outcomes).length).toBeGreaterThanOrEqual(3);
+			expect(got.end.state).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+			expect(got.rows).toEqual(want.rows);
+			expect(differing(got.digest, want.digest)).toEqual([]);
+			expect(got.rootsAfterFirst).toBe(0);
+			expect(got.rootRows).toBe(0);
+			expect(got.streamCuts).toBe(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'an open chain keeps its start: a stream chain stays stream, a paged chain stays paged',
+		async () => {
+			const want = await control(() => LOOP());
+			const stream = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, STREAM);
+				return drive(
+					site,
+					() => LOOP(),
+					['a'],
+					(_, i) => {
+						if (i === 0) delete vars(site)['KEEL_CUT'];
+					}
+				);
+			});
+			expect(stream.end.state).toBe('done');
+			expect(stream.reply).toEqual(want.reply);
+			expect(stream.rows).toEqual(want.rows);
+			const streamFlags = stream.outcomes.flatMap((o) =>
+				o.state === 'more' && o.job.cont ? [o.job.cont.paged?.stream] : []
+			);
+			expect(streamFlags.length).toBeGreaterThanOrEqual(2);
+			expect(streamFlags.every((f) => f === true)).toBe(true);
+
+			const paged = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				return {
+					...(await drive(
+						site,
+						() => LOOP(),
+						['a'],
+						(_, i) => {
+							if (i === 0) vars(site)['KEEL_CUT'] = 'stream';
+						}
+					)),
+					digest: digestTables(site),
+					rootRows: rowCount(site, 'cfw_pg_root')
+				};
+			});
+			expect(paged.end.state).toBe('done');
+			expect(paged.reply).toEqual(want.reply);
+			expect(differing(paged.digest, want.digest)).toEqual([]);
+			expect(paged.rootRows).toBe(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'a first slice clears an abandoned job and completes equal to control',
+		async () => {
+			const want = await control(() => LOOP());
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, STREAM);
+				const first = await advanceStepJob(
+					asSite(site),
+					'op',
+					async () => ['a'],
+					() => LOOP()
+				);
+				expect(first.state).toBe('more');
+				site.dropInterpreter();
+				clearStepJob(asSite(site));
+				site.sql.exec('DELETE FROM step_probe');
+				const ran = await drive(site, () => LOOP());
+				return {
+					...ran,
+					digest: digestTables(site),
+					rootRows: rowCount(site, 'cfw_pg_root')
+				};
+			});
+			expect(got.end.state).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+			expect(got.rows).toEqual(want.rows);
+			expect(differing(got.digest, want.digest)).toEqual([]);
+			expect(got.rootRows).toBe(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'a tampered root fails the chain with checkpoint-corrupt, never a wrong answer',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, STREAM);
+				return drive(
+					site,
+					() => LOOP(),
+					['a'],
+					(_, i) => {
+						if (i === 0)
+							site.sql.exec("UPDATE cfw_pg_root SET payload = payload || ' '");
+					}
+				);
+			});
+			expect(got.end.state).toBe('failed');
+			expect(JSON.stringify((got.end as { reply?: unknown }).reply)).toContain(
+				'checkpoint-corrupt'
+			);
+			expect(got.reply).toBeUndefined();
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it('rolls the sealed binding back with the transaction that staged it', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			const sql = site.sql as unknown as SqlLike;
+			const sealed = secretStore(site as never).sealed;
+			const roots = new EpochRootStore(sql, 'rollback', epochRootKey(sql, sealed), sealed);
+			const root = (epoch: number) => ({
+				epoch,
+				logicalBytes: 65_536,
+				globals: [] as [string, 'number' | 'bigint', string][],
+				hashes: ''
+			});
+			const storage = (site as unknown as { storage: { transactionSync<T>(fn: () => T): T } })
+				.storage;
+			roots.stage(root(1));
+			expect(() =>
+				storage.transactionSync(() => {
+					roots.stage(root(2));
+					throw new Error('rolled back');
+				})
+			).toThrow('rolled back');
+			expect(roots.read()?.epoch).toBe(1);
+		});
+	});
+
+	it(
+		'carries the streaming counters in /serve-stats',
+		async () => {
+			const keel = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, STREAM);
+				resetKeelStats();
+				await drive(site, () => LOOP());
+				return serveStatsSync(site as never).keel;
+			});
+			expect(keel.streamCuts).toBeGreaterThan(0);
+			expect(keel.frames).toBe(Number(PAGED.ELASTIC_FRAMES));
+			expect(keel.cutPeakBytes).toBeGreaterThan(0);
+			expect(keel.pagesWrittenThisInvocation).toBeGreaterThan(0);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+/** about 24 MB of 4 KB strings, then a pass that rewrites each: more than 64 frames hold, so the pager evicts */
+const CHURN = `<?php
+$a = [];
+for ($i = 0; $i < 6000; $i++) $a[] = str_repeat(chr(65 + $i % 26), 4096);
+for ($i = 0; $i < 6000; $i++) $a[$i] = str_repeat(chr(97 + $i % 26), 4096);
+$h = '';
+foreach ($a as $s) $h = md5($h . $s);
+echo json_encode(['ok' => true, 'h' => $h]);
+`;
+
+describe('a slice ends by its write budget', () => {
+	beforeEach(() => resetKeelStats());
+
+	it(
+		'evicts without a budget, so the next test cannot pass vacuously',
+		async () => {
+			const pages = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { ...STREAM, CONTINUATION_POLLS: '8000' });
+				let most = 0;
+				await drive(
+					site,
+					() => CHURN,
+					['a'],
+					(o) => {
+						if (o.state === 'more')
+							most = Math.max(most, keelStats.pagesWrittenThisInvocation);
+					}
+				);
+				return most;
+			});
+			expect(pages).toBeGreaterThan(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'the first slice parks on the write budget, and the chain equals the flat control',
+		async () => {
+			const want = await control(() => CHURN);
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, {
+					...STREAM,
+					CONTINUATION_POLLS: '2000000000',
+					KEEL_WRITE_BUDGET: '8'
+				});
+				let first: { cut: boolean; ended?: string; budget: number } | undefined;
+				const ran = await drive(
+					site,
+					() => CHURN,
+					['a'],
+					(o, i) => {
+						if (i === 0)
+							first = {
+								cut: o.state === 'more' && o.slice !== undefined,
+								ended: keelStats.sliceEndedBy,
+								budget: keelStats.writeBudget
+							};
+					}
+				);
+				return { ...ran, first, digest: digestTables(site) };
+			});
+			expect(got.first).toEqual({ cut: true, ended: 'writes', budget: 8 });
+			expect(cutsOf(got.outcomes).length).toBeGreaterThanOrEqual(1);
+			expect(got.end.state).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+			expect(got.rows).toEqual(want.rows);
+			expect(differing(got.digest, want.digest)).toEqual([]);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'a budget the fragment does not reach ends no slice by writes, and the final slice is done',
+		async () => {
+			const want = await control(() => CHURN);
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, {
+					...STREAM,
+					CONTINUATION_POLLS: '2000000000',
+					KEEL_WRITE_BUDGET: '100000'
+				});
+				const endings: (string | undefined)[] = [];
+				let pages = 0;
+				const ran = await drive(
+					site,
+					() => CHURN,
+					['a'],
+					(o) => {
+						endings.push(keelStats.sliceEndedBy);
+						if (o.state === 'more')
+							pages = Math.max(pages, keelStats.pagesWrittenThisInvocation);
+					}
+				);
+				return {
+					...ran,
+					endings,
+					pages,
+					digest: digestTables(site)
+				};
+			});
+			expect(got.endings.length).toBeGreaterThan(0);
+			expect(got.endings).not.toContain('writes');
+			expect(got.endings.at(-1)).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+			expect(differing(got.digest, want.digest)).toEqual([]);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'the default budget ends this 24 MB fragment by writes first, and the chain equals the flat control',
+		async () => {
+			const want = await control(() => CHURN);
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { ...STREAM, CONTINUATION_POLLS: '2000000000' });
+				const endings: (string | undefined)[] = [];
+				const ran = await drive(
+					site,
+					() => CHURN,
+					['a'],
+					() => endings.push(keelStats.sliceEndedBy)
+				);
+				return { ...ran, endings, digest: digestTables(site) };
+			});
+			expect(got.endings[0]).toBe('writes');
+			expect(got.endings.at(-1)).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+			expect(differing(got.digest, want.digest)).toEqual([]);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'a low poll budget ends its cuts by polls, under the default write budget',
+		async () => {
+			const endings = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, STREAM);
+				const seen: (string | undefined)[] = [];
+				await drive(
+					site,
+					() => CHURN,
+					['a'],
+					(o) => {
+						if (o.state === 'more') seen.push(keelStats.sliceEndedBy);
+					}
+				);
+				return seen;
+			});
+			expect(endings.length).toBeGreaterThanOrEqual(2);
+			expect(endings.every((e) => e === 'polls')).toBe(true);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
 /** the settings of one route run, on a site that is migrated and has no first run */
 function configure(site: ServeDo, set: Record<string, string>, arm: boolean) {
 	for (const k of KEYS) delete vars(site)[k];
@@ -524,6 +959,114 @@ describe('a module enable paged through the route', () => {
 				[...flat.seen.at(-1)!.body['added']].sort()
 			);
 			expect(differing(paged.digest, flat.digest)).toEqual([]);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+describe('prewarm before a paged chain', () => {
+	beforeEach(() => {
+		resetKeelStats();
+		resetPrewarmForTest();
+	});
+
+	it(
+		'runs the triggers once per isolate and leaves the chain equal to the flat control',
+		async () => {
+			const want = await control(() => LOOP());
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { ...PAGED, KEEL_PREWARM: '1' });
+				const first = await drive(site, () => LOOP());
+				const digest = digestTables(site);
+				const prewarm = keelStats.prewarm;
+				const seam = (site as any).seamOverride;
+				probe(site, { ...PAGED, KEEL_PREWARM: '1' });
+				const second = await drive(site, () => LOOP());
+				return { first, second, digest, prewarm, seam, again: keelStats.prewarm };
+			});
+			expect(got.prewarm?.triggers).toEqual(
+				expect.arrayContaining(['strtotime', 'unserialize', 'include', 'regex'])
+			);
+			expect(got.first.reply).toEqual(want.reply);
+			expect(got.first.rows).toEqual(want.rows);
+			expect(differing(got.digest, want.digest)).toEqual([]);
+			expect(got.seam).toBeUndefined();
+			expect(got.second.reply).toEqual(want.reply);
+			expect(got.again).toBe(got.prewarm);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'leaves keelStats.prewarm unset when the flag is off',
+		async () => {
+			const prewarm = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				await drive(site, () => LOOP());
+				return keelStats.prewarm;
+			});
+			expect(prewarm).toBeUndefined();
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'answers every trigger failed without throwing, and marks the module done',
+		async () => {
+			await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { KEEL_PREWARM: '1' });
+				const config = elasticConfig({
+					ELASTIC_FRAMES: '64',
+					ELASTIC_STORE: 'derived'
+				} as never)!;
+				const out = await prewarmPaged(asSite(site), config, elasticArm, {
+					run: async () => {
+						throw new Error('x');
+					}
+				});
+				expect(out?.ran).toEqual([]);
+				expect(out?.failed.map((f) => f.name)).toEqual(PREWARM_TRIGGERS.map((t) => t.name));
+				expect(out?.failed.every((f) => f.error === 'x')).toBe(true);
+				const again = await prewarmPaged(asSite(site), config, elasticArm, {
+					run: async () => ({ ok: true })
+				});
+				expect(again).toBeUndefined();
+			});
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'ends its small guest and releases the arena it held',
+		async () => {
+			resetArenaForTest();
+			try {
+				await inObject(freshSite(), async (site: ServeDo) => {
+					probe(site, { KEEL_PREWARM: '1', KEEL_ONE_MEMORY: '1', ARENA_MIB: '80' });
+					try {
+						const config = elasticConfig({
+							ELASTIC_FRAMES: '64',
+							ELASTIC_STORE: 'derived'
+						} as never)!;
+						const out = await prewarmPaged(asSite(site), config, elasticArm);
+						expect(out?.ran.length).toBeGreaterThan(0);
+						expect((site as any).seamOverride).toBeUndefined();
+						const next = acquireArena(80 * 1_048_576, 'other', {
+							initialBytes: 64 * 1_048_576,
+							watermarkBytes: 70 * 1_048_576,
+							route: () => undefined,
+							onCross: () => undefined
+						});
+						expect('memory' in next).toBe(true);
+						if ('memory' in next) releaseArena(next.memory);
+					} finally {
+						delete vars(site)['KEEL_ONE_MEMORY'];
+						delete vars(site)['ARENA_MIB'];
+					}
+				});
+			} finally {
+				resetArenaForTest();
+			}
 		},
 		REQUEST_TIMEOUT
 	);

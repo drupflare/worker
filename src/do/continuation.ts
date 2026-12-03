@@ -21,15 +21,28 @@ import {
 	type StreamFS,
 	type StreamRecord
 } from '../db/heap-store';
+import type { EpochPageStore } from '../elastic/epoch-store';
 import type { SiteEnv } from '../env';
 import { DRIVER_DIGEST } from '../ops/driver-digest';
 import { drivePark, splitControl } from '../ops/park-drive';
 import { FOLIO_CODEC } from '../runtime/folio-codec';
 import type { SitePhpDurableObject } from '../site-do';
+import { prewarmPaged } from './boot/prewarm';
 import { startPaged, type ElasticConfig, type PagedSession } from './elastic';
 import { INTERPRETER_IDENTITY, spareMemoryBytes } from './isolate';
+import { keelStats } from './keel-stats';
 import { sleepBudgetMs } from './levers';
-import { loadPaged, savePaged } from './paged-cut';
+import {
+	clearStream,
+	loadPaged,
+	loadStream,
+	pruneStream,
+	savePaged,
+	saveStream,
+	streamCutOn
+} from './paged-cut';
+import { PagedStreamError } from './paged-stream';
+import { pagedPollBudget, SliceGovernor, sliceWallMs, writeBudget } from './slice-budget';
 
 /** polls of PHP per second on the machine the default was measured on; the deployed rate is unmeasured */
 export const LOCAL_POLLS_PER_SECOND = 3_700_000;
@@ -86,7 +99,7 @@ export interface ContRecord {
 	/** polls this step has run across its slices */
 	polls: number;
 	/** present when the checkpoint is a paged guest's logical pages, with the frames it ran on */
-	paged?: { frames: number };
+	paged?: { frames: number; stream?: true };
 }
 
 /** an attempt written and flushed before PHP runs; one still present at the next entry means it died */
@@ -225,14 +238,14 @@ export function halvedPolls(polls: number): number {
 	return Math.max(Math.min(MIN_POLLS, polls), Math.floor(polls / 2));
 }
 
-/** Sizes a fresh call-shaped paged slice; retries already carry their reduced budget. */
-export function pagedPolls(polls: number, retry: boolean): number {
-	return retry ? polls : Math.max(1, Math.floor((polls * 5) / 11));
+/** Sizes a fresh call-shaped paged slice by the paged factor at its frame count; retries keep their budget. */
+export function pagedPolls(polls: number, retry: boolean, frames: number): number {
+	return retry ? polls : pagedPollBudget(polls, frames);
 }
 
-/** Shortens a lost paged slice down to the paged floor. */
-export function halvedPagedPolls(polls: number): number {
-	return Math.max(Math.min(pagedPolls(MIN_POLLS, false), polls), Math.floor(polls / 2));
+/** Shortens a lost paged slice down to the paged floor at its frame count. */
+export function halvedPagedPolls(polls: number, frames: number): number {
+	return Math.max(Math.min(pagedPollBudget(MIN_POLLS, frames), polls), Math.floor(polls / 2));
 }
 
 /** what the running binary, driver and pack are; a checkpoint is loaded only under the same */
@@ -368,6 +381,7 @@ export function pruneCheckpoints(site: SitePhpDurableObject): void {
 		if (!site.hasTable(table)) continue;
 		site.sql.exec(`DELETE FROM ${table}`);
 	}
+	pruneStream(site);
 }
 
 /** the interpreter's slice exports, reached through `ccall` */
@@ -456,7 +470,15 @@ export async function runContinued(
 			'checkpoint-identity',
 			'the checkpoint is paged and this bundle carries no paged interpreter'
 		);
-	const session = startPaged(site, step.paged);
+	const stream = streamCutOn(site.env, step.cont);
+	if (stream && !step.cont) clearStream(site);
+	await prewarmPaged(site, step.paged, site.elasticArm);
+	const session = startPaged(
+		site,
+		step.paged,
+		undefined,
+		stream ? { stream: { committedEpoch: step.cont?.epoch ?? 0 } } : undefined
+	);
 	try {
 		return await runSlice(site, step, session);
 	} finally {
@@ -527,6 +549,17 @@ async function runSlice(
 	const attemptMs = Date.now() - attemptAt;
 	trace('attempt-done', { ms: attemptMs });
 
+	const epochStore = session?.epochStore;
+	const governor = epochStore
+		? new SliceGovernor({
+				writeBudget: writeBudget(site.env),
+				wallMs: sliceWallMs(site.env),
+				now: Date.now,
+				arm: () => arm(binary, 1)
+			})
+		: undefined;
+	if (epochStore && governor) epochStore.onPagesWritten = (n) => governor.noteWrites(n);
+
 	let finished = false;
 	let cut: ContRecord | undefined;
 	let report: Omit<SliceReport, 'slice' | 'phases'> | undefined;
@@ -548,12 +581,14 @@ async function runSlice(
 			const rowsAt = site.rowsSinceFlush ?? 0;
 			trace('save-start');
 			// a paged guest's checkpoint is its logical pages, so `pages` is the logical size
-			const saved = session
-				? savePaged(site, session.pager, blobs)
-				: saveInPlace(
-						openStore(site, kind, blobs),
-						binary.wasmMemory as WebAssembly.Memory
-					);
+			const saved = session?.epochStore
+				? cutStream(site, session, session.epochStore, blobs)
+				: session
+					? savePaged(site, session.pager, blobs)
+					: saveInPlace(
+							openStore(site, kind, blobs),
+							binary.wasmMemory as WebAssembly.Memory
+						);
 			const pages = session
 				? session.pager.logicalBytes / WASM_PAGE_BYTES
 				: (binary.wasmMemory as WebAssembly.Memory).buffer.byteLength / WASM_PAGE_BYTES;
@@ -567,7 +602,14 @@ async function runSlice(
 				store: kind,
 				slices: (held?.slices ?? 0) + 1,
 				polls: (held?.polls ?? 0) + step.polls + refusals,
-				...(session ? { paged: { frames: session.config.frames } } : {})
+				...(session
+					? {
+							paged: {
+								frames: session.config.frames,
+								...(session.epochStore ? { stream: true as const } : {})
+							}
+						}
+					: {})
 			};
 			report = {
 				polls: step.polls + refusals,
@@ -597,7 +639,7 @@ async function runSlice(
 			held ? '' : step.fragment,
 			site.parkFetchDep ?? fetch,
 			(site.sleepBudget ??= { remainingMs: sleepBudgetMs(site.env, 'request') }),
-			held ? { resume: true } : {}
+			{ ...(held ? { resume: true } : {}), beforeResume: () => governor?.noteBoundary() }
 		);
 		// before the disarm below, which resets the countdown this reads
 		left = stat(binary, 6);
@@ -607,6 +649,13 @@ async function runSlice(
 		if (site.php?.binary) arm(site.php.binary as unknown as SliceBinary, 0);
 	}
 	if (!(cut && report) && !finished) return step.onNoState(run.output);
+	if (governor) {
+		keelStats.writeBudget = writeBudget(site.env);
+		keelStats.sliceEndedBy = governor.endedBy(cut !== undefined, finished);
+	} else if (session) {
+		keelStats.writeBudget = 0;
+		keelStats.sliceEndedBy = cut ? 'polls' : 'done';
+	}
 	// synced here, not at the response, so the wait is read and the clock has moved for the total
 	// open before the wait: a request landing in it must not reach the parked interpreter
 	if (cut) site.contOpen = true;
@@ -639,6 +688,26 @@ async function runSlice(
 	return { state: 'finished', report: done, ...pagedMark };
 }
 
+/**
+ * A streaming cut: flushes the frames and publishes the root. The bytes it wrote go into `blobs`,
+ * which the slice reports the way it reports a plain cut.
+ */
+function cutStream(
+	site: SitePhpDurableObject,
+	session: PagedSession,
+	pages: EpochPageStore,
+	blobs: { n: number }
+): { epoch: number } {
+	// the cut's own writes must not reach a governor
+	pages.onPagesWritten = undefined;
+	const streamed = saveStream(site, session, { ...contIdentity(site, session) });
+	blobs.n = streamed.cutPages * WASM_PAGE_BYTES;
+	keelStats.streamCuts += 1;
+	keelStats.pagesWrittenThisInvocation = pages.pagesWritten;
+	keelStats.cutPeakBytes = pages.peakBytes + WASM_PAGE_BYTES;
+	return { epoch: streamed.epoch };
+}
+
 /** the state a restore needs besides the memory; refuses when a handle has no name */
 function captureState(
 	site: SitePhpDurableObject,
@@ -650,6 +719,23 @@ function captureState(
 		throw new CutRefused(named.unnameable.map((u) => `${u.id} ${u.kind}`).join(', '));
 	}
 	return { cwd: binary.FS.cwd(), streams, handles: named.handles };
+}
+
+/** the named reason a streaming restore's refusal maps to; undefined for an error it does not own */
+function streamRefusal(e: unknown): ContinuationFailed | undefined {
+	if (e instanceof PagedStreamError) {
+		const reason =
+			e.code === 'identity'
+				? 'checkpoint-identity'
+				: e.code === 'epoch'
+					? 'checkpoint-epoch'
+					: 'checkpoint-corrupt';
+		return new ContinuationFailed(reason, e.message);
+	}
+	// a page that fails its digest surfaces during the PHP run, not here; the stepper's lost-slice path owns it
+	if (e instanceof Error && /^paged (root|checkpoint)/.test(e.message))
+		return new ContinuationFailed('checkpoint-corrupt', e.message);
+	return undefined;
 }
 
 /** puts a checkpoint's state into a freshly booted interpreter; a half-restored one is dropped */
@@ -681,12 +767,21 @@ function restoreInto(
 		}
 		let loaded: ReturnType<typeof loadByBatch>;
 		try {
-			loaded = session
-				? loadPaged(site, session.pager)
-				: loadByBatch(openStore(site, held.store), binary.wasmMemory as WebAssembly.Memory);
+			loaded = session?.epochStore
+				? loadStream(site, session, { ...contIdentity(site, session) }, held.epoch)
+				: session
+					? loadPaged(site, session.pager)
+					: loadByBatch(
+							openStore(site, held.store),
+							binary.wasmMemory as WebAssembly.Memory
+						);
 		} catch (e) {
 			if (e instanceof CheckpointError)
 				throw new ContinuationFailed('checkpoint-corrupt', e.message);
+			if (session?.epochStore) {
+				const refusal = streamRefusal(e);
+				if (refusal) throw refusal;
+			}
 			throw e;
 		}
 		if (!loaded)

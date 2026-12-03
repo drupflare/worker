@@ -19,6 +19,7 @@ import {
 	saveInPlace,
 	traceLine
 } from '../../../src/do/continuation';
+import { pagedFactor, pagedPollBudget } from '../../../src/do/slice-budget';
 import type { SiteEnv } from '../../../src/env';
 
 const env = (vars: Record<string, unknown>) => vars as unknown as SiteEnv;
@@ -80,12 +81,35 @@ describe('the continuation levers', () => {
 });
 
 describe('a slice that died', () => {
-	it('reduces a fresh paged budget without reducing a retry a second time', () => {
-		const fresh = pagedPolls(2_200_000, false);
-		expect(fresh).toBe(1_000_000);
-		expect(pagedPolls(halvedPolls(fresh), true)).toBe(halvedPolls(fresh));
-		expect(halvedPagedPolls(fresh)).toBe(500_000);
-		expect(halvedPagedPolls(500_000)).toBe(pagedPolls(MIN_POLLS, false));
+	it('sizes a fresh paged budget by the paged factor, and leaves a retry alone', () => {
+		for (const frames of [64, 800, 1300]) {
+			const fresh = pagedPolls(2_200_000, false, frames);
+			expect(fresh).toBe(Math.floor(2_200_000 / pagedFactor(frames)));
+			expect(fresh).toBeLessThan(2_200_000);
+			expect(pagedPolls(fresh, true, frames)).toBe(fresh);
+		}
+	});
+
+	it('never gives a fresh paged slice more polls than the native budget, or fewer than one', () => {
+		for (const frames of [1, 64, 512, 800, 1300, 100_000])
+			for (const native of [1, 7, 1_000_000, 2_200_000]) {
+				const fresh = pagedPolls(native, false, frames);
+				expect(fresh).toBeGreaterThanOrEqual(1);
+				expect(fresh).toBeLessThanOrEqual(native);
+			}
+	});
+
+	it('halves a lost paged slice down to the paged floor and never below it', () => {
+		const frames = 512;
+		const floor = pagedPollBudget(MIN_POLLS, frames);
+		let polls = 2_200_000;
+		for (let i = 0; i < 40; i++) {
+			const next = halvedPagedPolls(polls, frames);
+			expect(next).toBeGreaterThanOrEqual(Math.min(floor, polls));
+			expect(next).toBeLessThanOrEqual(polls);
+			polls = next;
+		}
+		expect(polls).toBe(floor);
 	});
 
 	it('halves the budget, and never below the floor or the configured value', () => {

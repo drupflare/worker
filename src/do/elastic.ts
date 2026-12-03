@@ -1,4 +1,5 @@
 import { DerivedPageStore } from '../elastic/derived-store';
+import { EpochPageStore } from '../elastic/epoch-store';
 import { glueArgs } from '../elastic/glue';
 import { PACKED_TABLE, PackedPageStore, SpillBudgetSpent } from '../elastic/packed-store';
 import {
@@ -22,8 +23,11 @@ import {
 	watermarkBytesOf
 } from './arena';
 import { GrowthRefused } from './growth/cap';
+import { framesFor, limitModelOf, MIN_FRAMES } from './growth/frames';
 import { effectsSince } from './growth/retry';
 import { isolateResidency, markFixedMemory } from './isolate';
+import { keelStats } from './keel-stats';
+import { STREAM_OP } from './paged-cut';
 
 const MIB = 1_048_576;
 const PAGE = 65_536;
@@ -48,8 +52,7 @@ export interface ElasticArm {
 	};
 }
 
-/** the fewest frames a pager is built with; 64 frames of a stock first render made 59x the faults of 512 */
-export const MIN_FRAMES = 64;
+export { MIN_FRAMES } from './growth/frames';
 
 /** the most logical memory a paged guest may grow to unless `ELASTIC_CAP_MIB` says otherwise */
 export const DEFAULT_CAP_MIB = 384;
@@ -111,12 +114,16 @@ function whole(value: unknown): number | undefined {
 
 /**
  * What `ELASTIC_FRAMES`, `ELASTIC_ARM`, `ELASTIC_STORE`, `ELASTIC_CAP_MIB` and `ELASTIC_SPILL_ROWS`
- * ask for, or undefined when paging is off: no frame count, a count under {@link MIN_FRAMES}, an arm
- * other than `call` or a store that does not parse.
+ * ask for, or undefined when paging is off: no frame count and no model, a count under
+ * {@link MIN_FRAMES}, an arm other than `call` or a store that does not parse.
  */
 export function elasticConfig(env: SiteEnv | undefined): ElasticConfig | undefined {
-	const frames = whole(env?.ELASTIC_FRAMES);
+	const asked = whole(env?.ELASTIC_FRAMES);
+	const model = limitModelOf(env);
+	let frames = model === undefined ? asked : framesFor(model);
 	if (frames === undefined || frames < MIN_FRAMES) return undefined;
+	if (model !== undefined && asked !== undefined && asked >= MIN_FRAMES)
+		frames = Math.min(frames, asked);
 	if (env?.ELASTIC_ARM !== undefined && String(env.ELASTIC_ARM) !== 'call') return undefined;
 	const [kind, size] = String(env?.ELASTIC_STORE ?? 'tiered').split(':');
 	let store: ElasticConfig['store'];
@@ -162,6 +169,8 @@ export interface PagedSession {
 	refusals: { from: number; to: number; cap: number }[];
 	/** the tiered store's spill, when there is one */
 	spill?: SqlBlockSpill;
+	/** where a streaming cut's evictions and rows go; absent unless the session streams */
+	epochStore?: EpochPageStore;
 	/** the pager, store and isolate readings as they stand */
 	report(extra?: Record<string, unknown>): Record<string, unknown>;
 	/** drops the interpreter, restores the shipped seam and removes the scratch table */
@@ -178,7 +187,8 @@ export interface PagedSession {
 export function startPaged(
 	site: SitePhpDurableObject,
 	config: ElasticConfig,
-	arm: ElasticArm | undefined = site.elasticArm
+	arm: ElasticArm | undefined = site.elasticArm,
+	options?: { stream?: { committedEpoch: number } }
 ): PagedSession {
 	if (!arm) throw new Error('this bundle carries no paged interpreter');
 	checkWriteTable(WebAssembly.Module.imports(arm.module), arm.layout);
@@ -195,8 +205,10 @@ export function startPaged(
 	let memory: WebAssembly.Memory;
 	if (shared) {
 		const bytes = currentArenaBytes() ?? arenaBytesOf(site.env) ?? 104 * MIB;
-		if (bytes > 104 * MIB || physical * PAGE > bytes)
+		if (bytes > 104 * MIB || physical * PAGE > Math.min(bytes, 104 * MIB)) {
+			keelStats.memoryOverCap += 1;
 			throw new RangeError('paged interpreter exceeds the arena');
+		}
 		const grant = acquireArena(bytes, site.ctx.id.toString(), {
 			initialBytes: initialBytesOf(site.env, bytes),
 			watermarkBytes: watermarkBytesOf(site.env, bytes),
@@ -223,9 +235,21 @@ export function startPaged(
 		markFixedMemory(memory);
 	}
 	try {
+		keelStats.frames = config.frames;
 		let spill: SqlBlockSpill | undefined;
 		let store: PageStore;
-		if (config.store.kind === 'tiered') {
+		let epochStore: EpochPageStore | undefined;
+		if (options?.stream) {
+			epochStore = new EpochPageStore(site.sql as unknown as SqlLike, STREAM_OP, {
+				poolBytes:
+					config.store.kind === 'derived'
+						? DEFAULT_PACKED_POOL_MIB * MIB
+						: config.store.poolBytes,
+				committedEpoch: options.stream.committedEpoch,
+				rowBudget: config.spillRows
+			});
+			store = epochStore;
+		} else if (config.store.kind === 'tiered') {
 			const sql = site.sql as unknown as SqlLike;
 			spill = new SqlBlockSpill(sql, SPILL_TABLE);
 			const put = spill.put.bind(spill);
@@ -284,6 +308,7 @@ export function startPaged(
 			memory,
 			refusals,
 			spill,
+			epochStore,
 			report(extra = {}) {
 				const s = store as PageStore & Record<string, unknown>;
 				return {
@@ -308,6 +333,16 @@ export function startPaged(
 					// heapNow reads the logical size on a paged interpreter, so isolateNow overstates by the gap
 					isolateCorrected: site.isolateNow() - site.heapNow() + memory.buffer.byteLength,
 					residency: isolateResidency(),
+					...(epochStore
+						? {
+								epoch: {
+									pending: epochStore.pendingEpoch,
+									pagesWritten: epochStore.pagesWritten,
+									rowsWritten: epochStore.rowsWritten,
+									peakBytes: epochStore.peakBytes
+								}
+							}
+						: {}),
 					...extra
 				};
 			},

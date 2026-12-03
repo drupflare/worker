@@ -91,6 +91,33 @@ describe('elasticConfig', () => {
 	});
 });
 
+describe('elasticConfig under KEEL_FRAMES_MODEL', () => {
+	it('takes the frame count from the planner when no ELASTIC_FRAMES is set', () => {
+		expect(elasticConfig(env({ KEEL_FRAMES_MODEL: 'ceiling180-charged' }))?.frames).toBe(1206);
+		expect(elasticConfig(env({ KEEL_FRAMES_MODEL: 'doc128-charged' }))?.frames).toBe(278);
+	});
+
+	it('takes the smaller of the planner and ELASTIC_FRAMES', () => {
+		const model = { KEEL_FRAMES_MODEL: 'ceiling180-charged' };
+		expect(elasticConfig(env({ ...model, ELASTIC_FRAMES: '800' }))?.frames).toBe(800);
+		expect(elasticConfig(env({ ...model, ELASTIC_FRAMES: '5000' }))?.frames).toBe(1206);
+	});
+
+	it('ignores an ELASTIC_FRAMES under the minimum when a model is set', () => {
+		expect(
+			elasticConfig(env({ KEEL_FRAMES_MODEL: 'ceiling180-charged', ELASTIC_FRAMES: '63' }))
+				?.frames
+		).toBe(1206);
+	});
+
+	it('treats an unknown model as unset', () => {
+		expect(elasticConfig(env({ KEEL_FRAMES_MODEL: 'nope' }))).toBeUndefined();
+		expect(
+			elasticConfig(env({ KEEL_FRAMES_MODEL: 'nope', ELASTIC_FRAMES: '800' }))?.frames
+		).toBe(800);
+	});
+});
+
 describe('elasticTrigger', () => {
 	it('is off unless refusal or always is named', () => {
 		expect(elasticTrigger(undefined)).toBe('off');

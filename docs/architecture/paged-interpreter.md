@@ -14,6 +14,9 @@ Labels: measured (instrument named), derived (arithmetic from measured numbers),
 | Serve-path re-run                                     | An inline serve render the governor refuses runs again on the paged lane.                                                                                 | Built, off by default. Not exercised against a real governor refusal. |
 | Arena                                                 | One interpreter memory per isolate, owned by one object, grown on demand to `ARENA_MIB`, with a watermark that records the crossing.                      | Built behind `ARENA_MIB`. No park is armed.                           |
 | Weight planner                                        | Learns a route class's logical peak and sizes the next isolate's arena from it.                                                                           | Built behind `ARENA_PLANNER=1`.                                       |
+| Stream cut                                            | A paged cut writes its pages to the object's SQLite one 64 KiB page at a time, under an authenticated root, instead of one whole image.                   | Built behind `KEEL_CUT=stream`. Off by default.                       |
+| Frame planner                                         | Sets the frame count from a memory limit model.                                                                                                           | Built behind `KEEL_FRAMES_MODEL`. Off by default.                     |
+| Prewarm                                               | Runs five short PHP triggers on a small paged guest before the first paged chain in an isolate.                                                           | Built behind `KEEL_PREWARM=1`. Off by default.                        |
 | Hybrid pass, escalation in flight, journal, lean heap | The design's other parts.                                                                                                                                 | Not built.                                                            |
 
 The design that names these parts lives in `.remember/keel/KEEL.md`. This page records what the worker holds and what it measured.
@@ -148,3 +151,11 @@ re-run does not cover the claim's module install.
 - The spill rows a step writes at the frame count chosen for a real site. Stock Drupal wrote 6,213 to 24,998 per step on `tiered` at 512 and 384 frames, and 11,764 and 20,761 on `packed`.
 
 The derived frame count for varbase's heaviest phase is about 1,390 frames at the middle overhead. That figure comes from stock Drupal and Thunder, not from varbase.
+
+## What is not measured
+
+- The stream cut's write volume and process memory. The local harness checks that a later cut writes fewer bytes than the first. No RSS figure exists for this code, and the platform meter was not read.
+- Whether the platform charges compile memory.
+- The trigger loop counts. In one native run each trigger took 0.08 to 0.17 s of PHP CPU, against the one second the design assumed. The cost inside the guest needs a deployed read.
+- Whether a kv write rolls back with its transaction. A primitive check in the local harness shows that it does. The cut runs in the slice's own transaction, because a run with a checkpoint hook always goes through `runSlice` in `src/do/slice.ts`. The platform has not been read.
+- Whether calling `arm()` from inside a pager import works on the platform. One local run parked as expected, and the platform has not run it.

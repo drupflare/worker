@@ -146,6 +146,14 @@ Every variable and binding on the configuration pages, once each.
 | `ELASTIC_STORE`                 | `tiered:8` (`packed:6`, `derived`)    | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_CAP_MIB`               | 384                                   | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_SPILL_ROWS`            | 50000                                 | [Runtime](runtime.md#paged-interpreter)                  |
+| `KEEL_CUT`                      | off (`stream`)                        | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_WRITE_BUDGET`             | 512                                   | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_SLICE_WALL_MS`            | 8,000                                 | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_PAGED_BUDGET`             | off (`1` on)                          | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_NO_FLAT_RETRY`            | off (`1` on)                          | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_FRAMES_MODEL`             | unset                                 | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_PREWARM`                  | off (`1` on)                          | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_ONE_MEMORY`               | off (`1` on)                          | [Runtime](runtime.md#the-streaming-cut)                  |
 | `GROWTH_HEADROOM_BYTES`         | 37748736                              | [Runtime](runtime.md#growth-governor)                    |
 | `GROWTH_MARGIN_BYTES`           | 4194304                               | [Runtime](runtime.md#growth-governor)                    |
 | `FILL_SETTLE_MS`                | 60,000                                | [Runtime](runtime.md)                                    |

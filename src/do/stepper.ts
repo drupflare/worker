@@ -20,6 +20,7 @@ import {
 } from './continuation';
 import { elasticConfig } from './elastic';
 import { GrowthRefused, syncGrowthCap } from './growth/cap';
+import { keelTrace } from './keel-trace';
 import { STEP_JOB_KEY } from './keys';
 import type { Payload } from './types';
 
@@ -254,6 +255,7 @@ export async function advanceStepJob(
 			failed: 0
 		});
 		totals.lost += 1;
+		keelTrace(site, 'slice-lost', { lost, next: job.next, paged: job.paged ?? null });
 		if (lost > MAX_LOST_SLICES) {
 			return endFailed(
 				site,
@@ -386,6 +388,7 @@ export async function advanceStepJob(
 					!before.cont &&
 					before.paged !== index
 				) {
+					keelTrace(site, 'flat-refused', { index, refusal: e.refusal ?? null });
 					job = { ...before, paged: index, attempt: undefined };
 					site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 					site.dropInterpreter();
@@ -407,6 +410,7 @@ export async function advanceStepJob(
 				return { state: 'more', job, steps, why: 'budget', reply: last };
 			}
 			if (e instanceof StepFailed) {
+				keelTrace(site, 'step-failed', { reply: JSON.stringify(e.reply).slice(0, 600) });
 				leaveJob(site, before);
 				return { state: 'failed', job: before, steps, reply: e.reply };
 			}
@@ -439,6 +443,7 @@ function endFailed(
 	detail: string
 ): StepOutcome {
 	const failure = { reason, detail };
+	keelTrace(site, 'job-failed', { reason, detail, next: job.next });
 	const ended: StepJob = { ...job, cont: undefined, attempt: undefined, failure };
 	site.storage.transactionSync(() => {
 		pruneCheckpoints(site);

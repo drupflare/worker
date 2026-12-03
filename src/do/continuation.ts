@@ -27,10 +27,12 @@ import { DRIVER_DIGEST } from '../ops/driver-digest';
 import { drivePark, splitControl } from '../ops/park-drive';
 import { FOLIO_CODEC } from '../runtime/folio-codec';
 import type { SitePhpDurableObject } from '../site-do';
+import { errorMessage } from '../util/errors';
 import { prewarmPaged } from './boot/prewarm';
 import { startPaged, type ElasticConfig, type PagedSession } from './elastic';
 import { INTERPRETER_IDENTITY, spareMemoryBytes } from './isolate';
 import { keelStats } from './keel-stats';
+import { keelTrace } from './keel-trace';
 import { sleepBudgetMs } from './levers';
 import {
 	clearStream,
@@ -391,6 +393,11 @@ type SliceBinary = {
 	FS: StreamFS & { cwd(): string; chdir(path: string): void };
 };
 
+/** entries in the guest's function table, or null when the binary does not export it */
+function tableLength(binary: SliceBinary): number | null {
+	return (binary as unknown as { wasmTable?: { length: number } }).wasmTable?.length ?? null;
+}
+
 /** arms the interrupt to park after `polls` polls; 0 disarms it */
 function arm(binary: SliceBinary, polls: number): void {
 	binary.ccall('zend_wasm_slice_arm', 'number', ['number', 'number'], [polls, 0]);
@@ -521,6 +528,10 @@ async function runSlice(
 	}
 	const bootMs = Date.now() - sliceAt;
 	trace('booted', { ms: bootMs });
+	keelTrace(site, 'booted', {
+		tableLen: tableLength(inst.binary as unknown as SliceBinary),
+		held: held?.epoch ?? null
+	});
 	const binary = inst.binary as unknown as SliceBinary;
 	const park = await site.parkState();
 	const capable =
@@ -558,7 +569,13 @@ async function runSlice(
 				arm: () => arm(binary, 1)
 			})
 		: undefined;
-	if (epochStore && governor) epochStore.onPagesWritten = (n) => governor.noteWrites(n);
+	if (epochStore && governor) {
+		epochStore.onPagesWritten = (n) => {
+			governor.noteWrites(n);
+			if (n % 64 === 0)
+				keelTrace(site, 'evict-writes', { pages: n, peakBytes: epochStore.peakBytes });
+		};
+	}
 
 	let finished = false;
 	let cut: ContRecord | undefined;
@@ -644,14 +661,37 @@ async function runSlice(
 		// before the disarm below, which resets the countdown this reads
 		left = stat(binary, 6);
 		refusalsNow = stat(binary, 8);
+	} catch (e) {
+		keelTrace(site, 'slice-error', {
+			error: errorMessage(e),
+			stack: String((e as Error)?.stack ?? '').slice(0, 600),
+			tableLen: tableLength(binary)
+		});
+		throw e;
 	} finally {
 		// a step that finished leaves its interpreter resident, and a later render must not tick
 		if (site.php?.binary) arm(site.php.binary as unknown as SliceBinary, 0);
 	}
-	if (!(cut && report) && !finished) return step.onNoState(run.output);
+	if (!(cut && report) && !finished) {
+		keelTrace(site, 'slice-no-state', {
+			output: String(run.output).slice(0, 600),
+			tableLen: tableLength(binary),
+			left,
+			paged: session !== undefined,
+			held: held?.epoch ?? null
+		});
+		return step.onNoState(run.output);
+	}
 	if (governor) {
 		keelStats.writeBudget = writeBudget(site.env);
 		keelStats.sliceEndedBy = governor.endedBy(cut !== undefined, finished);
+		keelTrace(site, 'slice-ended', {
+			by: keelStats.sliceEndedBy,
+			polls: step.polls,
+			left,
+			cut: cut !== undefined,
+			finished
+		});
 	} else if (session) {
 		keelStats.writeBudget = 0;
 		keelStats.sliceEndedBy = cut ? 'polls' : 'done';
@@ -700,11 +740,22 @@ function cutStream(
 ): { epoch: number } {
 	// the cut's own writes must not reach a governor
 	pages.onPagesWritten = undefined;
+	keelTrace(site, 'cut-begin', {
+		pendingEpoch: pages.pendingEpoch,
+		written: pages.pagesWritten,
+		peakBytes: pages.peakBytes
+	});
 	const streamed = saveStream(site, session, { ...contIdentity(site, session) });
 	blobs.n = streamed.cutPages * WASM_PAGE_BYTES;
 	keelStats.streamCuts += 1;
 	keelStats.pagesWrittenThisInvocation = pages.pagesWritten;
 	keelStats.cutPeakBytes = pages.peakBytes + WASM_PAGE_BYTES;
+	keelTrace(site, 'cut-done', {
+		epoch: streamed.epoch,
+		cutPages: streamed.cutPages,
+		written: pages.pagesWritten,
+		peakBytes: pages.peakBytes
+	});
 	return { epoch: streamed.epoch };
 }
 

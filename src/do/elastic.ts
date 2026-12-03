@@ -27,6 +27,7 @@ import { framesFor, limitModelOf, MIN_FRAMES } from './growth/frames';
 import { effectsSince } from './growth/retry';
 import { isolateResidency, markFixedMemory } from './isolate';
 import { keelStats } from './keel-stats';
+import { keelTrace } from './keel-trace';
 import { STREAM_OP } from './paged-cut';
 
 const MIB = 1_048_576;
@@ -202,6 +203,13 @@ export function startPaged(
 	};
 	const physical = physicalPagesFor(layout, config.frames);
 	const shared = String(site.env?.KEEL_ONE_MEMORY ?? '') === '1';
+	keelTrace(site, 'paged-start', {
+		frames: config.frames,
+		physicalBytes: physical * PAGE,
+		shared,
+		arenaBytes: currentArenaBytes() ?? null,
+		stream: options?.stream !== undefined
+	});
 	let memory: WebAssembly.Memory;
 	if (shared) {
 		const bytes = currentArenaBytes() ?? arenaBytesOf(site.env) ?? 104 * MIB;
@@ -278,6 +286,11 @@ export function startPaged(
 			logicalBytes: layout.heapStart * PAGE
 		});
 		const heap = new LogicalHeap(pager);
+		keelTrace(site, 'paged-built', {
+			physicalBytes: memory.buffer.byteLength,
+			store: config.store.kind,
+			poolBytes: epochStore ? 'epoch' : 'store'
+		});
 		const refusals: PagedSession['refusals'] = [];
 		site.seamOverride = {
 			factory: arm.factory,
@@ -348,6 +361,7 @@ export function startPaged(
 			},
 			end(extra) {
 				try {
+					keelTrace(site, 'paged-end-begin', { physicalBytes: memory.buffer.byteLength });
 					site.lastElastic = session.report(extra);
 					if (spill) site.sql.exec(`DROP TABLE IF EXISTS ${SPILL_TABLE}`);
 					if (config.store.kind === 'packed')
@@ -360,6 +374,7 @@ export function startPaged(
 					} finally {
 						site.seamOverride = undefined;
 						if (shared) releaseArena(memory);
+						keelTrace(site, 'paged-end-done');
 					}
 				}
 			}
@@ -462,6 +477,10 @@ export async function rerunPagedAfterRefusal<T>(
 		throw refusal;
 	}
 	tally.retried += 1;
+	keelTrace(site, 'rerun-start', {
+		refusal: refusal.refusal ?? null,
+		rolledBack: refusal.rolledBack
+	});
 	site.deferredInRender = 0;
 	const session = startPaged(site, config);
 	try {
@@ -470,9 +489,11 @@ export async function rerunPagedAfterRefusal<T>(
 		return await render();
 	} catch (e) {
 		tally.failed += 1;
+		keelTrace(site, 'rerun-failed', { error: errorMessage(e) });
 		tally.lastFailure = { at: site.nowMs(), error: errorMessage(e) };
 		throw refusal;
 	} finally {
+		keelTrace(site, 'rerun-end');
 		session.end({ serveRetry: true });
 	}
 }

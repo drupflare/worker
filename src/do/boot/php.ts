@@ -48,6 +48,7 @@ import { installGrowthCap, noteGrowthRefusal, syncGrowthCap } from '../growth/ca
 import { loadedWeightsOf, plannerOn } from '../growth/weights';
 import { forwardTo } from '../helpers';
 import { INTERPRETER_MEMORY, isolateResidency, shimGlobals, takeSpareMemory } from '../isolate';
+import { keelTrace } from '../keel-trace';
 import { installMysqlBridge } from '../mysql-bridge';
 import type { PhpOutputEvent, SiteBinary } from '../types';
 import {
@@ -256,6 +257,10 @@ export async function bootPhp(
 	// an uncollected interpreter still counts toward the isolate's 128 MiB while this one grows
 	const resident = isolateResidency();
 	site.traceMemory('boot');
+	keelTrace(site, 'boot-begin', {
+		paged: seam.elastic !== undefined,
+		memoryBytes: memory?.buffer.byteLength ?? null
+	});
 	if (resident.interpreters > 0) {
 		site.bootBesideResident = { at: site.nowMs(), ...resident };
 		console.warn(JSON.stringify({ cfw: 'boot-beside-resident', ...resident }));
@@ -293,6 +298,11 @@ export async function bootPhp(
 	// the one cast: php-wasm resolves site as a loosely-typed Module, and SiteBinary names
 	// both the FS surface the mounts drive and the cfw* members installed just below
 	const binary = (await php.binary) as unknown as SiteBinary;
+	keelTrace(site, 'boot-compiled', {
+		paged: seam.elastic !== undefined,
+		memoryBytes: memory?.buffer.byteLength ?? null,
+		ms: Date.now() - t0
+	});
 	// what a drop hands to the next boot; see `keepSpareMemory()`
 	if (memory) binary.wasmMemory = memory;
 

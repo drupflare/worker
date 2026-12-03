@@ -2379,8 +2379,7 @@ export function landDatabase(root: string, db: string, drangler: string): () => 
 	const code = libraries === null ? null : join(aside, 'code');
 	if (code !== null) {
 		mkdirSync(code, { recursive: true });
-		const link = join(code, 'libraries');
-		if (!existsSync(link)) symlinkSync(libraries!, link);
+		linkLibraries(join(code, 'libraries'), libraries!);
 	}
 	const run = (args: string[]) => {
 		const r = spawnSync('bun', args, { cwd: root, encoding: 'utf8', timeout: 30 * 60_000 });
@@ -2421,6 +2420,12 @@ export function landDatabase(root: string, db: string, drangler: string): () => 
 }
 
 /** the native build's `libraries/`, under whichever docroot the project uses, or null */
+export function linkLibraries(link: string, target: string): void {
+	// a link left by an earlier run dangles once its native build is gone, and existsSync reads it as absent
+	rmSync(link, { force: true });
+	symlinkSync(target, link);
+}
+
 export function nativeLibraries(out: string): string | null {
 	for (const docroot of ['web', 'docroot', 'html', 'public']) {
 		const dir = join(out, 'site', docroot, 'libraries');

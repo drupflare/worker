@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readlinkSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -33,6 +41,7 @@ import {
 	infoRequires,
 	inlineRetry,
 	installUrl,
+	linkLibraries,
 	lostServer,
 	mergeResults,
 	missingClassModule,
@@ -456,6 +465,18 @@ describe("the native build's libraries", () => {
 		const found = nativeLibraries(relative(process.cwd(), root));
 		rmSync(root, { recursive: true, force: true });
 		expect(found !== null && isAbsolute(found), String(found)).toBe(true);
+	});
+
+	it('are linked over a link an earlier run left dangling', () => {
+		const root = mkdtempSync(join(tmpdir(), 'corpus-libs-'));
+		const link = join(root, 'libraries');
+		symlinkSync(join(root, 'gone'), link);
+		const target = join(root, 'libraries-now');
+		mkdirSync(target);
+		linkLibraries(link, target);
+		const linked = readlinkSync(link);
+		rmSync(root, { recursive: true, force: true });
+		expect(linked).toBe(target);
 	});
 });
 

@@ -48,6 +48,16 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_NO_FLAT_RETRY?: string;
 	/** `1` reduces the paged lane's initial poll budget */
 	KEEL_PAGED_BUDGET?: string;
+	/** `stream` cuts a paged guest into the epoch page store one page at a time; unset keeps the old cut */
+	KEEL_CUT?: string;
+	/** pages an invocation's evictions may write to SQLite before the slice parks; default 512 */
+	KEEL_WRITE_BUDGET?: string | number;
+	/** `1` runs the tier-up triggers in a small paged memory before the real one is built */
+	KEEL_PREWARM?: string;
+	/** wall ms after which a slice parks at its next await boundary; default 8000 */
+	KEEL_SLICE_WALL_MS?: string | number;
+	/** names the limit model the frame planner bounds frames by; unset leaves `ELASTIC_FRAMES` alone */
+	KEEL_FRAMES_MODEL?: string;
 	/** the cap is derived from the ledger and on unless this is `0` */
 	GROWTH_GOVERNOR?: string;
 	/** a governed run is one transaction that a refused grow rolls back; `0` keeps partial writes */

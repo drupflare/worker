@@ -30,6 +30,7 @@ import { readGrowthLog } from './growth/log';
 import { loadedWeightsOf, plannerOn } from './growth/weights';
 import { laneTimingSummary } from './helpers';
 import { isolateAboveBytes, shimGlobals, spareMemoryBytes } from './isolate';
+import { keelStats } from './keel-stats';
 import { DEMAND_WINDOWS_KEY, MAIL_FAILURES_KEY } from './keys';
 import { lazyMountBytes } from './lazy-mount';
 import { alarmShape } from './levers';
@@ -140,6 +141,8 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		serveRetry: site.serveRetry ?? null,
 		// the stored rebuild job and how the last one ended; null while there is none
 		rebuild: { job: rebuildJob(site) ?? null, last: lastRebuild(site) ?? null },
+		// the Keel parts' own counters; each field stays at its start value while its part is off
+		keel: { ...keelStats },
 		// the durable log: still readable after the object restarted (`growthRefusals` is the count)
 		growthRefusalLog: readGrowthLog(site.sql),
 		// the stored record of the last abort of the fresh-first registry

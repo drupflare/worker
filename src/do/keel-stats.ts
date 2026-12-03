@@ -1,0 +1,41 @@
+/** why the last paged slice ended */
+export type SliceEnd = 'polls' | 'wall' | 'writes' | 'done';
+
+/** what `/serve-stats` reports about the Keel parts; one object per isolate, reset by {@link resetKeelStats} */
+export interface KeelStats {
+	/** the pool's high-water bytes for the last streaming slice plus one scratch page */
+	cutPeakBytes: number;
+	/** pages the last invocation's evictions and cut wrote to SQLite */
+	pagesWrittenThisInvocation: number;
+	/** the eviction write budget the last paged slice ran under; 0 when none applied */
+	writeBudget: number;
+	/** what ended the last paged slice */
+	sliceEndedBy?: SliceEnd;
+	/** the last prewarm: the triggers that ran and how long it took */
+	prewarm?: { triggers: string[]; ms: number };
+	/** the frames of the last paged session */
+	frames: number;
+	/** streaming cuts committed since the isolate started */
+	streamCuts: number;
+	/** memories created above the 104 MiB cap */
+	memoryOverCap: number;
+}
+
+const fresh = (): KeelStats => ({
+	cutPeakBytes: 0,
+	pagesWrittenThisInvocation: 0,
+	writeBudget: 0,
+	frames: 0,
+	streamCuts: 0,
+	memoryOverCap: 0
+});
+
+/** the live counters; modules write them in place */
+export const keelStats: KeelStats = fresh();
+
+/** puts every counter back to its start; for specs */
+export function resetKeelStats(): void {
+	Object.assign(keelStats, fresh());
+	delete keelStats.sliceEndedBy;
+	delete keelStats.prewarm;
+}

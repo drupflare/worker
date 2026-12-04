@@ -29,6 +29,7 @@ import { FOLIO_CODEC } from '../runtime/folio-codec';
 import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
 import { prewarmPaged } from './boot/prewarm';
+import { BOOT_DEADLINE_MS, deadlineMs, PROBE_DEADLINE_MS, withDeadline } from './deadline';
 import { startPaged, type ElasticConfig, type PagedSession } from './elastic';
 import { INTERPRETER_IDENTITY, spareMemoryBytes } from './isolate';
 import { keelStats } from './keel-stats';
@@ -45,7 +46,15 @@ import {
 	streamCutOn
 } from './paged-cut';
 import { PagedStreamError } from './paged-stream';
-import { pagedPollBudget, SliceGovernor, sliceWallMs, writeBudget } from './slice-budget';
+import {
+	overrunCeiling,
+	overrunFactor,
+	pagedPollBudget,
+	SliceGovernor,
+	SliceOverrun,
+	sliceWallMs,
+	writeBudget
+} from './slice-budget';
 import { bindLease, unbindLease } from './slice-lease';
 
 /** polls of PHP per second on the machine the default was measured on; the deployed rate is unmeasured */
@@ -114,6 +123,8 @@ export interface ContAttempt {
 	polls: number;
 	/** attempts in a row that died before this one */
 	lost: number;
+	/** where the slice last wrote its marker, so a lost slice says where it died */
+	phase?: SlicePhase;
 }
 
 /** why a job cannot continue; the value is the `reason` a poll answers with */
@@ -445,6 +456,9 @@ function tableLength(binary: SliceBinary): number | null {
 	return (binary as unknown as { wasmTable?: { length: number } }).wasmTable?.length ?? null;
 }
 
+/** where a slice was when it last wrote its marker; a lost slice reports it (follow-up 7) */
+export type SlicePhase = 'boot' | 'restore' | 'run';
+
 /** arms the interrupt to park after `polls` polls; 0 disarms it */
 function arm(binary: SliceBinary, polls: number): void {
 	binary.ccall('zend_wasm_slice_arm', 'number', ['number', 'number'], [polls, 0]);
@@ -480,7 +494,7 @@ export interface ContinuedStep {
 	/** the job's slice number, for the attempt row */
 	attempt: ContAttempt;
 	/** writes the attempt row and flushes it, so a killed slice leaves it behind */
-	markAttempt(attempt: ContAttempt): Promise<void>;
+	markAttempt(attempt: ContAttempt, phase?: SlicePhase): Promise<void>;
 	/** runs in the slice's transaction when PHP finished; throws to roll the slice back */
 	onFinish(program: string): void;
 	/** runs in the slice's transaction after the checkpoint is written */
@@ -582,6 +596,13 @@ async function runSliceBody(
 		);
 	};
 	trace('slice-start', { slice: step.attempt.k, polls: step.polls, held: held !== undefined });
+	// M1: the marker goes down before anything that can stall, so a slice that never reaches the
+	// restore is still lost on the next firing and its retry runs on halved polls (follow-up 7)
+	const attemptAt = Date.now();
+	trace('attempt-start');
+	await step.markAttempt(step.attempt, 'boot');
+	const attemptMs = Date.now() - attemptAt;
+	trace('attempt-done', { ms: attemptMs });
 	if (held) {
 		const identity = contIdentity(site, session);
 		const mismatch = identityMismatch(held.identity, identity);
@@ -592,7 +613,11 @@ async function runSliceBody(
 			await site.ensurePhp({ skipRestore: true, memoryPages: held.pages });
 		}
 	}
-	const inst = await site.ensurePhp(session ? { skipRestore: true } : undefined);
+	const inst = await withDeadline(
+		site.ensurePhp(session ? { skipRestore: true } : undefined),
+		deadlineMs(site.env, 'KEEL_BOOT_DEADLINE_MS', BOOT_DEADLINE_MS),
+		'boot'
+	);
 	if (session && !held && step.prepare) {
 		const prepared = await site.runJson(step.prepare);
 		if (prepared?.['ok'] === false) step.onNoState(JSON.stringify(prepared));
@@ -605,7 +630,12 @@ async function runSliceBody(
 	});
 	bindLease(site);
 	const binary = inst.binary as unknown as SliceBinary;
-	const park = await site.parkState();
+	void step.markAttempt(step.attempt, 'restore');
+	const park = await withDeadline(
+		site.parkState(),
+		deadlineMs(site.env, 'KEEL_PROBE_DEADLINE_MS', PROBE_DEADLINE_MS),
+		'probe'
+	);
 	const capable =
 		(park.state === 'ready' || park.state === 'installed') &&
 		typeof (binary as unknown as Record<string, unknown>)['_zend_wasm_slice_arm'] ===
@@ -626,11 +656,7 @@ async function runSliceBody(
 		const names = captureHandles(site.handleIndex(binary as never) as never, binary as never);
 		if (names.unnameable.length > 0) return undefined;
 	}
-	const attemptAt = Date.now();
-	trace('attempt-start');
-	await step.markAttempt(step.attempt);
-	const attemptMs = Date.now() - attemptAt;
-	trace('attempt-done', { ms: attemptMs });
+	void step.markAttempt(step.attempt, 'run');
 
 	const epochStore = session?.epochStore;
 	const governor = epochStore
@@ -642,8 +668,18 @@ async function runSliceBody(
 			})
 		: undefined;
 	if (epochStore && governor) {
+		const ceiling = overrunCeiling(
+			writeBudget(site.env),
+			overrunFactor(site.env),
+			step.attempt.lost
+		);
 		epochStore.onPagesWritten = (n) => {
 			governor.noteWrites(n);
+			// thrown inside the eviction, so it unwinds the wasm run; the marker makes the retry lost
+			if (n > ceiling) {
+				keelTrace(site, 'slice-overrun', { pages: n, ceiling, lost: step.attempt.lost });
+				throw new SliceOverrun(n, ceiling);
+			}
 			if (n % 64 === 0)
 				keelTrace(site, 'evict-writes', { pages: n, peakBytes: epochStore.peakBytes });
 		};

@@ -62,6 +62,14 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_RERUN_GUARD?: string;
 	/** ms a path stays refused after a killed rerun; default 600000 */
 	KEEL_RERUN_COOLDOWN_MS?: string | number;
+	/** MiB the shared arena grows to before a paged boot, which sets the frame count; default 80 */
+	KEEL_PAGED_ARENA_MIB?: string | number;
+	/** how many times the write budget a paged slice may evict before it is stopped; default 4 */
+	KEEL_OVERRUN_FACTOR?: string | number;
+	/** ms the paged boot may take before the slice fails typed; default 12000 */
+	KEEL_BOOT_DEADLINE_MS?: string | number;
+	/** ms the park probe may take before the slice fails typed; default 5000 */
+	KEEL_PROBE_DEADLINE_MS?: string | number;
 	/** `1` builds a refused visitor render as a stepped job across requests; default off */
 	KEEL_RENDER_JOB?: string;
 	/** `1` admits heavy synchronous spans one at a time per isolate; default off */

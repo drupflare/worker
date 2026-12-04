@@ -2,7 +2,7 @@ import type { SiteEnv } from '../env';
 import type { SliceEnd } from './keel-stats';
 
 /** pages a slice's evictions may write before it parks, when KEEL_WRITE_BUDGET is unset or invalid */
-export const DEFAULT_WRITE_BUDGET = 512;
+export const DEFAULT_WRITE_BUDGET = 1024;
 
 /** wall ms at an await boundary before a slice parks, when KEEL_SLICE_WALL_MS is unset or invalid */
 export const DEFAULT_SLICE_WALL_MS = 8_000;
@@ -96,5 +96,33 @@ export class SliceGovernor {
 		if (this.armed) return;
 		this.armed = rule;
 		this.options.arm();
+	}
+}
+
+/** M4: how many times the write budget a refused park may run on before the slice is stopped */
+export const DEFAULT_OVERRUN_FACTOR = 4;
+
+/** `KEEL_OVERRUN_FACTOR`, default {@link DEFAULT_OVERRUN_FACTOR} */
+export function overrunFactor(env: SiteEnv | undefined): number {
+	return whole(env?.KEEL_OVERRUN_FACTOR) ?? DEFAULT_OVERRUN_FACTOR;
+}
+
+/**
+ * The eviction count that stops a slice whose park was refused (a C frame was live across the
+ * interrupt). It doubles with each lost retry, so a long C frame that cannot be parked inside is
+ * eventually allowed to finish instead of being retried at the same length forever.
+ */
+export function overrunCeiling(budget: number, factor: number, lost: number): number {
+	return budget * factor * 2 ** Math.min(Math.max(0, lost), 4);
+}
+
+/** a slice that kept evicting past its ceiling, thrown from the store write so the wasm run unwinds */
+export class SliceOverrun extends Error {
+	constructor(
+		readonly pages: number,
+		readonly ceiling: number
+	) {
+		super(`slice wrote ${pages} pages past a ceiling of ${ceiling} with its park refused`);
+		this.name = 'SliceOverrun';
 	}
 }

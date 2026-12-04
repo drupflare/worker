@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmContext } from '../../src/do/alarm/context';
 import { rebuildPhase } from '../../src/do/alarm/stepped';
+import { SliceStalled } from '../../src/do/deadline';
 import { REBUILD_LAST_KEY, STEP_JOB_KEY } from '../../src/do/keys';
 import { advanceRebuild, REBUILD_JOB, REBUILD_STEP, rebuildJob } from '../../src/do/rebuild';
 import { enable } from '../../src/do/routes/packages';
-import { pagedPollBudget } from '../../src/do/slice-budget';
+import { pagedPollBudget, SliceOverrun } from '../../src/do/slice-budget';
 import {
 	acquireLease,
 	releaseLease,
@@ -185,6 +186,8 @@ afterEach(() => {
 describe('a lost slice is retried, not abandoned', () => {
 	it.each([
 		['SliceInterpreterLost', () => new SliceInterpreterLost('injected')],
+		['SliceStalled', () => new SliceStalled('boot', 12_000)],
+		['SliceOverrun', () => new SliceOverrun(9_000, 4_096)],
 		[
 			'WebAssembly.RuntimeError',
 			() => new WebAssembly.RuntimeError('null function or function signature mismatch')
@@ -218,6 +221,8 @@ describe('a lost slice is retried, not abandoned', () => {
 			expect(got.row.next).toBe(0);
 			expect(got.row.plan).toEqual(['a']);
 			expect(got.row.attempt).toBeDefined();
+			// the marker goes down before the boot, so a slice that never booted is still lost
+			expect((got.row.attempt as { phase?: string }).phase).toBe('boot');
 			expect(got.ran.end.state).toBe('done');
 			expect(got.ran.reply).toEqual(want.reply);
 			expect(got.ran.rows).toEqual(want.rows);

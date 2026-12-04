@@ -22,10 +22,12 @@ import {
 	type ContRecord,
 	type SliceReport
 } from './continuation';
+import { SliceStalled } from './deadline';
 import { elasticConfig } from './elastic';
 import { GrowthRefused, syncGrowthCap } from './growth/cap';
 import { keelTrace } from './keel-trace';
 import { STEP_JOB_KEY } from './keys';
+import { SliceOverrun } from './slice-budget';
 import { acquireLease, releaseLease, runAsHolder, SliceInterpreterLost } from './slice-lease';
 import type { Payload, Row } from './types';
 
@@ -265,6 +267,9 @@ function syncInBackground(site: SitePhpDurableObject, what: string): void {
 function isLostSlice(e: unknown): boolean {
 	return (
 		e instanceof SliceInterpreterLost ||
+		// a stalled boot and an overrun are retried on the halved polls and the doubled ceiling
+		e instanceof SliceStalled ||
+		e instanceof SliceOverrun ||
 		e instanceof WebAssembly.RuntimeError ||
 		(e as Error)?.name === 'RuntimeError'
 	);
@@ -364,7 +369,12 @@ async function runStepJob(
 			failed: 0
 		});
 		totals.lost += 1;
-		keelTrace(site, 'slice-lost', { lost, next: job.next, paged: job.paged ?? null });
+		keelTrace(site, 'slice-lost', {
+			lost,
+			next: job.next,
+			paged: job.paged ?? null,
+			phase: (job.attempt as { phase?: string }).phase ?? null
+		});
 		if (lost > MAX_LOST_SLICES) {
 			return endFailed(
 				site,
@@ -458,8 +468,11 @@ async function runStepJob(
 								polls,
 								lost: before.attempt?.lost ?? 0
 							},
-							markAttempt: async (attempt) => {
-								site.metaSet(STEP_JOB_KEY, JSON.stringify({ ...before, attempt }));
+							markAttempt: async (attempt, phase = 'boot') => {
+								site.metaSet(
+									STEP_JOB_KEY,
+									JSON.stringify({ ...before, attempt: { ...attempt, phase } })
+								);
 								syncInBackground(site, 'attempt');
 							},
 							onFinish: finish,
@@ -520,9 +533,16 @@ async function runStepJob(
 					paged: runPaged,
 					lost: before.attempt?.lost ?? 0
 				});
+				// the slice's own marker holds the phase it reached; keep it
+				const marker = readStepJob(site, name)?.attempt;
 				job = {
 					...before,
-					attempt: before.attempt ?? { k: (before.cont?.slices ?? 0) + 1, polls, lost: 0 }
+					attempt: before.attempt ?? {
+						k: (before.cont?.slices ?? 0) + 1,
+						polls,
+						lost: 0,
+						...(marker?.phase ? { phase: marker.phase } : {})
+					}
 				};
 				site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 				return { state: 'more', job, steps, why: 'lost', reply: last };

@@ -5,6 +5,7 @@ import {
 	DEFAULT_RERUN_COOLDOWN_MS,
 	DEFAULT_SPILL_ROWS,
 	elasticConfig,
+	pagedArenaBytes,
 	readRerunMarks,
 	refusalDecision,
 	rerunCooldownMs,
@@ -433,5 +434,24 @@ describe('rerunPagedAfterRefusal guards', () => {
 			rerunPagedAfterRefusal(site as never, refusal(), 'refusal', async () => ({}), '/x')
 		).rejects.toBeInstanceOf(GrowthRefused);
 		expect(tally(site).refused).toEqual({ 'already-paged': 1 });
+	});
+});
+
+describe('pagedArenaBytes', () => {
+	it('is 80 MiB unset', () => {
+		expect(pagedArenaBytes(undefined)).toBe(80 * MIB);
+		expect(pagedArenaBytes(env({}))).toBe(80 * MIB);
+	});
+
+	it('takes whole MiB from 16 to 104', () => {
+		expect(pagedArenaBytes(env({ KEEL_PAGED_ARENA_MIB: 16 }))).toBe(16 * MIB);
+		expect(pagedArenaBytes(env({ KEEL_PAGED_ARENA_MIB: '96' }))).toBe(96 * MIB);
+		expect(pagedArenaBytes(env({ KEEL_PAGED_ARENA_MIB: 104 }))).toBe(104 * MIB);
+	});
+
+	it('falls back to 80 MiB outside the range or when it is not a number', () => {
+		for (const bad of [15, 105, 0, -4, 'big', NaN]) {
+			expect(pagedArenaBytes(env({ KEEL_PAGED_ARENA_MIB: bad }))).toBe(80 * MIB);
+		}
 	});
 });

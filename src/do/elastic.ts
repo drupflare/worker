@@ -228,7 +228,13 @@ export function startPaged(
 		if ('denied' in grant) throw new Error('the interpreter arena is held by another object');
 		memory = grant.memory;
 		try {
-			const missing = physical - memory.buffer.byteLength / PAGE;
+			// P1 (follow-up 7): grow the shared arena to the paged size before the boot, so the frames
+			// fill it; 800 frames sat in 58 MiB of a 104 MiB arena in run H
+			const target = Math.max(
+				physical,
+				Math.floor(Math.min(bytes, pagedArenaBytes(site.env)) / PAGE)
+			);
+			const missing = target - memory.buffer.byteLength / PAGE;
 			if (missing > 0) memory.grow(missing);
 			const top = memory.buffer.byteLength / (1 << (layout.pageShift ?? 16));
 			const frames = layout.frameRuns.reduce(
@@ -641,4 +647,10 @@ export async function rerunPagedAfterRefusal<T>(
 		// a reset isolate keeps its mark: the memory kill is the one the next refusal has to see
 		if (key !== undefined && !reset) clearRerunInflight(site);
 	}
+}
+
+/** P1: the paged lane's arena, `KEEL_PAGED_ARENA_MIB` (default 80 MiB, about 1,170 frames on the call arm) */
+export function pagedArenaBytes(env: SiteEnv | undefined): number {
+	const mib = Number(env?.KEEL_PAGED_ARENA_MIB ?? 80);
+	return (Number.isFinite(mib) && mib >= 16 && mib <= 104 ? Math.floor(mib) : 80) * MIB;
 }

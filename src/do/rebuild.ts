@@ -185,6 +185,8 @@ export interface RebuildAnswer {
 	headers?: Record<string, string>;
 	/** whether the job is still stored after this advance */
 	open: boolean;
+	/** another invocation held the object's lease; nothing was dropped or recorded */
+	busy?: boolean;
 }
 
 /**
@@ -217,6 +219,15 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 		};
 	} finally {
 		site.suppressBump = prior;
+	}
+	if (stepped.state === 'busy') {
+		return {
+			status: 202,
+			body: { ok: true, done: false, busy: true, poll: '/__rebuild' },
+			headers: { 'retry-after': '2' },
+			open: true,
+			busy: true
+		};
 	}
 	const at = site.nowMs();
 	const paged =
@@ -259,7 +270,11 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 			open: true
 		};
 	}
-	abandonStepJob(site);
+	const reason =
+		stepped.state === 'refused'
+			? `refused: ${stepped.step}`
+			: `failed: ${String(stepped.reply['error'] ?? '')}`;
+	abandonStepJob(site, reason);
 	site.php = undefined;
 	if (stepped.state === 'refused') {
 		site.metaSet(
@@ -295,7 +310,7 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 /** the owner's way out of a job that cannot continue: the job and any checkpoint go, committed rows stay */
 export function abandonRebuild(site: SitePhpDurableObject): boolean {
 	const held = rebuildJob(site) !== undefined;
-	if (held) abandonStepJob(site);
+	if (held) abandonStepJob(site, 'owner');
 	site.sql.exec('DELETE FROM cfw_meta WHERE k = ?', REBUILD_LAST_KEY);
 	return held;
 }

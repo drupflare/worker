@@ -48,8 +48,9 @@ import { installGrowthCap, noteGrowthRefusal, syncGrowthCap } from '../growth/ca
 import { loadedWeightsOf, plannerOn } from '../growth/weights';
 import { forwardTo } from '../helpers';
 import { INTERPRETER_MEMORY, isolateResidency, shimGlobals, takeSpareMemory } from '../isolate';
-import { keelTrace } from '../keel-trace';
+import { keelTrace, keelTraceOn } from '../keel-trace';
 import { installMysqlBridge } from '../mysql-bridge';
+import { assertSessionFree } from '../slice-lease';
 import type { PhpOutputEvent, SiteBinary } from '../types';
 import {
 	bootImageBakeEnabled,
@@ -74,6 +75,8 @@ export type PhpSeam = {
 		resize: (requested: number) => number;
 		/** what the elastic glue reads from `Module`: the logical heap and its view hook */
 		moduleArgs: Record<string, unknown>;
+		/** set once the session's interpreter has booted; a second boot over it is refused */
+		bound?: boolean;
 	};
 };
 
@@ -198,6 +201,14 @@ export async function bootPhp(
 	opts: { skipRestore?: boolean; memoryPages?: number },
 	seam: PhpSeam
 ): Promise<PhpInstance> {
+	assertSessionFree(seam.elastic);
+	if (seam.elastic) seam.elastic.bound = true;
+	// the callers of this boot, read while the stack still shows them
+	const stack = keelTraceOn(site.env) ? new Error().stack : undefined;
+	const caller = stack
+		?.split('\n')
+		.slice(2, 8)
+		.map((line) => line.trim());
 	// before any state moves, so a CMS with no boot leaves the object as it was
 	const bootTree = treeBootFor((site.env as { CMS?: string } | undefined)?.CMS);
 	site.encounters = recordEncounter(site.encounters, 'cold');
@@ -259,7 +270,8 @@ export async function bootPhp(
 	site.traceMemory('boot');
 	keelTrace(site, 'boot-begin', {
 		paged: seam.elastic !== undefined,
-		memoryBytes: memory?.buffer.byteLength ?? null
+		memoryBytes: memory?.buffer.byteLength ?? null,
+		caller
 	});
 	if (resident.interpreters > 0) {
 		site.bootBesideResident = { at: site.nowMs(), ...resident };
@@ -301,7 +313,8 @@ export async function bootPhp(
 	keelTrace(site, 'boot-compiled', {
 		paged: seam.elastic !== undefined,
 		memoryBytes: memory?.buffer.byteLength ?? null,
-		ms: Date.now() - t0
+		ms: Date.now() - t0,
+		caller
 	});
 	// what a drop hands to the next boot; see `keepSpareMemory()`
 	if (memory) binary.wasmMemory = memory;

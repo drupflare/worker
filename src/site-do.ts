@@ -110,6 +110,7 @@ import {
 } from './do/identity';
 import { bumpGeneration, pathsForTags, purgeForTags } from './do/invalidate';
 import { INTERPRETER_IDENTITY, keepSpareMemory } from './do/isolate';
+import { keelTrace, keelTraceOn } from './do/keel-trace';
 import { HEAP_IMAGE_ATTEMPTS_KEY } from './do/keys';
 import { type SiteMountInfo } from './do/lazy-mount';
 import {
@@ -266,6 +267,7 @@ import { backgroundHold, run, runJson, settleReply } from './do/run';
 import { adoptOwnerToken, adoptSecrets, readSecret, secretStore, writeSecret } from './do/secrets';
 import { pageResponse, replicaHandoff, serveFromStorage } from './do/serve';
 import { assembleFor, harvestShellFor, seedShellFrom, shellCandidates } from './do/shell';
+import { SliceInterpreterLost, interpreterLost, type SliceLease } from './do/slice-lease';
 import { noteDemand, noteError, noteRangeError, serveStatsSync } from './do/stats';
 import {
 	opsJobActive,
@@ -458,6 +460,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	seamOverride?: import('./do/boot/php').PhpSeam;
 	/** what the last paged step cost, for `/heap?op=elasticlast` */
 	lastElastic?: Record<string, unknown>;
+	/** the invocation that owns the interpreter, when a stepped job holds one */
+	sliceLease?: SliceLease;
 	/** the cold boot under way, which a concurrent {@link ensurePhp} caller shares */
 	private bootInFlight?: Promise<PhpInstance>;
 	/** the last boot that started while another interpreter was still resident in this isolate */
@@ -473,6 +477,15 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 		const was = this.phpInstance;
 		this.phpInstance = value;
 		if (value === undefined && was) {
+			// the line that names who took a slice's interpreter, read while the stack shows them
+			if (this.sliceLease?.bound && keelTraceOn(this.env)) {
+				keelTrace(this, 'php-cleared-under-lease', {
+					caller: String(new Error().stack ?? '')
+						.split('\n')
+						.slice(2, 9)
+						.map((l) => l.trim())
+				});
+			}
 			keepSpareMemory(was);
 			// an object that adopted this instance runs it still, and keeps its filesystem
 			if (this.phpOwner?.current === this) releaseRetired(this.env, was, this.parkSockets);
@@ -823,6 +836,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	growthRetry?: boolean;
 	/** the serve path's paged re-runs of a refused render; see `rerunPagedAfterRefusal` */
 	serveRetry?: import('./do/elastic').ServeRetryTally;
+	/** a serve-path paged rerun is running in this isolate; a mark in storage with this unset belongs to a dead one */
+	rerunLive?: boolean;
 	/** what the last `_run()` returned: 0 for a normal end or an exit, 1 or 2 for a fatal */
 	lastRet?: number;
 	/** consecutive failing batches, for the capped backoff; reset by any batch that progressed */
@@ -1006,6 +1021,9 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 			this.encounters = recordEncounter(this.encounters, 'warm');
 			return this.php;
 		}
+		// a replacement would instantiate over the slice's live memory and pager
+		if (interpreterLost(this))
+			throw new SliceInterpreterLost('a cold boot while a slice owns the object');
 		// a second cold caller waits for the first (reconciliation runs outside the gate; two
 		// interpreters in one isolate got it reset)
 		if (this.bootInFlight) return this.bootInFlight;

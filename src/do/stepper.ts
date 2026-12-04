@@ -1,6 +1,7 @@
 import type { SiteEnv } from '../env';
 import { parseJsonReply } from '../ops/json-reply';
 import type { SitePhpDurableObject } from '../site-do';
+import { errorMessage } from '../util/errors';
 import { isModuleName } from '../util/php';
 import {
 	continuationEnabled,
@@ -22,6 +23,7 @@ import { elasticConfig } from './elastic';
 import { GrowthRefused, syncGrowthCap } from './growth/cap';
 import { keelTrace } from './keel-trace';
 import { STEP_JOB_KEY } from './keys';
+import { acquireLease, releaseLease, SliceInterpreterLost } from './slice-lease';
 import type { Payload } from './types';
 
 /**
@@ -101,14 +103,15 @@ export function elasticTrigger(env: SiteEnv | undefined): 'off' | 'refusal' | 'a
 	return v === 'refusal' || v === 'always' ? v : 'off';
 }
 
-/** how an advance ended */
+/** how an advance ended; `busy` means another invocation holds the lease and nothing ran */
 export type StepOutcome =
+	| { state: 'busy' }
 	| { state: 'done'; job: StepJob; steps: number; reply?: Payload }
 	| {
 			state: 'more';
 			job: StepJob;
 			steps: number;
-			why: 'budget' | 'memory' | 'continuation';
+			why: 'budget' | 'memory' | 'continuation' | 'lost';
 			slice?: SliceReport;
 			reply?: Payload;
 	  }
@@ -187,11 +190,21 @@ export function continuationOpen(site: SitePhpDurableObject): boolean {
 }
 
 /** ends a job the owner has given up on: the job and any checkpoint go, the committed rows stay */
-export function abandonStepJob(site: SitePhpDurableObject): void {
+export function abandonStepJob(site: SitePhpDurableObject, reason: string): void {
+	keelTrace(site, 'job-abandoned', { reason });
 	site.storage.transactionSync(() => {
 		pruneCheckpoints(site);
 		clearStepJob(site);
 	});
+}
+
+// a RuntimeError is a trap in the interpreter; the slice that hit it is retried, not abandoned
+function isLostSlice(e: unknown): boolean {
+	return (
+		e instanceof SliceInterpreterLost ||
+		e instanceof WebAssembly.RuntimeError ||
+		(e as Error)?.name === 'RuntimeError'
+	);
 }
 
 /** the reply a poll gets for a job that ended with a named reason */
@@ -202,6 +215,26 @@ function failureReply(failure: { reason: ContReason; detail: string }): Payload 
 		reason: failure.reason,
 		detail: failure.detail
 	};
+}
+
+/** runs one invocation of a job under the object's lease, or answers `busy` and touches nothing */
+export async function advanceStepJob(
+	site: SitePhpDurableObject,
+	name: string,
+	plan: () => Promise<string[]>,
+	fragment: (step: string) => string,
+	prepare?: string
+): Promise<StepOutcome> {
+	const lease = acquireLease(site);
+	if (!lease) {
+		keelTrace(site, 'lease-busy', {});
+		return { state: 'busy' };
+	}
+	try {
+		return await runStepJob(site, name, plan, fragment, prepare);
+	} finally {
+		releaseLease(site, lease);
+	}
 }
 
 /**
@@ -224,7 +257,7 @@ function failureReply(failure: { reason: ContReason; detail: string }): Payload 
  * @param prepare - PHP a first slice on a fresh paged interpreter runs before the step, the way the
  *   caller prepared the flat interpreter the step would otherwise have found resident
  */
-export async function advanceStepJob(
+async function runStepJob(
 	site: SitePhpDurableObject,
 	name: string,
 	plan: () => Promise<string[]>,
@@ -315,8 +348,10 @@ export async function advanceStepJob(
 		const runPaged =
 			pagedConfig !== undefined &&
 			(trigger === 'always' || before.paged === index || before.cont?.paged !== undefined);
-		if (runPaged && String(site.env?.KEEL_PAGED_BUDGET ?? '') === '1')
-			polls = pagedPolls(polls, before.attempt !== undefined, pagedConfig.frames);
+		const pagedBudget = runPaged && String(site.env?.KEEL_PAGED_BUDGET ?? '') === '1';
+		const basePolls = polls;
+		const retry = before.attempt !== undefined;
+		if (pagedBudget) polls = pagedPolls(polls, retry, pagedConfig.frames);
 		// the enable route is an owner phase, so the growth cap is off for it and nothing would be
 		// refused; under `refusal` a first flat attempt runs with the cap on, so what it refuses is paged
 		const exemptWas =
@@ -337,6 +372,9 @@ export async function advanceStepJob(
 							fragment: fragment(step),
 							polls,
 							paged: runPaged ? pagedConfig : undefined,
+							pollsFor: pagedBudget
+								? (frames) => pagedPolls(basePolls, retry, frames)
+								: undefined,
 							prepare,
 							cont: before.cont,
 							attempt: {
@@ -396,6 +434,22 @@ export async function advanceStepJob(
 				}
 				leaveJob(site, before);
 				return { state: 'refused', job: before, steps, step, error: e };
+			}
+			// only a step that ran as a slice has the lost-slice count that bounds this
+			if (armed && before.plain !== index && isLostSlice(e)) {
+				site.dropInterpreter();
+				keelTrace(site, 'slice-retry', {
+					error: errorMessage(e),
+					index,
+					paged: runPaged,
+					lost: before.attempt?.lost ?? 0
+				});
+				job = {
+					...before,
+					attempt: before.attempt ?? { k: (before.cont?.slices ?? 0) + 1, polls, lost: 0 }
+				};
+				site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
+				return { state: 'more', job, steps, why: 'lost', reply: last };
 			}
 			// the step rolled back under a live interpreter that did not: it goes
 			site.dropInterpreter();

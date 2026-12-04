@@ -46,7 +46,8 @@ async function rebuildFiring(site: SitePhpDurableObject): Promise<AlarmEnd> {
 	site.lastAlarmOutcome = outcome;
 	site.alarmFirings = (site.alarmFirings ?? 0) + 1;
 	site.alarmRearms = (site.alarmRearms ?? 0) + 1;
-	await site.setAlarmAt(site.nowMs() + (answer.open ? 1 : 1_000));
+	const delay = answer.busy ? 500 : answer.open ? 1 : 1_000;
+	await site.setAlarmAt(site.nowMs() + delay);
 	return { outcome };
 }
 

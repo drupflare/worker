@@ -220,6 +220,7 @@ describe('a stepped job on the real interpreter', () => {
 				return { outcome, rows: rowsOf(site) };
 			});
 			expect(out.outcome.state).toBe('done');
+			if (out.outcome.state === 'busy') throw new Error('busy');
 			expect(out.outcome.steps).toBe(3);
 			expect(out.rows).toEqual(['a', 'b', 'c']);
 		},
@@ -242,6 +243,7 @@ describe('a stepped job on the real interpreter', () => {
 							plan(['a', 'b', 'c', 'd']),
 							recording
 						);
+						if (outcome.state === 'busy') throw new Error('busy');
 						states.push(`${outcome.state}:${outcome.steps}`);
 						nexts.push(outcome.job.next);
 						if (outcome.state === 'done') break;
@@ -275,6 +277,9 @@ describe('a stepped job on the real interpreter', () => {
 				const control = await invocation(site, { STEP_FLOOR_MS: '1' });
 				return { charged, control };
 			});
+			if (out.charged.state === 'busy' || out.control.state === 'busy') {
+				throw new Error('busy');
+			}
 			expect(out.charged.state).toBe('more');
 			expect(out.charged.steps, 'a cheap step did not end the invocation').toBe(1);
 			expect(out.control.state).toBe('done');

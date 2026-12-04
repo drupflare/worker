@@ -28,6 +28,7 @@ import { GROWTH_REFUSED_HEADER } from '../growth/cap';
 import { installLockPost, installLockRollback } from '../install-lock';
 import { lazyMountBytes } from '../lazy-mount';
 import { holdForRebuild, rebuildJob } from '../rebuild';
+import { leaseHeld } from '../slice-lease';
 import {
 	ENABLE_PLAN_PHP,
 	abandonStepJob,
@@ -487,8 +488,14 @@ export async function enable(
 	// rows the finished slices wrote stay
 	if (!wantVerify && url.searchParams.get('abandon') === '1') {
 		if (name === '') return jsonError('name the module whose job to abandon', 400);
+		if (leaseHeld(site)) {
+			return Response.json(
+				{ ok: false, error: 'a slice is running; try again' },
+				{ status: 409 }
+			);
+		}
 		const held = readStepJob(site, name);
-		abandonStepJob(site);
+		abandonStepJob(site, 'owner');
 		return Response.json({ ok: true, abandoned: held !== undefined, job: name });
 	}
 	// a cut step restores its checkpoint, which holds the booted kernel, so it boots nothing here
@@ -584,8 +591,14 @@ export async function enable(
 				added: stepped.job.added ?? []
 			};
 		} else {
-			site.php = undefined;
 			const pollUrl = `/__enable?module=${encodeURIComponent(name)}`;
+			if (stepped.state === 'busy') {
+				return Response.json(
+					{ ok: true, done: false, busy: true, job: name, poll: pollUrl },
+					{ status: 202, headers: { 'retry-after': '2' } }
+				);
+			}
+			site.php = undefined;
 			if (stepped.state === 'more') {
 				return Response.json(
 					{

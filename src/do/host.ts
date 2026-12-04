@@ -263,6 +263,8 @@ export interface RecyclePhp {
 /** the store plus the interpreter, its drop record and the instance reads the recycle helpers make */
 export interface RecycleHost extends SiteStore {
 	php: RecyclePhp | undefined;
+	/** the stepped-job invocation that owns the interpreter, which no recycle may take from it */
+	sliceLease?: import('./slice-lease').SliceLease;
 	rebuildBoot: boolean;
 	uploadSeen: boolean;
 	recycles?: number;
@@ -348,6 +350,8 @@ export interface RunHost
 			| 'phpBootedAt'
 			| 'ensurePhp'
 			| 'dropInterpreter'
+			| 'heapNow'
+			| 'isolateNow'
 			| 'run'
 			| 'settleReply'
 		> {}

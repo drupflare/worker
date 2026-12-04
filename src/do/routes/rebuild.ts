@@ -9,6 +9,7 @@ import {
 	startRebuild,
 	type RebuildKind
 } from '../rebuild';
+import { leaseHeld } from '../slice-lease';
 
 /**
  * Compiles the container, or flushes every cache and rebuilds it, as a stepped job.
@@ -26,6 +27,12 @@ export async function rebuild(
 ): Promise<Response> {
 	if (!rebuildStepped(site.env)) return jsonError('REBUILD_STEPPED is off', 409);
 	if (url.searchParams.get('abandon') === '1') {
+		if (leaseHeld(site)) {
+			return Response.json(
+				{ ok: false, error: 'a slice is running; try again' },
+				{ status: 409 }
+			);
+		}
 		return Response.json({ ok: true, abandoned: abandonRebuild(site) });
 	}
 	if (url.searchParams.get('status') === '1') {
@@ -39,6 +46,13 @@ export async function rebuild(
 	const asked = url.searchParams.get('kind') ?? 'container';
 	if (asked !== 'container' && asked !== 'flush') {
 		return jsonError('kind is container or flush', 400);
+	}
+	// a slice owns the interpreter; starting or advancing here would drop it under that slice
+	if (leaseHeld(site)) {
+		return Response.json(
+			{ ok: true, done: false, busy: true, poll: '/__rebuild' },
+			{ status: 202, headers: { 'retry-after': '2' } }
+		);
 	}
 	const started = startRebuild(site, asked as RebuildKind);
 	if (!started.ok) return jsonError(started.error, 409);

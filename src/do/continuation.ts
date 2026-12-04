@@ -45,6 +45,7 @@ import {
 } from './paged-cut';
 import { PagedStreamError } from './paged-stream';
 import { pagedPollBudget, SliceGovernor, sliceWallMs, writeBudget } from './slice-budget';
+import { bindLease, unbindLease } from './slice-lease';
 
 /** polls of PHP per second on the machine the default was measured on; the deployed rate is unmeasured */
 export const LOCAL_POLLS_PER_SECOND = 3_700_000;
@@ -422,6 +423,8 @@ export interface ContinuedStep {
 	fragment: string;
 	/** the poll budget of this slice */
 	polls: number;
+	/** the poll budget for the frame count a started paged session actually holds */
+	pollsFor?: (frames: number) => number;
 	/** runs the step on the paged interpreter with this configuration; absent runs it flat */
 	paged?: ElasticConfig;
 	/** PHP run on a fresh paged interpreter before a first slice, which has no resident one to inherit */
@@ -487,7 +490,17 @@ export async function runContinued(
 		stream ? { stream: { committedEpoch: step.cont?.epoch ?? 0 } } : undefined
 	);
 	try {
-		return await runSlice(site, step, session);
+		let sized = step;
+		if (step.pollsFor) {
+			const polls = step.pollsFor(session.config.frames);
+			sized = { ...step, polls, attempt: { ...step.attempt, polls } };
+			keelTrace(site, 'paged-polls', {
+				frames: session.config.frames,
+				configured: step.paged?.frames,
+				polls
+			});
+		}
+		return await runSlice(site, sized, session);
 	} finally {
 		session.end();
 	}
@@ -495,6 +508,18 @@ export async function runContinued(
 
 /** one slice, flat or over a paged session; the caller owns the session's end */
 async function runSlice(
+	site: SitePhpDurableObject,
+	step: ContinuedStep,
+	session: PagedSession | undefined
+): Promise<ContinuedResult | undefined> {
+	try {
+		return await runSliceBody(site, step, session);
+	} finally {
+		unbindLease(site);
+	}
+}
+
+async function runSliceBody(
 	site: SitePhpDurableObject,
 	step: ContinuedStep,
 	session: PagedSession | undefined
@@ -532,6 +557,7 @@ async function runSlice(
 		tableLen: tableLength(inst.binary as unknown as SliceBinary),
 		held: held?.epoch ?? null
 	});
+	bindLease(site);
 	const binary = inst.binary as unknown as SliceBinary;
 	const park = await site.parkState();
 	const capable =

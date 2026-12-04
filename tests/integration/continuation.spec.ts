@@ -519,7 +519,7 @@ describe('a deploy between slices', () => {
 				const held = readStepJob(asSite(site), 'op');
 				const checkpoint = checkpointRows(site);
 				const rows = rowsOf(site);
-				abandonStepJob(asSite(site));
+				abandonStepJob(asSite(site), 'test');
 				return {
 					first: first.state,
 					before,
@@ -718,6 +718,7 @@ describe('a step that fits its budget', () => {
 			expect(out.totals.last.polls).toBeGreaterThan(10_000);
 			expect(out.totals.last.polls).toBeLessThan(out.totals.last.budget);
 			expect(out.open).toBe(false);
+			if (out.outcome.state === 'busy') throw new Error('busy');
 			expect(JSON.stringify(out.outcome.job)).not.toMatch(/cont|attempt/);
 		},
 		REQUEST_TIMEOUT
@@ -788,7 +789,7 @@ describe('visitors while a step is cut', () => {
 				);
 				const filled = await fillOne(asSite(site));
 				const queued = site.sql.exec('SELECT path, attempts FROM cfw_fill_queue').toArray();
-				abandonStepJob(asSite(site));
+				abandonStepJob(asSite(site), 'test');
 				return {
 					first: first.state,
 					blocked: {

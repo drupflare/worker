@@ -9,7 +9,7 @@ is `inline` (answered inside the request), `parked` (answered through the park) 
 no run asserted it. The website fixtures page reads the same file by the same rule.
 A row a codebase cannot verify leaves its count and shows as `-`; the reason is under Notes.
 
-30 codebases: 2 deployed, 11 verified, 3 partial, 3 unsupported, 6 need an upgrade to Drupal 11, 5 pending.
+30 codebases: 2 deployed, 11 verified, 3 partial, 3 unsupported, 7 need an upgrade to Drupal 11, 4 pending.
 
 ## Local Runs
 
@@ -36,7 +36,7 @@ A row a codebase cannot verify leaves its count and shows as `-`; the reason is 
 | [fairwell](https://github.com/sealionking/fairwell-drupal) | `f1851b47` | verified | 2026-09-29 | inline | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
 | [entity_reference_integrity](https://github.com/victorstack-ai/drupal-entity-reference-integrity) | `14749753` | unsupported | 2026-09-29 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | [migration_example](https://github.com/jigarius/drupal-migration-example) | `171af072` | needs upgrade | 2026-09-29 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
-| [panopoly](https://github.com/panopoly/panopoly) | `02a0b59a` | pending | never | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
+| [panopoly](https://github.com/panopoly/panopoly) | `02a0b59a` | needs upgrade | 2026-12-04 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | [commerce_kickstart](https://github.com/commerceguys/commerce_kickstart) | `b75860b6` | pending | never | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
 | [dkan7](https://github.com/GetDKAN/dkan) | `21c18b66` | pending | never | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown |
 | [simple_oauth_21](https://github.com/e0ipso/simple_oauth_21) | `f2b73148` | deployed | 2026-09-29 | inline | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
@@ -200,6 +200,7 @@ A row a codebase cannot verify leaves its count and shows as `-`; the reason is 
   - install: enabling entity_reference_integrity was refused: Class "Drupal\\entity_reference_integrity\\Controller\\IntegrityReportController" does not exist at /drupal/core/lib/Drupal/Core/Entity/EntityResolverManager.php:136; upstream defect: the routing file names its controller with doubled backslashes inside a single-quoted YAML string, and native PHP 8.5 with the same Composer autoloader refuses the ...
   - container build, anon render, auth render, entity crud, form submit, file rw, queue cron, outbound http, update, cache rebuild, config import, module workflow: blocked by install: enabling entity_reference_integrity was refused: Class "Drupal\\entity_reference_integrity\\Controller\\IntegrityReportController" does not exist at /drupal/core/lib/Drupal/Core/Entity/EntityResolverManager.php:136
 - **migration_example**: needs upgrade: core 8.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 8 to 10 first
+- **panopoly**: needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first
 - **simple_oauth_21**
   - container build: the container was rebuilt by the enable
   - file rw: a multipart image upload through the media form was stored and read back byte for byte

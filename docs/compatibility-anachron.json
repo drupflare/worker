@@ -1143,6 +1143,63 @@
 					"note": "blocked by install: enabling strawberryfield was refused: The configuration name \"search_api_solr.solr_field_type.dense_vector_field_768_und_9_0_0\" does not match the ID \"dense_vector_field_768_und\" at /drupal/core/lib/Drupal/Core/Config/ConfigInstaller.php:432; 5 config files carry an id that differs from their file n"
 				}
 			}
+		},
+		"panopoly": {
+			"sha": "02a0b59aed9f468da653d9067be88c37f221c019",
+			"lane": "fixture",
+			"run": "local:2026-12-04T16:46:00.000Z+anachron:unversioned",
+			"date": "2026-12-04",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "native control (Drupal 7 installer, MySQL): front 200, login 200, admin 200, modules 200, content 200; not stock: 1 make downloads failed and were skipped (tinymce); 71 of 97 enabled modules delivered through anachron, 21 core modules left to Drupal 11; not delivered, a Drupal 11 core module has the name: link, media, views_ui, views; 19 delivered modules call the Drupal 7 API of those (date_views, fieldable_panels_panes, media_internet, media_vimeo, media_wysiwyg, media_youtube, views_bulk_operations, admin_views, ...); pages built on it are refused, not mapped; the info conversion dropped 24 entries; legacy risk scan of 1984 files, for review and not findings: 18 eval, 4 extract, 15 query string built by concatenation or interpolation, 388 request input read directly, 3 shell command, 95 unserialize; local run 17 of 18 on a local wrangler dev site, n=1; PLAN=paid per the run script, which the lane did not record; the anachron tree was uncommitted at the run"
+				},
+				"container build": {
+					"state": "inline",
+					"note": "the container was rebuilt by the enables and the site then rendered"
+				},
+				"anon render": {
+					"state": "inline"
+				},
+				"auth render": {
+					"state": "inline"
+				},
+				"entity crud": {
+					"state": "unsupported",
+					"note": "node create (page) answered 500; log: {\"cfw\":\"php\",\"level\":\"error\",\"severity\":3,\"channel\":\"php\",\"message\":\"TypeError: check_plain(): Argument #1 ($text) must be of type Drupal\\\\Component\\\\Render\\\\MarkupInterface|Stringable|string, null given, called in /drupal/modules/custom/token/token.tokens.inc on line 1331 in check_plain() (line 12 ; 14 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 13 neither; 1 with the object-reset header, 0 with the rolled-back header"
+				},
+				"form submit": {
+					"state": "inline"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "a multipart image upload through the media form was stored and read back byte for byte"
+				},
+				"queue cron": {
+					"state": "unsupported",
+					"note": "the run answered 303; no message on the page; the log has no Cron run completed entry; 14 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 13 neither; 1 with the object-reset header, 0 with the rolled-back header"
+				},
+				"outbound http": {
+					"state": "unsupported",
+					"note": "The website encountered an unexpected error. Try again later.; 14 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 13 neither; 1 with the object-reset header, 0 with the rolled-back header"
+				},
+				"update": {
+					"state": "inline",
+					"note": "prepared run rmx97tq98; drained to phase complete"
+				},
+				"cache rebuild": {
+					"state": "unknown",
+					"note": "the performance page carried no system_clear_cache form; 14 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 13 neither; 1 with the object-reset header, 0 with the rolled-back header"
+				},
+				"config import": {
+					"state": "unsupported",
+					"note": "the single export answered 500 without the item; log: {\"cfw\":\"php\",\"level\":\"error\",\"severity\":3,\"channel\":\"php\",\"message\":\"Symfony\\\\Component\\\\Routing\\\\Exception\\\\MissingMandatoryParametersException: Some mandatory parameters are missing (\\\"fieldable_panels_pane_type\\\") to generate a URL for route \\\"fieldable_panels_panes.094d65b92a9487a6251f4df1d\\\". i; 14 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 13 neither; 1 with the object-reset header, 0 with the rolled-back header"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "ctools, strongarm, apps, backports, breakpoints, date_api, date, date_popup, date_popup_authored, date_views, features, defaultconfig, distro_update, entity, entityreference, facetapi, fape, panels, fieldable_panels_panes, file_entity, image_resize_filter, jquery_update, libraries, linkit, media_internet, media_vimeo, media_wysiwyg, media_youtube, menu_block, module_filter, navbar, page_manager, panels_breadcrumbs, panels_ipe, views_bulk_operations, admin_views, radix_layouts, panopoly_admin, field_group, panelizer, token, pathauto, pm_existing_pages, transliteration, views_autocomplete_filters, views_content, panopoly_core, manualcrop, panopoly_images, panopoly_magic, panopoly_pages, search_api, search_api_db, search_api_facetapi, search_api_solr, search_api_views, panopoly_search, panopoly_theme, user_picture_field, panopoly_users, simple_gmap, tablefield, panopoly_widgets, caption_filter, wysiwyg, wysiwyg_filter, panopoly_wysiwyg, save_draft, simplified_menu_admin, uuid, devel enabled and listed; the modules declare no static routes"
+				}
+			}
 		}
 	}
 }

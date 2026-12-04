@@ -5597,6 +5597,66 @@
 					"note": "not a site: varbase_patches is a composer plugin that patches other packages at install time"
 				}
 			}
+		},
+		"panopoly": {
+			"sha": "02a0b59aed9f468da653d9067be88c37f221c019",
+			"lane": "fixture",
+			"run": "local:2026-12-04T17:22:53.888Z",
+			"date": "2026-12-04",
+			"rows": {
+				"install": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"container build": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"anon render": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"auth render": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"entity crud": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"form submit": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"file rw": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"queue cron": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"outbound http": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"update": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"cache rebuild": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"config import": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				},
+				"module workflow": {
+					"state": "unsupported",
+					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
+				}
+			}
 		}
 	}
 }

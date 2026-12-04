@@ -136,6 +136,36 @@ export const HISTORY_PER_FIXTURE = 30;
 const PASSING = new Set(['inline', 'parked', 'degraded']);
 const DAY_MS = 86_400_000;
 
+/** the rows a fixture is judged on: the corpus list minus the rows its `not_verifiable` exempts */
+export function rowsFor(
+	rows: readonly string[],
+	repo: { not_verifiable?: Record<string, string> }
+): string[] {
+	const exempt = repo.not_verifiable ?? {};
+	return rows.filter((row) => !Object.hasOwn(exempt, row));
+}
+
+/** throws when a fixture exempts a row the corpus does not list, an empty reason, or every row */
+export function checkNotVerifiable(corpus: {
+	rows: readonly string[];
+	repos: readonly { id: string; not_verifiable?: Record<string, string> }[];
+}): void {
+	for (const repo of corpus.repos) {
+		if (rowsFor(corpus.rows, repo).length === 0)
+			throw new Error(
+				`${repo.id}: not_verifiable exempts every row, so there is no list to judge`
+			);
+		for (const [row, reason] of Object.entries(repo.not_verifiable ?? {})) {
+			if (!corpus.rows.includes(row))
+				throw new Error(
+					`${repo.id}: not_verifiable names "${row}", which the corpus does not list`
+				);
+			if (typeof reason !== 'string' || reason.trim() === '')
+				throw new Error(`${repo.id}: not_verifiable "${row}" needs a reason`);
+		}
+	}
+}
+
 /** the rows of a record that did not pass, counting a row the corpus lists but the run lacks */
 export function failingRows(record: CertRecord, rows: readonly string[]): string[] {
 	return rows.filter((row) => !PASSING.has(record.rows[row]?.state ?? 'unknown'));
@@ -275,7 +305,10 @@ export function appendRecords(
 /** the status file for every fixture the corpus pins that has a record */
 export function statusFile(
 	history: readonly CertRecord[],
-	corpus: { rows: readonly string[]; repos: readonly { id: string; sha: string }[] },
+	corpus: {
+		rows: readonly string[];
+		repos: readonly { id: string; sha: string; not_verifiable?: Record<string, string> }[];
+	},
 	now: string,
 	intervalDays: number,
 	windowDays?: number
@@ -286,7 +319,7 @@ export function statusFile(
 		fixtures[repo.id] = certificationState(history, {
 			fixture: repo.id,
 			sha: repo.sha,
-			rows: corpus.rows,
+			rows: rowsFor(corpus.rows, repo),
 			now,
 			intervalDays,
 			...(windowDays === undefined ? {} : { windowDays })

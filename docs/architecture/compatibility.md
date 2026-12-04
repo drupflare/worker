@@ -7,6 +7,7 @@ local lane at the pinned commit, and **deployed** means they also passed on a de
 is `inline` (answered inside the request), `parked` (answered through the park) or `degraded`
 (answered with a recorded degradation); `unsupported` was refused with a reason, and `unknown` means
 no run asserted it. The website fixtures page reads the same file by the same rule.
+A row a codebase cannot verify leaves its count and shows as `-`; the reason is under Notes.
 
 30 codebases: 2 deployed, 11 verified, 3 partial, 3 unsupported, 6 need an upgrade to Drupal 11, 5 pending.
 
@@ -52,7 +53,6 @@ no run asserted it. The website fixtures page reads the same file by the same ru
 | [farmos](https://github.com/farmOS/farmOS) | `41f6e409` | 2026-09-30 | paid | 13 of 13 | degraded | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
 | [thunder](https://github.com/thunder/thunder-distribution) | `50686db3` | 2026-09-30 | paid | 13 of 13 | degraded | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
 | [govcms](https://github.com/govCMS/GovCMS) | `8fbe9c74` | 2026-09-30 | paid | 13 of 13 | degraded | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
-| [activity_finder](https://github.com/YCloudYUSA/yusaopeny_activity_finder) | `68e11f8e` | 2026-11-23 | paid | 0 of 13 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | [simple_oauth_21](https://github.com/e0ipso/simple_oauth_21) | `f2b73148` | 2026-11-23 | free | 13 of 13 | inline | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
 | [lagoon_cachebackend](https://github.com/lagoon-examples/drupal-cachebackend) | `dc070ad6` | 2026-11-23 | free | 12 of 13 | inline | inline | inline | inline | inline | inline | inline | unsupported | parked | inline | inline | inline | inline |
 
@@ -241,8 +241,5 @@ no run asserted it. The website fixtures page reads the same file by the same ru
 
 Rows that did not pass on the deployed Worker.
 
-- **activity_finder**
-  - install: drangler modify upload of openy_activity_finder failed: uploading 164 blob(s) drangler: <!doctype html><title>Try Again</title><h1>Try Again in a Moment</h1><p>The site restarted while answering this request.</p><p>The form may not have been saved. Check before submitting it again.</p>
-  - container build, anon render, auth render, entity crud, form submit, file rw, queue cron, outbound http, update, cache rebuild, config import, module workflow: blocked by install: drangler modify upload of openy_activity_finder failed: uploading 164 blob(s) drangler: <!doctype html><title>Try Again</title><h1>Try Again in a Moment</h1><p>The site restarted while answering this request.</p><p>The form may not have been saved. Check before submitting it again.</p>
 - **lagoon_cachebackend**
   - queue cron: the run answered 503; no message on the page; the log has no Cron run completed entry

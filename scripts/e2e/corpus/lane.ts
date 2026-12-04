@@ -45,6 +45,7 @@ import { parse } from 'yaml';
 import { repositoryValue, type Repository } from '../../../src/ops/composer/repositories';
 import { startDevServer, type DevServer } from '../../dev-server';
 import { deliverAnachron, gitShortSha, stageModule, type StagedModule } from '../anachron-deliver';
+import { checkNotVerifiable, rowsFor } from '../certification';
 import {
 	encodeForm,
 	ERROR_PAGE,
@@ -110,6 +111,8 @@ export type RepoEntry = {
 	database?: string;
 	/** what is known about a row independently of drupflare, appended to the lane's own note */
 	notes?: Record<string, string>;
+	/** rows the fixture cannot verify, with the reason; each leaves this fixture's list */
+	not_verifiable?: Record<string, string>;
 };
 
 export type Corpus = { rows: string[]; repos: RepoEntry[] };
@@ -128,9 +131,11 @@ export type RepoResult = {
 	custom?: string[];
 	/** the same rows driven against a Worker deployed to a Cloudflare account, kept beside the local run */
 	deployed?: DeployedRun;
+	/** the fixture's `not_verifiable` from `config/corpus.yml`, so a reader sees why a row is missing */
+	not_verifiable?: Record<string, string>;
 };
 
-/** what a deployed run records; the site page shows Deployed only for 13 passing rows at the pinned sha */
+/** what a deployed run records; the site page shows Deployed only when every listed row passed at the pinned sha */
 export type DeployedRun = {
 	sha: string;
 	run: string;
@@ -225,6 +230,16 @@ export function recordDeployed(
 	return { rows, repos };
 }
 
+/** copies each fixture's exemptions onto its record, so the JSON carries each reason beside the rows */
+export function withExemptions(file: Compatibility, repos: readonly RepoEntry[]): Compatibility {
+	const out = { ...file.repos };
+	for (const repo of repos) {
+		const result = out[repo.id];
+		if (result) out[repo.id] = { ...result, not_verifiable: repo.not_verifiable };
+	}
+	return { ...file, repos: out };
+}
+
 /** the origin a deployed run drives, or undefined for a local one; `--deployed` needs `CORPUS_ORIGIN` */
 export function deployedOrigin(
 	argv: readonly string[],
@@ -253,23 +268,28 @@ const MARK: Record<RowState, string> = {
 const PASSING = new Set<RowState>(['inline', 'parked', 'degraded']);
 
 /** the state the website's fixtures page shows for a repository, by the same rule (`sync-fixtures.ts`) */
-export function fixtureStatus(result: RepoResult | undefined, sha: string, total: number): string {
+export function fixtureStatus(
+	result: RepoResult | undefined,
+	sha: string,
+	rows: readonly string[]
+): string {
 	if (!result || result.sha !== sha) return 'pending';
-	const rows = Object.values(result.rows);
-	if (rows.length === 0) return 'pending';
-	if (rows.every((r) => r.note?.startsWith('needs upgrade:'))) return 'needs upgrade';
-	const passed = rows.filter((r) => PASSING.has(r.state)).length;
+	if (Object.keys(result.rows).length === 0) return 'pending';
+	const cells = rows.map((row) => result.rows[row]);
+	if (cells.every((r) => r?.note?.startsWith('needs upgrade:'))) return 'needs upgrade';
+	const passed = cells.filter(passing).length;
 	if (passed === rows.length) {
 		const d = result.deployed;
 		const deployed =
-			d !== undefined &&
-			d.sha === sha &&
-			Object.keys(d.rows).length === total &&
-			Object.values(d.rows).every((r) => PASSING.has(r.state));
+			d !== undefined && d.sha === sha && rows.every((row) => passing(d.rows[row]));
 		return deployed ? 'deployed' : 'verified';
 	}
-	return passed === 0 ? 'unsupported' : `${passed} of ${total}`;
+	return passed === 0 ? 'unsupported' : `${passed} of ${rows.length}`;
 }
+
+/** whether a cell is a row that passed, and an absent cell did not */
+const passing = (cell: { state: RowState } | undefined): boolean =>
+	cell !== undefined && PASSING.has(cell.state);
 
 type Beat = { ran?: boolean; phase?: string };
 
@@ -315,11 +335,21 @@ function noteLines(
 	return [`- **${id}**`, ...[...groups].map(([text, rs]) => `  - ${rs.join(', ')}: ${text}`)];
 }
 
+/** one line per fixture that exempts rows, naming each row and its reason */
+function exemptLines(repo: RepoEntry): string[] {
+	const exempt = Object.entries(repo.not_verifiable ?? {});
+	if (exempt.length === 0) return [];
+	return [
+		`- **${repo.id}**`,
+		...exempt.map(([row, why]) => `  - ${row}: not verifiable; ${why}`)
+	];
+}
+
 /** the matrix as Markdown, rendered from the JSON and nothing else */
 export function renderMatrix(file: Compatibility, corpus: Corpus): string {
-	const total = file.rows.length;
+	const listOf = (repo: RepoEntry) => rowsFor(corpus.rows, repo);
 	const statuses = corpus.repos.map((repo) =>
-		fixtureStatus(file.repos[repo.id], repo.sha, total)
+		fixtureStatus(file.repos[repo.id], repo.sha, listOf(repo))
 	);
 	const tally = (s: string) => statuses.filter((x) => x === s).length;
 	const partial = statuses.filter((s) => / of /.test(s)).length;
@@ -333,6 +363,7 @@ export function renderMatrix(file: Compatibility, corpus: Corpus): string {
 		'is `inline` (answered inside the request), `parked` (answered through the park) or `degraded`',
 		'(answered with a recorded degradation); `unsupported` was refused with a reason, and `unknown` means',
 		'no run asserted it. The website fixtures page reads the same file by the same rule.',
+		'A row a codebase cannot verify leaves its count and shows as `-`; the reason is under Notes.',
 		'',
 		`${corpus.repos.length} codebases: ${tally('deployed')} deployed, ${tally('verified')} verified, ` +
 			`${partial} partial, ${tally('unsupported')} unsupported, ${tally('needs upgrade')} need an ` +
@@ -345,7 +376,10 @@ export function renderMatrix(file: Compatibility, corpus: Corpus): string {
 	];
 	corpus.repos.forEach((repo, i) => {
 		const result = file.repos[repo.id];
-		const cells = file.rows.map((row) => MARK[result?.rows[row]?.state ?? 'unknown']);
+		const own = listOf(repo);
+		const cells = file.rows.map((row) =>
+			own.includes(row) ? MARK[result?.rows[row]?.state ?? 'unknown'] : '-'
+		);
 		const ranAt = result && result.sha === repo.sha ? result.date : 'never';
 		lines.push(
 			`| [${repo.id}](${repo.repo}) | \`${repo.sha.slice(0, 8)}\` | ${statuses[i]} | ${ranAt} | ${cells.join(' | ')} |`
@@ -362,22 +396,24 @@ export function renderMatrix(file: Compatibility, corpus: Corpus): string {
 		);
 		for (const repo of deployed) {
 			const d = file.repos[repo.id]!.deployed!;
-			const passed = file.rows.filter((row) =>
-				PASSING.has(d.rows[row]?.state ?? 'unknown')
-			).length;
-			const cells = file.rows.map((row) => MARK[d.rows[row]?.state ?? 'unknown']);
+			const own = listOf(repo);
+			const passed = own.filter((row) => PASSING.has(d.rows[row]?.state ?? 'unknown')).length;
+			const cells = file.rows.map((row) =>
+				own.includes(row) ? MARK[d.rows[row]?.state ?? 'unknown'] : '-'
+			);
 			lines.push(
-				`| [${repo.id}](${repo.repo}) | \`${d.sha.slice(0, 8)}\` | ${d.date} | ${d.plan} | ${passed} of ${total} | ${cells.join(' | ')} |`
+				`| [${repo.id}](${repo.repo}) | \`${d.sha.slice(0, 8)}\` | ${d.date} | ${d.plan} | ${passed} of ${own.length} | ${cells.join(' | ')} |`
 			);
 		}
 	}
 	const notes: string[] = [];
 	corpus.repos.forEach((repo, i) => {
+		notes.push(...exemptLines(repo));
 		const result = file.repos[repo.id];
 		if (!result) return;
 		const upgrade =
 			statuses[i] === 'needs upgrade' ? (upgradeNote(repo.core) ?? undefined) : undefined;
-		notes.push(...noteLines(repo.id, result.rows, file.rows, upgrade));
+		notes.push(...noteLines(repo.id, result.rows, listOf(repo), upgrade));
 	});
 	if (notes.length > 0) lines.push('', '## Notes', '', ...notes);
 	const failedDeployed = deployed.flatMap((repo) => {
@@ -385,7 +421,7 @@ export function renderMatrix(file: Compatibility, corpus: Corpus): string {
 		const failed = Object.fromEntries(
 			Object.entries(d.rows).filter(([, cell]) => !PASSING.has(cell.state))
 		);
-		return noteLines(repo.id, failed, file.rows);
+		return noteLines(repo.id, failed, listOf(repo));
 	});
 	if (failedDeployed.length > 0)
 		lines.push(
@@ -2445,8 +2481,10 @@ async function driveRepo(
 	anachron?: string,
 	d7Tree?: string
 ): Promise<RepoResult['rows']> {
-	const rows = unknownRows(corpus.rows);
+	const fixtureRows = rowsFor(corpus.rows, repo);
+	const rows = unknownRows(fixtureRows);
 	const set = (row: string, state: RowState, note?: string) => {
+		if (!fixtureRows.includes(row)) return;
 		const known = repo.notes?.[row];
 		const cause =
 			state === 'unsupported' && /answered 5\d\d/.test(note ?? '')
@@ -2501,7 +2539,7 @@ async function driveRepo(
 		if (anachron !== undefined) {
 			const sent = await deliverAnachron(dev.origin, 'pw-diagnostics', anachron);
 			console.log(`  anachron ${sent.ok ? `delivered rev ${sent.rev ?? '?'}` : 'failed'}`);
-			if (!sent.ok) return unsettled(corpus.rows, `anachron delivery failed: ${sent.error}`);
+			if (!sent.ok) return unsettled(fixtureRows, `anachron delivery failed: ${sent.error}`);
 		}
 		let migrationDone = false;
 		let lastMigrate = '';
@@ -2520,7 +2558,7 @@ async function driveRepo(
 		// a database that is still replaying has no router yet, and the claim then fails far from the cause
 		if (!migrationDone && remote)
 			return unsettled(
-				corpus.rows,
+				fixtureRows,
 				`the database replay did not finish in 100 calls; the last answer was ${lastMigrate}`
 			);
 		// a migrated database names modules whose code is not delivered yet, and the claim boots a
@@ -2615,7 +2653,7 @@ async function driveRepo(
 				: null;
 		if (modular && modules.length > 0 && modular.enabled.length === 0) {
 			const why = modular.failures.join('; ');
-			for (const row of corpus.rows)
+			for (const row of fixtureRows)
 				set(
 					row,
 					'unsupported',
@@ -2870,7 +2908,7 @@ async function driveRepo(
 		deliveredBy.set(repo.id, await readDelivered(site));
 
 		if (walled !== null)
-			for (const row of corpus.rows) {
+			for (const row of fixtureRows) {
 				const cell = rows[row];
 				if (
 					cell?.state === 'unsupported' &&
@@ -2913,6 +2951,7 @@ async function main(): Promise<void> {
 			throw new Error('--deployed drives one worker, so it needs exactly one --repo=<id>');
 	}
 	const corpus = parse(readFileSync(join(root, 'config', 'corpus.yml'), 'utf8')) as Corpus;
+	checkNotVerifiable(corpus);
 	const anachron = anachronDir(args, process.env, root);
 	forceInstalls = anachron !== undefined;
 	const overrides =
@@ -2948,13 +2987,16 @@ async function main(): Promise<void> {
 			waitForTimingLock();
 			const upgrade = refusalFor(repo, { anachron: anachron !== undefined });
 			if (upgrade !== null) {
-				ran[repo.id] = { ...base, rows: unsettled(corpus.rows, upgrade) };
+				ran[repo.id] = { ...base, rows: unsettled(rowsFor(corpus.rows, repo), upgrade) };
 				continue;
 			}
 			if (repo.install === 'none') {
 				ran[repo.id] = {
 					...base,
-					rows: unknownRows(corpus.rows, `not loadable: ${repo.assessment}`)
+					rows: unknownRows(
+						rowsFor(corpus.rows, repo),
+						`not loadable: ${repo.assessment}`
+					)
 				};
 				continue;
 			}
@@ -2965,7 +3007,10 @@ async function main(): Promise<void> {
 			if (repo.install === D7_INSTALL && anachron !== undefined) {
 				const prepared = prepareD7(repo, work, nativeRoot(), anachron, clone);
 				if (!prepared.ok) {
-					ran[repo.id] = { ...base, rows: unsettled(corpus.rows, prepared.why) };
+					ran[repo.id] = {
+						...base,
+						rows: unsettled(rowsFor(corpus.rows, repo), prepared.why)
+					};
 					console.log(`${repo.id}: ${prepared.why}`);
 					continue;
 				}
@@ -2986,7 +3031,10 @@ async function main(): Promise<void> {
 						plan
 					);
 					if (!native.ok) {
-						ran[repo.id] = { ...base, rows: unsettled(corpus.rows, native.why) };
+						ran[repo.id] = {
+							...base,
+							rows: unsettled(rowsFor(corpus.rows, repo), native.why)
+						};
 						console.log(`${repo.id}: ${native.why}`);
 						continue;
 					}
@@ -3010,7 +3058,7 @@ async function main(): Promise<void> {
 				);
 				if (!native.ok) {
 					const why = `its base ${baseRepo.id} did not install: ${native.why}`;
-					ran[repo.id] = { ...base, rows: unsettled(corpus.rows, why) };
+					ran[repo.id] = { ...base, rows: unsettled(rowsFor(corpus.rows, repo), why) };
 					console.log(`${repo.id}: ${why}`);
 					continue;
 				}
@@ -3064,7 +3112,7 @@ async function main(): Promise<void> {
 				ran[repo.id] = {
 					...base,
 					rows: unknownRows(
-						corpus.rows,
+						rowsFor(corpus.rows, repo),
 						`the lane failed: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`
 					)
 				};
@@ -3086,9 +3134,12 @@ async function main(): Promise<void> {
 				rows: result.rows
 			};
 	}
-	const merged = args.includes('--deployed')
-		? recordDeployed(current(), corpus.rows, deployedRuns)
-		: mergeResults(current(), corpus.rows, ran);
+	const merged = withExemptions(
+		args.includes('--deployed')
+			? recordDeployed(current(), corpus.rows, deployedRuns)
+			: mergeResults(current(), corpus.rows, ran),
+		corpus.repos
+	);
 	writeFileSync(jsonPath, `${JSON.stringify(merged, null, '\t')}\n`);
 	if (matrixPath !== undefined) writeFileSync(matrixPath, renderMatrix(merged, corpus));
 }

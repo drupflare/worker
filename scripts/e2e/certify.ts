@@ -42,6 +42,7 @@ import {
 	appendRecords,
 	failingRows,
 	freeLimitCause,
+	rowsFor,
 	statusFile,
 	type CertRecord,
 	type CertRow
@@ -219,6 +220,7 @@ async function certify(args: string[]): Promise<number> {
 	const corpus = corpusOf();
 	const repo = corpus.repos.find((r) => r.id === fixture);
 	if (!repo) throw new Error(`no fixture ${fixture} in config/corpus.yml`);
+	const listed = rowsFor(corpus.rows, repo);
 	const anachron = args.includes('--anachron');
 	// a paid worker can raise the per-request CPU ceiling past the 30 s default, up to 300,000 ms
 	const cpuMs = plan === 'paid' ? Number(flag(args, 'cpu-ms') ?? 0) : 0;
@@ -228,7 +230,7 @@ async function certify(args: string[]): Promise<number> {
 	const laneFlags = anachron ? ['--anachron'] : [];
 	const name = certName(fixture);
 	const before = await inventory();
-	let rows: Record<string, CertRow> = unreached(corpus.rows, 'the run did not start');
+	let rows: Record<string, CertRow> = unreached(listed, 'the run did not start');
 	let spent = false;
 	let reached = false;
 	let statsFile = '';
@@ -263,13 +265,13 @@ async function certify(args: string[]): Promise<number> {
 		if (!origin) {
 			spent = deploy.status === 0;
 			rows = unreached(
-				corpus.rows,
+				listed,
 				spent
 					? 'the account had no budget left for a run, so none was made'
 					: `the deploy failed with exit ${deploy.status}`
 			);
 		} else if ((limitProblem = await checkCpuLimit(name, cpuMs)) !== undefined) {
-			rows = unreached(corpus.rows, limitProblem);
+			rows = unreached(listed, limitProblem);
 			console.error(limitProblem);
 		} else {
 			statsFile = join(mkdtempSync(join(tmpdir(), 'certify-stats-')), 'stats.json');
@@ -305,7 +307,7 @@ async function certify(args: string[]): Promise<number> {
 				);
 			rows = reached
 				? got!.rows
-				: unreached(corpus.rows, `the deployed lane ended with exit ${lane.status}`);
+				: unreached(listed, `the deployed lane ended with exit ${lane.status}`);
 		}
 	} finally {
 		if (digestOf(packDb) !== digestOf(packBackup)) {
@@ -354,14 +356,14 @@ async function certify(args: string[]): Promise<number> {
 				}
 			: {})
 	};
-	const limited = freeLimitCause(record, corpus.rows);
+	const limited = freeLimitCause(record, listed);
 	if (limited) record.limited = limited;
 	mkdirSync(out, { recursive: true });
 	writeFileSync(join(out, `${fixture}.json`), `${JSON.stringify(record, null, '\t')}\n`);
 	const enablesFile = `${statsFile}.enables.json`;
 	if (statsFile && existsSync(enablesFile))
 		copyFileSync(enablesFile, join(out, `${fixture}.enables.json`));
-	const bad = failingRows(record, corpus.rows);
+	const bad = failingRows(record, listed);
 	console.log(
 		`${fixture}: ${bad.length === 0 ? 'every row passed' : `failing ${bad.join(', ')}`}`
 	);

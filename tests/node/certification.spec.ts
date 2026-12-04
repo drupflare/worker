@@ -10,6 +10,7 @@ import {
 	certificationState,
 	freeLimitCause,
 	HISTORY_PER_FIXTURE,
+	rowsFor,
 	statusFile,
 	type CertRecord
 } from '../../scripts/e2e/certification';
@@ -301,6 +302,66 @@ describe('the history and the status file', () => {
 		const file = statusFile([record('2026-12-01')], corpus, '2026-12-01', 7);
 		expect(Object.keys(file.fixtures)).toEqual(['alpha']);
 		expect(file).toMatchObject({ generated: '2026-12-01', intervalDays: 7 });
+	});
+});
+
+describe('a row a fixture cannot verify', () => {
+	const exempt = { 'queue cron': 'the codebase has no queue to drive' };
+	const own = rowsFor(ROWS, { not_verifiable: exempt });
+	const noQueue = (date: string, over: Partial<CertRecord> = {}) =>
+		record(date, {
+			rows: { install: { state: 'inline' }, 'file rw': { state: 'inline' } },
+			...over
+		});
+	const dates = ['2026-12-01', '2026-12-02', '2026-12-03'];
+	const judgeOn = (history: CertRecord[], rows: string[], now: string) =>
+		certificationState(history, { fixture: 'alpha', sha: SHA, rows, now, intervalDays: 7 });
+
+	it('is certified on its own list when the exempt row is absent from every run', () => {
+		const history = dates.map((d) => noQueue(d));
+		expect(judgeOn(history, own, '2026-12-03')).toMatchObject({
+			state: 'certified',
+			streak: 3,
+			failing: []
+		});
+	});
+
+	it('is not certified against the full list, which counts the absent row as failing', () => {
+		const history = dates.map((d) => noQueue(d));
+		expect(judgeOn(history, ROWS, '2026-12-03')).toMatchObject({
+			state: 'none',
+			failing: ['queue cron']
+		});
+	});
+
+	it('ignores the exempt row when an old record still carries it as failing', () => {
+		const history = dates.map((d) =>
+			noQueue(d, {
+				rows: {
+					install: { state: 'inline' },
+					'file rw': { state: 'inline' },
+					'queue cron': { state: 'unsupported' }
+				}
+			})
+		);
+		expect(judgeOn(history, own, '2026-12-03')).toMatchObject({
+			state: 'certified',
+			failing: []
+		});
+	});
+
+	it('gives the fixture its own list in the status file', () => {
+		const corpus = { rows: ROWS, repos: [{ id: 'alpha', sha: SHA, not_verifiable: exempt }] };
+		const history = dates.map((d) => noQueue(d));
+		expect(statusFile(history, corpus, '2026-12-03', 7).fixtures.alpha).toMatchObject({
+			state: 'certified',
+			failing: []
+		});
+		const plain = { rows: ROWS, repos: [{ id: 'alpha', sha: SHA }] };
+		expect(statusFile(history, plain, '2026-12-03', 7).fixtures.alpha).toMatchObject({
+			state: 'none',
+			failing: ['queue cron']
+		});
 	});
 });
 

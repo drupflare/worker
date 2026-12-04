@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { checkNotVerifiable, rowsFor } from '../../scripts/e2e/certification';
 import { deployArgs } from '../../scripts/e2e/corpus/deploy';
 import {
 	accessFileBody,
@@ -72,11 +73,13 @@ import {
 	waitForTimingLock,
 	withAnachronOverride,
 	withConfigMismatch,
+	withExemptions,
 	withInstallNote,
 	withServerErrorNote,
 	type AnachronOverride,
 	type Compatibility,
 	type Corpus,
+	type RepoResult,
 	type RowState,
 	type ServerError
 } from '../../scripts/e2e/corpus/lane';
@@ -169,11 +172,13 @@ describe('the compatibility matrix', () => {
 	it('gives each repository the state the fixtures page shows', () => {
 		const sha = 'a'.repeat(40);
 		const base = { sha, lane: 'fixture', run: 'r', date: '2026-09-29' };
-		expect(fixtureStatus(undefined, sha, 2)).toBe('pending');
-		expect(fixtureStatus({ ...base, rows: allRows('inline') }, sha, 2)).toBe('verified');
-		expect(fixtureStatus({ ...base, rows: allRows('inline') }, 'b'.repeat(40), 2)).toBe(
-			'pending'
+		expect(fixtureStatus(undefined, sha, corpus.rows)).toBe('pending');
+		expect(fixtureStatus({ ...base, rows: allRows('inline') }, sha, corpus.rows)).toBe(
+			'verified'
 		);
+		expect(
+			fixtureStatus({ ...base, rows: allRows('inline') }, 'b'.repeat(40), corpus.rows)
+		).toBe('pending');
 		expect(
 			fixtureStatus(
 				{
@@ -188,7 +193,7 @@ describe('the compatibility matrix', () => {
 					}
 				},
 				sha,
-				2
+				corpus.rows
 			)
 		).toBe('deployed');
 		expect(
@@ -208,14 +213,14 @@ describe('the compatibility matrix', () => {
 					}
 				},
 				sha,
-				2
+				corpus.rows
 			)
 		).toBe('verified');
 		expect(
 			fixtureStatus(
 				{ ...base, rows: allRows('unsupported', 'needs upgrade: core 8.x') },
 				sha,
-				2
+				corpus.rows
 			)
 		).toBe('needs upgrade');
 		expect(
@@ -225,12 +230,12 @@ describe('the compatibility matrix', () => {
 					rows: { install: { state: 'inline' }, 'anon render': { state: 'unsupported' } }
 				},
 				sha,
-				2
+				corpus.rows
 			)
 		).toBe('1 of 2');
-		expect(fixtureStatus({ ...base, rows: allRows('unsupported', 'x') }, sha, 2)).toBe(
-			'unsupported'
-		);
+		expect(
+			fixtureStatus({ ...base, rows: allRows('unsupported', 'x') }, sha, corpus.rows)
+		).toBe('unsupported');
 	});
 
 	it('prints a status column, the deployed run, and a note shared by every row once', () => {
@@ -337,6 +342,100 @@ describe('the compatibility matrix', () => {
 	});
 });
 
+describe('a row a fixture cannot verify', () => {
+	const rows = ['install', 'anon render', 'outbound http'];
+	const alpha = corpus.repos[0]!;
+	const reason = 'the codebase has no queue to drive';
+	const exempting = { ...alpha, not_verifiable: { 'outbound http': reason } };
+	const record = (cells: Record<string, RowState>): RepoResult => ({
+		sha: alpha.sha,
+		lane: 'fixture',
+		run: 'r',
+		date: '2026-12-03',
+		rows: Object.fromEntries(Object.entries(cells).map(([row, state]) => [row, { state }]))
+	});
+	const failsExempt = record({
+		install: 'inline',
+		'anon render': 'inline',
+		'outbound http': 'unsupported'
+	});
+
+	it('is verified when every listed row passes, whatever the exempt row says', () => {
+		expect(fixtureStatus(failsExempt, alpha.sha, rowsFor(rows, exempting))).toBe('verified');
+		const passesExempt = record({
+			install: 'inline',
+			'anon render': 'inline',
+			'outbound http': 'inline'
+		});
+		expect(fixtureStatus(passesExempt, alpha.sha, rowsFor(rows, exempting))).toBe('verified');
+	});
+
+	it('reads the same record as 2 of 3 when the row is not exempt', () => {
+		expect(fixtureStatus(failsExempt, alpha.sha, rowsFor(rows, alpha))).toBe('2 of 3');
+	});
+
+	it('counts the fixture against its own list, so one of two reads 1 of 2', () => {
+		const one = record({
+			install: 'inline',
+			'anon render': 'unsupported',
+			'outbound http': 'unsupported'
+		});
+		expect(fixtureStatus(one, alpha.sha, rowsFor(rows, exempting))).toBe('1 of 2');
+	});
+
+	it('requires the listed rows present in the deployed run and ignores the exempt one', () => {
+		const deployed = (cells: Record<string, RowState>): RepoResult => ({
+			...failsExempt,
+			deployed: { ...record(cells), run: 'd', date: '2026-12-04', plan: 'paid' }
+		});
+		const listed = { install: 'inline', 'anon render': 'parked' } as const;
+		expect(fixtureStatus(deployed({ ...listed }), alpha.sha, rowsFor(rows, exempting))).toBe(
+			'deployed'
+		);
+		expect(
+			fixtureStatus(deployed({ install: 'inline' }), alpha.sha, rowsFor(rows, exempting))
+		).toBe('verified');
+	});
+
+	it('prints a dash for the exempt row and names the row and its reason under Notes', () => {
+		const file: Compatibility = { rows, repos: { alpha: failsExempt } };
+		const md = renderMatrix(file, { rows, repos: [exempting] });
+		expect(md).toContain('| inline | inline | - |');
+		expect(md).toContain(`- **alpha**\n  - outbound http: not verifiable; ${reason}`);
+	});
+
+	it('carries each reason into the JSON beside its record', () => {
+		const file: Compatibility = { rows, repos: { alpha: failsExempt } };
+		const json = JSON.parse(JSON.stringify(withExemptions(file, [exempting]))) as Compatibility;
+		expect(json.repos.alpha?.not_verifiable).toEqual({ 'outbound http': reason });
+	});
+
+	it('refuses an exemption for a row the corpus does not list, naming the fixture', () => {
+		expect(() =>
+			checkNotVerifiable({
+				rows,
+				repos: [{ ...alpha, not_verifiable: { 'no such row': reason } }]
+			})
+		).toThrow(/alpha.*no such row/);
+	});
+
+	it('refuses an exemption that leaves the fixture no row, which would read verified', () => {
+		const every = Object.fromEntries(rows.map((row) => [row, reason]));
+		expect(() =>
+			checkNotVerifiable({ rows, repos: [{ ...alpha, not_verifiable: every }] })
+		).toThrow(/alpha.*every row/);
+	});
+
+	it('refuses an exemption with an empty reason', () => {
+		expect(() =>
+			checkNotVerifiable({
+				rows,
+				repos: [{ ...alpha, not_verifiable: { 'outbound http': ' ' } }]
+			})
+		).toThrow(/alpha.*needs a reason/);
+	});
+});
+
 describe('finding a module inside a clone', () => {
 	it('takes the shallowest info file and skips vendor and tests', () => {
 		const root = mkdtempSync(join(tmpdir(), 'corpus-'));
@@ -405,6 +504,10 @@ describe('what the info files ask the registry for', () => {
 
 describe('config/corpus.yml', () => {
 	const file = parse(readFileSync(resolve(process.cwd(), 'config/corpus.yml'), 'utf8')) as Corpus;
+
+	it('lists only corpus rows in every not_verifiable', () => {
+		expect(() => checkNotVerifiable(file)).not.toThrow();
+	});
 
 	it('pins every repository to a full commit and a known install path', () => {
 		for (const repo of file.repos) {

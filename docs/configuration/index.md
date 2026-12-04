@@ -271,7 +271,7 @@ the account and set up Email Routing, which a deploy button cannot do:
 bunx wrangler deploy -c wrangler.managed.jsonc
 ```
 
-`tests/node/oneclick-config.spec.ts` holds the two files together. It fails when the managed config
+`tests/node/release/oneclick-config.spec.ts` holds the two files together. It fails when the managed config
 differs from the canonical one in any key but those, and when the canonical config names a binding
 that needs an account resource it cannot create. `bun run release:check` dry-runs both configs and
 prices each bundle against the 64 MiB limit, and the release workflow bundles both before it

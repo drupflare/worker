@@ -17,6 +17,7 @@ import { GROWTH_REFUSED_HEADER } from './growth/cap';
 import { REBUILD_LAST_KEY, STEP_JOB_KEY } from './keys';
 import {
 	abandonStepJob,
+	abandonStepJobStaged,
 	advanceStepJob,
 	clearStepJob,
 	elasticTrigger,
@@ -284,7 +285,7 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 		stepped.state === 'refused'
 			? `refused: ${stepped.step}`
 			: `failed: ${String(stepped.reply['error'] ?? '')}`;
-	abandonStepJob(site, reason);
+	await abandonStepJobStaged(site, reason);
 	site.php = undefined;
 	if (stepped.state === 'refused') {
 		site.metaSet(

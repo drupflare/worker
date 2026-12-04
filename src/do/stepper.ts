@@ -15,6 +15,7 @@ import {
 	MAX_LOST_SLICES,
 	pagedPolls,
 	pruneCheckpoints,
+	pruneCheckpointsStaged,
 	runContinued,
 	type ContAttempt,
 	type ContReason,
@@ -199,6 +200,28 @@ export function abandonStepJob(site: SitePhpDurableObject, reason: string): void
 		clearStepJob(site);
 		releaseOrphanLocks(site);
 	});
+}
+
+/**
+ * {@link abandonStepJob} with the checkpoint rows deleted a batch per commit, under the lease so no
+ * poll advances the job meanwhile. A lease that is busy falls back to the one-transaction abandon.
+ */
+export async function abandonStepJobStaged(
+	site: SitePhpDurableObject,
+	reason: string
+): Promise<void> {
+	const lease = acquireLease(site);
+	if (!lease) return abandonStepJob(site, reason);
+	try {
+		keelTrace(site, 'job-abandoned', { reason, staged: true });
+		await pruneCheckpointsStaged(site);
+		site.storage.transactionSync(() => {
+			clearStepJob(site);
+			releaseOrphanLocks(site);
+		});
+	} finally {
+		releaseLease(site, lease);
+	}
 }
 
 /**

@@ -14,9 +14,9 @@
 <section class="tsd-panel tsd-comment">
 <div class="tsd-comment tsd-typography"><p>what a cut leaves in the job row beside the checkpoint rows</p>
 </div></section>
-<div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">ContRecord</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#cwd">cwd</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#epoch">epoch</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#handles">handles</a><span class="tsd-signature-symbol">:</span> <a href="../types/db_heap-store.HandleRecord.html" class="tsd-signature-type tsd-kind-type-alias">HandleRecord</a><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#identity">identity</a><span class="tsd-signature-symbol">:</span> <a href="do_continuation.ContIdentity.html" class="tsd-signature-type tsd-kind-interface">ContIdentity</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#paged">paged</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">frames</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#pages">pages</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#polls">polls</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#slices">slices</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#store">store</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;derived&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;plain&quot;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#streams">streams</a><span class="tsd-signature-symbol">:</span> <a href="../types/db_heap-store.StreamRecord.html" class="tsd-signature-type tsd-kind-type-alias">StreamRecord</a><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
+<div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">ContRecord</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#cwd">cwd</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#epoch">epoch</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#handles">handles</a><span class="tsd-signature-symbol">:</span> <a href="../types/db_heap-store.HandleRecord.html" class="tsd-signature-type tsd-kind-type-alias">HandleRecord</a><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#identity">identity</a><span class="tsd-signature-symbol">:</span> <a href="do_continuation.ContIdentity.html" class="tsd-signature-type tsd-kind-interface">ContIdentity</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#paged">paged</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">frames</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">stream</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">true</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#pages">pages</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#polls">polls</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#slices">slices</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#store">store</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;derived&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;plain&quot;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#streams">streams</a><span class="tsd-signature-symbol">:</span> <a href="../types/db_heap-store.StreamRecord.html" class="tsd-signature-type tsd-kind-type-alias">StreamRecord</a><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/continuation.ts#L69">src/do/continuation.ts:69</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L95">src/do/continuation.ts:95</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -44,70 +44,70 @@
 <div class="tsd-comment tsd-typography"><p>the working directory, which lives outside linear memory</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/continuation.ts#L75">src/do/continuation.ts:75</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L101">src/do/continuation.ts:101</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="epoch"><span>epoch</span><a href="#epoch" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">epoch</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>the epoch the checkpoint committed at</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/continuation.ts#L71">src/do/continuation.ts:71</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L97">src/do/continuation.ts:97</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="handles"><span>handles</span><a href="#handles" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">handles</span><span class="tsd-signature-symbol">:</span> <a href="../types/db_heap-store.HandleRecord.html" class="tsd-signature-type tsd-kind-type-alias">HandleRecord</a><span class="tsd-signature-symbol">[]</span></div>
 <div class="tsd-comment tsd-typography"><p>the vrzno handles, by name</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/continuation.ts#L79">src/do/continuation.ts:79</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L105">src/do/continuation.ts:105</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="identity"><span>identity</span><a href="#identity" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">identity</span><span class="tsd-signature-symbol">:</span> <a href="do_continuation.ContIdentity.html" class="tsd-signature-type tsd-kind-interface">ContIdentity</a></div>
 <div class="tsd-comment tsd-typography"><p>what the checkpoint is valid under</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/continuation.ts#L81">src/do/continuation.ts:81</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L107">src/do/continuation.ts:107</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="paged"><code class="tsd-tag">Optional</code><span>paged</span><a href="#paged" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
-<div class="tsd-signature"><span class="tsd-kind-property">paged</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">frames</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span> <span class="tsd-signature-symbol">}</span></div>
+<div class="tsd-signature"><span class="tsd-kind-property">paged</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">frames</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">stream</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">true</span> <span class="tsd-signature-symbol">}</span></div>
 <div class="tsd-comment tsd-typography"><p>present when the checkpoint is a paged guest's logical pages, with the frames it ran on</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/continuation.ts#L89">src/do/continuation.ts:89</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L115">src/do/continuation.ts:115</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="pages"><span>pages</span><a href="#pages" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">pages</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>the linear memory size to boot at before the memory is loaded</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/continuation.ts#L73">src/do/continuation.ts:73</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L99">src/do/continuation.ts:99</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="polls"><span>polls</span><a href="#polls" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">polls</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>polls this step has run across its slices</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/continuation.ts#L87">src/do/continuation.ts:87</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L113">src/do/continuation.ts:113</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="slices"><span>slices</span><a href="#slices" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">slices</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>how many cuts this step has taken, this one included</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/continuation.ts#L85">src/do/continuation.ts:85</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L111">src/do/continuation.ts:111</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="store"><span>store</span><a href="#store" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">store</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;derived&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;plain&quot;</span></div>
 <div class="tsd-comment tsd-typography"><p>the store the memory was written to</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/continuation.ts#L83">src/do/continuation.ts:83</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L109">src/do/continuation.ts:109</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="streams"><span>streams</span><a href="#streams" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">streams</span><span class="tsd-signature-symbol">:</span> <a href="../types/db_heap-store.StreamRecord.html" class="tsd-signature-type tsd-kind-type-alias">StreamRecord</a><span class="tsd-signature-symbol">[]</span></div>
 <div class="tsd-comment tsd-typography"><p>the open descriptors above stdio</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/18919bf5d04b2dbf2d36436d4ced1e26b12c3c06/src/do/continuation.ts#L77">src/do/continuation.ts:77</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L103">src/do/continuation.ts:103</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

@@ -981,7 +981,7 @@ not an edge absolute, it says so.</p>
 <span class="line"></span>
 <span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">bun</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> run</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> test:e2e</span><span style="--shiki-light:#6A737D;--shiki-dark:#6A737D"> # excluded from the gate; needs a running server</span></span></code></pre><p>Run <code>bun run assets:driver</code> after any change in <code>../drupflare</code>, <code>../rom</code> or <code>../stream-http</code>.
 Composer never runs on the edge, so <code>assets/driver.json</code> is the copy that actually executes, and
-<code>tests/node/driver-pack.spec.ts</code> is what catches it going stale. The PHP suites live in those repos
+<code>tests/node/pack/driver-pack.spec.ts</code> is what catches it going stale. The PHP suites live in those repos
 and are the authority on their own module.</p>
 <h2 id="-license">📄 License</h2>
 <p>See <a href="https://github.com/drupflare/worker/blob/master/LICENSE">LICENSE</a>.</p>

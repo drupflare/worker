@@ -668,7 +668,7 @@
 <p>Why the steps run in the order they do, what the build caches, how a step is judged by the artifact it leaves, and how to rebuild only part of the tree.</p>
 <nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#why-the-order-is-the-order">Why The Order Is The Order</a></li><li><a href="#caching">Caching</a></li><li><a href="#a-step-is-judged-by-its-artifact">A Step Is Judged By Its Artifact</a></li><li><a href="#rebuilding-only-part-of-it">Rebuilding Only Part Of It</a></li></ol></nav><h2 id="why-the-order-is-the-order">Why The Order Is The Order</h2>
 <p>These orderings fail silently when reversed, which is why
-<code>tests/node/build-from-source.spec.ts</code> asserts them. <code>agg</code> is absent from the list because it reads
+<code>tests/node/release/build-from-source.spec.ts</code> asserts them. <code>agg</code> is absent from the list because it reads
 <code>drupal-src</code> and nothing else, so it has no ordering constraint against the rest.</p>
 <ul>
 <li><strong><code>site</code> before <code>patch</code>.</strong> The settings half of the patch appends to a file the installer creates.
@@ -697,7 +697,7 @@ packed row and the pack disagree, the first <code>$kernel-&gt;boot()</code> on e
 <p>The row cannot be retargeted by editing its key. A compiled container embeds the absolute root it was
 built against, so it has to come from a boot where the root is <code>/drupal</code>. The step runs <code>wrangler dev --local</code>, migrates a throwaway site, renders the paths in
 <code>RENDER_PATHS</code> until the row appears, and reads back the row that boot rebuilt.</p>
-<p><code>tests/node/container-cid.spec.ts</code> compares the pack against the database and fails when they
+<p><code>tests/node/pack/container-cid.spec.ts</code> compares the pack against the database and fails when they
 disagree. Run the step on its own with <code>bun run assets:container</code>, which re-chunks afterwards.</p>
 <h3 id="17-the-boot-images">17, The Boot Images</h3>
 <p><code>bootimage</code> runs <code>bun run assets:bootimage</code>, which boots <code>wrangler dev</code> locally, migrates a throwaway

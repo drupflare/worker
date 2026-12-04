@@ -682,7 +682,7 @@ tool reports as 0 W. <code>--ladder</code> is required for a per-request figure.
 cost of a request from the cost of the package being awake, so the two arms are read at the same
 request count.</p>
 <p>Conventional host prices live in <code>scripts/economics/hosting/catalog.json</code>: every plan and rate carries
-the provider page it was read from and the line quoted from it, and <code>tests/node/hosting-catalog.spec.ts</code>
+the provider page it was read from and the line quoted from it, and <code>tests/node/economics/hosting-catalog.spec.ts</code>
 fails on one without a source. The economic models live in <code>scripts/economics/</code>. Every measured input they take is in one file with
 its provenance and the workload it was taken under, because a render cost measured with cold caches
 and a render cost measured on the invalidation path differ by 35x and are not substitutable.</p>

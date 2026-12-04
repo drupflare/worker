@@ -875,10 +875,10 @@ not carry. <code>DRUPAL_VERSION</code> overrides the version; <code>--force</cod
 different one. A second run on a satisfied tree downloads nothing.</p>
 <p><code>.github/workflows/build.yml</code> calls the same script, resolving the version with
 <code>bun scripts/fetch/drupal-tree.ts --print-version</code>, so a developer and the gate lane hold the same tree.
-<code>tests/node/drupal-tree.spec.ts</code> fails if the workflow grows a second producer.</p>
+<code>tests/node/pack/drupal-tree.spec.ts</code> fails if the workflow grows a second producer.</p>
 <p>The tarball is core only. <code>SHIPPED_LOCK_VERSIONS</code> names <code>admin_toolbar</code>, <code>ctools</code>, <code>pathauto</code> and
 <code>token</code> beyond it, so the script installs those four at their pinned versions with composer;
-<code>tests/node/shipped-lock.spec.ts</code> compares the resulting <code>composer.lock</code> against the baked map.</p>
+<code>tests/node/pack/shipped-lock.spec.ts</code> compares the resulting <code>composer.lock</code> against the baked map.</p>
 <p>Four things need it. <code>assets:twig</code>, <code>assets:core</code>, <code>assets:pack</code> and <code>assets:static</code> read it as their
 build input. <code>bun run test:php</code> and the sibling PHP suites in <code>../drupflare</code> and <code>../rom</code> take it as
 <code>DRUPAL_ROOT</code>.
@@ -893,7 +893,7 @@ copy of the modules.</strong></p>
 directory, and the packed copy is what executes. <code>composer.json</code> records provenance and lets a
 developer resolve the packages normally. Both packages are on Packagist as <code>drupflare/rom</code> and
 <code>drupflare/drupflare</code>.
-<code>tests/node/driver-pack.spec.ts</code> rebuilds <code>assets/driver.json</code> from the modules on disk and compares byte
+<code>tests/node/pack/driver-pack.spec.ts</code> rebuilds <code>assets/driver.json</code> from the modules on disk and compares byte
 for byte, so a stale pack fails the gate.</p>
 <p>The packer takes an allow-list of module-shaped paths (<code>src</code>, <code>.info.yml</code>, <code>.install</code>, <code>.module</code>,
 <code>.services.yml</code>), because a module repository is not a module and walking a checkout wholesale would

@@ -744,11 +744,11 @@ bump moves either one, the gate reports it, and the next master document records
 pack is present.</p>
 <h3 id="what-was-rejected-from-class-a">What Was Rejected From Class A</h3>
 <p><strong>Coverage percentage.</strong> It depends on which specs ran. Artifact-gated specs skip when
-<code>assets/drupal-sql</code> is absent and <code>tests/node/zlib-php.spec.ts</code> skips without a PHP binary carrying
+<code>assets/drupal-sql</code> is absent and <code>tests/node/interp/zlib-php.spec.ts</code> skips without a PHP binary carrying
 ext-zlib, so the same source yields different coverage on different machines. The repository already
 enforces coverage thresholds in <code>vitest.config.ts</code> through the <code>Check Test Coverage</code> workflow, which
 is the right place for a number that depends on the lane.</p>
-<p><strong>The node lane&#39;s test-case count.</strong> <code>tests/node/zlib-php.spec.ts</code> builds its <code>it.each</code> table from a
+<p><strong>The node lane&#39;s test-case count.</strong> <code>tests/node/interp/zlib-php.spec.ts</code> builds its <code>it.each</code> table from a
 live <code>php</code> subprocess, so the count changes with whether PHP is installed and with what that driver
 reports. It is an environment reading wearing a count&#39;s clothes. The lane&#39;s spec-FILE count is
 collected instead, because a glob over the checkout is deterministic everywhere.</p>

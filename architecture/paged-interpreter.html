@@ -667,7 +667,7 @@
 <h1 id="keel">Keel</h1>
 <p>Keel is the memory mechanism for work that needs more memory than one isolate holds. It is a set of parts that share one idea: the interpreter&#39;s memory is bounded by a size the worker chooses, and what does not fit goes to the object&#39;s SQLite instead of resetting the isolate. Every part is off by default. A worker carries the paged interpreter only when built from <code>wrangler.paged.jsonc</code>.</p>
 <p>Labels: measured (instrument named), derived (arithmetic from measured numbers), unknown. Local figures come from <code>wrangler dev</code>-class workerd on a laptop or on paisley-park, not from the platform. Deployed figures say so.</p>
-<nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#the-parts">The parts</a></li><li><a href="#the-paged-lane">The paged lane</a></li><li><a href="#what-it-holds">What it holds</a></li><li><a href="#how-a-step-runs-on-it">How a step runs on it</a></li><li><a href="#the-arena">The arena</a></li><li><a href="#the-weight-planner">The weight planner</a></li><li><a href="#when-it-runs">When it runs</a></li><li><a href="#what-it-does-not-cover">What it does not cover</a></li><li><a href="#the-container-rebuild">The container rebuild</a></li><li><a href="#the-serve-path">The serve path</a></li><li><a href="#the-first-deployed-attempt-and-what-repeats">The first deployed attempt, and what repeats</a></li><li><a href="#varbase">Varbase</a></li><li><a href="#what-a-deployed-read-must-settle">What a deployed read must settle</a></li></ol></nav><h2 id="the-parts">The parts</h2>
+<nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#the-parts">The parts</a></li><li><a href="#the-paged-lane">The paged lane</a></li><li><a href="#what-it-holds">What it holds</a></li><li><a href="#how-a-step-runs-on-it">How a step runs on it</a></li><li><a href="#the-arena">The arena</a></li><li><a href="#the-weight-planner">The weight planner</a></li><li><a href="#when-it-runs">When it runs</a></li><li><a href="#what-it-does-not-cover">What it does not cover</a></li><li><a href="#the-container-rebuild">The container rebuild</a></li><li><a href="#the-serve-path">The serve path</a></li><li><a href="#the-first-deployed-attempt-and-what-repeats">The first deployed attempt, and what repeats</a></li><li><a href="#varbase">Varbase</a></li><li><a href="#what-a-deployed-read-must-settle">What a deployed read must settle</a></li><li><a href="#what-is-not-measured">What is not measured</a></li></ol></nav><h2 id="the-parts">The parts</h2>
 <div class="table"><table>
 <thead>
 <tr>
@@ -705,6 +705,21 @@
 <td>Weight planner</td>
 <td>Learns a route class&#39;s logical peak and sizes the next isolate&#39;s arena from it.</td>
 <td>Built behind <code>ARENA_PLANNER=1</code>.</td>
+</tr>
+<tr>
+<td>Stream cut</td>
+<td>A paged cut writes its pages to the object&#39;s SQLite one 64 KiB page at a time, under an authenticated root, instead of one whole image.</td>
+<td>Built behind <code>KEEL_CUT=stream</code>. Off by default.</td>
+</tr>
+<tr>
+<td>Frame planner</td>
+<td>Sets the frame count from a memory limit model.</td>
+<td>Built behind <code>KEEL_FRAMES_MODEL</code>. Off by default.</td>
+</tr>
+<tr>
+<td>Prewarm</td>
+<td>Runs five short PHP triggers on a small paged guest before the first paged chain in an isolate.</td>
+<td>Built behind <code>KEEL_PREWARM=1</code>. Off by default.</td>
 </tr>
 <tr>
 <td>Hybrid pass, escalation in flight, journal, lean heap</td>
@@ -766,10 +781,11 @@
 <li><code>/__rebuild?kind=flush</code> runs the eleven steps of <code>drupal_flush_all_caches()</code> as the update chain already splits them (<code>UPDB_FLUSH_STEPS</code>), the <code>container</code> step among them. A finished flush bumps the page generation.</li>
 <li><code>/__firstrun</code> starts <code>claim_install</code> when the driver module or drupflare is not yet enabled. The step boots the kernel and runs the claim&#39;s module install; the install reboots the kernel, which compiles and stores the container. The claim answers 503 while the step runs, and a later <code>/__firstrun</code> finishes the claim. The admin password is minted only by the call that finishes the claim, so a held call mints nothing.</li>
 <li>Each call advances the job one invocation and answers 202 with <code>retry-after</code> until it ends, as <code>/__enable</code> does. <code>status=1</code> reads the job and how the last one ended; <code>abandon=1</code> removes the job.</li>
-<li>A job that ends refused or failed is abandoned and recorded in <code>rebuild_last</code>. The committed steps stay, a rolled-back step leaves nothing, and an automatic start is skipped until <code>abandon=1</code> clears the record, so a site that cannot page keeps today&#39;s behaviour.</li>
+<li>A job that ends refused or failed is abandoned and recorded in <code>rebuild_last</code>. The committed steps stay, a rolled-back step leaves nothing, and an automatic container start by a render or an alarm is skipped until <code>abandon=1</code> clears the record, so a site that cannot page keeps today&#39;s behaviour. A claim does not need <code>abandon=1</code>: a failed paged install leaves the site unclaimed, and the next <code>/__firstrun</code> stores a new job and clears the record itself. The spec runs that retry in the same isolate, and it ends claimed.</li>
 </ul>
 <p>While a job is stored, a request that needs the container answers 503 with <code>retry-after</code> and <code>x-cfw-rebuild: running</code>, and <code>/__enable</code> answers 409. A cached page still answers. Two starts are automatic: a render or an alarm that finds <code>cache_container</code> empty stores the job, and the alarm drives it one invocation per firing; <code>/__firstrun</code> answers 503 the same way while the module install or the container is owed, and the claim runs once the job ends. Reconciliation&#39;s <code>container-driver-digest</code> step empties the row when the driver pack moves, which is the usual way a site reaches the first case.</p>
-<p>What it does not cover: the admin form&#39;s flush is still an inline serve; <code>/__ops</code>, <code>/__updb</code> and <code>/__enable</code> boot a kernel themselves; and a claim that finds another stepped job holding the slot runs its module install inline.</p>
+<p><code>/__enable</code>, <code>/__updb</code> (a POST) and <code>/__ops</code> hold the same way: when the container is missing they store the job and answer the same 503 instead of booting a kernel that compiles it flat. <code>holdForRebuild()</code> in <code>src/do/rebuild.ts</code> is the one guard, shared with <code>/__firstrun</code>. A route that finds the container present boots as before, and an <code>/__enable</code> that finds a job stored still answers 409.</p>
+<p>What it does not cover: the admin form&#39;s &quot;Clear all caches&quot; is still an inline serve, because the host cannot start the flush job on the form&#39;s POST. It would start one for any session cookie before Drupal has checked the permission and the form token, so the handoff has to come from the form&#39;s own submit handler. A claim that finds another stepped job holding the slot also runs its module install inline.</p>
 <p>Measured on stock Drupal in workerd on a Mac (n=1 for the cut counts): the compile cut five times at 1,000,000 polls on the paged interpreter and stored the same row as the native compile, byte for byte. Stock Drupal compiles its container inside the 64 MiB the interpreter boots with, so no cap refuses the compile there, and a cap at the boot size refused the router step of a flush in a direct run but not in a cut chain (65.4 MiB against 64, near the line). The specs inject the refusal at the step that holds the peak on a varbase-sized site. A varbase-sized site refusing the compile itself is a deployed read.</p>
 <h2 id="the-serve-path">The serve path</h2>
 <p>With <code>ELASTIC_TRIGGER=refusal</code>, a render that serves a request and that the governor refuses is run again on the paged interpreter, from the start. The refused run has rolled back and its interpreter is gone, so the re-run begins from the database as it was before the request. It boots without the boot image, because a native heap restore does not fit the paged layout. If the re-run fails, the request gets the original refusal, and the paged session ends: its interpreter, its seam and its scratch spill table are all dropped.</p>
@@ -802,7 +818,16 @@
 <h2 id="the-first-deployed-attempt-and-what-repeats">The first deployed attempt, and what repeats</h2>
 <p>The earlier build ended in four deployed runs. Run 1 refused nothing. Run 2 escalated inside the isolate that had just refused and died on memory resets for about 25 requests: the dropped native heap was still charged. That can repeat. The refusal path drops the interpreter and answers, and the paged boot happens in a later invocation, but a later invocation can land in the same isolate. Runs 3 and 4 ended <code>exceededWallTime</code> because a translated step ran as one invocation. A cut bounds a slice by polls rather than by wall time, and the paged interpreter spends more wall per poll, so a slice can still overrun. The default poll budget was set for native speed and is untested on the platform at 2.4 to 4.7 times the wall. Routes that were not stepped, such as the first run and the flush, cannot reach the pager through the trigger.</p>
 <h2 id="varbase">Varbase</h2>
-<p>Varbase has not run on any part of Keel. Its first render needs about 95 MiB of heap, which is the point where the governor refuses at its 108 MiB cap. The deployed varbase runs failed first in <code>/__firstrun</code>, which runs flat, so the serve-path re-run does not cover it. Before a varbase read can say anything, its first run, its cache flush and its module enables have to be pageable, and a varbase fixture has to render at all.</p>
+<p>On 2026-12-01, a paid-account smoke used the pinned call arm, 800 frames, the shared arena
+(<code>KEEL_ONE_MEMORY=1</code>) and the existing checkpoint writer. The first run reached the paged claim
+with one lost slice and no committed cut. Before the run was stopped, observability returned four
+object invocations marked <code>exceededWallTime</code>, two marked <code>exception</code>, four isolate-memory reset
+messages and four storage-timeout reset messages. This was one run; it does not isolate the cause
+of the resets. The worker and its namespaces were removed after the run. The bounded streaming cut
+and lane-specific poll budget were not in this deployed build.</p>
+<p>The claim, flush and module enables can now reach the paged stepper, but the smoke has not shown
+that they complete without resets. Varbase&#39;s first render needs about 95 MiB of heap; the serve-path
+re-run does not cover the claim&#39;s module install.</p>
 <h2 id="what-a-deployed-read-must-settle">What a deployed read must settle</h2>
 <ul>
 <li>The platform&#39;s memory reading for the paged arm. Locally the compiled module decodes to 20.7 MiB and the pager structures are about 0.5 MiB; whether the platform charges the module, the frames and the pool as measured here is unknown.</li>
@@ -812,6 +837,14 @@
 <li>The spill rows a step writes at the frame count chosen for a real site. Stock Drupal wrote 6,213 to 24,998 per step on <code>tiered</code> at 512 and 384 frames, and 11,764 and 20,761 on <code>packed</code>.</li>
 </ul>
 <p>The derived frame count for varbase&#39;s heaviest phase is about 1,390 frames at the middle overhead. That figure comes from stock Drupal and Thunder, not from varbase.</p>
+<h2 id="what-is-not-measured">What is not measured</h2>
+<ul>
+<li>The stream cut&#39;s write volume and process memory. The local harness checks that a later cut writes fewer bytes than the first. No RSS figure exists for this code, and the platform meter was not read.</li>
+<li>Whether the platform charges compile memory.</li>
+<li>The trigger loop counts. In one native run each trigger took 0.08 to 0.17 s of PHP CPU, against the one second the design assumed. The cost inside the guest needs a deployed read.</li>
+<li>Whether a kv write rolls back with its transaction. A primitive check in the local harness shows that it does. The cut runs in the slice&#39;s own transaction, because a run with a checkpoint hook always goes through <code>runSlice</code> in <code>src/do/slice.ts</code>. The platform has not been read.</li>
+<li>Whether calling <code>arm()</code> from inside a pager import works on the platform. One local run parked as expected, and the platform has not run it.</li>
+</ul>
 				</div>
 				<nav class="docs-pager" aria-label="Previous and next pages"><a rel="prev" class="docs-pager-prev" href="measurement-classes.html"><span class="docs-pager-label">Previous</span><strong>Measurement Classes</strong><span>The four classes a number belongs to, and what each class allows an instrument to do.</span></a><a rel="next" class="docs-pager-next" href="wordpress.html"><span class="docs-pager-label">Next</span><strong>WordPress</strong><span>What runs, how it differs from Drupal, the measurements read so far, plugin evidence and where Joomla stands.</span></a></nav>
 			</main>

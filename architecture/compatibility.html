@@ -671,7 +671,8 @@ it on a Worker deployed to a Cloudflare account. <strong>verified</strong> means
 local lane at the pinned commit, and <strong>deployed</strong> means they also passed on a deployed Worker. A pass
 is <code>inline</code> (answered inside the request), <code>parked</code> (answered through the park) or <code>degraded</code>
 (answered with a recorded degradation); <code>unsupported</code> was refused with a reason, and <code>unknown</code> means
-no run asserted it. The website fixtures page reads the same file by the same rule.</p>
+no run asserted it. The website fixtures page reads the same file by the same rule.
+A row a codebase cannot verify leaves its count and shows as <code>-</code>; the reason is under Notes.</p>
 <p>30 codebases: 2 deployed, 11 verified, 3 partial, 3 unsupported, 6 need an upgrade to Drupal 11, 5 pending.</p>
 <nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#local-runs">Local Runs</a></li><li><a href="#deployed-runs">Deployed Runs</a></li><li><a href="#notes">Notes</a></li><li><a href="#deployed-notes">Deployed Notes</a></li></ol></nav><h2 id="local-runs">Local Runs</h2>
 <div class="table"><table>
@@ -1352,26 +1353,6 @@ no run asserted it. The website fixtures page reads the same file by the same ru
 <td>inline</td>
 </tr>
 <tr>
-<td><a href="https://github.com/YCloudYUSA/yusaopeny_activity_finder">activity_finder</a></td>
-<td><code>68e11f8e</code></td>
-<td>2026-11-23</td>
-<td>paid</td>
-<td>0 of 13</td>
-<td>unsupported</td>
-<td>unsupported</td>
-<td>unsupported</td>
-<td>unsupported</td>
-<td>unsupported</td>
-<td>unsupported</td>
-<td>unsupported</td>
-<td>unsupported</td>
-<td>unsupported</td>
-<td>unsupported</td>
-<td>unsupported</td>
-<td>unsupported</td>
-<td>unsupported</td>
-</tr>
-<tr>
 <td><a href="https://github.com/e0ipso/simple_oauth_21">simple_oauth_21</a></td>
 <td><code>f2b73148</code></td>
 <td>2026-11-23</td>
@@ -1636,11 +1617,6 @@ no run asserted it. The website fixtures page reads the same file by the same ru
 <h2 id="deployed-notes">Deployed Notes</h2>
 <p>Rows that did not pass on the deployed Worker.</p>
 <ul>
-<li><strong>activity_finder</strong><ul>
-<li>install: drangler modify upload of openy_activity_finder failed: uploading 164 blob(s) drangler: <!doctype html><title>Try Again</title><h1>Try Again in a Moment</h1><p>The site restarted while answering this request.</p><p>The form may not have been saved. Check before submitting it again.</p></li>
-<li>container build, anon render, auth render, entity crud, form submit, file rw, queue cron, outbound http, update, cache rebuild, config import, module workflow: blocked by install: drangler modify upload of openy_activity_finder failed: uploading 164 blob(s) drangler: <!doctype html><title>Try Again</title><h1>Try Again in a Moment</h1><p>The site restarted while answering this request.</p><p>The form may not have been saved. Check before submitting it again.</p></li>
-</ul>
-</li>
 <li><strong>lagoon_cachebackend</strong><ul>
 <li>queue cron: the run answered 503; no message on the page; the log has no Cron run completed entry</li>
 </ul>

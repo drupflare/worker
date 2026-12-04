@@ -680,7 +680,7 @@
 103, the extra one being <code>env.memory</code> (Measured: <code>WebAssembly.Module.imports()</code> on both files).
 <code>config/host-imports.json</code> holds every one with a class, and <code>bun scripts/census/import.ts</code> fails on
 an import that is not on file, a name that is gone, or a class that is missing
-(<code>tests/node/host-import-census.spec.ts</code>, Measured, falsified by removing an entry and by leaving
+(<code>tests/node/interp/host-import-census.spec.ts</code>, Measured, falsified by removing an entry and by leaving
 one unclassified). A new import therefore cannot join the surface without a reviewed line.</p>
 <div class="table"><table>
 <thead>

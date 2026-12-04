@@ -727,7 +727,7 @@ and the index count.</p>
 A database that kept core&#39;s <code>gd</code> would make every site nobody has claimed yet build its image
 derivatives eagerly. Neither the claim-time <code>image-toolkit</code> reconcile step nor
 <code>pack/consistency.php</code> changes a toolkit that is available, so the shipped rows have to say
-<code>cfw_images</code> themselves. <code>tests/node/baked-image-toolkit.spec.ts</code> reads the <code>config</code> row, the
+<code>cfw_images</code> themselves. <code>tests/node/pack/baked-image-toolkit.spec.ts</code> reads the <code>config</code> row, the
 <code>cache_config</code> copy and the replay chunks.</p>
 <p><code>max_age</code> is the one to understand. Drupal&#39;s installer default of <code>0</code> suits a host that configures a
 reverse proxy separately. This runtime serves its own cached pages, so at <code>0</code> the fill chain declines
@@ -743,7 +743,7 @@ leaves the old value in force.</p>
 charged row on every insert into the bin, and the fill path is what the free plan&#39;s row budget
 binds. <code>cache_data</code> keeps both because the host&#39;s own <code>gcPass()</code> caps that bin with
 <code>ORDER BY created</code> and sweeps it with <code>expire &lt; ?</code>; dropping them turns every alarm into a full scan.</p>
-<p><code>tests/node/index-audit.spec.ts</code> asserts both halves: thirteen bins at one charged row per stored
+<p><code>tests/node/dump/index-audit.spec.ts</code> asserts both halves: thirteen bins at one charged row per stored
 row, and <code>cache_data</code> at three.</p>
 <h2 id="what-reproducible-means-here">What Reproducible Means Here</h2>
 <p>Structurally, not byte for byte. A Drupal install mints a random hash salt, a UUID per config
@@ -787,7 +787,7 @@ rather than tolerated by a wildcard, so a seventh missing table is a failure ins
 <p><code>router</code> is a table that <code>RouteBuilder</code> writes, not a cache Drupal rebuilds on demand. A database
 built before a module&#39;s routes existed lacks them, and the Drupflare admin section, Runtime Status
 and the Operations Terminal answer 404 on every site created from it.</p>
-<p>The packed database carries the current driver&#39;s routes. <code>tests/node/driver-pack.spec.ts</code> fails when
+<p>The packed database carries the current driver&#39;s routes. <code>tests/node/pack/driver-pack.spec.ts</code> fails when
 the packed router lacks a route the driver declares or carries a permission the driver no longer
 declares. Existing sites are reached by the
 <code>router-driver-routes</code> step in <code>src/ops/reconcile.ts</code>, which compares a site&#39;s <code>router</code> rows against

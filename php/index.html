@@ -73,10 +73,10 @@
 								<div class="accordion" style="margin-bottom: 0">
 		<div class="accordion-group">
 			<div class="accordion-heading">
-									<a class="accordion-toggle " data-toggle="collapse" data-target="#namespace-883845782"></a>
+									<a class="accordion-toggle " data-toggle="collapse" data-target="#namespace-1082700493"></a>
 								<a href="namespaces/default.html" style="margin-left: 30px; padding-left: 0">\</a>
 			</div>
-			<div id="namespace-883845782" class="accordion-body collapse in">
+			<div id="namespace-1082700493" class="accordion-body collapse in">
 				<div class="accordion-inner">
 
 					
@@ -3393,9 +3393,9 @@ that runs after every other one. Output buffers are flushed first (their callbac
 the reply would otherwise land inside them), and a mark before the reply tells the host
 where the page PHP printed stops.</p>
 <p>The hook is a named function and the closure sits in a global, so a render that returns
-normally leaves no closure behind for the next one. The hook is registered again every 16th
-arm until one has run: a shutdown function that itself calls exit() skips the rest of the
-list, this hook included, and without that the hook would stay lost.</p>
+normally leaves no closure behind for the next one. Every arm registers the hook: the pinned
+interpreter frees the user shutdown functions of an earlier run, so a hook registered by one
+render is gone when the next one exits. A parked resume keeps the list.</p>
 
 
                                     <h4>Parameters</h4>
@@ -11344,7 +11344,7 @@ the same as 0, which means the signature was read and did not match. A caller tr
 							</a>
 							and authored
 							                    on
-							December 1st, 2026 at 07:40.
+							December 4th, 2026 at 08:54.
 						</section>
 					</section>
 				</section>

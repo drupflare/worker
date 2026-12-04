@@ -780,7 +780,7 @@ PHP process cannot run in the workers project at all.</li>
 a replayed database against its source.</li>
 </ul>
 <p>Without that second project a PHP-oracle suite has to either transliterate the PHP and test the
-copy, or stay outside vitest. <code>tests/node/mb-fix-iconv.spec.ts</code> is the first occupant: it recovers
+copy, or stay outside vitest. <code>tests/node/interp/mb-fix-iconv.spec.ts</code> is the first occupant: it recovers
 two platform controls that had to be dropped when <code>mb-fix</code> moved into workerd, and it skips when no
 <code>php</code> is on PATH.</p>
 <p><code>e2e</code> is the third and is excluded from <code>bun run test</code>: it needs a running worker and, for most of

@@ -267,7 +267,12 @@ import { backgroundHold, run, runJson, settleReply } from './do/run';
 import { adoptOwnerToken, adoptSecrets, readSecret, secretStore, writeSecret } from './do/secrets';
 import { pageResponse, replicaHandoff, serveFromStorage } from './do/serve';
 import { assembleFor, harvestShellFor, seedShellFrom, shellCandidates } from './do/shell';
-import { SliceInterpreterLost, interpreterLost, type SliceLease } from './do/slice-lease';
+import {
+	SliceInterpreterLost,
+	deferDrop,
+	interpreterLost,
+	type SliceLease
+} from './do/slice-lease';
 import { noteDemand, noteError, noteRangeError, serveStatsSync } from './do/stats';
 import {
 	opsJobActive,
@@ -475,6 +480,16 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	}
 	set php(value: PhpInstance | undefined) {
 		const was = this.phpInstance;
+		if (value === undefined && was) {
+			const stack = String(new Error().stack ?? '')
+				.split('\n')
+				.slice(2, 9)
+				.map((l) => l.trim());
+			if (deferDrop(this, stack[0] ?? 'php setter')) {
+				keelTrace(this, 'php-drop-deferred', { caller: stack });
+				return;
+			}
+		}
 		this.phpInstance = value;
 		if (value === undefined && was) {
 			// the line that names who took a slice's interpreter, read while the stack shows them

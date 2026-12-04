@@ -36,7 +36,9 @@ import { incarnation, isolateResidency, retainInterpreterEnabled } from '../isol
 import { alarmDelayMs, alarmShape, fillSettleMs, shellAssemblyEnabled } from '../levers';
 import { CFW_HEADER_VERSION, FILL_QUEUE_MAX, SERVE_REQUESTS_FLUSH } from '../limits';
 import { containerOwed, rebuildOpen, startRebuild } from '../rebuild';
+import { renderJobCut, RenderPending, renderPendingResponse } from '../render-job';
 import { handsBackSession } from '../replica/role';
+import { leaseHeld } from '../slice-lease';
 import { continuationOpen } from '../stepper';
 import type { PageRow } from '../types';
 
@@ -132,7 +134,7 @@ export async function serve(
 	}
 	// a module install cut across invocations has committed part of what it writes: a render now
 	// would compile a container around half a module, and the owner's polls are other routes
-	if (continuationOpen(site)) {
+	if (continuationOpen(site) && !renderJobCut(site)) {
 		return warmingResponse({
 			stage: 'installing',
 			retryAfterSeconds: 2,
@@ -378,15 +380,21 @@ export async function serve(
 		}
 		site.pendingAttempt = attempt;
 		// the registry may reset the object before the run, and a lock may hold a POST render
-		const outcome = await runFreshFirst(site, {
-			method: request.method,
-			path,
-			retryHeader: request.headers.get(FRESH_FIRST_RETRY_HEADER),
-			render: () =>
-				site
-					.fillOne(path, undefined, undefined, inbound)
-					.finally(() => (site.pendingAttempt = undefined))
-		});
+		let outcome: Awaited<ReturnType<typeof runFreshFirst>>;
+		try {
+			outcome = await runFreshFirst(site, {
+				method: request.method,
+				path,
+				retryHeader: request.headers.get(FRESH_FIRST_RETRY_HEADER),
+				render: () =>
+					site
+						.fillOne(path, undefined, undefined, inbound)
+						.finally(() => (site.pendingAttempt = undefined))
+			});
+		} catch (e) {
+			if (e instanceof RenderPending) return renderPendingResponse(request.method, accept);
+			throw e;
+		}
 		// a lane without the session hands back rather than serving anonymous (the row arrives by
 		// replication: 41 of 240 logged out on a 16-lane pool); a uid 0 `GET` mutated nothing
 		if (
@@ -588,12 +596,14 @@ export async function serveStats(
 	site.ensureServeTables();
 	// probed only when an interpreter exists (the probe runs PHP and would boot one: 1,398 ms, 96
 	// MiB); `parkProbed` says whether it ran
-	if (site.php) await site.parkState();
+	// a slice that holds the interpreter is not interrupted by a probe either
+	const idle = site.php !== undefined && !leaseHeld(site);
+	if (idle) await site.parkState();
 	const stats = site.serveStatsSync();
 	// what the exec router served per program and outcome, on `?exec=1` and only from an
 	// existing interpreter (it runs PHP)
 	const exec =
-		site.php && url.searchParams.get('exec') === '1'
+		idle && url.searchParams.get('exec') === '1'
 			? await site.runJson(phpScript(DIAG_EXEC_COUNTERS_PHP)).catch(() => null)
 			: null;
 	return Response.json({

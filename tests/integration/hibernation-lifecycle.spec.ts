@@ -43,6 +43,9 @@ function timersOutsidePhp(source: string): string[] {
 const ALARM_YIELD =
 	/^src\/do\/alarm\/fill\.ts:\d+: return new Promise\(\(resolve\) => setTimeout\(resolve, \d+\)\);$/;
 
+/** the admission wait bound; it lives only while a request queues and is cleared on the grant */
+const ADMISSION_WAIT = /^src\/do\/admission\.ts:\d+: timer: setTimeout\(\(\) => \{$/;
+
 describe('what the object leaves open when it goes idle', () => {
 	/**
 	 * A pending timer is the first disqualifier and the easiest to introduce by accident.
@@ -54,7 +57,9 @@ describe('what the object leaves open when it goes idle', () => {
 		const found = siteDoFiles().flatMap(({ file, text }) =>
 			timersOutsidePhp(text).map((hit) => `${file}:${hit}`)
 		);
-		expect(found.filter((hit) => !ALARM_YIELD.test(hit))).toEqual([]);
+		expect(found.filter((hit) => !ALARM_YIELD.test(hit) && !ADMISSION_WAIT.test(hit))).toEqual(
+			[]
+		);
 	});
 
 	/**

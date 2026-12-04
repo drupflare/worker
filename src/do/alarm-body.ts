@@ -18,9 +18,11 @@ import { restorePartsPhase } from './alarm/restore-parts';
 import { opsJobPhase, rebuildPhase, updbPhase } from './alarm/stepped';
 import { recordInDeployment } from './fleet';
 import { enterGrowthExempt, leaveGrowthExempt } from './growth/cap';
+import { keelTrace } from './keel-trace';
 import { fillBatchSize, sleepBudgetMs } from './levers';
 import { keepLaneReplicating } from './replica/lane';
 import { adoptRetained } from './retention';
+import { leaseHeld } from './slice-lease';
 import { noteAlarmDemand } from './stats';
 
 /**
@@ -53,6 +55,9 @@ const WORK: WorkPhase[] = [
 	metersPhase
 ];
 
+// the 1 s rung the partial and autoscale phases use
+const LEASE_SKIP_MS = 1_000;
+
 /** one alarm firing: gate phases, work phases, re-arm; `site.gate` is not reentrant */
 export async function alarmBody(
 	site: SitePhpDurableObject,
@@ -63,6 +68,12 @@ export async function alarmBody(
 	site.alarmDueMs = undefined;
 	// an alarm is a billed invocation, so slicing work into more alarms spends the meter it dodges
 	site.doRequestsSinceFlush = (site.doRequestsSinceFlush ?? 0) + 1;
+	// a slice owns the interpreter; a firing here would run PHP or drop it under that slice
+	if (leaseHeld(site)) {
+		keelTrace(site, 'alarm-skipped-lease');
+		await site.setAlarmAt(site.nowMs() + LEASE_SKIP_MS);
+		return { skipped: 'slice holds the interpreter' };
+	}
 	// before the budgets are read: an alarm never passes handle(), so KV edits would not reach them
 	await site.adoptSettings();
 	const ctx: AlarmContext = {

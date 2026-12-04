@@ -28,6 +28,7 @@ import { GrowthRefused } from './growth/cap';
 import { pageTagList, passThroughHeaders, variesByRequest } from './helpers';
 import { httpDrainEnabled } from './levers';
 import { FILL_BINS } from './limits';
+import { renderJobEnabled, renderViaJob, retireRenderJob } from './render-job';
 import { noteOneShotDemand } from './stats';
 import { continuationOpen, elasticTrigger } from './stepper';
 import type { FillOutcome, Payload, Row } from './types';
@@ -134,14 +135,23 @@ export async function fillOne(
 	const heapBefore = site.heapNow();
 	const reusedBefore = site.heapsReused ?? 0;
 	const render = () => site.runJsonMaybeParked(fragment());
+	// a visitor's refused Drupal render becomes a stepped job when `KEEL_RENDER_JOB=1`
+	// reads only: a write would run its first request's body, and the refresh page retries as a GET
+	const readOnly = (request.method ?? 'GET') === 'GET' || request.method === 'HEAD';
+	const viaJob =
+		targetPath !== undefined && cms === 'drupal' && readOnly && renderJobEnabled(site.env);
+	const visit = { path, origin, request };
 	let result: Payload;
 	try {
 		result = await render();
 	} catch (e) {
 		// a targeted fill is a request, so its effects ledger started with it; an alarm fill's did not
 		if (!(e instanceof GrowthRefused) || targetPath === undefined) throw e;
-		result = await rerunPagedAfterRefusal(site, e, elasticTrigger(site.env), render, path);
+		result = viaJob
+			? await renderViaJob(site, visit, fragment, e)
+			: await rerunPagedAfterRefusal(site, e, elasticTrigger(site.env), render, path);
 	}
+	if (viaJob) await retireRenderJob(site, visit);
 	if (oneShot) {
 		noteOneShotDemand(site, path, request.method ?? 'GET', heapBefore, reusedBefore);
 		site.resetPhp();

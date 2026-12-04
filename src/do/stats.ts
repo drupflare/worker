@@ -13,6 +13,7 @@ import { cmsOf } from '../util/cms';
 import { errorMessage } from '../util/errors';
 import { wordpressBootStats } from '../wordpress/boot';
 import { unclassifiedCookieStats } from '../wordpress/cookies';
+import { admissionStats } from './admission';
 import {
 	arenaCrossing,
 	arenaDeniedCount,
@@ -23,6 +24,7 @@ import {
 	logicalPeaksOf,
 	memoryCreates,
 	mibTable,
+	ownerHash,
 	recordLogicalPeak
 } from './arena';
 import { readFreshFirst } from './fresh/first-log';
@@ -37,8 +39,17 @@ import { alarmShape } from './levers';
 import { LANE_TIMING_RING, RECENT_ERROR_STACK_CHARS, RECENT_ERRORS_MAX } from './limits';
 import { lastRebuild, rebuildJob } from './rebuild';
 import { updbActive } from './reconcile';
+import { renderJobStats } from './render-job';
 import { laneOf, roleName } from './replica/role';
 import type { ErrorNote, Payload } from './types';
+
+/** owner routes refused per isolate: `lease` by a held slice, `admission` by the isolate's slot */
+export const busyGates = { lease: 0, admission: 0 };
+
+function admissionView() {
+	const stats = admissionStats();
+	return { ...stats, heldBy: stats.heldBy === undefined ? null : ownerHash(stats.heldBy) };
+}
 
 /**
  * Everything `/serve-stats` reports that is readable without an await, so the synchronous
@@ -143,6 +154,9 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		rebuild: { job: rebuildJob(site) ?? null, last: lastRebuild(site) ?? null },
 		// the Keel parts' own counters; each field stays at its start value while its part is off
 		keel: { ...keelStats },
+		busyGates: { ...busyGates },
+		renderJob: renderJobStats(),
+		admission: admissionView(),
 		// the durable log: still readable after the object restarted (`growthRefusals` is the count)
 		growthRefusalLog: readGrowthLog(site.sql),
 		// the stored record of the last abort of the fresh-first registry

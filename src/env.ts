@@ -62,6 +62,12 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_RERUN_GUARD?: string;
 	/** ms a path stays refused after a killed rerun; default 600000 */
 	KEEL_RERUN_COOLDOWN_MS?: string | number;
+	/** `1` builds a refused visitor render as a stepped job across requests; default off */
+	KEEL_RENDER_JOB?: string;
+	/** `1` admits heavy synchronous spans one at a time per isolate; default off */
+	KEEL_ADMISSION?: string;
+	/** ms an admission waiter waits for the slot before it is refused; default 15000 */
+	KEEL_ADMISSION_WAIT_MS?: string | number;
 	/** names the limit model the frame planner bounds frames by; unset leaves `ELASTIC_FRAMES` alone */
 	KEEL_FRAMES_MODEL?: string;
 	/** the cap is derived from the ledger and on unless this is `0` */

@@ -3,6 +3,8 @@ import { noteLimit } from '../ops/meters/platform-limits';
 import { ReplicaRequiresPrimary } from '../ops/replica/policy';
 import type { SitePhpDurableObject } from '../site-do';
 import { jsonError } from '../util/reply';
+import { admissionOn, admissionWaitMs, admit } from './admission';
+import { ownerHash } from './arena';
 import { elasticAsk, serveElastic } from './elastic-diag';
 import { recordInDeployment } from './fleet';
 import { FRESH_FIRST_RETRY_HEADER, FRESH_FIRST_RETRY_VALUE } from './fresh/first';
@@ -18,8 +20,11 @@ import { growthRouteOf } from './growth/log';
 import { GROWTH_RETRY_VALUE, effectsSince, growthRetryEnabled } from './growth/retry';
 import { alarmShape, sleepBudgetMs } from './levers';
 import { adoptRetained } from './retention';
+import { isGatedRoute } from './route-gates';
 import { auditOwnerCall } from './routes/audit';
 import { route as routeImpl, withKvGrant } from './serve';
+import { busyIfSliceRunning } from './slice-lease';
+import { busyGates } from './stats';
 
 /** serves one request: routes it, hands refusals to the primary, classifies platform limits */
 export async function fetchRequest(
@@ -27,6 +32,14 @@ export async function fetchRequest(
 	request: Request
 ): Promise<Response> {
 	if (site.retired) return jsonError('this site was retired', 410);
+	// before any bookkeeping below, so a refusal leaves the in-flight count and arming untouched
+	if (isGatedRoute(new URL(request.url).pathname)) {
+		const busy = busyIfSliceRunning(site);
+		if (busy) {
+			busyGates.lease += 1;
+			return busy;
+		}
+	}
 	adoptRetained(site);
 	recordInDeployment(site);
 	// one allowance per invocation; an alarm overlapping this request shares it until either
@@ -59,14 +72,17 @@ export async function fetchRequest(
 	const exempt = growthPhaseExempt(request);
 	if (exempt) enterGrowthExempt(site);
 	else syncGrowthCap(site);
+	const routed = () => routeImpl(site, request);
+	const routeRun =
+		admissionOn(site.env) && exempt && isGatedRoute(requestUrl.pathname)
+			? () => admitRoute(site, requestUrl.pathname, routed)
+			: routed;
 	try {
 		const linearBefore = site.heapNow();
 		const reusedBefore = site.heapsReused ?? 0;
 		site.resetBridgeBytes();
 		const ask = elasticAsk(site, request);
-		const res = ask
-			? await serveElastic(site, ask, () => routeImpl(site, request))
-			: await routeImpl(site, request);
+		const res = ask ? await serveElastic(site, ask, routeRun) : await routeRun();
 		if (site.env.COMMIT_SYNC === '1') await site.storage.sync();
 		// the wipe is done; anything below would write into the emptied storage
 		if (site.retired) return res;
@@ -143,4 +159,24 @@ function withDegradeHeaders(site: SitePhpDurableObject, res: Response): Response
 	const headers = new Headers(res.headers);
 	for (const [name, value] of Object.entries(extra)) headers.set(name, value);
 	return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
+/** runs an owner route once the isolate's slot is free; a refusal names the holder by hash only */
+async function admitRoute(
+	site: SitePhpDurableObject,
+	pathname: string,
+	run: () => Promise<Response>
+): Promise<Response> {
+	const admission = await admit(`route:${pathname}`, run, { waitMs: admissionWaitMs(site.env) });
+	if (admission.admitted) return admission.value;
+	busyGates.admission += 1;
+	return Response.json(
+		{
+			ok: false,
+			error: 'busy',
+			how: 'another owner route holds the isolate; retry',
+			heldBy: admission.heldBy === undefined ? null : ownerHash(admission.heldBy)
+		},
+		{ status: 503, headers: { 'retry-after': '5', 'x-cfw-busy': 'admission' } }
+	);
 }

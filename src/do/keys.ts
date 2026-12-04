@@ -42,6 +42,12 @@ export const OPS_JOB_KEY = 'ops_job';
 /** the stored plan and cursor of a module enable that runs a step at a time */
 export const STEP_JOB_KEY = 'step_job';
 
+/** the keyed owner hash and start time of a refused render built as a stepped job; see `render-job.ts` */
+export const RENDER_JOB_KEY = 'render_job';
+
+/** the sealed site secret a render job's owner hash is keyed with */
+export const RENDER_KEY_SECRET_KEY = 'render_job_secret';
+
 /** the serve-path paged rerun in flight and the paths a killed one blocked, as JSON; see `rerunPagedAfterRefusal` */
 export const RERUN_MARKS_KEY = 'rerun_marks';
 

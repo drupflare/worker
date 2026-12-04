@@ -19,6 +19,7 @@ import {
 	abandonStepJob,
 	advanceStepJob,
 	clearStepJob,
+	elasticTrigger,
 	readStepJob,
 	type StepJob,
 	type StepOutcome
@@ -137,11 +138,20 @@ export function startRebuild(
 	if (site.metaGet(STEP_JOB_KEY) !== null) {
 		return { ok: false, error: 'another stepped job is open; finish or abandon it first' };
 	}
+	const plan = REBUILD_PLANS[kind];
+	// a later slice of a flat chain cannot move to the paged interpreter, so a refused step is
+	// abandoned; the retry then starts on the paged one instead of walking into the same refusal
+	const last = lastRebuild(site);
+	const refusedBefore =
+		last?.['state'] === 'refused' &&
+		last['step'] === plan[0] &&
+		elasticTrigger(site.env) === 'refusal';
 	const job: StepJob = {
 		name: REBUILD_JOB,
-		plan: REBUILD_PLANS[kind],
+		plan,
 		next: 0,
-		startedAt: site.nowMs()
+		startedAt: site.nowMs(),
+		...(refusedBefore ? { paged: 0 } : {})
 	};
 	site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 	site.sql.exec('DELETE FROM cfw_meta WHERE k = ?', REBUILD_LAST_KEY);

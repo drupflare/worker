@@ -3,13 +3,15 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { fillOne } from '../../src/do/fill';
 import { GrowthRefused, syncGrowthCap } from '../../src/do/growth/cap';
 import { takeSpareMemory } from '../../src/do/isolate';
+import { REBUILD_LAST_KEY } from '../../src/do/keys';
 import {
 	REBUILD_JOB,
 	claimRebuildKind,
 	containerOwed,
 	holdForRebuild,
 	lastRebuild,
-	rebuildJob
+	rebuildJob,
+	startRebuild
 } from '../../src/do/rebuild';
 import { pagedPollBudget } from '../../src/do/slice-budget';
 import type { StepJob } from '../../src/do/stepper';
@@ -1255,4 +1257,31 @@ describe('the admin routes that boot a kernel', () => {
 		},
 		TIMEOUT
 	);
+});
+
+describe('a retry after a refused step', () => {
+	const startedWith = async (last: Record<string, unknown> | undefined, trigger?: string) =>
+		inObject(freshSite(), async (site: ServeDo) => {
+			for (const k of KEYS) delete vars(site)[k];
+			if (trigger !== undefined) vars(site)['ELASTIC_TRIGGER'] = trigger;
+			if (last !== undefined) host(site).metaSet(REBUILD_LAST_KEY, JSON.stringify(last));
+			const started = startRebuild(host(site), 'claim');
+			return started.ok ? started.job : undefined;
+		});
+	const refused = { state: 'refused', kind: 'claim', step: 'claim_install' };
+
+	it('starts the claim on the paged interpreter, because a late flat refusal cannot move to it', async () => {
+		expect((await startedWith(refused, 'refusal'))?.paged).toBe(0);
+	});
+
+	it('starts flat for a first claim, for another step, and when the trigger is not refusal', async () => {
+		expect((await startedWith(undefined, 'refusal'))?.paged).toBeUndefined();
+		expect(
+			(await startedWith({ ...refused, step: 'rebuild_container' }, 'refusal'))?.paged
+		).toBeUndefined();
+		expect((await startedWith(refused, 'off'))?.paged).toBeUndefined();
+		expect(
+			(await startedWith({ ...refused, state: 'done' }, 'refusal'))?.paged
+		).toBeUndefined();
+	});
 });

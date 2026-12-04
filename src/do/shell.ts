@@ -52,11 +52,11 @@ export function shellCandidates(site: SitePhpDurableObject): {
 } {
 	// callers do not all create the tables first
 	site.ensureServeTables();
-	const rows = site.sql.exec<{ html: string }>('SELECT html FROM cfw_page').toArray();
 	let safe = 0;
 	let unsafe = 0;
 	const reasons: Record<string, number> = {};
-	for (const row of rows) {
+	// one row at a time: toArray() held every stored page's html at once on each stats read
+	for (const row of site.sql.exec<{ html: string }>('SELECT html FROM cfw_page')) {
 		const verdict = shellSafety(String(row.html ?? ''));
 		if (verdict.safe) {
 			safe++;

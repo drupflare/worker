@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { shellCandidates } from '../../src/do/shell';
 import { dailyLimit, READ_ONLY_AT, REDUCE_AT } from '../../src/ops/meters/degrade';
+import type { SitePhpDurableObject } from '../../src/site-do';
 import {
 	type ServeDo,
 	freshSite,
@@ -185,6 +187,25 @@ describe('shell candidates on the serve-stats surface', () => {
 		// and unanswerable on a real site. Stated on the result rather than left as a zero
 		expect(out.answerable).toBe(false);
 		expect(out.how).toContain('harvest');
+	});
+
+	it('reads the stored pages one row at a time, not as one array of every page', () => {
+		const pages = ['<p>a</p>', '<p>b</p>', '<span data-big-pipe-placeholder-id="m"></span>'];
+		let toArrayCalls = 0;
+		const cursor = {
+			*[Symbol.iterator]() {
+				for (const html of pages) yield { html };
+			},
+			toArray() {
+				toArrayCalls++;
+				return pages.map((html) => ({ html }));
+			}
+		};
+		const site = { ensureServeTables: () => {}, sql: { exec: () => cursor } };
+		const out = shellCandidates(site as unknown as SitePhpDurableObject);
+		expect(out.safe).toBe(1);
+		expect(out.unsafe).toBe(2);
+		expect(toArrayCalls).toBe(0);
 	});
 
 	it('reports zero candidates on a site with no pages, rather than dividing by nothing', async () => {

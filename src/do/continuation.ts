@@ -41,6 +41,7 @@ import {
 	pruneStream,
 	savePaged,
 	saveStream,
+	STREAM_OP,
 	streamCutOn
 } from './paged-cut';
 import { PagedStreamError } from './paged-stream';
@@ -350,12 +351,13 @@ export function loadByBatch(
 			`memory holds ${memory.buffer.byteLength} bytes, checkpoint has ${manifest.byteLength}`
 		);
 	const have = memory.buffer.byteLength / WASM_PAGE_BYTES;
+	// growing here would leave the bound glue's heap views on the detached buffer (follow-up 5); the boot
+	// sizes the memory to the checkpoint before instantiation, so a smaller memory is a refusal, not a grow
 	if (have < count) {
-		try {
-			memory.grow(count - have);
-		} catch {
-			throw new CheckpointError('size', `memory cannot grow to ${count} pages`);
-		}
+		throw new CheckpointError(
+			'size',
+			`memory holds ${have} pages and the checkpoint has ${count}; size it before the interpreter binds it`
+		);
 	}
 	const view = new Uint8Array(memory.buffer);
 	for (let first = 0; first < count; first += LOAD_BATCH_PAGES) {
@@ -384,6 +386,50 @@ export function pruneCheckpoints(site: SitePhpDurableObject): void {
 		if (!site.hasTable(table)) continue;
 		site.sql.exec(`DELETE FROM ${table}`);
 	}
+	pruneStream(site);
+}
+
+/** rows one staged delete removes before it waits for the commit; one commit of every row timed out */
+export const PRUNE_BATCH_ROWS = 32;
+
+/** deletes the rows of one table a batch at a time, waiting for each commit before the next */
+async function deleteStaged(
+	site: SitePhpDurableObject,
+	table: string,
+	where = '',
+	...args: unknown[]
+): Promise<void> {
+	const row = site.sql
+		.exec<{ sql: string }>('SELECT sql FROM sqlite_master WHERE name = ?', table)
+		.toArray()[0];
+	// a table with no rowid cannot be deleted by it; it is the small manifest kind
+	if (!row || /WITHOUT ROWID/i.test(row.sql)) {
+		site.sql.exec(`DELETE FROM ${table}${where ? ` WHERE ${where}` : ''}`, ...args);
+		return;
+	}
+	const filter = where ? ` WHERE ${where}` : '';
+	for (;;) {
+		const cursor = site.sql.exec(
+			`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table}${filter} LIMIT ${PRUNE_BATCH_ROWS})`,
+			...args
+		);
+		cursor.toArray();
+		if (cursor.rowsWritten === 0) return;
+		await site.storage.sync();
+	}
+}
+
+/**
+ * The same rows {@link pruneCheckpoints} removes, a batch per commit. A refused flat chain leaves
+ * hundreds of megabytes of epoch rows, and deleting them in one transaction ran past the storage
+ * timeout, which reset the object once per alarm.
+ */
+export async function pruneCheckpointsStaged(site: SitePhpDurableObject): Promise<void> {
+	for (const table of [...STORE_TABLES.derived, ...STORE_TABLES.plain]) {
+		if (site.hasTable(table)) await deleteStaged(site, table);
+	}
+	if (site.hasTable('cfw_pg_epoch'))
+		await deleteStaged(site, 'cfw_pg_epoch', 'op = ?', STREAM_OP);
 	pruneStream(site);
 }
 

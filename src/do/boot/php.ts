@@ -263,7 +263,11 @@ export async function bootPhp(
 				newInterpreterMemory(seam, exactPages || planPages(plan), exactPages > 0, denied)));
 	if (plan.index && !memory) plan = { reason: 'the binary defines its own memory' };
 	// the image's heap is larger than the boot memory once the bake's render has grown it
-	const missing = memory ? planPages(plan) - memory.buffer.byteLength / 65_536 : 0;
+	// a continuation restore is sized here too, before instantiation: the glue binds its heap views to the
+	// buffer it sees at init, and a grow after that (loadByBatch) leaves every view on the detached buffer,
+	// so fd_write can neither read its bytes nor report a count and libc's write loop spins (follow-up 5)
+	const wantPages = Math.max(planPages(plan), opts.memoryPages ?? 0);
+	const missing = memory ? wantPages - memory.buffer.byteLength / 65_536 : 0;
 	if (memory && missing > 0) memory.grow(missing);
 	// an uncollected interpreter still counts toward the isolate's 128 MiB while this one grows
 	const resident = isolateResidency();

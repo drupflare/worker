@@ -8,6 +8,7 @@ import { keelTrace } from './keel-trace';
 import { backgroundPhpHold, fillSettleMs } from './levers';
 import { abortsSlice, canRunSlice, runSlice, sliceRollbackEnabled } from './slice';
 import type { Payload } from './types';
+import { freshViews, type ViewedBinary } from './views';
 
 /** the end of the young-interpreter hold on background PHP, or undefined when there is none */
 export function backgroundHold(host: RunHost): number | undefined {
@@ -41,6 +42,7 @@ export async function run(
 	after?: (out: string) => void
 ): Promise<string> {
 	const inst = await host.ensurePhp();
+	freshViews(inst.binary as unknown as ViewedBinary);
 	// the effects ledger starts once the request's interpreter is up, so boot crossings are not its
 	host.effectBase ??= effectBase(host);
 	const memo = inst.binary.lookupMemo;

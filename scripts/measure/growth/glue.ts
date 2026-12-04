@@ -144,6 +144,21 @@ const tickRead = (read: string) =>
 	';if(n!==r){r=n;_tickK=0}else _tickK++;' +
 	'var v=n+_tickK*.001;return l=v>l?v:l+.001}})()';
 const NOW_TICK = 'var _tickK=0;var _emscripten_get_now=' + tickRead('performance.now()');
+
+/** where the glue rebinds its heap views; the host calls it after a grow the glue did not make */
+export const VIEW_REBIND_SITE = 'function updateMemoryViews(){';
+const VIEW_REBIND = 'Module["updateMemoryViews"]=()=>updateMemoryViews();' + VIEW_REBIND_SITE;
+
+/** Exposes `updateMemoryViews` on the module, so `freshViews` in `src/do/run.ts` can rebind detached views. */
+export function exposeViewRebind(glue: string): string {
+	if (glue.includes(VIEW_REBIND)) return glue;
+	if (!glue.includes(VIEW_REBIND_SITE)) {
+		throw new Error(
+			'updateMemoryViews not found in the glue; emscripten changed its emitted form'
+		);
+	}
+	return glue.replace(VIEW_REBIND_SITE, VIEW_REBIND);
+}
 const DATE_TICK = 'var _emscripten_date_now=' + tickRead('Date.now()');
 
 /** Lets native waits return on a frozen clock; drop when the pin moves to phasm eed9619+. */
@@ -172,7 +187,7 @@ export function tickClock(glue: string): string {
  * force the hash to cover a file this repo edits -- and a hash that covers a locally-mutated file
  * guarantees nothing.
  *
- * Three transforms, one file: the growth step, the tick clock, and `stripExportWrappers` for the
+ * Four transforms, one file: the growth step, the tick clock, the view rebind, and `stripExportWrappers` for the
  * bundle bytes. They ride together because all must apply to the copy the shipping seam imports, and
  * a second emitter is a second thing to forget.
  */
@@ -184,7 +199,9 @@ export function emitTunedGlue(root = process.cwd(), abi: Abi = null): string {
 	if (!STEP_SITE.test(glue)) {
 		throw new Error(`growth site not found in ${from}; emscripten changed its emitted form`);
 	}
-	const stepped = tickClock(glue.replace(STEP_SITE, `oldSize*(1+${stepFor(abi)}/cutDown)`));
+	const stepped = exposeViewRebind(
+		tickClock(glue.replace(STEP_SITE, `oldSize*(1+${stepFor(abi)}/cutDown)`))
+	);
 	// the wasm64 arm passes BigInt pointers through ccall and keeps the stock 32 MiB stack
 	const strings = abi === 'wasm64' ? (g: string) => g : heapStringArgs;
 	const out = resolve(root, tunedGlueFor(abi));

@@ -16,7 +16,7 @@
 </div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">KeelStats</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#cutpeakbytes">cutPeakBytes</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#frames">frames</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#memoryovercap">memoryOverCap</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#pageswrittenthisinvocation">pagesWrittenThisInvocation</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#prewarm">prewarm</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">ms</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">triggers</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#sliceendedby">sliceEndedBy</a><span class="tsd-signature-symbol">?:</span> <a href="../types/do_keel-stats.SliceEnd.html" class="tsd-signature-type tsd-kind-type-alias">SliceEnd</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#streamcuts">streamCuts</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#writebudget">writeBudget</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/keel-stats.ts#L5">src/do/keel-stats.ts:5</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/keel-stats.ts#L5">src/do/keel-stats.ts:5</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -42,56 +42,56 @@
 <div class="tsd-comment tsd-typography"><p>the pool's high-water bytes for the last streaming slice plus one scratch page</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/keel-stats.ts#L7">src/do/keel-stats.ts:7</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/keel-stats.ts#L7">src/do/keel-stats.ts:7</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="frames"><span>frames</span><a href="#frames" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">frames</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>the frames of the last paged session</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/keel-stats.ts#L17">src/do/keel-stats.ts:17</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/keel-stats.ts#L17">src/do/keel-stats.ts:17</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="memoryovercap"><span>memory<wbr/>Over<wbr/>Cap</span><a href="#memoryovercap" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">memoryOverCap</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>memories created above the 104 MiB cap</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/keel-stats.ts#L21">src/do/keel-stats.ts:21</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/keel-stats.ts#L21">src/do/keel-stats.ts:21</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="pageswrittenthisinvocation"><span>pages<wbr/>Written<wbr/>This<wbr/>Invocation</span><a href="#pageswrittenthisinvocation" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">pagesWrittenThisInvocation</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>pages the last invocation's evictions and cut wrote to SQLite</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/keel-stats.ts#L9">src/do/keel-stats.ts:9</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/keel-stats.ts#L9">src/do/keel-stats.ts:9</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="prewarm"><code class="tsd-tag">Optional</code><span>prewarm</span><a href="#prewarm" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">prewarm</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">ms</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">triggers</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span> <span class="tsd-signature-symbol">}</span></div>
 <div class="tsd-comment tsd-typography"><p>the last prewarm: the triggers that ran and how long it took</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/keel-stats.ts#L15">src/do/keel-stats.ts:15</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/keel-stats.ts#L15">src/do/keel-stats.ts:15</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="sliceendedby"><code class="tsd-tag">Optional</code><span>slice<wbr/>Ended<wbr/>By</span><a href="#sliceendedby" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">sliceEndedBy</span><span class="tsd-signature-symbol">?:</span> <a href="../types/do_keel-stats.SliceEnd.html" class="tsd-signature-type tsd-kind-type-alias">SliceEnd</a></div>
 <div class="tsd-comment tsd-typography"><p>what ended the last paged slice</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/keel-stats.ts#L13">src/do/keel-stats.ts:13</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/keel-stats.ts#L13">src/do/keel-stats.ts:13</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="streamcuts"><span>stream<wbr/>Cuts</span><a href="#streamcuts" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">streamCuts</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>streaming cuts committed since the isolate started</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/keel-stats.ts#L19">src/do/keel-stats.ts:19</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/keel-stats.ts#L19">src/do/keel-stats.ts:19</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="writebudget"><span>write<wbr/>Budget</span><a href="#writebudget" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">writeBudget</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>the eviction write budget the last paged slice ran under; 0 when none applied</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/keel-stats.ts#L11">src/do/keel-stats.ts:11</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/keel-stats.ts#L11">src/do/keel-stats.ts:11</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

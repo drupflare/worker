@@ -16,7 +16,7 @@
 </div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">ContinuedStep</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#attempt">attempt</a><span class="tsd-signature-symbol">:</span> <a href="do_continuation.ContAttempt.html" class="tsd-signature-type tsd-kind-interface">ContAttempt</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#cont">cont</a><span class="tsd-signature-symbol">?:</span> <a href="do_continuation.ContRecord.html" class="tsd-signature-type tsd-kind-interface">ContRecord</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#fragment">fragment</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#paged">paged</a><span class="tsd-signature-symbol">?:</span> <a href="do_elastic.ElasticConfig.html" class="tsd-signature-type tsd-kind-interface">ElasticConfig</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#polls">polls</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#pollsfor">pollsFor</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">frames</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#prepare">prepare</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#markattempt-1">markAttempt</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">attempt</span><span class="tsd-signature-symbol">:</span> <a href="do_continuation.ContAttempt.html" class="tsd-signature-type tsd-kind-interface">ContAttempt</a><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">phase</span><span class="tsd-signature-symbol">?:</span> <a href="../types/do_continuation.SlicePhase.html" class="tsd-signature-type tsd-kind-type-alias">SlicePhase</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#oncut-1">onCut</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">cont</span><span class="tsd-signature-symbol">:</span> <a href="do_continuation.ContRecord.html" class="tsd-signature-type tsd-kind-interface">ContRecord</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#onfinish-1">onFinish</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">program</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#onnostate-1">onNoState</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">program</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L481">src/do/continuation.ts:481</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L481">src/do/continuation.ts:481</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -48,49 +48,49 @@
 <div class="tsd-comment tsd-typography"><p>the job's slice number, for the attempt row</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L495">src/do/continuation.ts:495</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L495">src/do/continuation.ts:495</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="cont"><code class="tsd-tag">Optional</code><span>cont</span><a href="#cont" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">cont</span><span class="tsd-signature-symbol">?:</span> <a href="do_continuation.ContRecord.html" class="tsd-signature-type tsd-kind-interface">ContRecord</a></div>
 <div class="tsd-comment tsd-typography"><p>the checkpoint to restore first; absent on a first slice</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L493">src/do/continuation.ts:493</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L493">src/do/continuation.ts:493</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="fragment"><span>fragment</span><a href="#fragment" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">fragment</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>the PHP of the step, run on a first slice</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L483">src/do/continuation.ts:483</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L483">src/do/continuation.ts:483</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="paged"><code class="tsd-tag">Optional</code><span>paged</span><a href="#paged" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">paged</span><span class="tsd-signature-symbol">?:</span> <a href="do_elastic.ElasticConfig.html" class="tsd-signature-type tsd-kind-interface">ElasticConfig</a></div>
 <div class="tsd-comment tsd-typography"><p>runs the step on the paged interpreter with this configuration; absent runs it flat</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L489">src/do/continuation.ts:489</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L489">src/do/continuation.ts:489</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="polls"><span>polls</span><a href="#polls" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">polls</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>the poll budget of this slice</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L485">src/do/continuation.ts:485</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L485">src/do/continuation.ts:485</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="pollsfor"><code class="tsd-tag">Optional</code><span>polls<wbr/>For</span><a href="#pollsfor" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">pollsFor</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">frames</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>the poll budget for the frame count a started paged session actually holds</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L487">src/do/continuation.ts:487</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L487">src/do/continuation.ts:487</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="prepare"><code class="tsd-tag">Optional</code><span>prepare</span><a href="#prepare" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">prepare</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>PHP run on a fresh paged interpreter before a first slice, which has no resident one to inherit</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L491">src/do/continuation.ts:491</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L491">src/do/continuation.ts:491</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -109,7 +109,7 @@
 <li><span><code class="tsd-tag">Optional</code><span class="tsd-kind-parameter">phase</span>: <a href="../types/do_continuation.SlicePhase.html" class="tsd-signature-type tsd-kind-type-alias">SlicePhase</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L497">src/do/continuation.ts:497</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L497">src/do/continuation.ts:497</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="oncut"><span>on<wbr/>Cut</span><a href="#oncut" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -124,7 +124,7 @@
 <li><span><span class="tsd-kind-parameter">cont</span>: <a href="do_continuation.ContRecord.html" class="tsd-signature-type tsd-kind-interface">ContRecord</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L501">src/do/continuation.ts:501</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L501">src/do/continuation.ts:501</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="onfinish"><span>on<wbr/>Finish</span><a href="#onfinish" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -139,7 +139,7 @@
 <li><span><span class="tsd-kind-parameter">program</span>: <span class="tsd-signature-type">string</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L499">src/do/continuation.ts:499</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L499">src/do/continuation.ts:499</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="onnostate"><span>on<wbr/>No<wbr/>State</span><a href="#onnostate" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -154,7 +154,7 @@
 <li><span><span class="tsd-kind-parameter">program</span>: <span class="tsd-signature-type">string</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">never</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/do/continuation.ts#L503">src/do/continuation.ts:503</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/do/continuation.ts#L503">src/do/continuation.ts:503</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

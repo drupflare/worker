@@ -13,7 +13,7 @@
 <h1>Variable WORDPRESS_IMAGE_SPLIT_PHP<code class="tsd-tag">Const</code></h1></div>
 <div class="tsd-signature"><span class="tsd-kind-variable">WORDPRESS_IMAGE_SPLIT_PHP</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;\n// wp-settings.php cut before the first statement that reads a per-site value: the bake runs the head\n// and each request runs the tail\nif (!function_exists(&#39;cfw_wp_settings_split&#39;)) {\n\tfunction cfw_wp_settings_split(string $source): ?array\n\t{\n\t\t$marker = \&quot;\\nwp_plugin_directory_constants();\\n\&quot;;\n\t\t$at = strpos($source, $marker);\n\t\tif ($at === false || strpos($source, $marker, $at + 1) !== false) {\n\t\t\treturn null;\n\t\t}\n\t\treturn [&#39;head&#39; =&gt; substr($source, 0, $at + 1), &#39;tail&#39; =&gt; substr($source, $at + 1)];\n\t}\n}\n&quot;</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/42e3f5aff0a709c8570d1c1007efad2dc1717a30/src/site/generated/assets.ts#L297">src/site/generated/assets.ts:297</a></li></ul></aside></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/4f563c1fc63fd339f2be524a9829c49c54804680/src/site/generated/assets.ts#L297">src/site/generated/assets.ts:297</a></li></ul></aside></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

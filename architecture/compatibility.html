@@ -673,7 +673,7 @@ is <code>inline</code> (answered inside the request), <code>parked</code> (answe
 (answered with a recorded degradation); <code>unsupported</code> was refused with a reason, and <code>unknown</code> means
 no run asserted it. The website fixtures page reads the same file by the same rule.
 A row a codebase cannot verify leaves its count and shows as <code>-</code>; the reason is under Notes.</p>
-<p>30 codebases: 2 deployed, 11 verified, 3 partial, 3 unsupported, 6 need an upgrade to Drupal 11, 5 pending.</p>
+<p>30 codebases: 2 deployed, 11 verified, 3 partial, 3 unsupported, 7 need an upgrade to Drupal 11, 4 pending.</p>
 <nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#local-runs">Local Runs</a></li><li><a href="#deployed-runs">Deployed Runs</a></li><li><a href="#notes">Notes</a></li><li><a href="#deployed-notes">Deployed Notes</a></li></ol></nav><h2 id="local-runs">Local Runs</h2>
 <div class="table"><table>
 <thead>
@@ -1099,21 +1099,21 @@ A row a codebase cannot verify leaves its count and shows as <code>-</code>; the
 <tr>
 <td><a href="https://github.com/panopoly/panopoly">panopoly</a></td>
 <td><code>02a0b59a</code></td>
-<td>pending</td>
-<td>never</td>
-<td>unknown</td>
-<td>unknown</td>
-<td>unknown</td>
-<td>unknown</td>
-<td>unknown</td>
-<td>unknown</td>
-<td>unknown</td>
-<td>unknown</td>
-<td>unknown</td>
-<td>unknown</td>
-<td>unknown</td>
-<td>unknown</td>
-<td>unknown</td>
+<td>needs upgrade</td>
+<td>2026-12-04</td>
+<td>unsupported</td>
+<td>unsupported</td>
+<td>unsupported</td>
+<td>unsupported</td>
+<td>unsupported</td>
+<td>unsupported</td>
+<td>unsupported</td>
+<td>unsupported</td>
+<td>unsupported</td>
+<td>unsupported</td>
+<td>unsupported</td>
+<td>unsupported</td>
+<td>unsupported</td>
 </tr>
 <tr>
 <td><a href="https://github.com/commerceguys/commerce_kickstart">commerce_kickstart</a></td>
@@ -1569,6 +1569,7 @@ A row a codebase cannot verify leaves its count and shows as <code>-</code>; the
 </ul>
 </li>
 <li><strong>migration_example</strong>: needs upgrade: core 8.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 8 to 10 first</li>
+<li><strong>panopoly</strong>: needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first</li>
 <li><strong>simple_oauth_21</strong><ul>
 <li>container build: the container was rebuilt by the enable</li>
 <li>file rw: a multipart image upload through the media form was stored and read back byte for byte</li>

@@ -58,6 +58,10 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_SLICE_WALL_MS?: string | number;
 	/** `1` logs a `keel:` line at each Keel phase with the isolate readings; default off */
 	KEEL_TRACE?: string;
+	/** `1` marks a serve-path paged rerun in storage and refuses a path whose last rerun was killed; default off */
+	KEEL_RERUN_GUARD?: string;
+	/** ms a path stays refused after a killed rerun; default 600000 */
+	KEEL_RERUN_COOLDOWN_MS?: string | number;
 	/** names the limit model the frame planner bounds frames by; unset leaves `ELASTIC_FRAMES` alone */
 	KEEL_FRAMES_MODEL?: string;
 	/** the cap is derived from the ledger and on unless this is `0` */

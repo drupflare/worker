@@ -140,7 +140,7 @@ export async function fillOne(
 	} catch (e) {
 		// a targeted fill is a request, so its effects ledger started with it; an alarm fill's did not
 		if (!(e instanceof GrowthRefused) || targetPath === undefined) throw e;
-		result = await rerunPagedAfterRefusal(site, e, elasticTrigger(site.env), render);
+		result = await rerunPagedAfterRefusal(site, e, elasticTrigger(site.env), render, path);
 	}
 	if (oneShot) {
 		noteOneShotDemand(site, path, request.method ?? 'GET', heapBefore, reusedBefore);

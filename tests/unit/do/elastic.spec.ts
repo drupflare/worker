@@ -2,14 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
 	checkWriteTable,
 	DEFAULT_CAP_MIB,
+	DEFAULT_RERUN_COOLDOWN_MS,
 	DEFAULT_SPILL_ROWS,
 	elasticConfig,
+	readRerunMarks,
 	refusalDecision,
+	rerunCooldownMs,
+	rerunGuardOn,
 	rerunPagedAfterRefusal,
+	settleRerunMarks,
 	WriteTableUnsupported,
 	type RefusalFacts
 } from '../../../src/do/elastic';
 import { GrowthRefused } from '../../../src/do/growth/cap';
+import { RERUN_MARKS_KEY } from '../../../src/do/keys';
 import { elasticTrigger } from '../../../src/do/stepper';
 import type { SiteEnv } from '../../../src/env';
 
@@ -173,6 +179,8 @@ describe('refusalDecision', () => {
 			[{ arm: false }, 'no-paged-arm'],
 			[{ config: false }, 'no-paged-config'],
 			[{ alreadyPaged: true }, 'already-paged'],
+			[{ sliceRunning: true }, 'slice-running'],
+			[{ killedBefore: true }, 'killed-before'],
 			[{ rolledBack: false }, 'not-rolled-back'],
 			[{ effects: 'some' }, 'effects-some'],
 			[{ effects: 'unknown' }, 'effects-unknown']
@@ -242,5 +250,188 @@ describe('rerunPagedAfterRefusal', () => {
 		expect((site as { serveRetry?: { refused: object } }).serveRetry?.refused).toEqual({
 			'not-rolled-back': 1
 		});
+	});
+});
+
+describe('the rerun marks', () => {
+	it('reads nothing, garbage and a mark with the wrong shapes as empty', () => {
+		expect(readRerunMarks(null)).toEqual({ blocked: {} });
+		expect(readRerunMarks('not json')).toEqual({ blocked: {} });
+		expect(readRerunMarks('{"inflight":{"path":1,"at":"x"},"blocked":{"/a":"soon"}}')).toEqual({
+			blocked: {}
+		});
+	});
+
+	it('keeps a well-formed in-flight mark and the finite block times', () => {
+		const raw = JSON.stringify({ inflight: { path: '/admin', at: 5 }, blocked: { '/a': 9 } });
+		expect(readRerunMarks(raw)).toEqual({
+			inflight: { path: '/admin', at: 5 },
+			blocked: { '/a': 9 }
+		});
+	});
+
+	it('blocks the path of an in-flight mark no live rerun owns, for the cooldown', () => {
+		const marks = { inflight: { path: '/admin/modules', at: 10 }, blocked: {} };
+		const out = settleRerunMarks(marks, 1_000, 600_000, false);
+		expect(out.killed).toBe('/admin/modules');
+		expect(out.marks).toEqual({ blocked: { '/admin/modules': 601_000 } });
+	});
+
+	it('leaves an in-flight mark alone while this isolate holds the rerun', () => {
+		const marks = { inflight: { path: '/admin/modules', at: 10 }, blocked: {} };
+		const out = settleRerunMarks(marks, 1_000, 600_000, true);
+		expect(out.killed).toBeUndefined();
+		expect(out.marks).toEqual(marks);
+	});
+
+	it('drops a block whose time has passed, and keeps one that has not', () => {
+		const out = settleRerunMarks({ blocked: { '/old': 999, '/new': 1_001 } }, 1_000, 5, false);
+		expect(out.marks.blocked).toEqual({ '/new': 1_001 });
+	});
+
+	it('keeps the 16 blocks that end last', () => {
+		const blocked: Record<string, number> = {};
+		for (let i = 0; i < 20; i++) blocked[`/p${i}`] = 2_000 + i;
+		const kept = Object.keys(settleRerunMarks({ blocked }, 1_000, 5, false).marks.blocked);
+		expect(kept).toHaveLength(16);
+		expect(kept).not.toContain('/p0');
+		expect(kept).toContain('/p19');
+	});
+
+	it('is off unless KEEL_RERUN_GUARD is 1, and reads the cooldown with a default', () => {
+		expect(rerunGuardOn(undefined)).toBe(false);
+		expect(rerunGuardOn(env({ KEEL_RERUN_GUARD: '0' }))).toBe(false);
+		expect(rerunGuardOn(env({ KEEL_RERUN_GUARD: '1' }))).toBe(true);
+		expect(rerunCooldownMs(undefined)).toBe(DEFAULT_RERUN_COOLDOWN_MS);
+		expect(rerunCooldownMs(env({ KEEL_RERUN_COOLDOWN_MS: 'soon' }))).toBe(
+			DEFAULT_RERUN_COOLDOWN_MS
+		);
+		expect(rerunCooldownMs(env({ KEEL_RERUN_COOLDOWN_MS: 0 }))).toBe(0);
+		expect(rerunCooldownMs(env({ KEEL_RERUN_COOLDOWN_MS: 1500 }))).toBe(1500);
+	});
+});
+
+describe('rerunPagedAfterRefusal guards', () => {
+	/** a site with a meta store, a clock and a lease slot; a rerun that got past the guards would need a real object */
+	const guardedSite = (vars: Record<string, string> = {}) => {
+		const meta = new Map<string, string>();
+		let syncs = 0;
+		const site = {
+			env: env({
+				ELASTIC_FRAMES: 64,
+				ELASTIC_TRIGGER: 'refusal',
+				KEEL_RERUN_GUARD: '1',
+				...vars
+			}),
+			elasticArm: {},
+			seamOverride: undefined,
+			effectBase: { boots: 0, counts: {} },
+			bootCount: 0,
+			crossings: { byName: {}, total: 0 },
+			dropInterpreter: () => undefined,
+			nowMs: () => 1_000_000,
+			metaGet: (k: string, fallback: string | null = null) => meta.get(k) ?? fallback,
+			metaSet: (k: string, v: unknown) => void meta.set(k, String(v)),
+			storage: { sync: async () => void syncs++ },
+			sliceLease: undefined as { id: number; since: number; bound: boolean } | undefined,
+			rerunLive: undefined as boolean | undefined
+		};
+		return { site, meta, syncs: () => syncs };
+	};
+	const refusal = () => new GrowthRefused(undefined, undefined, true);
+	const tally = (site: object) =>
+		(site as { serveRetry?: { refused: Record<string, number>; killed?: number } }).serveRetry!;
+
+	it('does not start a rerun while a stepped-job slice holds the interpreter', async () => {
+		const { site } = guardedSite();
+		site.sliceLease = { id: 1, since: Date.now(), bound: true };
+		const r = refusal();
+		let ran = false;
+		await expect(
+			rerunPagedAfterRefusal(site as never, r, 'refusal', async () => (ran = true), '/admin')
+		).rejects.toBe(r);
+		expect(ran).toBe(false);
+		expect(tally(site).refused).toEqual({ 'slice-running': 1 });
+	});
+
+	it('refuses the lease case with the guard off too', async () => {
+		const { site } = guardedSite({ KEEL_RERUN_GUARD: '0' });
+		site.sliceLease = { id: 1, since: Date.now(), bound: true };
+		await expect(
+			rerunPagedAfterRefusal(site as never, refusal(), 'refusal', async () => ({}))
+		).rejects.toBeInstanceOf(GrowthRefused);
+		expect(tally(site).refused).toEqual({ 'slice-running': 1 });
+	});
+
+	it('answers a path at once when the last rerun of it left a mark no live rerun owns', async () => {
+		const { site, meta } = guardedSite();
+		meta.set(
+			RERUN_MARKS_KEY,
+			JSON.stringify({ inflight: { path: '/admin/modules', at: 5 }, blocked: {} })
+		);
+		const r = refusal();
+		let ran = false;
+		await expect(
+			rerunPagedAfterRefusal(
+				site as never,
+				r,
+				'refusal',
+				async () => (ran = true),
+				'/admin/modules'
+			)
+		).rejects.toBe(r);
+		expect(ran).toBe(false);
+		expect(tally(site).killed).toBe(1);
+		expect(tally(site).refused).toEqual({ 'killed-before': 1 });
+		expect(readRerunMarks(meta.get(RERUN_MARKS_KEY) ?? null)).toEqual({
+			blocked: { '/admin/modules': 1_000_000 + DEFAULT_RERUN_COOLDOWN_MS }
+		});
+		expect(site.rerunLive).toBeUndefined();
+	});
+
+	it('keeps refusing the blocked path on the next refusal without counting a second kill', async () => {
+		const { site, meta } = guardedSite();
+		meta.set(RERUN_MARKS_KEY, JSON.stringify({ blocked: { '/admin': 1_000_001 } }));
+		for (let i = 0; i < 2; i++) {
+			await expect(
+				rerunPagedAfterRefusal(
+					site as never,
+					refusal(),
+					'refusal',
+					async () => ({}),
+					'/admin'
+				)
+			).rejects.toBeInstanceOf(GrowthRefused);
+		}
+		expect(tally(site).refused).toEqual({ 'killed-before': 2 });
+		expect(tally(site).killed).toBeUndefined();
+	});
+
+	it('ignores the marks without the guard, and for a call that names no path', async () => {
+		const off = guardedSite({ KEEL_RERUN_GUARD: '0' });
+		off.meta.set(RERUN_MARKS_KEY, JSON.stringify({ blocked: { '/admin': 1_000_001 } }));
+		await expect(
+			rerunPagedAfterRefusal(
+				off.site as never,
+				refusal(),
+				'refusal',
+				async () => ({}),
+				'/admin'
+			)
+		).rejects.not.toBeInstanceOf(GrowthRefused);
+		const unnamed = guardedSite();
+		unnamed.meta.set(RERUN_MARKS_KEY, JSON.stringify({ blocked: { '/admin': 1_000_001 } }));
+		await expect(
+			rerunPagedAfterRefusal(unnamed.site as never, refusal(), 'refusal', async () => ({}))
+		).rejects.not.toBeInstanceOf(GrowthRefused);
+	});
+
+	it('refuses a second call while this isolate holds a rerun', async () => {
+		const { site } = guardedSite();
+		site.rerunLive = true;
+		await expect(
+			rerunPagedAfterRefusal(site as never, refusal(), 'refusal', async () => ({}), '/x')
+		).rejects.toBeInstanceOf(GrowthRefused);
+		expect(tally(site).refused).toEqual({ 'already-paged': 1 });
 	});
 });

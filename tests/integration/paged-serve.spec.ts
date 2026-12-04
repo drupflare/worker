@@ -3,6 +3,7 @@ import { SPILL_TABLE } from '../../src/do/elastic';
 import { fillOne } from '../../src/do/fill';
 import { GrowthRefused, syncGrowthCap } from '../../src/do/growth/cap';
 import { effectBase } from '../../src/do/growth/retry';
+import { RERUN_MARKS_KEY } from '../../src/do/keys';
 import { elasticArm } from '../../src/runtime/elastic-binary-call';
 import type { SitePhpDurableObject } from '../../src/site-do';
 import { differing, digestTables } from '../helpers/db-digest';
@@ -28,7 +29,9 @@ const KEYS = [
 	'ELASTIC_STORE',
 	'ELASTIC_CAP_MIB',
 	'ELASTIC_SPILL_ROWS',
-	'ELASTIC_TRIGGER'
+	'ELASTIC_TRIGGER',
+	'KEEL_RERUN_GUARD',
+	'KEEL_RERUN_COOLDOWN_MS'
 ];
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
@@ -43,6 +46,10 @@ interface Arm {
 	retry: { retried: number; failed: number; refused: Record<string, number> } | null;
 	seam: boolean;
 	spill: boolean;
+	/** the rerun guard's `cfw_meta` row, or null when it was never written */
+	marks: string | null;
+	/** a rerun was still marked live in the object after the fill */
+	live: boolean;
 	/** what `fillOne()` returned, for a failure the assertions can only report as a null */
 	outcome: string;
 }
@@ -72,7 +79,11 @@ const symmetric = (a: string[], b: string[]) => {
  * One fresh object, installed the way the journey spec installs it, and one `fillOne()` of the front
  * page under the settings given. `inject` makes the first render answer a refusal before it runs.
  */
-function renderOnce(vars: Record<string, string>, inject = false): Promise<Arm> {
+function renderOnce(
+	vars: Record<string, string>,
+	inject = false,
+	seed?: (host: SitePhpDurableObject) => void
+): Promise<Arm> {
 	return inObject(freshSite(), async (site: ServeDo) => {
 		const target = site.env as unknown as Record<string, string | undefined>;
 		for (const k of KEYS) delete target[k];
@@ -100,6 +111,7 @@ function renderOnce(vars: Record<string, string>, inject = false): Promise<Arm> 
 				throw new GrowthRefused(undefined, undefined, true);
 			};
 		}
+		seed?.(host);
 		const before = digestTables(site);
 		syncGrowthCap(host);
 		let refused = false;
@@ -131,6 +143,8 @@ function renderOnce(vars: Record<string, string>, inject = false): Promise<Arm> 
 				refused: retry.refused
 			},
 			seam: (site as { seamOverride?: unknown }).seamOverride !== undefined,
+			marks: host.metaGet(RERUN_MARKS_KEY),
+			live: host.rerunLive === true,
 			spill:
 				site.sql
 					.exec(
@@ -180,6 +194,55 @@ describe('a refused serve render re-run on the paged interpreter', () => {
 				expect(arm.seam, 'the paged session must leave the shipped seam').toBe(false);
 				expect(arm.spill, 'the scratch spill table must be dropped').toBe(false);
 			}
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'with the guard on, a rerun that ends leaves no in-flight mark and answers the page',
+		async () => {
+			const arm = await renderOnce(
+				{ ELASTIC_TRIGGER: 'refusal', ELASTIC_FRAMES: '1024', KEEL_RERUN_GUARD: '1' },
+				true
+			);
+			expect(arm.refused, JSON.stringify(arm.retry)).toBe(false);
+			expect(arm.html).not.toBeNull();
+			expect(arm.retry).toEqual({ retried: 1, failed: 0, refused: {} });
+			const marks = JSON.parse(arm.marks ?? '{}') as { inflight?: unknown };
+			expect(arm.marks, 'the guard writes its row').not.toBeNull();
+			expect(marks.inflight).toBeUndefined();
+			expect(arm.live).toBe(false);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'with the guard on, a path whose last rerun was killed is answered at once and not run again',
+		async () => {
+			const arm = await renderOnce(
+				{ ELASTIC_TRIGGER: 'refusal', ELASTIC_FRAMES: '1024', KEEL_RERUN_GUARD: '1' },
+				true,
+				(host) =>
+					host.metaSet(
+						RERUN_MARKS_KEY,
+						JSON.stringify({ inflight: { path: PATH, at: 1 }, blocked: {} })
+					)
+			);
+			expect(arm.refused, arm.outcome).toBe(true);
+			expect(arm.html).toBeNull();
+			expect(arm.retry).toMatchObject({
+				retried: 0,
+				failed: 0,
+				refused: { 'killed-before': 1 }
+			});
+			expect(arm.seam, 'no paged session may have started').toBe(false);
+			const marks = JSON.parse(arm.marks ?? '{}') as {
+				inflight?: unknown;
+				blocked: Record<string, number>;
+			};
+			expect(marks.inflight).toBeUndefined();
+			expect(Object.keys(marks.blocked)).toEqual([PATH]);
+			expect(differing(arm.after, arm.before)).toEqual([]);
 		},
 		REQUEST_TIMEOUT
 	);

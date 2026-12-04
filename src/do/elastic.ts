@@ -28,7 +28,9 @@ import { effectsSince } from './growth/retry';
 import { isolateResidency, markFixedMemory } from './isolate';
 import { keelStats } from './keel-stats';
 import { keelTrace } from './keel-trace';
+import { RERUN_MARKS_KEY } from './keys';
 import { STREAM_OP } from './paged-cut';
+import { leaseHeld } from './slice-lease';
 
 const MIB = 1_048_576;
 const PAGE = 65_536;
@@ -297,6 +299,7 @@ export function startPaged(
 			module: arm.module,
 			elastic: {
 				memory,
+				bound: false,
 				moduleArgs: glueArgs(heap),
 				imports: pager.imports as unknown as Record<string, Record<string, unknown>>,
 				resize(requested: number) {
@@ -397,6 +400,8 @@ export interface ServeRetryTally {
 	refused: Partial<Record<RefusalClass, number>>;
 	/** the last failed re-run and its error */
 	lastFailure?: { at: number; error: string };
+	/** reruns an earlier isolate started and never finished, found by their in-flight mark */
+	killed?: number;
 }
 
 /** why a refused serve render is not re-run paged; each name is what `/serve-stats` reports */
@@ -405,6 +410,8 @@ export type RefusalClass =
 	| 'no-paged-arm'
 	| 'no-paged-config'
 	| 'already-paged'
+	| 'slice-running'
+	| 'killed-before'
 	| 'not-rolled-back'
 	| 'effects-some'
 	| 'effects-unknown';
@@ -419,6 +426,10 @@ export interface RefusalFacts {
 	config: boolean;
 	/** a paged session is already active for this request */
 	alreadyPaged: boolean;
+	/** a stepped-job slice holds the object's interpreter, which a rerun would replace */
+	sliceRunning?: boolean;
+	/** the last rerun of this path never finished and its cooldown has not ended */
+	killedBefore?: boolean;
 	/** the refused run's slice transaction undid its writes */
 	rolledBack: boolean;
 	/** what left the object during the refused run, from the effects ledger */
@@ -439,10 +450,103 @@ export function refusalDecision(
 	if (!facts.arm) return { retry: false, refused: 'no-paged-arm' };
 	if (!facts.config) return { retry: false, refused: 'no-paged-config' };
 	if (facts.alreadyPaged) return { retry: false, refused: 'already-paged' };
+	if (facts.sliceRunning) return { retry: false, refused: 'slice-running' };
+	if (facts.killedBefore) return { retry: false, refused: 'killed-before' };
 	if (!facts.rolledBack) return { retry: false, refused: 'not-rolled-back' };
 	if (facts.effects === 'some') return { retry: false, refused: 'effects-some' };
 	if (facts.effects === 'unknown') return { retry: false, refused: 'effects-unknown' };
 	return { retry: true };
+}
+
+/** how long a path stays refused after a rerun of it never finished, in ms; `KEEL_RERUN_COOLDOWN_MS` overrides it */
+export const DEFAULT_RERUN_COOLDOWN_MS = 600_000;
+
+const MAX_BLOCKED_PATHS = 16;
+
+/** whether the serve-path rerun marks itself in storage and refuses a path whose last rerun was killed; off unless `KEEL_RERUN_GUARD=1` */
+export function rerunGuardOn(env: SiteEnv | undefined): boolean {
+	return String(env?.KEEL_RERUN_GUARD ?? '') === '1';
+}
+
+/** the cooldown a killed rerun puts on its path, in ms */
+export function rerunCooldownMs(env: SiteEnv | undefined): number {
+	const n = Number(env?.KEEL_RERUN_COOLDOWN_MS);
+	return Number.isFinite(n) && n >= 0 ? n : DEFAULT_RERUN_COOLDOWN_MS;
+}
+
+/** what the rerun guard keeps in `cfw_meta` */
+export interface RerunMarks {
+	/** the rerun that began and has not ended; one that outlives its isolate was killed */
+	inflight?: { path: string; at: number };
+	/** each blocked path and the time its refusal ends */
+	blocked: Record<string, number>;
+}
+
+/** parses the stored marks; anything unreadable is empty */
+export function readRerunMarks(raw: string | null): RerunMarks {
+	const empty: RerunMarks = { blocked: {} };
+	if (raw === null) return empty;
+	try {
+		const v = JSON.parse(raw) as Partial<RerunMarks> | null;
+		const blocked: Record<string, number> = {};
+		for (const [path, until] of Object.entries(v?.blocked ?? {})) {
+			if (typeof until === 'number' && Number.isFinite(until)) blocked[path] = until;
+		}
+		const inflight = v?.inflight;
+		return typeof inflight?.path === 'string' && typeof inflight.at === 'number'
+			? { inflight: { path: inflight.path, at: inflight.at }, blocked }
+			: { blocked };
+	} catch {
+		return empty;
+	}
+}
+
+/**
+ * Turns an in-flight mark no live rerun owns into a blocked path, and drops blocks that have ended.
+ *
+ * An isolate that is killed mid-rerun never reaches the rerun's `finally`, so its mark is still in
+ * storage when the next refusal looks; `live` says whether this isolate holds a rerun of its own.
+ */
+export function settleRerunMarks(
+	marks: RerunMarks,
+	now: number,
+	cooldownMs: number,
+	live: boolean
+): { marks: RerunMarks; killed?: string } {
+	const blocked: Record<string, number> = {};
+	for (const [path, until] of Object.entries(marks.blocked))
+		if (until > now) blocked[path] = until;
+	let killed: string | undefined;
+	let inflight = marks.inflight;
+	if (inflight && !live) {
+		blocked[inflight.path] = now + cooldownMs;
+		killed = inflight.path;
+		inflight = undefined;
+	}
+	const kept = Object.entries(blocked)
+		.sort((a, b) => b[1] - a[1])
+		.slice(0, MAX_BLOCKED_PATHS);
+	return {
+		marks: { ...(inflight ? { inflight } : {}), blocked: Object.fromEntries(kept) },
+		...(killed !== undefined ? { killed } : {})
+	};
+}
+
+/** whether an error is the platform telling a rerun that its isolate was reset for memory */
+function isIsolateReset(e: unknown): boolean {
+	return /exceeded its memory limit/i.test(errorMessage(e));
+}
+
+/** drops the in-flight mark of a rerun that ended; a storage that is gone leaves it, and it then reads as killed */
+function clearRerunInflight(site: SitePhpDurableObject): void {
+	try {
+		const marks = readRerunMarks(site.metaGet(RERUN_MARKS_KEY));
+		if (marks.inflight === undefined) return;
+		delete marks.inflight;
+		site.metaSet(RERUN_MARKS_KEY, JSON.stringify(marks));
+	} catch {
+		// the mark stays, which is how the next refusal learns this rerun did not finish
+	}
 }
 
 /**
@@ -452,24 +556,50 @@ export function refusalDecision(
  * as it was before the request. A re-run that fails in any way throws the original refusal, which is
  * the answer the request gave before this path existed, and the paged session ends either way. The
  * render must be the fragment the refused run ran.
+ *
+ * A stepped-job slice that holds the interpreter is never replaced: the rerun would clear it under
+ * the lease. With `KEEL_RERUN_GUARD=1` and a `path`, the rerun writes an in-flight mark and syncs it
+ * before PHP runs. An isolate killed mid-rerun leaves the mark, and the next refusal of that path
+ * within the cooldown is answered at once and not run again. Arm D repeated a 70 s rerun four times
+ * in a row, each kill taking the object's other work with it.
  */
 export async function rerunPagedAfterRefusal<T>(
 	site: SitePhpDurableObject,
 	refusal: GrowthRefused,
 	trigger: RefusalFacts['trigger'],
-	render: () => Promise<T>
+	render: () => Promise<T>,
+	path?: string
 ): Promise<T> {
 	const config = elasticConfig(site.env);
+	const key = rerunGuardOn(site.env) && path !== undefined ? path.slice(0, 200) : undefined;
+	const tally = (site.serveRetry ??= { retried: 0, failed: 0, refused: {} });
+	let killedBefore = false;
+	if (key !== undefined) {
+		const cooldownMs = rerunCooldownMs(site.env);
+		const settled = settleRerunMarks(
+			readRerunMarks(site.metaGet(RERUN_MARKS_KEY)),
+			site.nowMs(),
+			cooldownMs,
+			site.rerunLive === true
+		);
+		if (settled.killed !== undefined) {
+			tally.killed = (tally.killed ?? 0) + 1;
+			keelTrace(site, 'rerun-killed', { path: settled.killed, cooldownMs });
+		}
+		site.metaSet(RERUN_MARKS_KEY, JSON.stringify(settled.marks));
+		killedBefore = settled.marks.blocked[key] !== undefined;
+	}
 	// read before the paged boot, which is a second boot and makes the ledger answer unknown
 	const verdict = refusalDecision({
 		trigger,
 		arm: site.elasticArm !== undefined,
 		config: config !== undefined,
-		alreadyPaged: site.seamOverride !== undefined,
+		alreadyPaged: site.seamOverride !== undefined || site.rerunLive === true,
+		sliceRunning: leaseHeld(site),
+		killedBefore,
 		rolledBack: refusal.rolledBack,
 		effects: effectsSince(site, site.effectBase)
 	});
-	const tally = (site.serveRetry ??= { retried: 0, failed: 0, refused: {} });
 	if (!verdict.retry || config === undefined) {
 		if (!verdict.retry && verdict.refused !== 'trigger-off') {
 			tally.refused[verdict.refused] = (tally.refused[verdict.refused] ?? 0) + 1;
@@ -482,18 +612,33 @@ export async function rerunPagedAfterRefusal<T>(
 		rolledBack: refusal.rolledBack
 	});
 	site.deferredInRender = 0;
-	const session = startPaged(site, config);
+	site.rerunLive = true;
+	let reset = false;
 	try {
-		// a boot restores no native heap: the paged memory is a different layout
-		await site.ensurePhp({ skipRestore: true });
-		return await render();
-	} catch (e) {
-		tally.failed += 1;
-		keelTrace(site, 'rerun-failed', { error: errorMessage(e) });
-		tally.lastFailure = { at: site.nowMs(), error: errorMessage(e) };
-		throw refusal;
+		if (key !== undefined) {
+			const marks = readRerunMarks(site.metaGet(RERUN_MARKS_KEY));
+			marks.inflight = { path: key, at: site.nowMs() };
+			site.metaSet(RERUN_MARKS_KEY, JSON.stringify(marks));
+			await site.storage.sync();
+		}
+		const session = startPaged(site, config);
+		try {
+			// a boot restores no native heap: the paged memory is a different layout
+			await site.ensurePhp({ skipRestore: true });
+			return await render();
+		} catch (e) {
+			tally.failed += 1;
+			reset = isIsolateReset(e);
+			keelTrace(site, 'rerun-failed', { error: errorMessage(e) });
+			tally.lastFailure = { at: site.nowMs(), error: errorMessage(e) };
+			throw refusal;
+		} finally {
+			keelTrace(site, 'rerun-end');
+			session.end({ serveRetry: true });
+		}
 	} finally {
-		keelTrace(site, 'rerun-end');
-		session.end({ serveRetry: true });
+		site.rerunLive = false;
+		// a reset isolate keeps its mark: the memory kill is the one the next refusal has to see
+		if (key !== undefined && !reset) clearRerunInflight(site);
 	}
 }

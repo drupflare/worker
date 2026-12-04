@@ -42,6 +42,9 @@ export const OPS_JOB_KEY = 'ops_job';
 /** the stored plan and cursor of a module enable that runs a step at a time */
 export const STEP_JOB_KEY = 'step_job';
 
+/** the serve-path paged rerun in flight and the paths a killed one blocked, as JSON; see `rerunPagedAfterRefusal` */
+export const RERUN_MARKS_KEY = 'rerun_marks';
+
 /** how the last container rebuild or flush ended, as JSON; an automatic start is skipped after a failure */
 export const REBUILD_LAST_KEY = 'rebuild_last';
 

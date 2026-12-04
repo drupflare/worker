@@ -18,8 +18,10 @@ A Drupal 7 module whose machine name is also a Drupal 11 core module (`views`, `
 
 ```sh
 cd ~/drupflare/worker
-bun scripts/e2e/corpus/lane.ts --repo=panopoly --anachron=../anachron
+CORPUS_PLAN=paid bun scripts/e2e/corpus/lane.ts --repo=panopoly --anachron=../anachron
 ```
+
+Set `CORPUS_PLAN=paid`. The worker defaults to `PLAN=free`, and on a free-plan local site, delivering Panopoly's 71 modules drove the driver's daily rows meter past 100 percent and put the site into read-only mode. That happened in eight runs, at 171.9 to 213.8 percent, and the outbound http row names it. Each of those runs also logged 28 to 31 server errors, and its config import and cache rebuild rows failed without naming the guard. The one paid-plan run had no such note. The figure is the driver's own, read from the row note, and it was not checked against a named allowance.
 
 The native site lands in `native/panopoly` under `CORPUS_NATIVE_DIR` (the OS temp directory by default). The build downloads about 100 projects, and a rerun reuses the finished install. `--native-only` stops after the control.
 

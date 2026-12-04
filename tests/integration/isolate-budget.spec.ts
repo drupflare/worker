@@ -31,6 +31,28 @@ type Stats = {
 const stats = async (site: ServeDo): Promise<Stats> =>
 	(await (await site.fetch(new Request('https://do.local/__serve-stats'))).json()) as Stats;
 
+describe('the stats route on an object that has never served', () => {
+	it('boots no interpreter and counts no run', async () => {
+		const seen = await inObject(freshSite(), async (site) => {
+			const res = await site.fetch(new Request('https://do.local/__serve-stats'));
+			return {
+				status: res.status,
+				php: site.php,
+				body: (await res.json()) as {
+					governedRuns: number;
+					interpreterLane: string | null;
+					incarnation: { interpreter: unknown };
+				}
+			};
+		});
+		expect(seen.status).toBe(200);
+		expect(seen.php).toBeUndefined();
+		expect(seen.body.interpreterLane).toBeNull();
+		expect(seen.body.incarnation.interpreter).toBeNull();
+		expect(seen.body.governedRuns).toBe(0);
+	});
+});
+
 describe('the isolate budget the drop guard reads', () => {
 	it('reports the whole isolate as its parts, which nothing did before', async () => {
 		const seen = await inObject(freshSite(), async (site) => stats(site));

@@ -88,9 +88,9 @@ export function growthCapBytes(
 	arena?: number
 ): number | undefined {
 	const explicit = positiveBytes(env?.GROWTH_CAP_BYTES);
+	// the arena's declared maximum is a hard line; a cap past it would reach PHP's own out of memory
+	if (arena !== undefined) return explicit === undefined ? arena : Math.min(explicit, arena);
 	if (explicit !== undefined) return explicit;
-	// the memory is host-grown, so the arena this object holds is the cap: growth past it is refused
-	if (arena !== undefined) return arena;
 	if (String(env?.GROWTH_GOVERNOR ?? '') === '0') return undefined;
 	const headroom = positiveBytes(env?.GROWTH_HEADROOM_BYTES) ?? STEADY_HEADROOM_BYTES;
 	const set = env?.GROWTH_MARGIN_BYTES;
@@ -188,7 +188,10 @@ export function syncGrowthCap(site: GrowthSite): void {
 	// the front worker's repeat of a fully rolled-back refusal gets the fresh-attempt allowance
 	site.growthCap = cap !== undefined && site.growthRetry ? retryCap(site.env, cap) : cap;
 	const binary = site.php?.binary;
-	if (binary) retuneGrowthCap(binary, (site.growthExempt ?? 0) > 0 ? undefined : site.growthCap);
+	// an arena's maximum is the cap, so an exempt phase on one gains no memory and would only trade
+	// a refusal for an exit(1)
+	const exempt = (site.growthExempt ?? 0) > 0 && grantedArenaOf(site) === undefined;
+	if (binary) retuneGrowthCap(binary, exempt ? undefined : site.growthCap);
 }
 
 /** starts a phase the cap does not apply to; pair with {@link leaveGrowthExempt} */

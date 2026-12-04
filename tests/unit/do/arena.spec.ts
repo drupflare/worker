@@ -155,9 +155,12 @@ describe('the arena memory', () => {
 		expect(growthCapBytes(env({ ARENA_MIB: '80' }), ledger)).not.toBe(80 * MIB);
 	});
 
-	it('gives an explicit cap the last word', () => {
+	it('lets an explicit cap lower the arena cap but never raise it', () => {
+		expect(growthCapBytes(env({ GROWTH_CAP_BYTES: 70 * MIB }), ledger, 80 * MIB)).toBe(
+			70 * MIB
+		);
 		expect(growthCapBytes(env({ GROWTH_CAP_BYTES: 90 * MIB }), ledger, 80 * MIB)).toBe(
-			90 * MIB
+			80 * MIB
 		);
 	});
 

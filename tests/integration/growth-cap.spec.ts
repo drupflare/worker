@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import pristineGlue from '../../.interp/php8.5-worker.mjs';
 import pristineWasm from '../../.interp/php8.5.wasm';
+import { noteGrant } from '../../src/do/arena';
 import { PhpStatic } from '../../src/do/boot/php';
 import {
 	BOOT_LINEAR_BYTES,
@@ -665,6 +666,30 @@ describe('the phases the cap does not apply to', () => {
 		expect(site.growthCap).toBe(2 * MIB);
 	});
 
+	it('keep the cap on an exempt phase while the object holds an arena, and clamp an explicit cap to it', () => {
+		const memory = memoryOfPages(16);
+		const binary = {};
+		installGrowthCap(binary, memory, undefined, () => {});
+		const site: GrowthSite = { php: { binary }, env: env({ GROWTH_CAP_BYTES: 8 * MIB }) };
+		noteGrant(site, 2 * MIB);
+		const grows = () => {
+			try {
+				memory.grow(1);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		syncGrowthCap(site);
+		expect(site.growthCap).toBe(2 * MIB);
+		memory.grow(16);
+		expect(grows()).toBe(false);
+		enterGrowthExempt(site);
+		expect(grows()).toBe(false);
+		leaveGrowthExempt(site);
+		noteGrant(site, undefined);
+	});
+
 	it(
 		'let an owner route grow past the cap that refuses a page render, under the default',
 		async () => {
@@ -698,6 +723,66 @@ describe('the phases the cap does not apply to', () => {
 			expect(out.pageHeader).toBe('1');
 			expect(out.governed).toBe(1);
 			expect(out.exemptAfter).toBe(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	// /__updb and /__sql are object routes too, but the exempt-path test above does not list them
+	const OWNER_ROUTES = ['/__enable', '/__modify', '/__firstrun', '/__restore', '/__fill'];
+
+	it.each(OWNER_ROUTES)(
+		'end %s in a governed refusal when its arena cannot hold the run, not in exit(1)',
+		async (path) => {
+			const refused = await inObject(freshSite(), async (site: ServeDo) => {
+				// the boot clears the grant, so it is set once the interpreter is up
+				takeSpareMemory();
+				await site.ensurePhp();
+				const cap = site.heapNow() + 8 * MIB;
+				noteGrant(site, cap);
+				return withVars(site, { GROWTH_CAP_BYTES: String(cap) }, async () => {
+					site.handle = async () => {
+						await site.run(OVER_CAP);
+						return new Response('grew');
+					};
+					const res = await site.fetch(request(path));
+					return {
+						status: res.status,
+						header: res.headers.get(GROWTH_REFUSED_HEADER),
+						body: await res.text(),
+						governed: site.governedRuns ?? 0,
+						refusals: site.growthRefusals ?? 0,
+						exemptAfter: site.growthExempt,
+						phpDropped: site.php === undefined
+					};
+				});
+			});
+			expect(refused.status).toBe(503);
+			expect(refused.header).toBe('1');
+			expect(refused.governed).toBe(1);
+			expect(refused.refusals).toBeGreaterThanOrEqual(1);
+			expect(refused.exemptAfter).toBe(0);
+			expect(refused.phpDropped).toBe(true);
+			expect(refused.body).not.toContain('Program terminated');
+
+			// same route and cap, no arena: the exempt phase lifts the cap, so it grows
+			const grew = await inObject(freshSite(), async (site: ServeDo) => {
+				takeSpareMemory();
+				await site.ensurePhp();
+				const cap = site.heapNow() + 8 * MIB;
+				return withVars(site, { GROWTH_CAP_BYTES: String(cap) }, async () => {
+					site.handle = async () => {
+						await site.run(OVER_CAP);
+						return new Response('grew');
+					};
+					const res = await site.fetch(request(path));
+					return {
+						status: res.status,
+						body: await res.text(),
+						governed: site.governedRuns ?? 0
+					};
+				});
+			});
+			expect(grew).toEqual({ status: 200, body: 'grew', governed: 0 });
 		},
 		REQUEST_TIMEOUT
 	);

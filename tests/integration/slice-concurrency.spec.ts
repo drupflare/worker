@@ -1,16 +1,27 @@
+import { AsyncResource } from 'node:async_hooks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { admissionStats, admit, resetAdmissionForTest } from '../../src/do/admission';
+import { ownerHash } from '../../src/do/arena';
 import { takeSpareMemory } from '../../src/do/isolate';
 import { advanceRebuild, REBUILD_JOB } from '../../src/do/rebuild';
+import {
+	LEASE_FREE_ROUTES,
+	OWN_HANDLING_ROUTES,
+	SELF_GUARDED_ROUTES
+} from '../../src/do/route-gates';
+import { ROUTES } from '../../src/do/routes/index';
+import { acquireLease, releaseLease } from '../../src/do/slice-lease';
+import { busyGates } from '../../src/do/stats';
 import { advanceStepJob } from '../../src/do/stepper';
 import { elasticArm } from '../../src/runtime/elastic-binary-call';
 import { differing, digestTables } from '../helpers/db-digest';
-import { freshSite, inObject, type ServeDo } from '../helpers/serve-do';
+import { freshSite, inObject, queuePath, type ServeDo, tick } from '../helpers/serve-do';
 
 const REQUEST_TIMEOUT = 900_000;
 const CHAINS = 20;
 // the deployed sync took 2.7 to 3.6 s; the local stand-in holds the slice in the same await
 const WINDOW_MS = 150;
-// events land on one of the first markAttempt parks, which every two-step paged chain reaches
+// events land on one of the first awaited syncs after a slice runs PHP
 const PARKS = 4;
 const PLAN = ['a', 'b'];
 const PAGED: Record<string, string> = {
@@ -185,11 +196,14 @@ async function run(stub: DurableObjectStub, events: Event[]) {
 		let count = 0;
 		const storage = (site as unknown as { storage: Syncable }).storage;
 		const real = storage.sync.bind(storage);
+		// timers made here belong to no slice, as a second invocation's would not
+		const outside = new AsyncResource('inject');
 		storage.sync = async () => {
-			// the attempt row's sync is the one called from markAttempt; the post-slice sync is not
+			// the attempt row's sync runs in the background and holds nothing; the awaited syncs
+			// after the slice's PHP are where a second invocation can reach a held slice
 			const attempt = /markAttempt/.test(new Error().stack ?? '');
 			await real();
-			if (!attempt) return sleep(WINDOW_MS);
+			if (attempt) return;
 			const n = ++count;
 			const php = host(site).php;
 			const mine = events.filter((e) => e.park === n);
@@ -197,7 +211,9 @@ async function run(stub: DurableObjectStub, events: Event[]) {
 				mine.map(
 					(e) =>
 						new Promise<Fired>((resolve) =>
-							setTimeout(() => resolve(fire(site, e.call)), e.at)
+							outside.runInAsyncScope(() =>
+								setTimeout(() => resolve(fire(site, e.call)), e.at)
+							)
 						)
 				)
 			);
@@ -267,7 +283,7 @@ const EXPECT_CALL: Record<CallId, Partial<Fired>> = {
 	1: { ok: true, value: { status: 202, busy: true } },
 	2: { ok: true, value: 'busy' },
 	3: { ok: true },
-	4: { ok: false, error: expect.stringMatching(/^SliceInterpreterLost: /) },
+	4: { ok: true },
 	5: { ok: true, value: { status: 202, body: { busy: true } } },
 	6: { ok: true, value: { status: 200 } }
 };
@@ -293,7 +309,7 @@ describe('paged slices under concurrent invocations on one object', () => {
 				chains: 0,
 				chosen: 0,
 				fired: 0,
-				retriedSlices: 0,
+				deferredDrops: 0,
 				busyAnswers: 0,
 				boots: {} as Record<string, number>
 			};
@@ -328,10 +344,11 @@ describe('paged slices under concurrent invocations on one object', () => {
 				for (const p of got.parks) {
 					const dropped = p.fired.some((f) => f.call === 3 || f.call === 4);
 					expect(p.had, `${where} park ${p.n} had no interpreter`).toBe(true);
+					// a drop from a second invocation waits for the lease, so the slice keeps its own
 					expect(
 						p.kept,
-						`${where} park ${p.n} kept interpreter; fired ${JSON.stringify(p.fired)}`
-					).toBe(!dropped);
+						`${where} park ${p.n} lost its interpreter; fired ${JSON.stringify(p.fired)}`
+					).toBe(true);
 					for (const f of p.fired) {
 						expect(f, `${where} park ${p.n} call ${f.call}`).toMatchObject(
 							EXPECT_CALL[f.call]
@@ -344,28 +361,249 @@ describe('paged slices under concurrent invocations on one object', () => {
 					p.fired.some((f) => f.call === 3 || f.call === 4)
 				).length;
 				const lost = got.outcomes.filter((o) => o.state === 'more' && o.why === 'lost');
-				expect(lost.length, `${where} lost outcomes`).toBe(droppedParks);
+				expect(lost.length, `${where} lost outcomes`).toBe(0);
+				const performed = lines.filter((t) => t['at'] === 'php-drop-performed').length;
+				expect(performed, `${where} drops performed at release`).toBe(droppedParks);
 
 				const { buckets, outside } = sliceBuckets(lines);
 				expect(outside, `${where} boots outside a slice`).toBe(0);
 				for (const b of buckets) {
-					expect(b.boots, `${where} boots in one slice`).toBeLessThanOrEqual(1);
-					if (!b.lost) expect(b.boots, `${where} boots in a kept slice`).toBe(1);
+					expect(b.boots, `${where} boots in one slice`).toBe(1);
 					const key = `${b.lost ? 'lost' : 'kept'}:${b.boots}`;
 					summary.boots[key] = (summary.boots[key] ?? 0) + 1;
 				}
-				expect(buckets.filter((b) => b.lost).length, `${where} lost slices`).toBe(
-					droppedParks
-				);
+				expect(buckets.filter((b) => b.lost).length, `${where} lost slices`).toBe(0);
 
 				summary.chains += 1;
 				summary.chosen += events.length;
 				summary.fired += firedAll.length;
-				summary.retriedSlices += lost.length;
+				summary.deferredDrops += performed;
 			}
 			spy.mockRestore();
 			console.log(`L5 summary ${JSON.stringify(summary)}`);
 		},
 		REQUEST_TIMEOUT
 	);
+});
+
+const phpish = (site: ServeDo) =>
+	site as unknown as { runJson(code: string): Promise<unknown>; parkState(): Promise<unknown> };
+const alarmish = (site: ServeDo) =>
+	site as unknown as {
+		alarm(): Promise<unknown>;
+		setAlarmAt(ms: number, exact?: boolean): Promise<void>;
+		storage: { getAlarm(): Promise<number | null> };
+	};
+
+describe('owner routes and alarms wait for a held lease', () => {
+	beforeEach(() => {
+		resetAdmissionForTest();
+	});
+	afterEach(() => {
+		resetAdmissionForTest();
+		vi.restoreAllMocks();
+	});
+
+	it('answers a route that may run PHP busy under a lease, and runs nothing', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			setUp(site);
+			const lease = acquireLease(site as never)!;
+			const sentinel = {};
+			host(site).php = sentinel;
+			const runJson = vi.spyOn(phpish(site), 'runJson');
+			try {
+				const res = await site.fetch(new Request('https://do.local/__php'));
+				expect(res.status).toBe(503);
+				expect(res.headers.get('x-cfw-busy')).toBe('slice');
+				expect(runJson).not.toHaveBeenCalled();
+				expect(host(site).php).toBe(sentinel);
+			} finally {
+				releaseLease(site as never, lease);
+				host(site).php = undefined;
+			}
+		});
+	});
+
+	it('answers a lease-free route and the stats read while a lease is held', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			setUp(site);
+			const lease = acquireLease(site as never)!;
+			const before = busyGates.lease;
+			try {
+				const deployment = await site.fetch(new Request('https://do.local/__deployment'));
+				expect(deployment.status).toBe(200);
+				const stats = await site.fetch(new Request('https://do.local/__serve-stats'));
+				expect(stats.status).toBe(200);
+				expect(busyGates.lease).toBe(before);
+			} finally {
+				releaseLease(site as never, lease);
+			}
+		});
+	});
+
+	it('runs no PHP for the stats read, probe or exec, while a lease is held', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			setUp(site);
+			const lease = acquireLease(site as never)!;
+			const sentinel = {};
+			host(site).php = sentinel;
+			const runJson = vi.spyOn(phpish(site), 'runJson');
+			const probe = vi.spyOn(phpish(site), 'parkState');
+			try {
+				const res = await site.fetch(new Request('https://do.local/__serve-stats?exec=1'));
+				expect(res.status).toBe(200);
+				expect(runJson).not.toHaveBeenCalled();
+				expect(probe).not.toHaveBeenCalled();
+				expect(host(site).php).toBe(sentinel);
+			} finally {
+				releaseLease(site as never, lease);
+				host(site).php = undefined;
+			}
+		});
+	});
+
+	it('leaves the advance route its own busy answer under a lease', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			setUp(site);
+			const lease = acquireLease(site as never)!;
+			try {
+				const res = await site.fetch(
+					new Request('https://do.local/__rebuild?kind=container')
+				);
+				expect(res.status).toBe(202);
+				expect(res.headers.get('x-cfw-busy')).toBeNull();
+				expect(await res.json()).toMatchObject({ busy: true, poll: '/__rebuild' });
+			} finally {
+				releaseLease(site as never, lease);
+			}
+		});
+	});
+
+	it('refuses a stepped slice while another holds the isolate slot, and gives its lease back', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			setUp(site);
+			let open!: () => void;
+			const held = admit('other', () => new Promise<void>((resolve) => (open = resolve)), {
+				waitMs: 5_000
+			});
+			const plan = vi.fn().mockRejectedValue(new Error('ran'));
+			try {
+				// flag off, control: the slot is not consulted and the job runs
+				delete vars(site).KEEL_ADMISSION;
+				await expect(
+					advanceStepJob(site as never, 'probe', plan, () => '')
+				).rejects.toThrow('ran');
+				expect(plan).toHaveBeenCalledTimes(1);
+
+				vars(site).KEEL_ADMISSION = '1';
+				vars(site).KEEL_ADMISSION_WAIT_MS = '30';
+				const out = await advanceStepJob(site as never, 'probe', plan, () => '');
+				expect(out).toEqual({ state: 'busy' });
+				expect(plan).toHaveBeenCalledTimes(1);
+				expect((site as unknown as { sliceLease?: unknown }).sliceLease).toBeUndefined();
+			} finally {
+				open();
+				await held;
+				resetAdmissionForTest();
+			}
+		});
+	});
+
+	it('queues a second owner route behind the admission slot only when KEEL_ADMISSION is on', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			setUp(site);
+			const spy = vi.spyOn(phpish(site), 'runJson').mockResolvedValue({});
+
+			// flag off, control: both run, and nothing is queued at admission
+			delete vars(site).KEEL_ADMISSION;
+			let open!: () => void;
+			let blocked = new Promise<void>((resolve) => (open = resolve));
+			spy.mockImplementationOnce(async () => {
+				await blocked;
+				return {};
+			});
+			const offA = site.fetch(new Request('https://do.local/__php'));
+			const offB = site.fetch(new Request('https://do.local/__php'));
+			await tick(20);
+			expect(admissionStats()).toMatchObject({ admitted: 0, depth: 0 });
+			open();
+			expect((await offA).status).toBe(200);
+			expect((await offB).status).toBe(200);
+
+			// flag on: the second waits at admission while the first holds the slot
+			vars(site).KEEL_ADMISSION = '1';
+			vars(site).KEEL_ADMISSION_WAIT_MS = '5000';
+			blocked = new Promise<void>((resolve) => (open = resolve));
+			spy.mockImplementationOnce(async () => {
+				await blocked;
+				return {};
+			});
+			const onA = site.fetch(new Request('https://do.local/__php'));
+			const onB = site.fetch(new Request('https://do.local/__php'));
+			await tick(20);
+			expect(admissionStats()).toMatchObject({ depth: 1, heldBy: 'route:/__php' });
+			open();
+			expect((await onA).status).toBe(200);
+			expect((await onB).status).toBe(200);
+			expect(admissionStats()).toMatchObject({ admitted: 2, depth: 0 });
+		});
+	});
+
+	it('refuses an owner route that waits past KEEL_ADMISSION_WAIT_MS, naming the holder by hash', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			setUp(site);
+			vars(site).KEEL_ADMISSION = '1';
+			vars(site).KEEL_ADMISSION_WAIT_MS = '20';
+			let open!: () => void;
+			const blocked = new Promise<void>((resolve) => (open = resolve));
+			const spy = vi.spyOn(phpish(site), 'runJson').mockResolvedValue({});
+			spy.mockImplementationOnce(async () => {
+				await blocked;
+				return {};
+			});
+			const first = site.fetch(new Request('https://do.local/__php'));
+			await tick(5);
+			const refused = await site.fetch(new Request('https://do.local/__php'));
+			expect(refused.status).toBe(503);
+			expect(refused.headers.get('x-cfw-busy')).toBe('admission');
+			const body = (await refused.json()) as { heldBy: string };
+			expect(body.heldBy).toBe(ownerHash('route:/__php'));
+			expect(JSON.stringify(body)).not.toContain('route:');
+			open();
+			expect((await first).status).toBe(200);
+			expect(admissionStats().rejected).toBe(1);
+		});
+	});
+
+	it('skips an alarm that fires under a lease: no PHP runs and the alarm moves to a short re-arm', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			setUp(site);
+			// queued work, so an unskipped firing has a fill to run
+			queuePath(site, '/alarm-probe', { arm: false });
+			const far = Date.now() + 3_600_000;
+			await alarmish(site).setAlarmAt(far, true);
+			const lease = acquireLease(site as never)!;
+			const sentinel = {};
+			host(site).php = sentinel;
+			const runJson = vi.spyOn(phpish(site), 'runJson');
+			try {
+				await alarmish(site).alarm();
+				expect(runJson).not.toHaveBeenCalled();
+				expect(host(site).php).toBe(sentinel);
+				const armed = await alarmish(site).storage.getAlarm();
+				expect(armed).not.toBeNull();
+				expect(armed as number).toBeLessThan(far);
+				expect(armed as number).toBeLessThanOrEqual(Date.now() + 2_000);
+			} finally {
+				releaseLease(site as never, lease);
+				host(site).php = undefined;
+			}
+		});
+	});
+
+	it('names only routes the table holds in each exemption list', () => {
+		for (const name of [...SELF_GUARDED_ROUTES, ...OWN_HANDLING_ROUTES, ...LEASE_FREE_ROUTES]) {
+			expect(Object.hasOwn(ROUTES, name), name).toBe(true);
+		}
+	});
 });

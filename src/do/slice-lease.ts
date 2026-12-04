@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 /** an interpreter a slice booted is gone, and a replacement would boot over the old one's state */
 export class SliceInterpreterLost extends Error {
 	constructor(readonly detail: string) {
@@ -14,18 +16,51 @@ export interface SliceLease {
 	since: number;
 	/** true from the slice's boot to the slice's end; a cold boot by anyone in that span is refused */
 	bound: boolean;
+	/** the first caller whose drop of the interpreter was deferred to the lease's release */
+	dropAfter?: string;
 }
 
 /** what a lease needs from the object */
 export interface LeaseHost {
 	sliceLease?: SliceLease;
 	php?: unknown;
+	/** drops the interpreter; the lease may defer it */
+	dropInterpreter?(): void;
 }
 
 /** a lease this old belongs to an invocation that hung; the object's own limits end it sooner */
 export const LEASE_MAX_MS = 5 * 60_000;
 
 let nextId = 0;
+
+const holder = new AsyncLocalStorage<SliceLease>();
+
+/** runs `fn` as the holder of `lease`, so the drops it makes are not deferred */
+export function runAsHolder<T>(lease: SliceLease, fn: () => Promise<T>): Promise<T> {
+	return holder.run(lease, fn);
+}
+
+/** whether the code running now belongs to the holder of the object's live lease */
+export function isHolder(host: LeaseHost): boolean {
+	const lease = host.sliceLease;
+	return lease !== undefined && holder.getStore() === lease;
+}
+
+/** records a non-holder's drop for the lease's release; false when the drop may happen now */
+export function deferDrop(host: LeaseHost, caller: string): boolean {
+	if (!leaseHeld(host) || isHolder(host)) return false;
+	host.sliceLease!.dropAfter ??= caller;
+	return true;
+}
+
+/** the 503 a route answers while a stepped slice holds the interpreter; undefined when none does */
+export function busyIfSliceRunning(host: LeaseHost): Response | undefined {
+	if (!leaseHeld(host)) return undefined;
+	return Response.json(
+		{ ok: false, error: 'busy', how: 'a stepped job slice holds the interpreter; retry' },
+		{ status: 503, headers: { 'retry-after': '5', 'x-cfw-busy': 'slice' } }
+	);
+}
 
 /** takes the lease, or answers undefined when another invocation holds a live one */
 export function acquireLease(host: LeaseHost): SliceLease | undefined {
@@ -36,9 +71,17 @@ export function acquireLease(host: LeaseHost): SliceLease | undefined {
 	return lease;
 }
 
-/** gives the lease back; a holder that was replaced as stale does not clear its successor's */
-export function releaseLease(host: LeaseHost, lease: SliceLease): void {
-	if (host.sliceLease === lease) host.sliceLease = undefined;
+/**
+ * Gives the lease back and performs a drop deferred to it. Returns the caller of that drop, or
+ * undefined. A holder that was replaced as stale does not clear its successor's, and its deferred
+ * drop is not performed.
+ */
+export function releaseLease(host: LeaseHost, lease: SliceLease): string | undefined {
+	if (host.sliceLease !== lease) return undefined;
+	host.sliceLease = undefined;
+	if (lease.dropAfter === undefined) return undefined;
+	host.dropInterpreter?.();
+	return lease.dropAfter;
 }
 
 /** whether a live lease is held, which a route that would drop or replace the interpreter checks */

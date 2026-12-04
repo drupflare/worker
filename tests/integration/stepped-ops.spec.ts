@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { enterGrowthExempt, leaveGrowthExempt } from '../../src/do/growth/cap';
+import { acquireLease } from '../../src/do/slice-lease';
 import {
 	DEFAULT_MODULE_COST_MS,
 	ENABLE_PLAN_PHP,
@@ -499,6 +500,40 @@ describe('a module enable that runs a step at a time', () => {
 			expect(out.statuses.at(-1)).toBe(200);
 			expect(out.body['ok']).toBe(true);
 			expect(out.body['next']).toBeUndefined();
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'answers an enable poll as a running job while a slice holds the lease, before any drop',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+				const lease = acquireLease(site as never);
+				expect(lease).toBeDefined();
+				const before = (site as unknown as { php?: unknown }).php;
+				const poll = await site.fetch(
+					new Request('https://do.local/__enable?module=token')
+				);
+				const verify = await site.fetch(new Request('https://do.local/__enable?verify=1'));
+				return {
+					poll: {
+						status: poll.status,
+						body: (await poll.json()) as Record<string, unknown>
+					},
+					verify: verify.status,
+					kept: (site as unknown as { php?: unknown }).php === before
+				};
+			});
+			expect(out.poll.status).toBe(202);
+			expect(out.poll.body).toMatchObject({
+				ok: true,
+				done: false,
+				busy: true,
+				job: 'token'
+			});
+			expect(out.verify).toBe(409);
+			expect(out.kept).toBe(true);
 		},
 		REQUEST_TIMEOUT
 	);

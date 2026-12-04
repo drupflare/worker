@@ -2,6 +2,7 @@ import { encode } from '@drupflare/durabledb/codec';
 import { describe, expect, it } from 'vitest';
 import { SHIPPING_STEP } from '../../scripts/measure/growth/glue';
 import { INITIAL_BYTES } from '../../scripts/measure/initial/pages';
+import { memoryOf as governedMemory } from '../../src/do/growth/cap';
 import { acquireLease, releaseLease } from '../../src/do/slice-lease';
 import { renderPage } from '../../src/drupal/php/site';
 import { writeCursor, type StoredCursor } from '../../src/ops/cron';
@@ -1119,6 +1120,29 @@ describe('a boot after a drop instantiates into the dropped memory instead of be
  * run, so a fragment that never armed a reply prints no JSON and the interpreter stays. Only a
  * stale pin, whose instance runs nothing afterwards, is dropped.
  */
+describe('a deferred drop keeps the holder governed', () => {
+	it('leaves the holder memory capped after a non-holder drop is deferred', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			const obj = site as unknown as SitePhpDurableObject;
+			await obj.ensurePhp();
+			const memory = governedMemory(obj.php!.binary as object)!;
+			const lease = acquireLease(obj)!;
+			obj.dropInterpreter();
+			expect(obj.php).toBeDefined();
+			expect(() => memory.grow(1_000_000)).toThrow(/byte cap/);
+			releaseLease(obj, lease);
+			expect(obj.php).toBeUndefined();
+			let released = '';
+			try {
+				memory.grow(1_000_000);
+			} catch (e) {
+				released = String(e);
+			}
+			expect(released, 'the release left the cap on').not.toMatch(/byte cap/);
+		});
+	});
+});
+
 describe('a request that ends in exit()', () => {
 	const harness = (body: string) => `<?php ${body}`;
 	const OK = harness('echo json_encode(["ok" => true]);');

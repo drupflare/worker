@@ -484,6 +484,25 @@ export async function enable(
 	if (!wantVerify && rebuildJob(site) !== undefined) {
 		return jsonError('a rebuild job is open; finish or abandon it at /__rebuild first', 409);
 	}
+	// a slice owns the interpreter: answer as a poll of a running job, before any drop or PHP
+	if (leaseHeld(site) && url.searchParams.get('abandon') !== '1') {
+		if (wantVerify || name === '') {
+			return Response.json(
+				{ ok: false, error: 'a slice is running; try again' },
+				{ status: 409 }
+			);
+		}
+		return Response.json(
+			{
+				ok: true,
+				done: false,
+				busy: true,
+				job: name,
+				poll: `/__enable?module=${encodeURIComponent(name)}`
+			},
+			{ status: 202, headers: { 'retry-after': '2' } }
+		);
+	}
 	// the owner's way out of a job that cannot continue: the job and any checkpoint go, and the
 	// rows the finished slices wrote stay
 	if (!wantVerify && url.searchParams.get('abandon') === '1') {

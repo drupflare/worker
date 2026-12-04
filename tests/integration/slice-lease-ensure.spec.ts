@@ -3,9 +3,13 @@ import { runContinued, type ContinuedStep } from '../../src/do/continuation';
 import {
 	acquireLease,
 	bindLease,
+	busyIfSliceRunning,
 	LEASE_MAX_MS,
+	releaseLease,
+	runAsHolder,
 	SliceInterpreterLost,
-	unbindLease
+	unbindLease,
+	type LeaseHost
 } from '../../src/do/slice-lease';
 import type { SitePhpDurableObject } from '../../src/site-do';
 import { freshSite, inObject, type ServeDo } from '../helpers/serve-do';
@@ -87,5 +91,78 @@ describe('a cold boot against the slice lease', () => {
 			expect(attempted).toBe(1);
 			expect(obj.sliceLease?.bound).toBe(false);
 		});
+	});
+});
+
+describe('only the lease holder drops the interpreter', () => {
+	it('defers a drop from outside the holder, and releasing the lease performs it', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			const obj = owner(site);
+			await obj.ensurePhp();
+			const lease = acquireLease(obj)!;
+			obj.dropInterpreter();
+			expect(obj.php).toBeDefined();
+			expect(lease.dropAfter).toBe('dropInterpreter');
+			releaseLease(obj, lease);
+			expect(obj.php).toBeUndefined();
+		});
+	});
+
+	it('drops at once inside the holder', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			const obj = owner(site);
+			await obj.ensurePhp();
+			const lease = acquireLease(obj)!;
+			await runAsHolder(lease, async () => {
+				obj.dropInterpreter();
+			});
+			expect(obj.php).toBeUndefined();
+			expect(lease.dropAfter).toBeUndefined();
+			releaseLease(obj, lease);
+		});
+	});
+
+	it('defers a direct assignment of undefined from outside the holder', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			const obj = owner(site);
+			await obj.ensurePhp();
+			const lease = acquireLease(obj)!;
+			obj.php = undefined;
+			expect(obj.php).toBeDefined();
+			expect(lease.dropAfter).toMatch(/\S/);
+			releaseLease(obj, lease);
+			expect(obj.php).toBeUndefined();
+		});
+	});
+
+	it('drops at once with no lease held', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			const obj = owner(site);
+			await obj.ensurePhp();
+			obj.dropInterpreter();
+			expect(obj.php).toBeUndefined();
+			await obj.ensurePhp();
+			obj.php = undefined;
+			expect(obj.php).toBeUndefined();
+		});
+	});
+});
+
+describe('the busy answer for a held slice', () => {
+	it('answers 503 with a retry hint only while a live lease is held', async () => {
+		const host: LeaseHost = {};
+		expect(busyIfSliceRunning(host)).toBeUndefined();
+		acquireLease(host);
+		const res = busyIfSliceRunning(host)!;
+		expect(res.status).toBe(503);
+		expect(res.headers.get('retry-after')).toBe('5');
+		expect(res.headers.get('x-cfw-busy')).toBe('slice');
+		expect(await res.json()).toEqual({
+			ok: false,
+			error: 'busy',
+			how: 'a stepped job slice holds the interpreter; retry'
+		});
+		host.sliceLease = { id: 0, since: Date.now() - LEASE_MAX_MS - 1, bound: false };
+		expect(busyIfSliceRunning(host)).toBeUndefined();
 	});
 });

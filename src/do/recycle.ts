@@ -4,7 +4,7 @@ import { memoryOf, releaseGrowthCap } from './growth/cap';
 import type { RecycleHost } from './host';
 import { isolateAboveBytes, recycleAboveBytes } from './isolate';
 import { lazyMountBytes } from './lazy-mount';
-import { leaseHeld } from './slice-lease';
+import { deferDrop, leaseHeld } from './slice-lease';
 import type { Row } from './types';
 
 /**
@@ -48,6 +48,7 @@ export function oversized(host: RecycleHost): boolean {
  * would be lost).
  */
 export function dropInterpreter(host: RecycleHost): void {
+	if (deferDrop(host, 'dropInterpreter')) return;
 	if (!host.php?.binary) return;
 	// a one-shot interpreter's writes are judged as it goes
 	host.php.mysql?.endRun?.();

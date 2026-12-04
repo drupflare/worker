@@ -3,6 +3,8 @@ import { parseJsonReply } from '../ops/json-reply';
 import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
 import { isModuleName } from '../util/php';
+import { firstRow } from '../util/sql';
+import { admissionOn, admissionWaitMs, admit } from './admission';
 import {
 	continuationEnabled,
 	ContinuationFailed,
@@ -23,8 +25,8 @@ import { elasticConfig } from './elastic';
 import { GrowthRefused, syncGrowthCap } from './growth/cap';
 import { keelTrace } from './keel-trace';
 import { STEP_JOB_KEY } from './keys';
-import { acquireLease, releaseLease, SliceInterpreterLost } from './slice-lease';
-import type { Payload } from './types';
+import { acquireLease, releaseLease, runAsHolder, SliceInterpreterLost } from './slice-lease';
+import type { Payload, Row } from './types';
 
 /**
  * What `STEPPED_OPS` asks for: `0` never steps, `always` steps every operation, anything else
@@ -195,7 +197,45 @@ export function abandonStepJob(site: SitePhpDurableObject, reason: string): void
 	site.storage.transactionSync(() => {
 		pruneCheckpoints(site);
 		clearStepJob(site);
+		releaseOrphanLocks(site);
 	});
+}
+
+/**
+ * Deletes the lock rows an abandoned job left and returns how many; persistent locks carry a
+ * far-future expiry and stay.
+ */
+export function releaseOrphanLocks(site: SitePhpDurableObject): number {
+	const present = site.sql
+		.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'semaphore'")
+		.toArray();
+	if (present.length === 0) return 0;
+	// at abandon no PHP of the job runs, so no lock row belongs to a live run
+	const cutoff = site.nowMs() / 1000 + 86_400;
+	const count = site.sql.exec<Row<{ n: number }>>(
+		'SELECT COUNT(*) AS n FROM semaphore WHERE expire < ?',
+		cutoff
+	);
+	const released = Number(firstRow(count)?.n ?? 0);
+	site.sql.exec('DELETE FROM semaphore WHERE expire < ?', cutoff);
+	keelTrace(site, 'locks-released', { count: released });
+	return released;
+}
+
+/** starts a sync the slice does not wait for; a failure is noted, never thrown into the slice */
+function syncInBackground(site: SitePhpDurableObject, what: string): void {
+	const p = site.storage.sync().then(
+		() => keelTrace(site, `${what}-synced`, {}),
+		(e) => {
+			site.noteError(`${what}-sync`, e);
+			keelTrace(site, `${what}-sync-failed`, { error: errorMessage(e) });
+		}
+	);
+	try {
+		site.ctx.waitUntil(p);
+	} catch {
+		// the sync still runs; only the isolate's hold on it is missing
+	}
 }
 
 // a RuntimeError is a trap in the interpreter; the slice that hit it is retried, not abandoned
@@ -223,7 +263,8 @@ export async function advanceStepJob(
 	name: string,
 	plan: () => Promise<string[]>,
 	fragment: (step: string) => string,
-	prepare?: string
+	prepare?: string,
+	options?: { acceptAny?: boolean }
 ): Promise<StepOutcome> {
 	const lease = acquireLease(site);
 	if (!lease) {
@@ -231,9 +272,19 @@ export async function advanceStepJob(
 		return { state: 'busy' };
 	}
 	try {
-		return await runStepJob(site, name, plan, fragment, prepare);
+		const slice = () =>
+			runAsHolder(lease, () => runStepJob(site, name, plan, fragment, prepare, options));
+		if (!admissionOn(site.env)) return await slice();
+		// the lease is taken first so two waiting slices of one object cannot queue behind each other
+		const admission = await admit(`slice:${name}`, slice, {
+			waitMs: admissionWaitMs(site.env)
+		});
+		if (admission.admitted) return admission.value;
+		keelTrace(site, 'admission-busy', { waitedMs: admission.waitedMs });
+		return { state: 'busy' };
 	} finally {
-		releaseLease(site, lease);
+		const dropped = releaseLease(site, lease);
+		if (dropped !== undefined) keelTrace(site, 'php-drop-performed', { caller: dropped });
 	}
 }
 
@@ -256,13 +307,15 @@ export async function advanceStepJob(
  * @param fragment - the PHP one step runs
  * @param prepare - PHP a first slice on a fresh paged interpreter runs before the step, the way the
  *   caller prepared the flat interpreter the step would otherwise have found resident
+ * @param options - `acceptAny` takes a step's reply without `ok: true` as its result (a render's reply)
  */
 async function runStepJob(
 	site: SitePhpDurableObject,
 	name: string,
 	plan: () => Promise<string[]>,
 	fragment: (step: string) => string,
-	prepare?: string
+	prepare?: string,
+	options?: { acceptAny?: boolean }
 ): Promise<StepOutcome> {
 	let job = readStepJob(site, name);
 	if (!job) {
@@ -325,7 +378,7 @@ async function runStepJob(
 		// the step's reply commits with its cursor; a checkpoint that outlived the step goes with it
 		const finish = (program: string) => {
 			const reply = parseJsonReply(program);
-			if (reply['ok'] !== true) throw new StepFailed(reply);
+			if (!options?.acceptAny && reply['ok'] !== true) throw new StepFailed(reply);
 			last = reply;
 			const added = Array.isArray(reply['added']) ? (reply['added'] as string[]) : [];
 			if (before.cont) pruneCheckpoints(site);
@@ -384,7 +437,7 @@ async function runStepJob(
 							},
 							markAttempt: async (attempt) => {
 								site.metaSet(STEP_JOB_KEY, JSON.stringify({ ...before, attempt }));
-								await site.storage.sync();
+								syncInBackground(site, 'attempt');
 							},
 							onFinish: finish,
 							onCut: (cont) => {

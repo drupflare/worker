@@ -11,7 +11,7 @@ import {
 	SliceInterpreterLost,
 	type LeaseHost
 } from '../../src/do/slice-lease';
-import { advanceStepJob, clearStepJob, type StepJob } from '../../src/do/stepper';
+import { abandonStepJob, advanceStepJob, clearStepJob, type StepJob } from '../../src/do/stepper';
 import { elasticArm } from '../../src/runtime/elastic-binary-call';
 import { differing, digestTables } from '../helpers/db-digest';
 import { freshSite, inObject, type ServeDo } from '../helpers/serve-do';
@@ -365,6 +365,118 @@ describe('the rebuild job on a lost or failed slice', () => {
 		},
 		REQUEST_TIMEOUT
 	);
+});
+
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Holds the attempt's own sync: the first sync that runs while the attempt row is stored returns a
+ * promise the test releases, or rejects with `fail`. Every other sync is the real one.
+ */
+function attemptSync(site: ServeDo, fail?: Error) {
+	const real = site.storage.sync.bind(site.storage);
+	const held = {
+		row: undefined as StepJob['attempt'],
+		settled: false,
+		release: () => {}
+	};
+	vi.spyOn(site.storage, 'sync').mockImplementation(() => {
+		const raw = site.metaGet(STEP_JOB_KEY);
+		const attempt = raw ? (JSON.parse(raw) as StepJob).attempt : undefined;
+		if (!attempt || held.row) return real();
+		held.row = attempt;
+		if (fail) return Promise.reject(fail);
+		return new Promise<void>((resolve) => {
+			held.release = resolve;
+		}).then(() => {
+			held.settled = true;
+		});
+	});
+	return held;
+}
+
+describe('the attempt row does not hold the slice start', () => {
+	it('starts the slice while the attempt sync is pending, with the row already stored', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			probe(site);
+			const held = attemptSync(site);
+			const advance = advanceStepJob(
+				asSite(site),
+				'op',
+				async () => ['a'],
+				(s) => rec(s)
+			);
+			const early = await Promise.race([
+				advance.then(() => 'finished' as const),
+				delay(3_000).then(() => 'blocked' as const)
+			]);
+			const pending = !held.settled;
+			held.release();
+			const outcome = await advance;
+			expect(early, 'the slice waited for the attempt sync').toBe('finished');
+			expect(pending, 'the attempt sync resolved before the slice ended').toBe(true);
+			expect(held.row, 'the attempt row was not stored at the sync').toMatchObject({ k: 1 });
+			expect(outcome.state).toBe('done');
+		});
+	});
+
+	it('does not throw out of the slice when the attempt sync rejects, and notes the error', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			probe(site);
+			const noted = vi.spyOn(
+				site as unknown as { noteError(where: string, e: unknown): void },
+				'noteError'
+			);
+			attemptSync(site, new Error('disk full'));
+			const outcome = await advanceStepJob(
+				asSite(site),
+				'op',
+				async () => ['a'],
+				(s) => rec(s)
+			);
+			await delay(0);
+			expect(outcome.state).toBe('done');
+			expect(noted.mock.calls[0]?.[0]).toBe('attempt-sync');
+			expect(String(noted.mock.calls[0]?.[1])).toContain('disk full');
+		});
+	});
+});
+
+describe('an abandoned job releases the locks it held', () => {
+	const DAY = 86_400;
+
+	it('deletes a lock about to expire and keeps a persistent one', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			probe(site);
+			const now = site.nowMs() / 1000;
+			site.sql.exec(
+				'CREATE TABLE IF NOT EXISTS semaphore (name TEXT PRIMARY KEY, value TEXT, expire REAL)'
+			);
+			site.sql.exec('DELETE FROM semaphore');
+			site.sql.exec(
+				"INSERT INTO semaphore (name, value, expire) VALUES ('short', 'x', ?)",
+				now + 30
+			);
+			site.sql.exec(
+				"INSERT INTO semaphore (name, value, expire) VALUES ('persistent', 'x', ?)",
+				now + 10 * 365 * DAY
+			);
+			abandonStepJob(asSite(site), 'test');
+			const left = site.sql
+				.exec('SELECT name FROM semaphore ORDER BY name')
+				.toArray()
+				.map((r) => String(r['name']));
+			expect(left).toEqual(['persistent']);
+		});
+	});
+
+	it('abandons a job with no semaphore table without throwing', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			probe(site);
+			site.sql.exec('DROP TABLE IF EXISTS semaphore');
+			expect(() => abandonStepJob(asSite(site), 'test')).not.toThrow();
+		});
+	});
 });
 
 describe('the paged poll budget', () => {

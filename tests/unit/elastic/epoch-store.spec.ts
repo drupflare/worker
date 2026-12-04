@@ -137,7 +137,7 @@ describe('EpochPageStore', () => {
 			expect(out).toEqual(zero());
 		}));
 
-	it('deletes epoch 2 rows left by an earlier store when constructed at committed epoch 1', () =>
+	it('deletes epoch 2 rows left by an earlier store on first use at committed epoch 1', () =>
 		withSql((sql) => {
 			const first = new EpochPageStore(sql, 'op', { poolBytes: 0, committedEpoch: 0 });
 			first.write(0, filled(1));
@@ -147,11 +147,20 @@ describe('EpochPageStore', () => {
 			second.flush();
 			expect(second.pendingEpoch).toBe(2);
 
-			new EpochPageStore(sql, 'op', { poolBytes: 0, committedEpoch: 1 });
-			const left = sql
-				.exec('SELECT COUNT(*) AS n FROM cfw_pg_epoch WHERE op = ? AND epoch = 2', 'op')
-				.toArray()[0];
-			expect(Number(left!['n'])).toBe(0);
+			const third = new EpochPageStore(sql, 'op', { poolBytes: 0, committedEpoch: 1 });
+			const count = () =>
+				Number(
+					sql
+						.exec(
+							'SELECT COUNT(*) AS n FROM cfw_pg_epoch WHERE op = ? AND epoch = 2',
+							'op'
+						)
+						.toArray()[0]!['n']
+				);
+			// the delete left the constructor, so a boot that follows a lost attempt does not wait on it
+			expect(count()).toBe(1);
+			third.read(0, new Uint8Array(PAGE));
+			expect(count()).toBe(0);
 		}));
 
 	it('keeps the pool within its budget and drops clean pages before it writes a dirty group', () =>

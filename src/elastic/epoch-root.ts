@@ -37,6 +37,8 @@ export interface EpochRoot {
 	cursor?: string;
 	/** base64 SHA-256 of every logical page, 32 bytes each, in page order */
 	hashes: string;
+	/** P2: base64 u32 per page, the epoch each page was last written at (follow-up 7) */
+	last?: string;
 }
 
 const hex = (bytes: Uint8Array) =>

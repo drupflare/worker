@@ -30,10 +30,67 @@ export class EpochPageStore implements PageStore {
 		)
 			throw new RangeError('invalid page store limits');
 		this.epoch = committedEpoch + 1;
+		this.committedEpoch = committedEpoch;
 		sql.exec(
 			`CREATE TABLE IF NOT EXISTS cfw_pg_epoch (op TEXT NOT NULL, grp INTEGER NOT NULL, epoch INTEGER NOT NULL, mask INTEGER NOT NULL, ${Array.from({ length: GROUP }, (_, k) => `p${k} BLOB`).join(', ')}, PRIMARY KEY (op, grp, epoch))`
 		);
-		sql.exec('DELETE FROM cfw_pg_epoch WHERE op = ? AND epoch > ?', op, committedEpoch);
+	}
+
+	/** The rows a lost attempt left above the committed epoch, deleted on first use; see {@link prepare} */
+	staleRowsDeleted = 0;
+	private readonly committedEpoch: number;
+	private prepared = false;
+	/** P2: the epoch each page was last written at, seeded from the root; 0 means use the scan */
+	private last: Uint32Array = new Uint32Array(0);
+
+	/**
+	 * G1 (follow-up 7): the delete of a lost attempt's rows used to run in the constructor, at
+	 * `paged-start`, and the output gate then held the cartridge mount's fetches until it committed.
+	 * It now runs on the store's first read or write, after the mount and the probe.
+	 */
+	private prepare() {
+		if (this.prepared) return;
+		this.prepared = true;
+		const cursor = this.sql.exec(
+			'DELETE FROM cfw_pg_epoch WHERE op = ? AND epoch > ?',
+			this.op,
+			this.committedEpoch
+		) as { rowsWritten?: number };
+		this.staleRowsDeleted = cursor.rowsWritten ?? 0;
+	}
+
+	/** P2: seeds the last-write index from a root's `last` field (little-endian u32 per page) */
+	seedLast(encoded: string | undefined) {
+		if (!encoded) return;
+		const bytes = Uint8Array.from(Buffer.from(encoded, 'base64'));
+		const seeded = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >>> 2);
+		// merged, never replaced: `latest()` is read again at the cut, after this slice's own evictions
+		// have moved pages past the root, and replacing would publish their old epochs
+		if (seeded.length > this.last.length) {
+			const grown = new Uint32Array(seeded.length);
+			grown.set(this.last);
+			this.last = grown;
+		}
+		for (let page = 0; page < seeded.length; page++) {
+			const epoch = seeded[page] ?? 0;
+			if (epoch > (this.last[page] ?? 0)) this.last[page] = epoch;
+		}
+	}
+
+	/** P2: the index for the first `pages` pages, for the root this cut publishes */
+	encodeLast(pages: number): string {
+		const out = new Uint32Array(pages);
+		out.set(this.last.subarray(0, Math.min(pages, this.last.length)));
+		return Buffer.from(out.buffer).toString('base64');
+	}
+
+	private noteWritten(page: number) {
+		if (page >= this.last.length) {
+			const grown = new Uint32Array(Math.max(page + 1, this.last.length * 2, 1024));
+			grown.set(this.last);
+			this.last = grown;
+		}
+		this.last[page] = this.epoch;
 	}
 
 	/** Bytes buffered in the pool, dirty and clean together. */
@@ -63,6 +120,7 @@ export class EpochPageStore implements PageStore {
 
 	/** Reads a page from the dirty pool, the clean pool, or else its row at the pending epoch. */
 	read(page: number, into: Uint8Array) {
+		this.prepare();
 		const dirty = this.dirty.get(page);
 		if (dirty) {
 			into.set(dirty);
@@ -82,11 +140,13 @@ export class EpochPageStore implements PageStore {
 	/** Reads a page as of a published epoch; false when no row at or before it holds the page. */
 	readAt(epoch: number, page: number, into: Uint8Array): boolean {
 		if (!Number.isSafeInteger(epoch) || epoch < 1) throw new RangeError('invalid epoch');
+		this.prepare();
 		return this.readRow(epoch, page, into);
 	}
 
 	/** Buffers a copy of a page, moving groups into rows while the pool is over budget. */
 	write(page: number, bytes: Uint8Array) {
+		this.prepare();
 		const clean = this.clean.get(page);
 		if (clean) {
 			this.clean.delete(page);
@@ -115,6 +175,28 @@ export class EpochPageStore implements PageStore {
 
 	private readRow(epoch: number, page: number, into: Uint8Array): boolean {
 		const bit = page % GROUP;
+		// P2: a point read at the page's last write when the index knows it, so the read is one row at any
+		// epoch; a page written above `epoch` (this slice's own writes) falls back to the scan
+		const known = this.last[page] ?? 0;
+		if (known > 0 && known <= epoch) {
+			const hit = this.sql
+				.exec(
+					`SELECT p${bit} AS b FROM cfw_pg_epoch WHERE op = ? AND grp = ? AND epoch = ?`,
+					this.op,
+					Math.floor(page / GROUP),
+					known
+				)
+				.toArray()[0];
+			if (hit) {
+				const value = hit['b'];
+				if (value === null) into.fill(0);
+				else
+					into.set(
+						value instanceof ArrayBuffer ? new Uint8Array(value) : (value as Uint8Array)
+					);
+				return true;
+			}
+		}
 		const row = this.sql
 			.exec(
 				`SELECT p${bit} AS b FROM cfw_pg_epoch WHERE op = ? AND grp = ? AND epoch <= ? AND (mask & ?) != 0 ORDER BY epoch DESC LIMIT 1`,
@@ -175,6 +257,7 @@ export class EpochPageStore implements PageStore {
 			const page = grp * GROUP + k;
 			this.clean.set(page, this.dirty.get(page)!);
 			this.dirty.delete(page);
+			this.noteWritten(page);
 		}
 		this.onPagesWritten?.(this.pages);
 	}

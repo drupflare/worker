@@ -14,6 +14,7 @@ export class EpochCheckpointAdapter implements PagedStreamStore {
 	latest(): PagedStreamRoot | undefined {
 		const root = this.roots.read();
 		if (!root) return undefined;
+		this.pages.seedLast(root.last);
 		return {
 			epoch: root.epoch,
 			byteLength: root.logicalBytes,
@@ -69,7 +70,8 @@ export class EpochCheckpointAdapter implements PagedStreamStore {
 				]
 			),
 			cursor: root.state,
-			hashes: Buffer.from(root.hashes).toString('base64')
+			hashes: Buffer.from(root.hashes).toString('base64'),
+			last: this.pages.encodeLast(root.byteLength / 65536)
 		};
 		this.roots.stage(record);
 	}

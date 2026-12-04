@@ -41,7 +41,7 @@ the provenance section in `TECHNICAL_REPORT.md`.
 below was made correctly in the `config` table and `cache_config` kept its own serialized copy at
 **0**. Drupal reads the bin first, so nothing changed: every render still said `no-store`, `cfw_page`
 never filled, and every request on every site re-rendered -- for the whole time the fix was believed
-shipped. `tests/node/page-cacheable.spec.ts` PASSED throughout, because it read the row the edit had
+shipped. `tests/node/cache/page-cacheable.spec.ts` PASSED throughout, because it read the row the edit had
 touched rather than the one in the way; it asserts both copies and their equality now.
 
 **So when editing a config row, find every cached copy of it first.** The section already says to
@@ -63,7 +63,7 @@ Two things not to get wrong when reading that:
   is the uid-1 leak this project already shipped once. The value has to be right at the SOURCE.
 - **The fix is a surgical sqlite edit, not a repack**, exactly as this section says: unserialize the
   `system.performance` blob, change the one key, reserialize, then `bun run assets:sql`.
-  `tests/node/page-cacheable.spec.ts` reads the shipped row and fails at 0.
+  `tests/node/cache/page-cacheable.spec.ts` reads the shipped row and fails at 0.
 
 The general form is worth carrying: **the pack inherits Drupal's opinions about a deployment that is
 not this one.** When something the architecture depends on is silently inert, check what the shipped
@@ -73,7 +73,7 @@ config believes before checking the code.
 is tracked AND has a `cdn-manifest.json` entry, and the entry named an older lineage, so
 `cdn/restore-artifacts.ts` overwrote the file on every install and turned `container-cid.spec.ts` red on a
 tree nobody had edited. The entry is now marked `tracked: true` and the restore verifies it and leaves
-it alone; `tests/node/cdn-manifest-agrees.spec.ts` fails if the two disagree again.
+it alone; `tests/node/pack/cdn-manifest-agrees.spec.ts` fails if the two disagree again.
 
 **So prefer a BUILD STEP to a hand edit whenever the artifact is tracked.** BUG 4's watchdog trim was
 first made by hand and is now `dropBakeHistory()` inside `pack/sql.ts`, which is reproducible and

@@ -167,7 +167,7 @@ job, after `publish`, on `master` only, runs `scripts/release/event.ts post`: bu
 then POSTs with `x-drupflare-signature: sha256=<hex>` (HMAC-SHA256 of the raw body); body over 64 KiB
 refused. Repository secret `DASHBOARD_RELEASE_SECRET` and repository variable `DASHBOARD_RELEASE_URL`
 (Gregory creates both). Missing either stops the job before any request. Event id is
-`release-<tag>`. Specs: `tests/node/release-event.spec.ts` (26: RFC 4231 vector, an openssl-computed
+`release-<tag>`. Specs: `tests/node/release/release-event.spec.ts` (26: RFC 4231 vector, an openssl-computed
 vector for a real event, the 64 KiB boundary, fail-closed through the CLI, dry run) and
 `tests/node/workflows.spec.ts`. The workflow was not run. The release workflow has no dry-run mode;
 the guard is `master` only plus the script's `--dry-run`.

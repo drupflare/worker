@@ -61,7 +61,7 @@ from an existing index, so neither can notice a file the bake just created.
 `fetch/drupal-tree.ts` produces the input all three packers read, and is what
 `.github/workflows/build.yml` calls in place of the inline `curl` it used to carry. `phpstan.neon`
 bootstraps that tree's autoloader, which is what lets `composer analyze` resolve `\Drupal\Core\...`
-in `scripts/*.php`. `tests/node/drupal-tree.spec.ts` fails if a second producer appears.
+in `scripts/*.php`. `tests/node/pack/drupal-tree.spec.ts` fails if a second producer appears.
 
 ### The Static Copy
 
@@ -112,7 +112,7 @@ identical 419 routes, identical 68 menu links.
 It is not byte-identical and cannot be -- a Drupal install mints a random hash salt, a UUID per config
 object, an admin password hash and per-row timestamps. The acceptance check is `check/diff-site-db.ts`,
 which compares structure and exits non-zero on a divergence, and which has its own tests in
-`tests/node/site-db-diff.spec.ts`. A render cannot be the check: a cache hit and a cache miss produce
+`tests/node/dump/site-db-diff.spec.ts`. A render cannot be the check: a cache hit and a cache miss produce
 the same 12,304 bytes, which is how a container-cache miss survived a byte-identical render for a
 whole session.
 
@@ -155,7 +155,7 @@ Two files are conversion candidates, each blocked on something specific:
 - `tree-diff.mjs`, formerly `security-update.mjs`, hashes a tree, diffs it against a prior manifest
   and plans the objects a rollout moves. Advisory detection does not exist; the tree must already be
   patched. Its only `fetch()` is of the operator's own `--fleet=` URL, so it ports offline.
-  `tests/node/tree-diff.spec.ts` covers it in 21 assertions, including the `--fleet` success and
+  `tests/node/pack/tree-diff.spec.ts` covers it in 21 assertions, including the `--fleet` success and
   failure branches against a loopback server.
 
 ## The Docs Site

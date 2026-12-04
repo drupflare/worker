@@ -636,7 +636,7 @@ removed: the per-request resetter and the collector reset already did their work
 **An image is keyed on the PHP fragments it was built under** (`fragmentsDigest()`), because a
 fragment's `function_exists` guard keeps the function the heap already holds. Any edit under
 `src/site/php/` sends every site to the plain boot until `bun run assets:bootimage` runs again;
-the interpreter is the one input no context names, so `tests/node/boot-image-agrees.spec.ts`
+the interpreter is the one input no context names, so `tests/node/pack/boot-image-agrees.spec.ts`
 compares the index to the wasm on disk. The image is NOT in `build/local.ts` yet, which is the
 `ASSET_AGGREGATES` shape (a lever with no producer in the build); it degrades to a plain boot, and
 it is a step to add before the lever defaults on.
@@ -698,7 +698,7 @@ Two cross-request leaks, both found by the exit work:
   one, so `render/page.php` empties it at the start of each run. The PHP table is out of reach from
   userland: any `register_shutdown_function` from an earlier run (the logger's fatal handler, Guzzle's
   task queue, Symfony's error handler registered at boot) fires at the next exit under another
-  request. `tests/node/exit-lifecycle.spec.ts` carries the wanted behaviour as `it.fails`.
+  request. `tests/node/interp/exit-lifecycle.spec.ts` carries the wanted behaviour as `it.fails`.
 
 What clearing the PHP table takes: `php_free_shutdown_functions()` (ext/standard/basic_functions.c,
 already called by `pib_settle_exit()` in `phasm/src/patch-pib-run.sh`) at the start of `pib_run`,

@@ -367,7 +367,7 @@ if (!$dry && $written) {
 /**
  * The build record, so the invariants are checkable without a Drupal bootstrap.
  *
- * `tests/node/twig-bake.spec.ts` reads this and requires the pack to agree with it: the prefix
+ * `tests/node/pack/twig-bake.spec.ts` reads this and requires the pack to agree with it: the prefix
  * against the shipped database's State row, each key's class-hash suffix against the class actually
  * declared inside the packed file, and `targetPhp` against the minor in the shipping binary's
  * filename. A repack that forgot to bake, a drupal-src refetch that lost the settings patch, or a

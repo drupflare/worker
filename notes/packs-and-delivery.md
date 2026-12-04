@@ -130,7 +130,7 @@ and stored page bytes, not Worker requests. Measured on `/` with the lever on: 1
 
 `config/modules.yml` holds the contrib census and the cron hook policy. It names NO versions --
 `composer.lock` stays authoritative for those -- and stores no labels, because `labelFor()` derives
-them. Adding a module is one entry there and nothing else: `tests/node/config-generated.spec.ts`
+them. Adding a module is one entry there and nothing else: `tests/node/module/config-generated.spec.ts`
 asserts every declared module reaches `moduleTable()`, which README.md is compared against.
 
 A Worker has no filesystem, so the YAML cannot be read at runtime. `bun run gen:config` compiles it to

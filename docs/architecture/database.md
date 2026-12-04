@@ -49,7 +49,7 @@ and the index count.
 A database that kept core's `gd` would make every site nobody has claimed yet build its image
 derivatives eagerly. Neither the claim-time `image-toolkit` reconcile step nor
 `pack/consistency.php` changes a toolkit that is available, so the shipped rows have to say
-`cfw_images` themselves. `tests/node/baked-image-toolkit.spec.ts` reads the `config` row, the
+`cfw_images` themselves. `tests/node/pack/baked-image-toolkit.spec.ts` reads the `config` row, the
 `cache_config` copy and the replay chunks.
 
 `max_age` is the one to understand. Drupal's installer default of `0` suits a host that configures a
@@ -71,7 +71,7 @@ charged row on every insert into the bin, and the fill path is what the free pla
 binds. `cache_data` keeps both because the host's own `gcPass()` caps that bin with
 `ORDER BY created` and sweeps it with `expire < ?`; dropping them turns every alarm into a full scan.
 
-`tests/node/index-audit.spec.ts` asserts both halves: thirteen bins at one charged row per stored
+`tests/node/dump/index-audit.spec.ts` asserts both halves: thirteen bins at one charged row per stored
 row, and `cache_data` at three.
 
 ## What Reproducible Means Here
@@ -100,7 +100,7 @@ rather than tolerated by a wildcard, so a seventh missing table is a failure ins
 built before a module's routes existed lacks them, and the Drupflare admin section, Runtime Status
 and the Operations Terminal answer 404 on every site created from it.
 
-The packed database carries the current driver's routes. `tests/node/driver-pack.spec.ts` fails when
+The packed database carries the current driver's routes. `tests/node/pack/driver-pack.spec.ts` fails when
 the packed router lacks a route the driver declares or carries a permission the driver no longer
 declares. Existing sites are reached by the
 `router-driver-routes` step in `src/ops/reconcile.ts`, which compares a site's `router` rows against

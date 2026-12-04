@@ -55,7 +55,7 @@ export type PlanEntry = {
 	 * Checked into git rather than produced by a build step.
 	 *
 	 * A payload carries it like any other asset; what differs is that no `LOCAL_STEPS` entry
-	 * builds it, so `build-from-source.spec.ts` would otherwise read it as an artifact with no
+	 * builds it, so `release/build-from-source.spec.ts` would otherwise read it as an artifact with no
 	 * producer. The exemption is earned rather than asserted: that spec requires the file to be
 	 * tracked, so this flag cannot hide a genuinely missing build step.
 	 */
@@ -107,7 +107,7 @@ export const PAYLOAD_ASSETS: readonly PlanEntry[] = [
 /**
  * Build records the gate reads and the edge never serves.
  *
- * `tests/node/twig-bake.spec.ts` asserts the compiled Twig cache against this manifest, and it is the
+ * `tests/node/pack/twig-bake.spec.ts` asserts the compiled Twig cache against this manifest, and it is the
  * only thing that catches a repack without a bake -- 26 compiled templates shipped under a prefix the
  * runtime never asks for, which renders a byte-identical page. Carrying 7.8 KB is what lets the
  * release lane run that spec; `.assetsignore` still withholds it from the edge, because everything

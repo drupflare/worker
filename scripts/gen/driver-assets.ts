@@ -249,7 +249,7 @@ async function walk(dir: string): Promise<string[]> {
 /**
  * Builds the packed map from the modules on disk, without writing it.
  *
- * Exported so `tests/node/driver-pack.spec.ts` can detect a STALE `assets/driver.json` by
+ * Exported so `tests/node/pack/driver-pack.spec.ts` can detect a STALE `assets/driver.json` by
  * rebuilding and comparing. That copy is the one the edge executes, and it had gone silently stale
  * twice: once after a formatting pass, and again when
  * drupflare grew its Health and Ops layers. Sharing this function is what makes the check
@@ -375,7 +375,7 @@ export function serialiseDriverDigest(
 ): string {
 	return `/**
  * The packed driver's identity. GENERATED -- run \`bun run assets:driver\` after any change in a
- * sibling; \`tests/node/driver-pack.spec.ts\` fails on drift.
+ * sibling; \`tests/node/pack/driver-pack.spec.ts\` fails on drift.
  */
 export const DRIVER_DIGEST = '${digest}';
 

@@ -2,7 +2,7 @@
 
 `bun run build:local` runs these in order. Each is skipped when what it produces is already on disk,
 so a re-run after a failure resumes rather than restarting. Together they produce **every artifact a
-release payload carries**, which `tests/node/build-from-source.spec.ts` asserts against the payload's
+release payload carries**, which `tests/node/release/build-from-source.spec.ts` asserts against the payload's
 own manifest rather than against a list.
 
 | #   | step          | produces                                           | needs                 |

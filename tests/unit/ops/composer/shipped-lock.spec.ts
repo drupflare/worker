@@ -8,7 +8,7 @@ import {
 /**
  * The lock reaches the isolate as bundled text, through wrangler's `Text` rule, so this is the
  * lane that proves the import resolves where the code runs. The values themselves are the lock's
- * to decide and are compared with the file on disk in `tests/node/shipped-lock.spec.ts`.
+ * to decide and are compared with the file on disk in `tests/node/pack/shipped-lock.spec.ts`.
  */
 describe('the bundled composer lock', () => {
 	it('names a core version and the packages beside it', () => {

@@ -23,7 +23,7 @@ cost of a request from the cost of the package being awake, so the two arms are 
 request count.
 
 Conventional host prices live in `scripts/economics/hosting/catalog.json`: every plan and rate carries
-the provider page it was read from and the line quoted from it, and `tests/node/hosting-catalog.spec.ts`
+the provider page it was read from and the line quoted from it, and `tests/node/economics/hosting-catalog.spec.ts`
 fails on one without a source. The economic models live in `scripts/economics/`. Every measured input they take is in one file with
 its provenance and the workload it was taken under, because a render cost measured with cold caches
 and a render cost measured on the invalidation path differ by 35x and are not substitutable.

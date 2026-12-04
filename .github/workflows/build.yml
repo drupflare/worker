@@ -139,7 +139,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .contrib-marker
-          key: contrib-${{ steps.key.outputs.week }}-${{ steps.key.outputs.siblings }}-${{ hashFiles('config/modules.yml', 'composer.json', 'composer.lock', 'cdn-manifest.json', 'interp.lock.json', 'bun.lock', 'vitest.config.ts', '.github/workflows/build.yml', 'src/**', 'scripts/**', 'tests/integration/contrib-*.spec.ts', 'tests/helpers/**', 'tests/node/contrib-phases.spec.ts') }}
+          key: contrib-${{ steps.key.outputs.week }}-${{ steps.key.outputs.siblings }}-${{ hashFiles('config/modules.yml', 'composer.json', 'composer.lock', 'cdn-manifest.json', 'interp.lock.json', 'bun.lock', 'vitest.config.ts', '.github/workflows/build.yml', 'src/**', 'scripts/**', 'tests/integration/contrib-*.spec.ts', 'tests/helpers/**', 'tests/node/pack/contrib-phases.spec.ts') }}
       - name: Set up Bun
         if: ${{ steps.marker.outputs.cache-hit != 'true' }}
         uses: oven-sh/setup-bun@v2

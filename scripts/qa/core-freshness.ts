@@ -14,7 +14,7 @@
  *
  * Exits 1 when a security release is available or the branch is unsupported, 0 otherwise, so it can
  * gate a scheduled job. It cannot join the hermetic gate: it needs the network, which is why
- * `tests/node/core-freshness.spec.ts` drives the parsing and the verdict over a fixture instead.
+ * `tests/node/pack/core-freshness.spec.ts` drives the parsing and the verdict over a fixture instead.
  */
 
 export const RELEASE_HISTORY_URL = 'https://updates.drupal.org/release-history/drupal/current';

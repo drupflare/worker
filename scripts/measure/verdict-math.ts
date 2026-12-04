@@ -9,7 +9,7 @@ import type { Summary } from './vps/compare';
  * WHY IT IS ITS OWN MODULE. The decision is real logic -- a weighted mean, two refusal rules and a
  * generator-bound exclusion -- and inside `host-verdict.ts` it could only be exercised by bringing
  * up two hosts and driving them for several minutes. That is not a check anything runs, so it is not
- * a check. `tests/node/host-verdict.spec.ts` drives every branch over fixtures instead, including
+ * a check. `tests/node/economics/host-verdict.spec.ts` drives every branch over fixtures instead, including
  * the ones a real run is unlikely to produce.
  *
  * The predicate is stated here rather than in the runner for a second reason: it has to be readable

@@ -5,7 +5,7 @@ Why the steps run in the order they do, what the build caches, how a step is jud
 ## Why The Order Is The Order
 
 These orderings fail silently when reversed, which is why
-`tests/node/build-from-source.spec.ts` asserts them. `agg` is absent from the list because it reads
+`tests/node/release/build-from-source.spec.ts` asserts them. `agg` is absent from the list because it reads
 `drupal-src` and nothing else, so it has no ordering constraint against the rest.
 
 - **`site` before `patch`.** The settings half of the patch appends to a file the installer creates.
@@ -38,7 +38,7 @@ The row cannot be retargeted by editing its key. A compiled container embeds the
 built against, so it has to come from a boot where the root is `/drupal`. The step runs `wrangler dev --local`, migrates a throwaway site, renders the paths in
 `RENDER_PATHS` until the row appears, and reads back the row that boot rebuilt.
 
-`tests/node/container-cid.spec.ts` compares the pack against the database and fails when they
+`tests/node/pack/container-cid.spec.ts` compares the pack against the database and fails when they
 disagree. Run the step on its own with `bun run assets:container`, which re-chunks afterwards.
 
 ### 17, The Boot Images

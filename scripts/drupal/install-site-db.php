@@ -407,7 +407,7 @@ if ($routeCacheRows === 0) {
 //
 // `cache_data` KEEPS both, and that exception is the whole reason this is a list rather than a
 // wildcard: `gcPass()` caps that bin with `ORDER BY created` and sweeps it with `expire < ?`, so
-// dropping them turns every alarm into a full scan. `tests/node/index-audit.spec.ts` asserts both
+// dropping them turns every alarm into a full scan. `tests/node/dump/index-audit.spec.ts` asserts both
 // halves -- 13 bins at one charged row, `cache_data` at three.
 $keepIndexesOn = array_filter(explode(',', (string) $opt('keep-cache-indexes', 'cache_data')));
 $droppedIndexes = [];

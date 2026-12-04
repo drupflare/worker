@@ -259,7 +259,7 @@ bun run test:e2e # excluded from the gate; needs a running server
 
 Run `bun run assets:driver` after any change in `../drupflare`, `../rom` or `../stream-http`.
 Composer never runs on the edge, so `assets/driver.json` is the copy that actually executes, and
-`tests/node/driver-pack.spec.ts` is what catches it going stale. The PHP suites live in those repos
+`tests/node/pack/driver-pack.spec.ts` is what catches it going stale. The PHP suites live in those repos
 and are the authority on their own module.
 
 ## 📄 License

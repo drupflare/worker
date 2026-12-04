@@ -57,12 +57,12 @@ pack is present.
 ### What Was Rejected From Class A
 
 **Coverage percentage.** It depends on which specs ran. Artifact-gated specs skip when
-`assets/drupal-sql` is absent and `tests/node/zlib-php.spec.ts` skips without a PHP binary carrying
+`assets/drupal-sql` is absent and `tests/node/interp/zlib-php.spec.ts` skips without a PHP binary carrying
 ext-zlib, so the same source yields different coverage on different machines. The repository already
 enforces coverage thresholds in `vitest.config.ts` through the `Check Test Coverage` workflow, which
 is the right place for a number that depends on the lane.
 
-**The node lane's test-case count.** `tests/node/zlib-php.spec.ts` builds its `it.each` table from a
+**The node lane's test-case count.** `tests/node/interp/zlib-php.spec.ts` builds its `it.each` table from a
 live `php` subprocess, so the count changes with whether PHP is installed and with what that driver
 reports. It is an environment reading wearing a count's clothes. The lane's spec-FILE count is
 collected instead, because a glob over the checkout is deterministic everywhere.

@@ -66,7 +66,7 @@ cannot host two things the suite needs:
   a replayed database against its source.
 
 Without that second project a PHP-oracle suite has to either transliterate the PHP and test the
-copy, or stay outside vitest. `tests/node/mb-fix-iconv.spec.ts` is the first occupant: it recovers
+copy, or stay outside vitest. `tests/node/interp/mb-fix-iconv.spec.ts` is the first occupant: it recovers
 two platform controls that had to be dropped when `mb-fix` moved into workerd, and it skips when no
 `php` is on PATH.
 

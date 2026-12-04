@@ -113,7 +113,7 @@ if (import.meta.main) {
 		// A FILE THE REPOSITORY TRACKS IS NOT THE BUCKET'S TO REPLACE, and this is not a
 		// hypothetical: `assets/drupal/site.sqlite` is committed, its manifest entry named an older
 		// lineage, and every `bun install` quietly restored the older one -- undoing the
-		// container-cid repair and turning `tests/node/container-cid.spec.ts` red on a working tree
+		// container-cid repair and turning `tests/node/pack/container-cid.spec.ts` red on a working tree
 		// nobody had edited. For an UNTRACKED artifact the bucket is the source of truth and the
 		// download is right; for a tracked one the commit is, so this reports and moves on
 		if (entry.tracked === true && existsSync(target)) {

@@ -244,9 +244,9 @@ function contains(path: string, needle: string): boolean {
  * `inputs` so the runner names whichever is missing rather than failing further in.
  *
  * A BYTE SCAN RATHER THAN A QUERY, and the reason is the lane rather than the cost. This module is
- * imported by `tests/node/build-from-source.spec.ts`, which runs under node, so a `bun:sqlite`
+ * imported by `tests/node/release/build-from-source.spec.ts`, which runs under node, so a `bun:sqlite`
  * import fails the whole suite at load. The authoritative check is
- * `tests/node/container-cid.spec.ts`, which reads the row through PDO and asserts its shape; this
+ * `tests/node/pack/container-cid.spec.ts`, which reads the row through PDO and asserts its shape; this
  * one only has to answer whether the step has work to do.
  */
 function containerRowMatchesPack(root: string): boolean {
@@ -630,7 +630,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		commands: () => [['bun', 'run', 'assets:container']],
 		note:
 			'boots the worker, so it needs the interpreter and the pack in place; ' +
-			'tests/node/container-cid.spec.ts fails when this has not run'
+			'tests/node/pack/container-cid.spec.ts fails when this has not run'
 	},
 	{
 		id: 'sql',

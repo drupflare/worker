@@ -179,7 +179,7 @@ type SubjectSweep = Record<
 /**
  * Memoised on the options, because the sweep shells out to PHP over every scalar.
  *
- * `tests/node/unicode-corpus.spec.ts` calls this four times and three of them pass the same
+ * `tests/node/interp/unicode-corpus.spec.ts` calls this four times and three of them pass the same
  * defaults; measured at 9.5 to 13.5 s each, in a project that runs serially, so the repeats were
  * ~20 s of the node lane for an answer that cannot differ. Same shape as the reachability scan.
  *
@@ -206,7 +206,7 @@ export function subjectSweep(opts: { tables?: string } = {}): SubjectSweep {
  *
  * Exported rather than inlined because the interesting reading is the SAME sweep in two engines:
  * `tests/unit/drupal/unicode-workerd.spec.ts` runs it inside workerd and
- * `tests/node/unicode-corpus.spec.ts` runs it here, and the two disagree because they carry
+ * `tests/node/interp/unicode-corpus.spec.ts` runs it here, and the two disagree because they carry
  * different ICU vintages. Neither is the oracle -- mbstring is -- but a generator written against
  * the wrong one would bake its answers in and look fine.
  */

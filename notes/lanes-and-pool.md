@@ -336,7 +336,7 @@ inert -- `outcome.action === 'apply'` and `outcome.applied > before` are the SAM
 
 `bun run measure:host` drives BOTH hosts through one matched workload set in ONE process and decides
 against a predicate written before the numbers (`scripts/measure/verdict-math.ts`, 23 assertions in
-`tests/node/host-verdict.spec.ts`). Every earlier comparison was a human reading two JSON documents
+`tests/node/economics/host-verdict.spec.ts`). Every earlier comparison was a human reading two JSON documents
 and dividing, which is where "225x" came from.
 
 **IT DROVE `vps` THEN `edge` IN EVERY CELL OF EVERY RUN, so its bias had a direction and pointed at

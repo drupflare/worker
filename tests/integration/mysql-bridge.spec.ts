@@ -12,7 +12,7 @@ import { freshSite, inObject, type ServeDo } from '../helpers/serve-do';
  * (it is GPL and not packed). The setup is a captured WordPress install, the reads are the 24
  * statements of a captured cold front page, and what they answer is compared with what the same
  * statements answered over `node:sqlite` (`tests/fixtures/wp-front-page-golden.json`, which
- * `tests/node/sql-translate.spec.ts` keeps current).
+ * `tests/node/wordpress/sql-translate.spec.ts` keeps current).
  *
  * Needs the interpreter, so it is in `ARTIFACT_SPECS`.
  */

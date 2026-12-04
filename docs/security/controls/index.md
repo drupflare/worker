@@ -18,7 +18,7 @@ The interpreter reaches the outside through two routes: the imports of the wasm 
 103, the extra one being `env.memory` (Measured: `WebAssembly.Module.imports()` on both files).
 `config/host-imports.json` holds every one with a class, and `bun scripts/census/import.ts` fails on
 an import that is not on file, a name that is gone, or a class that is missing
-(`tests/node/host-import-census.spec.ts`, Measured, falsified by removing an entry and by leaving
+(`tests/node/interp/host-import-census.spec.ts`, Measured, falsified by removing an entry and by leaving
 one unclassified). A new import therefore cannot join the surface without a reviewed line.
 
 | Class     | Imports | Meaning                                                                                                 |

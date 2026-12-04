@@ -204,7 +204,7 @@ copies on every commit; it picked "newer" by MTIME, so after a prettier run in t
 the stale local copy newer than a sibling that held the real fix, and `sync:fix` would have
 overwritten the fix with the stale text. There is nothing to sync now.
 
-The guard that mattered survives where it belongs. `tests/node/driver-pack.spec.ts` asserts the pack
+The guard that mattered survives where it belongs. `tests/node/pack/driver-pack.spec.ts` asserts the pack
 matches the modules on disk **byte for byte**, so a stale `assets/driver.json` still fails the gate.
 What is no longer checked is `drupal/` against the siblings.
 
@@ -598,7 +598,7 @@ update` moved `drupal/core` to 11.4.6 for phpstan while the pack stayed at 11.4.
 
 `composer.json` requires `drupal/core-recommended` and the four contrib modules directly now, and
 the root lock is read directly (the runtime bundles it as text, the scripts read it from disk):
-manifest -> root lock -> fetched tree. `tests/node/shipped-lock.spec.ts` asserts the DIRECTION rather
+manifest -> root lock -> fetched tree. `tests/node/pack/shipped-lock.spec.ts` asserts the DIRECTION rather
 than mere agreement.
 
 **A core bump reaches the pack by itself.** Measured 2026-10-16 on renovate's 11.4.7 to 11.4.10:

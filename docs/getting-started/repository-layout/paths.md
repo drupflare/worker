@@ -116,11 +116,11 @@ different one. A second run on a satisfied tree downloads nothing.
 
 `.github/workflows/build.yml` calls the same script, resolving the version with
 `bun scripts/fetch/drupal-tree.ts --print-version`, so a developer and the gate lane hold the same tree.
-`tests/node/drupal-tree.spec.ts` fails if the workflow grows a second producer.
+`tests/node/pack/drupal-tree.spec.ts` fails if the workflow grows a second producer.
 
 The tarball is core only. `SHIPPED_LOCK_VERSIONS` names `admin_toolbar`, `ctools`, `pathauto` and
 `token` beyond it, so the script installs those four at their pinned versions with composer;
-`tests/node/shipped-lock.spec.ts` compares the resulting `composer.lock` against the baked map.
+`tests/node/pack/shipped-lock.spec.ts` compares the resulting `composer.lock` against the baked map.
 
 Four things need it. `assets:twig`, `assets:core`, `assets:pack` and `assets:static` read it as their
 build input. `bun run test:php` and the sibling PHP suites in `../drupflare` and `../rom` take it as
@@ -139,7 +139,7 @@ Composer never runs on the edge, so a `composer require` ships nothing: the pack
 directory, and the packed copy is what executes. `composer.json` records provenance and lets a
 developer resolve the packages normally. Both packages are on Packagist as `drupflare/rom` and
 `drupflare/drupflare`.
-`tests/node/driver-pack.spec.ts` rebuilds `assets/driver.json` from the modules on disk and compares byte
+`tests/node/pack/driver-pack.spec.ts` rebuilds `assets/driver.json` from the modules on disk and compares byte
 for byte, so a stale pack fails the gate.
 
 The packer takes an allow-list of module-shaped paths (`src`, `.info.yml`, `.install`, `.module`,

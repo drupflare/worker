@@ -65,7 +65,7 @@ describe('codec shims on workerd', () => {
 
 	it('round-trips brotli on incompressible and large input at each quality', () => {
 		// measured in workerd 2026-11-02: no size or quality refused; the native CLI and
-		// ext-brotli 0.21.0 decode the same frames (tests/node/codec-shims.spec.ts)
+		// ext-brotli 0.21.0 decode the same frames (tests/node/interp/codec-shims.spec.ts)
 		const random = (n: number): Uint8Array => {
 			const out = new Uint8Array(n);
 			for (let i = 0; i < n; i += 65536) {

@@ -24,7 +24,7 @@ a failed step ends the run: no payload is uploaded and no branch is pushed.
    The dry run also proves the entrypoint and the binary alias still resolve.
 
 `tests/node/interp/fetch.spec.ts` covers the first directly.
-`tests/node/release-payload.spec.ts` covers the KiB-to-bytes conversion and the ceiling arithmetic.
+`tests/node/pack/release-payload.spec.ts` covers the KiB-to-bytes conversion and the ceiling arithmetic.
 
 ## Output
 

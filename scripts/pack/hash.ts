@@ -6,7 +6,7 @@
  * the pack was built from the current tree.
  *
  * Its own module because both consumers need it and they run on different runtimes:
- * `bake/container.ts` is bun, and `tests/node/container-cid.spec.ts` is node, which cannot import
+ * `bake/container.ts` is bun, and `tests/node/pack/container-cid.spec.ts` is node, which cannot import
  * anything that reaches `bun:sqlite`.
  */
 

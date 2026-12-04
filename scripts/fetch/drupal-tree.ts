@@ -13,7 +13,7 @@
  * resolve `\Drupal\Core\...` against.
  *
  * The workflow calls this script rather than carrying its own `curl` line, so there is one mechanism
- * and one version. `tests/node/drupal-tree.spec.ts` fails if the workflow grows a second one.
+ * and one version. `tests/node/pack/drupal-tree.spec.ts` fails if the workflow grows a second one.
  *
  * The version is read from the ROOT `composer.lock` on every call. The direction decides whether any
  * of it means anything: it read the TREE's lock until 2026-09-09, and this script materialises the

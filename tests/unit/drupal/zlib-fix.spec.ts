@@ -16,7 +16,7 @@ import {
  * real. The PHP half is a string, so what these assert about it is its TEXT -- that the
  * six functions and five constants are present, that the guard is the one that keeps it
  * inert, and that it names the same Module key the installer uses. Its SEMANTICS are
- * checked in `tests/node/zlib-php.spec.ts`, which runs it in a real PHP process against
+ * checked in `tests/node/interp/zlib-php.spec.ts`, which runs it in a real PHP process against
  * the real extension as the oracle, because nothing in workerd can execute PHP.
  *
  * Byte equality with zlib is not a property and is not asserted. fflate and zlib are

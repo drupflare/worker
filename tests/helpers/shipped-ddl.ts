@@ -5,7 +5,7 @@
  * Two suites need the same strings and they cannot share a lane: the charge model has to be measured
  * against real Durable Object SQL, which only workerd provides, and the pack it came from can only be
  * read from a filesystem, which only the node lane has. So the DDL is written down once here, the
- * workers lane measures it, and `tests/node/index-audit.spec.ts` asserts the pack still parses to the
+ * workers lane measures it, and `tests/node/dump/index-audit.spec.ts` asserts the pack still parses to the
  * same shape -- an index added upstream fails there rather than silently invalidating a factor.
  *
  * Not a `.spec.ts`, so vitest does not collect it, and `tests/**` is excluded from coverage.

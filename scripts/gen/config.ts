@@ -12,7 +12,7 @@
  * `composer.lock` stays authoritative for VERSIONS. `config/modules.yml` says which modules the
  * project has an opinion about and what that opinion is; it never names a version.
  *
- * `tests/node/config-generated.spec.ts` runs this in `--check` mode, so an edit to the YAML that was
+ * `tests/node/module/config-generated.spec.ts` runs this in `--check` mode, so an edit to the YAML that was
  * not regenerated fails the gate rather than shipping a stale constant.
  */
 

@@ -52,7 +52,7 @@ type FakeTables = {
  *
  * Tables are plain arrays and the six statements the module issues are matched by prefix, which is
  * the same trade `page/mirror.spec.ts` takes: the contract is the statements, not the engine.
- * `tests/node/sweep-enumerate.spec.ts` drives the identical calls against real SQLite, so a SQL
+ * `tests/node/dump/sweep-enumerate.spec.ts` drives the identical calls against real SQLite, so a SQL
  * mistake this cannot see fails there.
  */
 function fakeSql(tables: FakeTables): SweepSql & { tables: FakeTables } {

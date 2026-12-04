@@ -175,8 +175,8 @@ export const ARTIFACT_SPECS = [
 	'tests/integration/serve/edge.spec.ts',
 	'tests/integration/serve/provision.spec.ts',
 	'tests/integration/unicode-runtime.spec.ts',
-	'tests/node/build-from-source.spec.ts',
-	'tests/node/container-cid.spec.ts',
+	'tests/node/release/build-from-source.spec.ts',
+	'tests/node/pack/container-cid.spec.ts',
 	// six joined 2026-09-26, each written since the last green push and each reaching a real render;
 	// CI's clean checkout failed all six with the same 404, and hiding core.pf.json reproduced it
 	'tests/integration/image/derivatives.spec.ts',

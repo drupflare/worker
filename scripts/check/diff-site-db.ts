@@ -132,7 +132,7 @@ function hasStateRow({ db }: Db, name: string): boolean {
  * Exported and pure so the GATE ITSELF can be tested. This project has moved a free-tier verdict five
  * times and four of those were the instrument rather than the system, so a comparison that reports
  * STRUCTURALLY EQUIVALENT over a diverged database is the single most expensive way this file could
- * be wrong. `tests/node/site-db-diff.spec.ts` builds two fixtures and asserts the verdict flips.
+ * be wrong. `tests/node/dump/site-db-diff.spec.ts` builds two fixtures and asserts the verdict flips.
  */
 export function compareSiteDbs(left: Db, right: Db) {
 	const leftTables = tableNames(left);

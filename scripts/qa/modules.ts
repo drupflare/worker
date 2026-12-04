@@ -2,7 +2,7 @@
  * The 25 contrib modules this QA pass covers, and what each one is expected to need.
  *
  * SEPARATED FROM THE RUNNER so the list is data rather than a script's inner detail: a later pass
- * adds a name here and re-runs, and `tests/node/qa-modules.spec.ts` asserts on this table without
+ * adds a name here and re-runs, and `tests/node/module/qa-modules.spec.ts` asserts on this table without
  * booting anything.
  *
  * `expected` is a PREDICTION, recorded so the pass can disagree with it. Every value here was

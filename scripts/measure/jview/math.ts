@@ -2,7 +2,7 @@
  * The arithmetic behind `jview-energy.ts`, separated so it can be checked without a host.
  *
  * Nothing here touches a network or a counter. Every function takes numbers and returns numbers, and
- * `tests/node/jview-math.spec.ts` drives each one.
+ * `tests/node/measure/jview-math.spec.ts` drives each one.
  */
 
 export const median = (xs: number[]): number => {

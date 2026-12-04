@@ -4,7 +4,7 @@
  * Pure arithmetic and the one bit of parsing the teardown depends on, deliberately separated from
  * the Worker that enforces it and the CLI that drives it. Anything deciding when to stop spending
  * someone else's money has to be falsifiable without deploying anything, and
- * `tests/node/container-budget.spec.ts` is where it is falsified.
+ * `tests/node/economics/container-budget.spec.ts` is where it is falsified.
  *
  * THREE METERS, AND THEY DO NOT BILL ALIKE. Cloudflare bills memory and disk on the resources
  * PROVISIONED for the instance type, for as long as the instance is awake; CPU bills on ACTIVE

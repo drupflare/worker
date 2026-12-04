@@ -22,7 +22,7 @@ import {
 /**
  * The host half of the sodium bridge and the text of the PHP half.
  *
- * Every function is compared with native libsodium by `tests/node/sodium-conformance.spec.ts`; the
+ * Every function is compared with native libsodium by `tests/node/interp/sodium-conformance.spec.ts`; the
  * published vectors below give this file an oracle of its own, so a machine with no PHP still
  * fails if the bridge stops computing BLAKE2b.
  */

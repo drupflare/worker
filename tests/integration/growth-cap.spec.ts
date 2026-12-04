@@ -448,6 +448,45 @@ describe('a run the cap refuses, on the shipped interpreter', () => {
 		REQUEST_TIMEOUT
 	);
 
+	/**
+	 * Deployed arm C: after one `exit(1)` that no refusal explained, 369 `/__firstrun` calls in five
+	 * minutes each threw `Program terminated with exit(1)` within 2 ms, because the ended runtime
+	 * stayed resident and every call went back into it.
+	 */
+	it(
+		'drops an interpreter whose runtime ended, and passes the exit on',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				const inst = await site.ensurePhp();
+				const binary = inst.binary as unknown as { ccall: (...args: unknown[]) => unknown };
+				const real = binary.ccall;
+				binary.ccall = function (this: unknown, ...args: unknown[]) {
+					if (args[0] === 'pib_run') {
+						throw Object.assign(new Error('Program terminated with exit(1)'), {
+							name: 'ExitStatus',
+							status: 1
+						});
+					}
+					return real.apply(this, args);
+				};
+				let thrown: unknown;
+				try {
+					await site.run('<?php echo "x";');
+				} catch (e) {
+					thrown = e;
+				}
+				binary.ccall = real;
+				const dropped = site.php === undefined;
+				const next = await site.run('<?php echo "after";');
+				return { thrown, dropped, next };
+			});
+			expect((out.thrown as Error)?.name).toBe('ExitStatus');
+			expect(out.dropped, 'the ended runtime stayed resident').toBe(true);
+			expect(out.next).toContain('after');
+		},
+		REQUEST_TIMEOUT
+	);
+
 	it(
 		'has one governor after a second boot on the memory the first left behind',
 		async () => {

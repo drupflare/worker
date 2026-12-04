@@ -2,6 +2,7 @@ import { encode } from '@drupflare/durabledb/codec';
 import { describe, expect, it } from 'vitest';
 import { SHIPPING_STEP } from '../../scripts/measure/growth/glue';
 import { INITIAL_BYTES } from '../../scripts/measure/initial/pages';
+import { acquireLease, releaseLease } from '../../src/do/slice-lease';
 import { renderPage } from '../../src/drupal/php/site';
 import { writeCursor, type StoredCursor } from '../../src/ops/cron';
 import { DEFAULT_CRON_BUDGET, driveCron } from '../../src/ops/cron-drive';
@@ -542,6 +543,49 @@ describe('the interpreter recycle', () => {
 			expect(out.rebuilt, 'a rebuilding boot kept its interpreter').toBe(true);
 			expect(out.last?.rebuild).toBe(true);
 			expect(out.ordinary).toBe(false);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	/**
+	 * A request that lands while a slice awaits its storage must not take the slice's interpreter.
+	 *
+	 * Deployed arm C (2026-12-03): 18 of 18 lost slices had a `/__firstrun` poll ending within 250 ms
+	 * of the loss. The poll answered 503 and then ran `recycleIfOversized('request')`, which drops an
+	 * interpreter whose boot rebuilt the container whatever the thresholds say, so the slice's
+	 * `markAttempt` resumed with `php` gone.
+	 */
+	it(
+		'keeps the interpreter of a slice that holds the lease, then drops it once the lease is back',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				site.env = { ...site.env, BOOT_IMAGE: '0' };
+				const jar = await provision(site);
+				site.sql.exec('DELETE FROM cache_container');
+				site.php = undefined;
+				await site.runJson(renderPage('/', [], false, { cookie: jar }));
+				const lease = acquireLease(site);
+				const held = site.recycleIfOversized('request');
+				const probe = site as unknown as {
+					uploadSeen: boolean;
+					recycleAfterUpload(): void;
+				};
+				probe.uploadSeen = true;
+				probe.recycleAfterUpload();
+				const resident = site.php !== undefined;
+				const uploadPending = probe.uploadSeen;
+				releaseLease(site, lease!);
+				const released = site.recycleIfOversized('request');
+				return { held, resident, uploadPending, released, gone: site.php === undefined };
+			});
+
+			expect(out.held, 'a request recycled a slice interpreter').toBe(false);
+			expect(out.resident).toBe(true);
+			expect(out.uploadPending, 'the upload drop was spent while the lease was held').toBe(
+				true
+			);
+			expect(out.released, 'the drop never came back after the lease').toBe(true);
+			expect(out.gone).toBe(true);
 		},
 		REQUEST_TIMEOUT
 	);

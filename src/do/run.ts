@@ -4,6 +4,7 @@ import { GrowthRefused, isExitOne } from './growth/cap';
 import { recordGrowthRefusal } from './growth/log';
 import { effectBase } from './growth/retry';
 import type { RunHost } from './host';
+import { keelTrace } from './keel-trace';
 import { backgroundPhpHold, fillSettleMs } from './levers';
 import { abortsSlice, canRunSlice, runSlice, sliceRollbackEnabled } from './slice';
 import type { Payload } from './types';
@@ -111,6 +112,15 @@ export async function run(
 				host.noteError('growth-log', logError);
 			}
 			throw new GrowthRefused(refusal, e, slice.rolledBack);
+		} else if ((e as Error)?.name === 'ExitStatus') {
+			// the runtime itself ended, so every later call into it throws at once; the exit still
+			// reaches the caller, and the next run boots a replacement
+			keelTrace(host, 'runtime-exit', {
+				status: (e as { status?: unknown }).status,
+				refusals: (host.growthRefusals ?? 0) - refusalsBefore,
+				outTail: host.out.join('').slice(-160)
+			});
+			host.dropInterpreter();
 		}
 		throw e;
 	} finally {

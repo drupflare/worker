@@ -4,6 +4,7 @@ import { memoryOf, releaseGrowthCap } from './growth/cap';
 import type { RecycleHost } from './host';
 import { isolateAboveBytes, recycleAboveBytes } from './isolate';
 import { lazyMountBytes } from './lazy-mount';
+import { leaseHeld } from './slice-lease';
 import type { Row } from './types';
 
 /**
@@ -64,6 +65,9 @@ export function dropInterpreter(host: RecycleHost): void {
  */
 export function recycleIfOversized(host: RecycleHost, reason: 'request' | 'alarm'): boolean {
 	if (!host.php) return false;
+	// a request that arrives while a slice awaits its storage must not take the slice's interpreter;
+	// the firing's own recycle at its end drops it once the slice has released the lease
+	if (leaseHeld(host)) return false;
 	const bytes = host.heapNow();
 	const rebuild = host.rebuildBoot;
 	// both thresholds, as oversized() reads them (linear memory alone left the isolate past
@@ -100,7 +104,7 @@ export function containerMissing(host: RecycleHost): boolean {
 
 /** drops the interpreter after a request that carried a file; see `carriesUpload()` */
 export function recycleAfterUpload(host: RecycleHost): void {
-	if (!host.uploadSeen) return;
+	if (!host.uploadSeen || leaseHeld(host)) return;
 	host.uploadSeen = false;
 	if (!host.php) return;
 	host.lastRecycle = { at: host.nowMs(), bytes: host.heapNow(), reason: 'upload' };

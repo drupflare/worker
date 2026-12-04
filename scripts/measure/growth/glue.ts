@@ -134,6 +134,36 @@ export function stepFor(abi: Abi): number {
 /** the tuned glue the shipping seam imports; emitted after the pristine one is sha256-verified */
 export const TUNED_GLUE = '.interp/php8.5-worker.tuned.mjs';
 
+const NOW_STOCK = 'var _emscripten_get_now=()=>performance.now()';
+const DATE_STOCK = 'var _emscripten_date_now=()=>Date.now()';
+
+/** a read that moves on every call; `r` is the last real reading, `l` the last value handed out */
+const tickRead = (read: string) =>
+	'(()=>{var r=-1,l=-1;return()=>{var n=' +
+	read +
+	';if(n!==r){r=n;_tickK=0}else _tickK++;' +
+	'var v=n+_tickK*.001;return l=v>l?v:l+.001}})()';
+const NOW_TICK = 'var _tickK=0;var _emscripten_get_now=' + tickRead('performance.now()');
+const DATE_TICK = 'var _emscripten_date_now=' + tickRead('Date.now()');
+
+/** Lets native waits return on a frozen clock; drop when the pin moves to phasm eed9619+. */
+export function tickClock(glue: string): string {
+	let out = glue;
+	for (const [stock, tick, name] of [
+		[NOW_STOCK, NOW_TICK, 'performance.now'],
+		[DATE_STOCK, DATE_TICK, 'Date.now']
+	] as const) {
+		if (out.includes(tick)) continue;
+		if (!out.includes(stock)) {
+			throw new Error(
+				`${name} clock read not found in the glue; emscripten changed its emitted form`
+			);
+		}
+		out = out.replace(stock, tick);
+	}
+	return out;
+}
+
 /**
  * Emits the glue for an ABI at {@link stepFor}, with the export trampolines collapsed.
  *
@@ -142,9 +172,9 @@ export const TUNED_GLUE = '.interp/php8.5-worker.tuned.mjs';
  * force the hash to cover a file this repo edits -- and a hash that covers a locally-mutated file
  * guarantees nothing.
  *
- * Two transforms, one file: the growth step, and `stripExportWrappers` for the bundle bytes. They
- * ride together because both must apply to the copy the shipping seam imports, and a second emitter
- * is a second thing to forget.
+ * Three transforms, one file: the growth step, the tick clock, and `stripExportWrappers` for the
+ * bundle bytes. They ride together because all must apply to the copy the shipping seam imports, and
+ * a second emitter is a second thing to forget.
  */
 export function emitTunedGlue(root = process.cwd(), abi: Abi = null): string {
 	const from = glueFor(abi);
@@ -154,7 +184,7 @@ export function emitTunedGlue(root = process.cwd(), abi: Abi = null): string {
 	if (!STEP_SITE.test(glue)) {
 		throw new Error(`growth site not found in ${from}; emscripten changed its emitted form`);
 	}
-	const stepped = glue.replace(STEP_SITE, `oldSize*(1+${stepFor(abi)}/cutDown)`);
+	const stepped = tickClock(glue.replace(STEP_SITE, `oldSize*(1+${stepFor(abi)}/cutDown)`));
 	// the wasm64 arm passes BigInt pointers through ccall and keeps the stock 32 MiB stack
 	const strings = abi === 'wasm64' ? (g: string) => g : heapStringArgs;
 	const out = resolve(root, tunedGlueFor(abi));

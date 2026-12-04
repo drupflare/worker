@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -22,6 +23,7 @@ import {
 	SHIPPING_STEP,
 	SOCKET_CLOSURE,
 	SUBARRAY_LIMIT,
+	tickClock,
 	TUNED_GLUE,
 	variantPath,
 	VRZNO_CLOSURE
@@ -855,4 +857,150 @@ describe.skipIf(!have)('the socket path in the tuned glue', () => {
 		expect(glue).not.toContain('Module.targets.add(globalThis)');
 		expect(glue).not.toContain('globalThis[funcName]');
 	});
+});
+
+const STOCK_NOW = 'var _emscripten_get_now=()=>performance.now();';
+const STOCK_DATE = 'var _emscripten_date_now=()=>Date.now();';
+
+describe('the tick clock patch', () => {
+	it('replaces both stock clock reads and leaves the glue around them alone', () => {
+		const out = tickClock(`a;${STOCK_NOW}b;${STOCK_DATE}c`);
+		expect(out.startsWith('a;var _tickK=0;var _emscripten_get_now=(()=>{')).toBe(true);
+		expect(out).toContain(';b;var _emscripten_date_now=(()=>{');
+		expect(out.endsWith(';c')).toBe(true);
+		expect(out).not.toContain('var _emscripten_get_now=()=>');
+		expect(out).not.toContain('var _emscripten_date_now=()=>');
+	});
+
+	it('moves both reads on every call under a frozen clock, and never backwards', () => {
+		const realNow = performance.now;
+		const realDate = Date.now;
+		const frozenNow = realNow.call(performance);
+		const frozenDate = realDate();
+		performance.now = () => frozenNow;
+		Date.now = () => frozenDate;
+		try {
+			const { n, d } = new Function(
+				`${tickClock(STOCK_NOW + STOCK_DATE)};return { n: _emscripten_get_now, d: _emscripten_date_now };`
+			)() as { n: () => number; d: () => number };
+			const reads = Array.from({ length: 1000 }, () => n());
+			expect(reads.every((v, i) => i === 0 || v > reads[i - 1]!)).toBe(true);
+			expect(Math.abs(reads[999]! - reads[0]! - 0.999)).toBeLessThan(1e-6);
+			// a wait on the performance clock shows on the date clock: five reads are 5 microseconds
+			d();
+			for (let i = 0; i < 5; i++) n();
+			const ahead = d() - frozenDate;
+			expect(ahead).toBeGreaterThan(0.0055);
+			expect(ahead).toBeLessThan(0.0065);
+			// the real clock moving resets the count and wins
+			performance.now = () => frozenNow + 500;
+			expect(n()).toBe(frozenNow + 500);
+		} finally {
+			performance.now = realNow;
+			Date.now = realDate;
+		}
+	});
+
+	it('is idempotent, so a glue already patched comes back unchanged', () => {
+		const once = tickClock(STOCK_NOW + STOCK_DATE);
+		expect(tickClock(once)).toBe(once);
+	});
+
+	it('refuses a glue with neither form of either read', () => {
+		expect(() => tickClock('var x=1;')).toThrow(/performance\.now clock read not found/);
+	});
+
+	it('refuses a glue with only one of the two reads', () => {
+		expect(() => tickClock(STOCK_NOW)).toThrow(/Date\.now clock read not found/);
+	});
+});
+
+describe.skipIf(!have)('the tick clock in the emitted tuned glue', () => {
+	it('carries both patched reads and no stock read', () => {
+		const root = mkdtempSync(join(tmpdir(), 'tick-glue-'));
+		try {
+			mkdirSync(join(root, '.interp'));
+			writeFileSync(
+				join(root, SHIPPING_GLUE),
+				readFileSync(resolve(process.cwd(), SHIPPING_GLUE))
+			);
+			const glue = readFileSync(emitTunedGlue(root), 'utf8');
+			expect(glue).toContain('var _tickK=0;var _emscripten_get_now=(()=>{');
+			expect(glue).toContain('var _emscripten_date_now=(()=>{');
+			expect(glue).not.toContain('var _emscripten_get_now=()=>performance.now()');
+			expect(glue).not.toContain('var _emscripten_date_now=()=>Date.now()');
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
+const TICK_WASM = resolve(process.cwd(), '.interp/php8.5.wasm');
+
+/**
+ * Boots the interpreter in a child process with `Date.now` and `performance.now` frozen, which is
+ * what the platform does inside synchronous code, and runs one PHP statement.
+ */
+const TICK_CHILD = `
+import { readFileSync } from 'node:fs';
+globalThis.self = { location: { href: 'file:///x/' } };
+const T = Date.now();
+const P = performance.now();
+Date.now = () => T;
+performance.now = () => P;
+const { default: PHP } = await import(process.env.TICK_GLUE);
+const module = await WebAssembly.compile(readFileSync(process.env.TICK_WASM));
+const memory = new WebAssembly.Memory({ initial: 1024, maximum: 65536 });
+const outB = [];
+const php = await PHP({
+	noInitialRun: true,
+	stdout: (b) => {
+		if (b != null) outB.push(b);
+	},
+	printErr: () => {},
+	instantiateWasm(imports, receive) {
+		imports.env.memory = memory;
+		WebAssembly.instantiate(module, imports).then((i) => receive(i, module));
+		return {};
+	}
+});
+php.FS.writeFile('/php.ini', 'opcache.enable=0\\nmemory_limit=-1\\n');
+php.ccall('pib_storage_init', 'number', [], []);
+php.ccall('pib_init', 'number', ['string'], ['embed']);
+php.ccall('pib_run', 'number', ['string'], [process.env.TICK_CODE + ' echo "RETURNED";']);
+console.log(Buffer.from(outB).toString().slice(-60));
+`;
+
+function runTickChild(
+	glue: string,
+	code: string
+): { timedOut: boolean; stdout: string; stderr: string } {
+	const r = spawnSync(process.execPath, ['--input-type=module', '-e', TICK_CHILD], {
+		env: { ...process.env, TICK_GLUE: glue, TICK_WASM, TICK_CODE: code },
+		timeout: 6000,
+		encoding: 'utf8'
+	});
+	const timedOut = r.error !== undefined && 'code' in r.error && r.error.code === 'ETIMEDOUT';
+	return { timedOut, stdout: r.stdout, stderr: r.stderr };
+}
+
+describe.skipIf(!have || !existsSync(TICK_WASM))('a native wait on the emitted glue', () => {
+	it('returns from usleep on the tuned glue and spins on the pristine one', () => {
+		const root = mkdtempSync(join(tmpdir(), 'tick-clock-'));
+		try {
+			mkdirSync(join(root, '.interp'));
+			const pristine = join(root, SHIPPING_GLUE);
+			writeFileSync(pristine, readFileSync(resolve(process.cwd(), SHIPPING_GLUE)));
+			const tuned = emitTunedGlue(root);
+			const onTuned = runTickChild(tuned, 'usleep(25000);');
+			expect(onTuned.timedOut, `the tuned glue spun: ${onTuned.stderr.slice(-200)}`).toBe(
+				false
+			);
+			expect(onTuned.stdout).toContain('RETURNED');
+			const control = runTickChild(pristine, 'usleep(25000);');
+			expect(control.timedOut, `the pristine glue returned: ${control.stdout}`).toBe(true);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	}, 30_000);
 });

@@ -6,7 +6,7 @@ export type Admission<T> =
 	| { admitted: true; value: T; waitedMs: number }
 	| { admitted: false; waitedMs: number; heldBy: string | undefined };
 
-type Slot = { label: string; since: number };
+type Slot = { label: string; since: number; beat: number };
 type Waiter = { label: string; grant: (taken: Slot) => void; timer: ReturnType<typeof setTimeout> };
 type Outcome = { granted: true; taken: Slot } | { granted: false; heldBy: string | undefined };
 
@@ -31,11 +31,18 @@ export async function admit<T>(
 	// a nested admit queued behind its own holder would wait forever
 	if (nested.getStore() !== undefined) return { admitted: true, value: await run(), waitedMs: 0 };
 
-	if (slot !== undefined && Date.now() - slot.since > ADMISSION_MAX_MS) slot = undefined;
+	if (
+		slot !== undefined &&
+		(Date.now() - slot.since > ADMISSION_MAX_MS || !holderAlive(slot, Date.now()))
+	)
+		slot = undefined;
+	// a route never waits behind a slice: it is answered at once and retries, so visitors are not held
+	if (slot !== undefined && slot.label.startsWith('slice:') && label.startsWith('route:'))
+		return { admitted: false, waitedMs: 0, heldBy: slot.label };
 	let waitedMs = 0;
 	let mine: Slot;
 	if (slot === undefined) {
-		mine = slot = { label, since: Date.now() };
+		mine = slot = { label, since: Date.now(), beat: Date.now() };
 	} else {
 		const started = Date.now();
 		const outcome = await waitForSlot(label, options?.waitMs ?? DEFAULT_WAIT_MS);
@@ -115,6 +122,34 @@ function release(mine: Slot): void {
 		slot = undefined;
 		return;
 	}
-	slot = { label: next.label, since: Date.now() };
+	slot = { label: next.label, since: Date.now(), beat: Date.now() };
 	next.grant(slot);
+}
+
+/** N6: a holder that has not reached an await for this long is taken to be dead (a wall kill skips `finally`) */
+export const ADMISSION_LIVE_MS = 20_000;
+
+/** N6: the slot's holder is alive while it keeps reaching await boundaries */
+export function holderAlive(held: { beat: number }, now: number): boolean {
+	return now - held.beat <= ADMISSION_LIVE_MS;
+}
+
+/** N6: called by a slice at each await boundary, the only points where a waiter can look */
+export function beatAdmission(): void {
+	if (slot !== undefined) slot.beat = Date.now();
+}
+
+/** N6: frees the slot when its label starts with `prefix`; a lost-slice marker proves the holder dead */
+export function reclaimAdmission(prefix: string): boolean {
+	if (slot === undefined || !slot.label.startsWith(prefix)) return false;
+	slot = undefined;
+	reclaimed++;
+	return true;
+}
+
+let reclaimed = 0;
+
+/** N6: reclaims since the isolate started, for `/serve-stats` */
+export function admissionReclaims(): number {
+	return reclaimed;
 }

@@ -177,6 +177,12 @@ async function admitRoute(
 			how: 'another owner route holds the isolate; retry',
 			heldBy: admission.heldBy === undefined ? null : ownerHash(admission.heldBy)
 		},
-		{ status: 503, headers: { 'retry-after': '5', 'x-cfw-busy': 'admission' } }
+		{
+			status: 503,
+			headers: {
+				'retry-after': admission.waitedMs === 0 ? '2' : '5',
+				'x-cfw-busy': 'admission'
+			}
+		}
 	);
 }

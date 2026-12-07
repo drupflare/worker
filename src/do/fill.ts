@@ -29,6 +29,16 @@ import { pageTagList, passThroughHeaders, variesByRequest } from './helpers';
 import { httpDrainEnabled } from './levers';
 import { FILL_BINS } from './limits';
 import { renderJobEnabled, renderViaJob, retireRenderJob } from './render-job';
+import {
+	clearFlatRender,
+	deadFlatRender,
+	ledgerRefusal,
+	markFlatRender,
+	noteKilledRender,
+	noteRouteRefused,
+	pagedWorkLive,
+	routeLedger
+} from './route-ledger';
 import { noteOneShotDemand } from './stats';
 import { continuationOpen, elasticTrigger } from './stepper';
 import type { FillOutcome, Payload, Row } from './types';
@@ -142,11 +152,26 @@ export async function fillOne(
 		targetPath !== undefined && cms === 'drupal' && readOnly && renderJobEnabled(site.env);
 	const visit = { path, origin, request };
 	let result: Payload;
+	// N7: a route that refused before goes straight to the paged job; N8: no flat boot while one is live
+	// N8: a flat-render marker still set means the last flat render died before clearing it (a memory kill)
+	const killed = viaJob ? deadFlatRender(site) : undefined;
+	if (killed !== undefined) noteKilledRender(site, killed);
+	const ledger = viaJob ? routeLedger(site, path) : undefined;
+	const direct = viaJob && (ledger !== undefined || pagedWorkLive(site));
 	try {
-		result = await render();
+		if (direct) throw ledgerRefusal(path, ledger);
+		// durable before the PHP runs: the boot's mount fetch waits on the output gate for it
+		if (viaJob) markFlatRender(site, path);
+		try {
+			result = await render();
+		} finally {
+			// a throw is not a kill, so the marker goes; only a death leaves it for the next instance
+			if (viaJob) clearFlatRender(site);
+		}
 	} catch (e) {
 		// a targeted fill is a request, so its effects ledger started with it; an alarm fill's did not
 		if (!(e instanceof GrowthRefused) || targetPath === undefined) throw e;
+		if (viaJob && !direct) noteRouteRefused(site, path, e);
 		result = viaJob
 			? await renderViaJob(site, visit, fragment, e)
 			: await rerunPagedAfterRefusal(site, e, elasticTrigger(site.env), render, path);

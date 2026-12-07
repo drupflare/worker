@@ -207,7 +207,7 @@ export async function renderViaJob(
 			async () => ['render'],
 			() => fragment(),
 			undefined,
-			{ acceptAny: true }
+			{ acceptAny: true, startPaged: true }
 		);
 	} catch (e) {
 		abandon(site, 'render-job-threw');

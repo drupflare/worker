@@ -54,15 +54,25 @@ describe('deleting a checkpoint a batch per commit', () => {
 		});
 	});
 
-	it('abandons the job after the rows are gone and leaves the lease free', async () => {
+	it('abandons the job by renaming the checkpoint tables and leaves the lease free', async () => {
 		await inObject(freshSite(), async (site: ServeDo) => {
 			seed(site);
 			host(site).metaSet(
 				'step_job',
 				JSON.stringify({ name: 'cfw_rebuild', plan: ['x'], next: 0 })
 			);
+			const sync = vi.spyOn(site.storage, 'sync');
 			await abandonStepJobStaged(host(site), 'refused: claim_install');
-			expect(count(site, 'cfw_contp_groups')).toBe(0);
+			expect(host(site).hasTable('cfw_contp_groups')).toBe(false);
+			const retired = site.sql
+				.exec(
+					"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cfw_contp_groups%'"
+				)
+				.toArray();
+			expect(retired).toHaveLength(1);
+			expect(count(site, String((retired[0] as { name: string }).name))).toBe(ROWS);
+			// no batch of the delete waits on a commit: the rows go later, inside other commits
+			expect(sync.mock.calls.length).toBeLessThan(Math.ceil(ROWS / PRUNE_BATCH_ROWS));
 			expect(host(site).metaGet('step_job')).toBeNull();
 			expect(host(site).sliceLease).toBeUndefined();
 		});

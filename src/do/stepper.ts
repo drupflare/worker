@@ -4,18 +4,18 @@ import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
 import { isModuleName } from '../util/php';
 import { firstRow } from '../util/sql';
-import { admissionOn, admissionWaitMs, admit } from './admission';
+import { admissionOn, admissionWaitMs, admit, reclaimAdmission } from './admission';
 import {
 	continuationEnabled,
 	ContinuationFailed,
 	continuationPolls,
 	CutRefused,
+	flatCheckpointTables,
 	halvedPagedPolls,
 	halvedPolls,
 	MAX_LOST_SLICES,
 	pagedPolls,
 	pruneCheckpoints,
-	pruneCheckpointsStaged,
 	runContinued,
 	type ContAttempt,
 	type ContReason,
@@ -27,6 +27,7 @@ import { elasticConfig } from './elastic';
 import { GrowthRefused, syncGrowthCap } from './growth/cap';
 import { keelTrace } from './keel-trace';
 import { STEP_JOB_KEY } from './keys';
+import { retireCheckpoints } from './retire';
 import { SliceOverrun } from './slice-budget';
 import { acquireLease, releaseLease, runAsHolder, SliceInterpreterLost } from './slice-lease';
 import type { Payload, Row } from './types';
@@ -198,7 +199,8 @@ export function continuationOpen(site: SitePhpDurableObject): boolean {
 export function abandonStepJob(site: SitePhpDurableObject, reason: string): void {
 	keelTrace(site, 'job-abandoned', { reason });
 	site.storage.transactionSync(() => {
-		pruneCheckpoints(site);
+		// N5: the chain's tables are renamed in one statement and reaped later, never deleted here
+		retireCheckpoints(site, flatCheckpointTables());
 		clearStepJob(site);
 		releaseOrphanLocks(site);
 	});
@@ -216,8 +218,8 @@ export async function abandonStepJobStaged(
 	if (!lease) return abandonStepJob(site, reason);
 	try {
 		keelTrace(site, 'job-abandoned', { reason, staged: true });
-		await pruneCheckpointsStaged(site);
 		site.storage.transactionSync(() => {
+			retireCheckpoints(site, flatCheckpointTables());
 			clearStepJob(site);
 			releaseOrphanLocks(site);
 		});
@@ -292,7 +294,7 @@ export async function advanceStepJob(
 	plan: () => Promise<string[]>,
 	fragment: (step: string) => string,
 	prepare?: string,
-	options?: { acceptAny?: boolean }
+	options?: { acceptAny?: boolean; startPaged?: boolean }
 ): Promise<StepOutcome> {
 	const lease = acquireLease(site);
 	if (!lease) {
@@ -303,6 +305,9 @@ export async function advanceStepJob(
 		const slice = () =>
 			runAsHolder(lease, () => runStepJob(site, name, plan, fragment, prepare, options));
 		if (!admissionOn(site.env)) return await slice();
+		// the lease is ours, so a slice of this job still holding the slot is a dead one (a wall kill
+		// skips its `finally`); freed here, before the wait, never from inside the slice it would free
+		if (reclaimAdmission(`slice:${name}`)) keelTrace(site, 'admission-reclaimed', {});
 		// the lease is taken first so two waiting slices of one object cannot queue behind each other
 		const admission = await admit(`slice:${name}`, slice, {
 			waitMs: admissionWaitMs(site.env)
@@ -343,14 +348,21 @@ async function runStepJob(
 	plan: () => Promise<string[]>,
 	fragment: (step: string) => string,
 	prepare?: string,
-	options?: { acceptAny?: boolean }
+	options?: { acceptAny?: boolean; startPaged?: boolean }
 ): Promise<StepOutcome> {
 	let job = readStepJob(site, name);
 	if (!job) {
 		const planned = await plan();
 		// a step's name goes into PHP, so a plan with anything else in it never runs
 		if (!isModuleName(name) || !planned.every(isModuleName)) throw new InvalidStepName();
-		job = { name, plan: planned, next: 0, startedAt: site.nowMs() };
+		job = {
+			name,
+			plan: planned,
+			next: 0,
+			startedAt: site.nowMs(),
+			// N7: a job for a route that refused before starts paged, so it never boots flat
+			...(options?.startPaged ? { paged: 0 } : {})
+		};
 		site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 	}
 	if (job.failure) return { state: 'failed', job, steps: 0, reply: failureReply(job.failure) };
@@ -369,6 +381,8 @@ async function runStepJob(
 			failed: 0
 		});
 		totals.lost += 1;
+		// N4: an attempt that overran retries at full frames
+		site.keelOverran = (job.attempt as { overran?: boolean }).overran === true;
 		keelTrace(site, 'slice-lost', {
 			lost,
 			next: job.next,
@@ -414,7 +428,7 @@ async function runStepJob(
 			if (!options?.acceptAny && reply['ok'] !== true) throw new StepFailed(reply);
 			last = reply;
 			const added = Array.isArray(reply['added']) ? (reply['added'] as string[]) : [];
-			if (before.cont) pruneCheckpoints(site);
+			if (before.cont) retireCheckpoints(site, flatCheckpointTables());
 			job = {
 				...before,
 				next: index + 1,

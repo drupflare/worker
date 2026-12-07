@@ -206,13 +206,17 @@ export function loadStream(
 	return root ? { epoch: root.epoch } : undefined;
 }
 
+/** removes the root row and its sealed binding; a table never created is skipped */
+export function clearStreamRoot(site: SitePhpDurableObject): void {
+	if (!site.hasTable('cfw_pg_root')) return;
+	const sql = site.sql as unknown as SqlLike;
+	const sealed = secretStore(site).sealed;
+	new EpochRootStore(sql, STREAM_OP, epochRootKey(sql, sealed), sealed).clear();
+}
+
 /** removes the root row and its sealed binding, and every page row of the op; a table never created is skipped */
 export function pruneStream(site: SitePhpDurableObject): void {
-	if (site.hasTable('cfw_pg_root')) {
-		const sql = site.sql as unknown as SqlLike;
-		const sealed = secretStore(site).sealed;
-		new EpochRootStore(sql, STREAM_OP, epochRootKey(sql, sealed), sealed).clear();
-	}
+	clearStreamRoot(site);
 	if (site.hasTable('cfw_pg_epoch'))
 		site.sql.exec('DELETE FROM cfw_pg_epoch WHERE op = ?', STREAM_OP);
 }

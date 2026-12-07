@@ -148,9 +148,12 @@ Every variable and binding on the configuration pages, once each.
 | `ELASTIC_SPILL_ROWS`            | 50000                                 | [Runtime](runtime.md#paged-interpreter)                  |
 | `KEEL_CUT`                      | off (`stream`)                        | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_WRITE_BUDGET`             | 1,024                                 | [Runtime](runtime.md#the-streaming-cut)                  |
-| `KEEL_OVERRUN_FACTOR`           | 4                                     | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL`                          | unset (`1` on, `0` forces off)        | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_ATTEMPT_MIB`              | 128                                   | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_PAGED_GC`                 | off (`on` leaves the collector on)    | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_BOOT_DEADLINE_MS`         | 12,000                                | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_PROBE_DEADLINE_MS`        | 5,000                                 | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_RUN_DEADLINE_MS`          | 30,000                                | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_PAGED_ARENA_MIB`          | 80 (16 to 104)                        | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_SLICE_WALL_MS`            | 8,000                                 | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_PAGED_BUDGET`             | off (`1` on)                          | [Runtime](runtime.md#the-streaming-cut)                  |

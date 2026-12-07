@@ -850,11 +850,15 @@ describe('a slice ends by its write budget', () => {
 	);
 
 	it(
-		'the default budget ends this 24 MB fragment by writes first, and the chain equals the flat control',
+		'a write budget of 512 pages ends this 24 MB fragment by writes first, and the chain equals the flat control',
 		async () => {
 			const want = await control(() => CHURN);
 			const got = await inObject(freshSite(), async (site: ServeDo) => {
-				probe(site, { ...STREAM, CONTINUATION_POLLS: '2000000000' });
+				probe(site, {
+					...STREAM,
+					KEEL_WRITE_BUDGET: '512',
+					CONTINUATION_POLLS: '2000000000'
+				});
 				const endings: (string | undefined)[] = [];
 				const ran = await drive(
 					site,

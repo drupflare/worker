@@ -198,12 +198,13 @@ describe('loadByBatch', () => {
 			expect(call.length).toBeLessThanOrEqual(LOAD_BATCH_PAGES);
 	});
 
-	it('grows a smaller memory to the checkpoint and refuses a larger one', () => {
+	it('refuses a smaller memory, which the boot sizes beforehand, and a larger one', () => {
 		const { store } = spyStore();
 		saveInPlace(store, filled(20));
 		const small = new WebAssembly.Memory({ initial: 4 });
-		loadByBatch(store, small);
-		expect(small.buffer.byteLength).toBe(20 * PAGE);
+		expect(() => loadByBatch(store, small)).toThrow(/size it before the interpreter binds it/);
+		expect(small.buffer.byteLength).toBe(4 * PAGE);
+		expect(loadByBatch(store, new WebAssembly.Memory({ initial: 20 }))).toEqual({ epoch: 1 });
 		expect(() => loadByBatch(store, new WebAssembly.Memory({ initial: 21 }))).toThrow(
 			CheckpointError
 		);

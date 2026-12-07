@@ -28,13 +28,21 @@ import { drivePark, splitControl } from '../ops/park-drive';
 import { FOLIO_CODEC } from '../runtime/folio-codec';
 import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
+import { beatAdmission } from './admission';
 import { prewarmPaged } from './boot/prewarm';
-import { BOOT_DEADLINE_MS, deadlineMs, PROBE_DEADLINE_MS, withDeadline } from './deadline';
+import {
+	BOOT_DEADLINE_MS,
+	deadlineMs,
+	PROBE_DEADLINE_MS,
+	RUN_DEADLINE_MS,
+	withDeadline
+} from './deadline';
 import { startPaged, type ElasticConfig, type PagedSession } from './elastic';
 import { INTERPRETER_IDENTITY, spareMemoryBytes } from './isolate';
 import { keelStats } from './keel-stats';
 import { keelTrace } from './keel-trace';
 import { sleepBudgetMs } from './levers';
+import { meterParts } from './meter-parts';
 import {
 	clearStream,
 	loadPaged,
@@ -46,9 +54,11 @@ import {
 	streamCutOn
 } from './paged-cut';
 import { PagedStreamError } from './paged-stream';
+import { REAP_ROWS_PER_COMMIT, reapRetired } from './retire';
 import {
-	overrunCeiling,
-	overrunFactor,
+	attemptPageCeiling,
+	overrunCapture,
+	pagedGcOff,
 	pagedPollBudget,
 	SliceGovernor,
 	SliceOverrun,
@@ -391,6 +401,11 @@ export function loadByBatch(
 	return { epoch: manifest.epoch };
 }
 
+/** N5: the flat checkpoint tables the retire path renames */
+export function flatCheckpointTables(): string[] {
+	return [...STORE_TABLES.derived, ...STORE_TABLES.plain];
+}
+
 /** deletes every checkpoint row of both stores; a table that was never created is skipped */
 export function pruneCheckpoints(site: SitePhpDurableObject): void {
 	for (const table of [...STORE_TABLES.derived, ...STORE_TABLES.plain]) {
@@ -457,7 +472,10 @@ function tableLength(binary: SliceBinary): number | null {
 }
 
 /** where a slice was when it last wrote its marker; a lost slice reports it (follow-up 7) */
-export type SlicePhase = 'boot' | 'restore' | 'run';
+export type SlicePhase = 'boot' | 'restore' | 'run' | 'cut' | 'commit';
+
+/** N2: counters a slice writes into its marker; never a time, the clock is frozen inside a span */
+export type AttemptNotes = Record<string, number | string | boolean>;
 
 /** arms the interrupt to park after `polls` polls; 0 disarms it */
 function arm(binary: SliceBinary, polls: number): void {
@@ -494,7 +512,7 @@ export interface ContinuedStep {
 	/** the job's slice number, for the attempt row */
 	attempt: ContAttempt;
 	/** writes the attempt row and flushes it, so a killed slice leaves it behind */
-	markAttempt(attempt: ContAttempt, phase?: SlicePhase): Promise<void>;
+	markAttempt(attempt: ContAttempt, phase?: SlicePhase, notes?: AttemptNotes): Promise<void>;
 	/** runs in the slice's transaction when PHP finished; throws to roll the slice back */
 	onFinish(program: string): void;
 	/** runs in the slice's transaction after the checkpoint is written */
@@ -624,6 +642,11 @@ async function runSliceBody(
 	}
 	const bootMs = Date.now() - sliceAt;
 	trace('booted', { ms: bootMs });
+	beatAdmission();
+	keelTrace(site, 'meter-parts', { at: 'booted', ...meterParts(site, session) });
+	// G10: the cycle collector walks the whole graph through the pager and thrashes; the first paged
+	// slice turns it off, and the restored images carry the flag
+	if (session && !held && pagedGcOff(site.env)) await site.run('gc_disable(); echo 1;');
 	keelTrace(site, 'booted', {
 		tableLen: tableLength(inst.binary as unknown as SliceBinary),
 		held: held?.epoch ?? null
@@ -668,18 +691,29 @@ async function runSliceBody(
 			})
 		: undefined;
 	if (epochStore && governor) {
-		const ceiling = overrunCeiling(
-			writeBudget(site.env),
-			overrunFactor(site.env),
-			step.attempt.lost
-		);
+		// N4: a ceiling in bytes, the same at every lost count; a thrashing frame gets frames, not bytes
+		const ceiling = attemptPageCeiling(site.env);
 		epochStore.onPagesWritten = (n) => {
 			governor.noteWrites(n);
 			// thrown inside the eviction, so it unwinds the wasm run; the marker makes the retry lost
 			if (n > ceiling) {
-				keelTrace(site, 'slice-overrun', { pages: n, ceiling, lost: step.attempt.lost });
+				// N3: what was running, so the next attempt can say; written before the throw, kept by its commit
+				const capture = overrunCapture(new Error('overrun').stack, n, epochStore);
+				keelTrace(site, 'slice-overrun', {
+					pages: n,
+					ceiling,
+					lost: step.attempt.lost,
+					...capture
+				});
+				void step.markAttempt(step.attempt, 'run', { overran: true, ...capture });
 				throw new SliceOverrun(n, ceiling);
 			}
+			// N2: counters in the marker at each 1,024 pages; kept only if an await follows before a kill
+			if (n % 1024 === 0)
+				void step.markAttempt(step.attempt, 'run', {
+					evicted: n,
+					rows: epochStore.rowsWritten
+				});
 			if (n % 64 === 0)
 				keelTrace(site, 'evict-writes', { pages: n, peakBytes: epochStore.peakBytes });
 		};
@@ -757,14 +791,24 @@ async function runSliceBody(
 	let left = 0;
 	let refusalsNow = 0;
 	try {
-		run = await drivePark(
-			{ runText: (c: string) => site.run(c, hook) },
-			site.parkSocketTable(),
-			site.env,
-			held ? '' : step.fragment,
-			site.parkFetchDep ?? fetch,
-			(site.sleepBudget ??= { remainingMs: sleepBudgetMs(site.env, 'request') }),
-			{ ...(held ? { resume: true } : {}), beforeResume: () => governor?.noteBoundary() }
+		run = await withDeadline(
+			drivePark(
+				{ runText: (c: string) => site.run(c, hook) },
+				site.parkSocketTable(),
+				site.env,
+				held ? '' : step.fragment,
+				site.parkFetchDep ?? fetch,
+				(site.sleepBudget ??= { remainingMs: sleepBudgetMs(site.env, 'request') }),
+				{
+					...(held ? { resume: true } : {}),
+					beforeResume: () => {
+						governor?.noteBoundary();
+						beatAdmission();
+					}
+				}
+			),
+			deadlineMs(site.env, 'KEEL_RUN_DEADLINE_MS', RUN_DEADLINE_MS),
+			'run'
 		);
 		// before the disarm below, which resets the countdown this reads
 		left = stat(binary, 6);
@@ -807,9 +851,17 @@ async function runSliceBody(
 	// synced here, not at the response, so the wait is read and the clock has moved for the total
 	// open before the wait: a request landing in it must not reach the parked interpreter
 	if (cut) site.contOpen = true;
+	// N5: the reaper deletes a bounded batch of retired rows inside this commit, never its own
+	const reaped = reapRetired(site, REAP_ROWS_PER_COMMIT);
+	// N10: what the meter holds besides the guest, read where the cut is
+	keelTrace(site, 'meter-parts', { at: 'cut', reaped, ...meterParts(site, session) });
+	beatAdmission();
 	const commitAt = Date.now();
 	trace('sync-start');
 	await site.storage.sync();
+	beatAdmission();
+	// the full-frame retry was for the attempt that overran; later slices go back to the stated arena
+	site.keelOverran = undefined;
 	const commitMs = Date.now() - commitAt;
 	const phases: SlicePhases = { bootMs, attemptMs, commitMs, sliceMs: Date.now() - sliceAt };
 	trace('slice-end', { ...phases, state: cut ? 'cut' : 'finished' });

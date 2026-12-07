@@ -9,6 +9,9 @@ const GROUP = 8;
 export class EpochPageStore implements PageStore {
 	/** Called with the cumulative pages written after each row. */
 	onPagesWritten?: (total: number) => void;
+	/** N2: called once with the rows the first-use delete removed (G1's lazy delete) */
+	onStaleDelete?: (rows: number) => void;
+	private written = new Set<number>();
 	private dirty = new Map<number, Uint8Array>();
 	private clean = new Map<number, Uint8Array>();
 	private bytes = 0;
@@ -55,8 +58,11 @@ export class EpochPageStore implements PageStore {
 			'DELETE FROM cfw_pg_epoch WHERE op = ? AND epoch > ?',
 			this.op,
 			this.committedEpoch
-		) as { rowsWritten?: number };
+		) as { rowsWritten?: number; toArray?: () => unknown[] };
+		// the count is exact only once the cursor is consumed
+		cursor.toArray?.();
 		this.staleRowsDeleted = cursor.rowsWritten ?? 0;
+		this.onStaleDelete?.(this.staleRowsDeleted);
 	}
 
 	/** P2: seeds the last-write index from a root's `last` field (little-endian u32 per page) */
@@ -109,6 +115,11 @@ export class EpochPageStore implements PageStore {
 	}
 
 	/** Group rows written since construction. */
+	/** N3: distinct pages flushed since construction, against `pagesWritten` for the thrash ratio */
+	get distinctWritten() {
+		return this.written.size;
+	}
+
 	get rowsWritten() {
 		return this.rows;
 	}
@@ -258,6 +269,7 @@ export class EpochPageStore implements PageStore {
 			this.clean.set(page, this.dirty.get(page)!);
 			this.dirty.delete(page);
 			this.noteWritten(page);
+			this.written.add(page);
 		}
 		this.onPagesWritten?.(this.pages);
 	}

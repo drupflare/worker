@@ -64,8 +64,14 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_RERUN_COOLDOWN_MS?: string | number;
 	/** MiB the shared arena grows to before a paged boot, which sets the frame count; default 80 */
 	KEEL_PAGED_ARENA_MIB?: string | number;
-	/** how many times the write budget a paged slice may evict before it is stopped; default 4 */
-	KEEL_OVERRUN_FACTOR?: string | number;
+	/** `1` turns on every part of the paged path a stock site needs and `0` forces them off; see `keel-switch.ts` */
+	KEEL?: string;
+	/** MiB of evictions one paged attempt may write before it is stopped; default 128 */
+	KEEL_ATTEMPT_MIB?: string | number;
+	/** `on` leaves PHP's cycle collector running in the paged lane; default off */
+	KEEL_PAGED_GC?: string;
+	/** ms the run phase's awaits may take before the slice fails typed; default 30000 */
+	KEEL_RUN_DEADLINE_MS?: string | number;
 	/** ms the paged boot may take before the slice fails typed; default 12000 */
 	KEEL_BOOT_DEADLINE_MS?: string | number;
 	/** ms the park probe may take before the slice fails typed; default 5000 */

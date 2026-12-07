@@ -232,7 +232,9 @@ export function startPaged(
 			// fill it; 800 frames sat in 58 MiB of a 104 MiB arena in run H
 			const target = Math.max(
 				physical,
-				Math.floor(Math.min(bytes, pagedArenaBytes(site.env)) / PAGE)
+				Math.floor(
+					Math.min(bytes, site.keelOverran ? 104 * MIB : pagedArenaBytes(site.env)) / PAGE
+				)
 			);
 			const missing = target - memory.buffer.byteLength / PAGE;
 			if (missing > 0) memory.grow(missing);

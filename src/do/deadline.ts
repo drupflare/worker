@@ -38,3 +38,6 @@ export async function withDeadline<T>(work: Promise<T>, ms: number, phase: strin
 		clearTimeout(timer);
 	}
 }
+
+/** N1: the run phase's awaits (park fetches, host calls) get this long; a synchronous span cannot be cut by it */
+export const RUN_DEADLINE_MS = 30_000;

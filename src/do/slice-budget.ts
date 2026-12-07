@@ -99,23 +99,6 @@ export class SliceGovernor {
 	}
 }
 
-/** M4: how many times the write budget a refused park may run on before the slice is stopped */
-export const DEFAULT_OVERRUN_FACTOR = 4;
-
-/** `KEEL_OVERRUN_FACTOR`, default {@link DEFAULT_OVERRUN_FACTOR} */
-export function overrunFactor(env: SiteEnv | undefined): number {
-	return whole(env?.KEEL_OVERRUN_FACTOR) ?? DEFAULT_OVERRUN_FACTOR;
-}
-
-/**
- * The eviction count that stops a slice whose park was refused (a C frame was live across the
- * interrupt). It doubles with each lost retry, so a long C frame that cannot be parked inside is
- * eventually allowed to finish instead of being retried at the same length forever.
- */
-export function overrunCeiling(budget: number, factor: number, lost: number): number {
-	return budget * factor * 2 ** Math.min(Math.max(0, lost), 4);
-}
-
 /** a slice that kept evicting past its ceiling, thrown from the store write so the wasm run unwinds */
 export class SliceOverrun extends Error {
 	constructor(
@@ -125,4 +108,40 @@ export class SliceOverrun extends Error {
 		super(`slice wrote ${pages} pages past a ceiling of ${ceiling} with its park refused`);
 		this.name = 'SliceOverrun';
 	}
+}
+
+/** N4: bytes one attempt may evict before it stops, `KEEL_ATTEMPT_MIB`, default 128 MiB, fixed across lost counts */
+export const DEFAULT_ATTEMPT_MIB = 128;
+
+/** N4: the attempt ceiling as pages of 64 KiB */
+export function attemptPageCeiling(env: SiteEnv | undefined): number {
+	const mib = whole(env?.KEEL_ATTEMPT_MIB) ?? DEFAULT_ATTEMPT_MIB;
+	return Math.max(64, Math.floor((mib * 1024 * 1024) / 65536));
+}
+
+/** G10: the paged lane runs with the cycle collector off unless `KEEL_PAGED_GC=on` */
+export function pagedGcOff(env: SiteEnv | undefined): boolean {
+	return String(env?.KEEL_PAGED_GC ?? 'off') !== 'on';
+}
+
+/**
+ * N3: the first wasm frames of the stack at the overrun (indexes resolve through the build's function
+ * map), and the eviction counts; written into the marker so the next attempt can report them
+ */
+export function overrunCapture(
+	stack: string | undefined,
+	evicted: number,
+	store: { rowsWritten: number; distinctWritten?: number }
+): Record<string, number | string> {
+	const frames = (stack ?? '')
+		.split('\n')
+		.map((line) => /wasm-function\[(\d+)\]/.exec(line)?.[1])
+		.filter((x): x is string => x !== undefined)
+		.slice(0, 8);
+	return {
+		evicted,
+		rows: store.rowsWritten,
+		distinct: store.distinctWritten ?? -1,
+		wasm: frames.join(',')
+	};
 }

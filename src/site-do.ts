@@ -110,6 +110,7 @@ import {
 } from './do/identity';
 import { bumpGeneration, pathsForTags, purgeForTags } from './do/invalidate';
 import { INTERPRETER_IDENTITY, keepSpareMemory } from './do/isolate';
+import { keelEnv } from './do/keel-switch';
 import { keelTrace, keelTraceOn } from './do/keel-trace';
 import { HEAP_IMAGE_ATTEMPTS_KEY } from './do/keys';
 import { type SiteMountInfo } from './do/lazy-mount';
@@ -2354,6 +2355,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 
 	/** the attempt the next render belongs to; see `src/ops/attempt.ts` */
 	pendingAttempt?: string;
+	/** N4: the last lost attempt overran, so the next paged boot takes the full 104 MiB arena */
+	keelOverran?: boolean;
 
 	markAttempt(key: string): void {
 		return markAttempt(this, key);
@@ -2526,6 +2529,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 		// which names came from KV, so `cfwSettings` can report a source without a second read
 		this.kvLeverNames = new Set(Object.keys(overrides));
 		if (Object.keys(overrides).length > 0) this.env = { ...this.env, ...overrides };
+		// N9: one switch fills the Keel flags; KEEL=0 or a stored kill switch forces every part off
+		this.env = keelEnv(this.env);
 	}
 
 	/** adopts KV levers, learns the site name, then dispatches to the route table */

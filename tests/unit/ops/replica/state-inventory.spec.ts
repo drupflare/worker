@@ -84,6 +84,13 @@ describe('patterns run in the safe direction only', () => {
 		expect(classifyState('')).toBe('UNKNOWN');
 	});
 
+	it('keeps the packed store pages local, by name and not by prefix', () => {
+		for (const table of ['__ddb_base', '__ddb_log', '__ddb_meta']) {
+			expect(classifyState(table), table).toBe('LOCAL_EPHEMERAL');
+		}
+		expect(classifyState('__ddb_other')).toBe('UNKNOWN');
+	});
+
 	it('lets an explicit verdict beat a pattern', () => {
 		// matches `_revision$` and is nonetheless listed; the explicit entry must win
 		expect(classifyState('path_alias_revision')).toBe('AUTHORITATIVE');

@@ -1079,8 +1079,13 @@ export async function dbconsole(
 	if (site.speculating) return refusal(503, 'unavailable', 'a transaction is open');
 	site.ensureServeTables();
 	const started = Date.now();
+	// a packed store reports rowsWritten 0 and bills at its flush, so the guard also compares the
+	// connection's change counter
+	const changes = () =>
+		Number(site.sql.exec('SELECT total_changes() AS n').toArray()[0]?.['n'] ?? 0);
 	try {
 		const out = site.storage.transactionSync(() => {
+			const changesBefore = changes();
 			const cursor = site.sql.exec(call.sql, ...call.params);
 			const columns = [...cursor.columnNames];
 			const rows: ConsoleCell[][] = [];
@@ -1092,7 +1097,7 @@ export async function dbconsole(
 				}
 				rows.push((row as unknown[]).map(cellOf));
 			}
-			if (cursor.rowsWritten > 0) throw new ConsoleWrote();
+			if (cursor.rowsWritten > 0 || changes() !== changesBefore) throw new ConsoleWrote();
 			return { columns, rows, truncated };
 		});
 		return Response.json({ ...out, elapsedMs: Date.now() - started });

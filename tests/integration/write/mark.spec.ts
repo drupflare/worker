@@ -63,6 +63,46 @@ describe('the mark routes', () => {
 		expect(out.triggers).toEqual({ c: 0 });
 	});
 
+	/** a packed store refuses a trigger that would write across engines, by a named error */
+	const startRefusedBy = (name: string) =>
+		inObject(freshSite(), async (obj) => {
+			seed(obj);
+			const real = obj.sql;
+			Object.defineProperty(obj, 'sql', {
+				configurable: true,
+				value: new Proxy(real, {
+					get(target, key) {
+						if (key === 'exec') {
+							return (q: string, ...bindings: unknown[]) => {
+								if (/^\s*CREATE TRIGGER/i.test(q)) {
+									const e = new Error(
+										'a trigger on a packed table writes cfw_wj'
+									);
+									e.name = name;
+									throw e;
+								}
+								return target.exec(q, ...bindings);
+							};
+						}
+						const v = (target as any)[key];
+						return typeof v === 'function' ? v.bind(target) : v;
+					}
+				})
+			});
+			const res = await call(obj, '/__writemark?mark=m1', { method: 'POST' });
+			return { status: res.status, body: await json(res) };
+		});
+
+	it('answers 422 when the store refuses the trigger across engines', async () => {
+		const out = await startRefusedBy('CrossEngineTriggerError');
+		expect(out.status).toBe(422);
+		expect(String(out.body['error'])).toContain('packed table');
+	});
+
+	it('still fails a start that dies for another reason', async () => {
+		await expect(startRefusedBy('Error')).rejects.toThrow('packed table');
+	});
+
 	it('refuses a mark id it cannot store', async () => {
 		const status = await inObject(
 			freshSite(),

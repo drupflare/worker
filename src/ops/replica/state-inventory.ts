@@ -77,6 +77,10 @@ const LOCAL_TABLES: ReadonlySet<string> = new Set([
 	// the staged Drupal pack: 13 MB each object stages again from its own assets
 	'cfw_pack_chunk',
 	'cfw_pack_root',
+	// the packed store's page rows (DURABLEDB_FRAGMENT=1): one object's own copy of its Drupal tables
+	'__ddb_base',
+	'__ddb_log',
+	'__ddb_meta',
 	// workerd's own storage for `ctx.storage.put` and its metadata
 	'_cf_KV',
 	'_cf_METADATA',

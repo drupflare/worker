@@ -34,11 +34,23 @@ export async function writemark(
 		const mark = url.searchParams.get('mark') ?? '';
 		if (!MARK_ID.test(mark))
 			return jsonError('mark must be 1 to 64 letters, digits or _.:-', 400);
-		const started = startMark(site.sql, storage, {
-			mark,
-			now: site.nowMs(),
-			replace: url.searchParams.get('replace') === '1'
-		});
+		let started: ReturnType<typeof startMark>;
+		try {
+			started = startMark(site.sql, storage, {
+				mark,
+				now: site.nowMs(),
+				replace: url.searchParams.get('replace') === '1'
+			});
+		} catch (e) {
+			// matched by name: a packed store refuses a trigger that would write across engines
+			if ((e as Error)?.name === 'CrossEngineTriggerError') {
+				return jsonError(
+					`the write mark cannot be installed: ${(e as Error).message}`,
+					422
+				);
+			}
+			throw e;
+		}
 		site.markState.active = true;
 		if (started.status === 'conflict') {
 			return jsonError('another mark is active; pass replace=1 to take it over', 409, {

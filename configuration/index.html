@@ -1279,8 +1279,18 @@ serving path, and a typo must not take a site down.</p>
 <td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
 </tr>
 <tr>
-<td><code>KEEL_OVERRUN_FACTOR</code></td>
-<td>4</td>
+<td><code>KEEL</code></td>
+<td>on (<code>0</code> forces off, <code>explicit</code> fills nothing)</td>
+<td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_ATTEMPT_MIB</code></td>
+<td>128</td>
+<td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_PAGED_GC</code></td>
+<td>off (<code>on</code> leaves the collector on)</td>
 <td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
 </tr>
 <tr>
@@ -1294,8 +1304,38 @@ serving path, and a typo must not take a site down.</p>
 <td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
 </tr>
 <tr>
+<td><code>KEEL_RUN_DEADLINE_MS</code></td>
+<td>30,000</td>
+<td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
+</tr>
+<tr>
 <td><code>KEEL_PAGED_ARENA_MIB</code></td>
-<td>80 (16 to 104)</td>
+<td>64 (16 to 104)</td>
+<td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_CODEC</code></td>
+<td><code>deflate</code></td>
+<td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_COMMIT_MIB</code></td>
+<td>56</td>
+<td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_POOL_MIB</code></td>
+<td>6 with the codec on</td>
+<td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_OVERRUN_POOL_MIB</code></td>
+<td>6 with the codec on</td>
+<td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_OVERRUN_ABORT</code></td>
+<td>on (<code>0</code> commits an overrun&#39;s writes)</td>
 <td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
 </tr>
 <tr>

@@ -1199,7 +1199,331 @@
 					"state": "inline",
 					"note": "ctools, strongarm, apps, backports, breakpoints, date_api, date, date_popup, date_popup_authored, date_views, features, defaultconfig, distro_update, entity, entityreference, facetapi, fape, panels, fieldable_panels_panes, file_entity, image_resize_filter, jquery_update, libraries, linkit, media_internet, media_vimeo, media_wysiwyg, media_youtube, menu_block, module_filter, navbar, page_manager, panels_breadcrumbs, panels_ipe, views_bulk_operations, admin_views, radix_layouts, panopoly_admin, field_group, panelizer, token, pathauto, pm_existing_pages, transliteration, views_autocomplete_filters, views_content, panopoly_core, manualcrop, panopoly_images, panopoly_magic, panopoly_pages, search_api, search_api_db, search_api_facetapi, search_api_solr, search_api_views, panopoly_search, panopoly_theme, user_picture_field, panopoly_users, simple_gmap, tablefield, panopoly_widgets, caption_filter, wysiwyg, wysiwyg_filter, panopoly_wysiwyg, save_draft, simplified_menu_admin, uuid, devel enabled and listed; the modules declare no static routes"
 				}
+			},
+			"deployed": {
+				"sha": "02a0b59aed9f468da653d9067be88c37f221c019",
+				"date": "2026-12-08",
+				"plan": "paid",
+				"rows": {
+					"install": {
+						"state": "inline",
+						"note": "native control: the installed site was not read; not stock: 1 make downloads failed and were skipped (tinymce); 71 of 97 enabled modules delivered through anachron, 21 core modules left to Drupal 11; not delivered, a Drupal 11 core module has the name: link, media, views, views_ui; 19 delivered modules call the Drupal 7 API of those (views_bulk_operations, admin_views, date_views, fieldable_panels_panes, media_internet, media_vimeo, media_wysiwyg, media_youtube, ...); pages built on it are refused, not mapped; the info conversion dropped 24 entries; legacy risk scan of 1984 files, for review and not findings: 18 eval, 4 extract, 15 query string built by concatenation or interpolation, 388 request input read directly, 3 shell command, 95 unserialize"
+					},
+					"container build": {
+						"state": "inline",
+						"note": "the container was rebuilt by the enables and the site then rendered"
+					},
+					"anon render": {
+						"state": "inline"
+					},
+					"auth render": {
+						"state": "inline"
+					},
+					"entity crud": {
+						"state": "inline"
+					},
+					"form submit": {
+						"state": "inline"
+					},
+					"file rw": {
+						"state": "inline",
+						"note": "a multipart image upload through the media form was stored and read back byte for byte"
+					},
+					"queue cron": {
+						"state": "inline",
+						"note": "cron ran from the administration form and the log records Cron run completed"
+					},
+					"outbound http": {
+						"state": "parked",
+						"note": "the update check fetched from the registry through the parked fetch"
+					},
+					"update": {
+						"state": "inline",
+						"note": "prepared run rmxeffy95; drained to phase complete"
+					},
+					"cache rebuild": {
+						"state": "unsupported",
+						"note": "the clear answered 503 without the Caches cleared message; class=\"messages-list\"> Error message | class=\"messages-list\"> Status message | class=\"messages__content\">; the flush POST: a platform reset page carries no x-cfw header; 1 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 0 neither; 1 with the object-reset header, 0 with the rolled-back header"
+					},
+					"config import": {
+						"state": "inline",
+						"note": "system.site was imported from YAML and read back"
+					},
+					"module workflow": {
+						"state": "inline",
+						"note": "entity, views_bulk_operations, admin_views, apps, backports, ctools, breakpoints, caption_filter, date_api, date, date_popup, date_popup_authored, date_views, features, defaultconfig, devel, distro_update, entityreference, facetapi, fape, field_group, panels, fieldable_panels_panes, file_entity, image_resize_filter, jquery_update, libraries, linkit, manualcrop, media_internet, media_vimeo, media_wysiwyg, media_youtube, menu_block, module_filter, navbar, page_manager, panelizer, panels_breadcrumbs, panels_ipe, radix_layouts, strongarm, panopoly_admin, token, pathauto, pm_existing_pages, transliteration, views_autocomplete_filters, views_content, panopoly_core, panopoly_images, panopoly_magic, panopoly_pages, search_api, search_api_db, search_api_facetapi, search_api_solr, search_api_views, panopoly_search, panopoly_theme, user_picture_field, panopoly_users, simple_gmap, tablefield, panopoly_widgets, wysiwyg, wysiwyg_filter, panopoly_wysiwyg, save_draft, simplified_menu_admin, uuid enabled and listed; the modules declare no static routes"
+					}
+				},
+				"note": "Two passes on one throwaway Worker: the anachron library was fixed and redelivered to the same site between them. Worker revision de062de1f4, n=1."
 			}
+		},
+		"dkan7": {
+			"sha": "21c18b6650c3f601057602fa978023fed9e95fda",
+			"lane": "fixture",
+			"run": "local:2026-12-08T05:15:23.725Z+anachron:unversioned",
+			"date": "2026-12-08",
+			"rows": {
+				"install": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"container build": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"anon render": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"auth render": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"entity crud": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"form submit": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"file rw": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"queue cron": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"outbound http": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"update": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"cache rebuild": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"config import": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				},
+				"module workflow": {
+					"state": "unsupported",
+					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+				}
+			},
+			"note": "The fixture's own build failed before anachron loaded, so this is not a compatibility result. drush make could not check out the deep_diff ref in recline.make, two entity patches did not apply, and drush 8.4.12 left an 8.x-layout entity module, so entity_token was missing and the installer stopped."
+		},
+		"commerce_kickstart": {
+			"sha": "b75860b6c72ef92de4020bb512236efb103dec09",
+			"lane": "fixture",
+			"run": "local:2026-12-08T06:27:16.805Z+anachron:unversioned",
+			"date": "2026-12-08",
+			"rows": {
+				"install": {
+					"state": "unsupported",
+					"note": "enabling rules was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_customer was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_ui was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_price was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_line_item was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_order was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_checkout was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_addressbook was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_product was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_product_reference was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_product_pricing was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_cart was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_product_ui was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_add_to_cart_confirmation was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_payment was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling countries was refused: fgetcsv(): Argument #1 ($stream) must be of type resource, false given at /drupal/modules/custom/countries/countries.install:146; enabling commerce_amex was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_autosku was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_backoffice_content was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_order_ui was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_backoffice_order was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_checkout_progress was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_checkout_redirect was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling commerce_customer_ui was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; enabling inline_conditions was refused: Call to undefined function drupal_autoload_class() at /drupal/modules/custom/rules/rules.module:9; drangler modify upload of commerce_discount failed: uploading 19 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_extra_price_formatters failed: uploading 4 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of features failed: uploading 24 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_features failed: uploading 13 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_shipping failed: uploading 16 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_shipping_ui failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_flat_rate failed: uploading 5 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of special_menu_items failed: uploading 3 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_block failed: uploading 7 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of migrate_extras failed: uploading 32 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_migrate failed: uploading 10 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_migrate failed: uploading 4 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of fences failed: uploading 62 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of image_delta_formatter failed: uploading 2 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of title failed: uploading 10 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_blog failed: uploading 10 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_comment failed: uploading 2 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_help failed: uploading 9 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_inline_help failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of toolbar_megamenu failed: uploading 5 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_menus failed: uploading 6 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of libraries failed: uploading 8 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_merchandising failed: uploading 9 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of message failed: uploading 35 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of message_notify failed: uploading 15 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_message failed: uploading 9 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_order failed: uploading 3 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_reset failed: uploading 2 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of facetapi failed: uploading 43 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of current_search failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of search_api failed: uploading 74 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_search_api failed: uploading 12 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of search_api_db failed: uploading 5 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of search_api_facetapi failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of search_api_ranges failed: uploading 11 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of search_api_sorts failed: uploading 7 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of search_api_views failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_search failed: uploading 7 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_slideshow failed: uploading 10 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of connector failed: uploading 7 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of connector_action_default_register_form failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of http_client failed: uploading 8 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of oauth_common failed: uploading 19 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of oauth2_common failed: uploading 4 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of http_client_oauth failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of oauthconnector failed: uploading 5 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of service_links failed: uploading 57 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of widget_services failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_social failed: uploading 9 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of taxonomy_menu failed: uploading 5 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_taxonomy failed: uploading 6 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_user failed: uploading 10 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_line_item_ui failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_payment_example failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of rules_admin failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_payment_ui failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_product_pricing_ui failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_tax failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_tax_ui failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of crumbs failed: uploading 35 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of distro_update failed: uploading 4 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of field_extractor failed: uploading 4 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of mailsystem failed: uploading 5 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of mimemail failed: uploading 19 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of mimemail_compress failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of module_filter failed: uploading 18 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of token failed: uploading 10 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_fancy_attributes failed: uploading 5 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of pathauto failed: uploading 10 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_backoffice_product failed: drangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_product failed: uploading 12 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of menu_attributes failed: uploading 5 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of admin_views failed: uploading 13 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; drangler modify upload of commerce_kickstart_product_ui failed: uploading 10 blob(s)\ndrangler: rolled back: Error: Call to undefined function drupal_autoload_class()\n; 18 of 118 modules enabled; override for the anachron run: the verified corpus records install none for this repository; native control: the installed site was not read; 118 of 146 enabled modules delivered through anachron, 23 core modules left to Drupal 11; not delivered, a Drupal 11 core module has the name: link, migrate, views_ui, views; 31 delivered modules call the Drupal 7 API of those (commerce_cart, commerce_product_ui, commerce_add_to_cart_confirmation, views_bulk_operations, commerce_backoffice_content, commerce_order_ui, date_views, eva, ...); pages built on it are refused, not mapped; the info conversion dropped 21 entries; legacy risk scan of 3826 files, for review and not findings: 20 eval, 6 extract, 24 query string built by concatenation or interpolation, 610 request input read directly, 50 shell command, 110 unserialize; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"container build": {
+					"state": "unsupported",
+					"note": "the enables ran and the first render answered 503 afterwards; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"anon render": {
+					"state": "unsupported",
+					"note": "/ answered 503; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"auth render": {
+					"state": "unsupported",
+					"note": "/admin/modules answered 503; the login answered 503 with no session cookie; no message on the page; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"entity crud": {
+					"state": "unsupported",
+					"note": "node create (page) answered 503; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"form submit": {
+					"state": "unsupported",
+					"note": "the site information save answered 503; the login answered 503 with no session cookie; no message on the page; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"file rw": {
+					"state": "unsupported",
+					"note": "the site has no media image form (/media/add/image answered 503); the file store probe: write 500, read 500; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"queue cron": {
+					"state": "unsupported",
+					"note": "the run answered 503; no message on the page; the log has no Cron run completed entry; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"outbound http": {
+					"state": "unsupported",
+					"note": "installing; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"update": {
+					"state": "unsupported",
+					"note": "the run halted: unit-aborted: maint_on aborted: Error: Call to undefined function drupal_autoload_class(); 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"cache rebuild": {
+					"state": "unknown",
+					"note": "the performance page carried no system_clear_cache form; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"config import": {
+					"state": "unsupported",
+					"note": "the single export answered 503 without the item; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				},
+				"module workflow": {
+					"state": "unsupported",
+					"note": "ctools, strongarm, addressfield, advanced_help, chosen, cloud_zoom, entity, entity_token, commerce_backoffice, views_bulk_operations, date_api, date, date_popup, date_views, eva, views_megarow, entityreference, inline_entity_form enabled, but the site answered 503 afterwards; 51 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 51 neither"
+				}
+			},
+			"enabled": [
+				"addressfield",
+				"advanced_help",
+				"announcements_feed",
+				"automated_cron",
+				"big_pipe",
+				"block",
+				"block_content",
+				"breakpoint",
+				"cfw_do_sqlite",
+				"chosen",
+				"ckeditor5",
+				"claro",
+				"cloud_zoom",
+				"commerce_backoffice",
+				"config",
+				"contextual",
+				"countries",
+				"ctools",
+				"date",
+				"date_api",
+				"date_popup",
+				"date_views",
+				"datetime",
+				"dblog",
+				"drupflare",
+				"dynamic_page_cache",
+				"editor",
+				"entity",
+				"entity_token",
+				"entityreference",
+				"eva",
+				"field",
+				"field_ui",
+				"file",
+				"filter",
+				"help",
+				"image",
+				"inline_entity_form",
+				"layout_builder",
+				"layout_discovery",
+				"link",
+				"media",
+				"menu_link_content",
+				"menu_ui",
+				"navigation",
+				"node",
+				"olivero",
+				"options",
+				"page_cache",
+				"path",
+				"path_alias",
+				"rules",
+				"sqlite",
+				"standard",
+				"strongarm",
+				"system",
+				"taxonomy",
+				"text",
+				"update",
+				"user",
+				"views",
+				"views_bulk_operations",
+				"views_megarow",
+				"views_ui"
+			],
+			"packages": [],
+			"custom": [
+				"actions_permissions",
+				"addressfield",
+				"addressfield_example",
+				"advanced_help",
+				"bulk_export",
+				"chosen",
+				"cloud_zoom",
+				"commerce",
+				"commerce_add_to_cart_confirmation",
+				"commerce_addressbook",
+				"commerce_amex",
+				"commerce_autosku",
+				"commerce_backoffice",
+				"commerce_backoffice_content",
+				"commerce_backoffice_order",
+				"commerce_backoffice_product",
+				"commerce_cart",
+				"commerce_checkout",
+				"commerce_checkout_progress",
+				"commerce_checkout_redirect",
+				"commerce_customer",
+				"commerce_customer_ui",
+				"commerce_line_item",
+				"commerce_line_item_ui",
+				"commerce_order",
+				"commerce_order_ui",
+				"commerce_payment",
+				"commerce_payment_example",
+				"commerce_payment_ui",
+				"commerce_price",
+				"commerce_product",
+				"commerce_product_pricing",
+				"commerce_product_pricing_ui",
+				"commerce_product_reference",
+				"commerce_product_ui",
+				"commerce_tax",
+				"commerce_tax_ui",
+				"commerce_ui",
+				"countries",
+				"countries_configuration",
+				"countries_example",
+				"countries_i18n",
+				"ctools",
+				"ctools_access_ruleset",
+				"ctools_ajax_sample",
+				"ctools_custom_content",
+				"ctools_plugin_example",
+				"date",
+				"date_all_day",
+				"date_api",
+				"date_context",
+				"date_migrate",
+				"date_migrate_example",
+				"date_popup",
+				"date_repeat",
+				"date_repeat_field",
+				"date_tools",
+				"date_views",
+				"entity",
+				"entity_token",
+				"entityreference",
+				"entityreference_behavior_example",
+				"eva",
+				"help_example",
+				"inline_conditions",
+				"inline_entity_form",
+				"page_manager",
+				"rules",
+				"rules_admin",
+				"rules_i18n",
+				"rules_scheduler",
+				"strongarm",
+				"stylizer",
+				"term_depth",
+				"views_bulk_operations",
+				"views_content",
+				"views_megarow"
+			],
+			"note": "Run before a gap was closed in anachron: 24 of the 26 install refusals were the missing drupal_autoload_class() function, now fixed and not rerun. One more was countries.csv, a data file beside a module that is not delivered, and one was a transient upload failure."
 		}
 	}
 }

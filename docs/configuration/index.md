@@ -154,7 +154,9 @@ Every variable and binding on the configuration pages, once each.
 | `KEEL_BOOT_DEADLINE_MS`         | 12,000                                | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_PROBE_DEADLINE_MS`        | 5,000                                 | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_RUN_DEADLINE_MS`          | 30,000                                | [Runtime](runtime.md#the-streaming-cut)                  |
-| `KEEL_PAGED_ARENA_MIB`          | 80 (16 to 104)                        | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_PAGED_ARENA_MIB`          | 80 (16 to 104; 64 under `KEEL=1`)     | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_CODEC`                    | off (`deflate`; on under `KEEL=1`)    | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_COMMIT_MIB`               | 64                                    | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_SLICE_WALL_MS`            | 8,000                                 | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_PAGED_BUDGET`             | off (`1` on)                          | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_NO_FLAT_RETRY`            | off (`1` on)                          | [Runtime](runtime.md#the-streaming-cut)                  |

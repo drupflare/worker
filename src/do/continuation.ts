@@ -716,7 +716,12 @@ async function runSliceBody(
 				)
 			) {
 				// N3: what was running, so the next attempt can say; written before the throw, kept by its commit
-				const capture = overrunCapture(new Error('overrun').stack, n, epochStore);
+				// N3: the default stack limit of 10 frames ends inside the store's JS; the wasm frames are past it
+				const limit = Error.stackTraceLimit;
+				Error.stackTraceLimit = 64;
+				const stack = new Error('overrun').stack;
+				Error.stackTraceLimit = limit;
+				const capture = overrunCapture(stack, n, epochStore);
 				keelTrace(site, 'slice-overrun', {
 					pages: n,
 					ceiling,
@@ -724,16 +729,24 @@ async function runSliceBody(
 					...capture
 				});
 				void step.markAttempt(step.attempt, 'run', { overran: true, ...capture });
+				// G23: the retry in this isolate takes the overrun pool even if the marker is overwritten
+				site.keelOverran = true;
 				throw new SliceOverrun(n, ceiling);
 			}
 			// N15: park when the stored bytes plus the cut's bound reach the per-commit budget
 			if (crossedEvery(last, n, 64) && session?.pager) {
 				const ratio =
 					epochStore.bytesRaw > 0 ? epochStore.bytesStored / epochStore.bytesRaw : 1;
-				const dirty = session.pager.written().length;
+				// G22: only pages still dirty in a frame are the cut's to add; pooled and flushed ones are counted
+				const dirty = Math.max(
+					0,
+					session.pager.written().length -
+						epochStore.pendingPages -
+						epochStore.distinctWritten
+				);
 				if (
 					commitBudgetReached(
-						epochStore.bytesStored,
+						epochStore.bytesStored + epochStore.pendingBytes,
 						dirty,
 						session.config.frames,
 						ratio,
@@ -907,6 +920,8 @@ async function runSliceBody(
 	// N10: what the meter holds besides the guest, read where the cut is
 	keelTrace(site, 'meter-parts', { at: 'cut', reaped, ...meterParts(site, session) });
 	beatAdmission();
+	// G19: the database's size around the commit, read at the await boundary
+	const dbBefore = Number(site.sql.databaseSize);
 	const commitAt = Date.now();
 	trace('sync-start');
 	await site.storage.sync();
@@ -917,6 +932,9 @@ async function runSliceBody(
 	// N18: the commit's own wall and what it carried; unawaited, so the next slice's first await keeps it
 	const lastCommit = {
 		commitSyncMs: commitMs,
+		dbBytesBefore: dbBefore,
+		dbBytesAfter: Number(site.sql.databaseSize),
+		poolBytes: epochStore?.peakBytes ?? 0,
 		...awaits,
 		storedBytes: epochStore?.bytesStored ?? 0,
 		rawBytes: epochStore?.bytesRaw ?? 0,

@@ -204,3 +204,44 @@ export function overrunReached(
 ): boolean {
 	return storedBytes > 2 * commitBudget || rawPages > rawCeilingPages * (compressing ? 4 : 1);
 }
+
+/**
+ * G23: the attempt a retry after a lost slice carries. The slice's marker holds the phase it reached and,
+ * after an overrun, `overran`; rebuilding the record from the prior attempt dropped the second, so the
+ * next firing retried at the same size and overran again.
+ */
+export function retryAttempt<A extends object>(
+	prior: A,
+	marker: { phase?: string; overran?: boolean } | undefined,
+	error: unknown
+): A & { phase?: string; overran?: boolean } {
+	const overran = marker?.overran === true || error instanceof SliceOverrun;
+	return {
+		...prior,
+		...(marker?.phase ? { phase: marker.phase } : {}),
+		...(overran ? { overran: true } : {})
+	};
+}
+
+/** G22: the epoch store's pool with the codec on, `KEEL_POOL_MIB`, default 32 MiB of stored forms */
+export const DEFAULT_CODEC_POOL_MIB = 32;
+/** G22: the pool for the attempt after an overrun, `KEEL_OVERRUN_POOL_MIB`, default 48 MiB */
+export const DEFAULT_OVERRUN_POOL_MIB = 48;
+
+/**
+ * G22: the pool the epoch store gets. Without the codec it keeps the configured raw pool. With it, the
+ * pool is the lever against a poll-free span that thrashes the frames, and an overrun's retry gets the
+ * larger pool instead of the 104 MiB arena, which would cost 40 MiB of the meter's margin for less.
+ */
+export function epochPoolBytes(
+	env: SiteEnv | undefined,
+	configured: number,
+	codecOn: boolean,
+	overran: boolean
+): number {
+	if (!codecOn) return configured;
+	const mib = overran
+		? (whole(env?.KEEL_OVERRUN_POOL_MIB) ?? DEFAULT_OVERRUN_POOL_MIB)
+		: (whole(env?.KEEL_POOL_MIB) ?? DEFAULT_CODEC_POOL_MIB);
+	return Math.max(configured, mib * 1024 * 1024);
+}

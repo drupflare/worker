@@ -28,7 +28,8 @@ import { GrowthRefused, syncGrowthCap } from './growth/cap';
 import { keelTrace } from './keel-trace';
 import { STEP_JOB_KEY } from './keys';
 import { retireCheckpoints } from './retire';
-import { SliceOverrun } from './slice-budget';
+import { startFlatCooldown } from './route-ledger';
+import { retryAttempt, SliceOverrun } from './slice-budget';
 import { acquireLease, releaseLease, runAsHolder, SliceInterpreterLost } from './slice-lease';
 import type { Payload, Row } from './types';
 
@@ -382,7 +383,8 @@ async function runStepJob(
 		});
 		totals.lost += 1;
 		// N4: an attempt that overran retries at full frames
-		site.keelOverran = (job.attempt as { overran?: boolean }).overran === true;
+		site.keelOverran =
+			site.keelOverran === true || (job.attempt as { overran?: boolean }).overran === true;
 		keelTrace(site, 'slice-lost', {
 			lost,
 			next: job.next,
@@ -551,12 +553,11 @@ async function runStepJob(
 				const marker = readStepJob(site, name)?.attempt;
 				job = {
 					...before,
-					attempt: before.attempt ?? {
-						k: (before.cont?.slices ?? 0) + 1,
-						polls,
-						lost: 0,
-						...(marker?.phase ? { phase: marker.phase } : {})
-					}
+					attempt: retryAttempt(
+						before.attempt ?? { k: (before.cont?.slices ?? 0) + 1, polls, lost: 0 },
+						marker,
+						e
+					)
 				};
 				site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 				return { state: 'more', job, steps, why: 'lost', reply: last };
@@ -606,6 +607,8 @@ function endFailed(
 	reason: ContReason,
 	detail: string
 ): StepOutcome {
+	// Q4: a paged chain that failed leaves its arena and its routes; hold flat boots site-wide for a while
+	if (job.paged !== undefined || job.cont !== undefined) startFlatCooldown(site);
 	const failure = { reason, detail };
 	keelTrace(site, 'job-failed', { reason, detail, next: job.next });
 	const ended: StepJob = { ...job, cont: undefined, attempt: undefined, failure };

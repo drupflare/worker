@@ -31,6 +31,7 @@ import { keelStats } from './keel-stats';
 import { keelTrace } from './keel-trace';
 import { RERUN_MARKS_KEY } from './keys';
 import { STREAM_OP } from './paged-cut';
+import { epochPoolBytes } from './slice-budget';
 import { leaseHeld } from './slice-lease';
 
 const MIB = 1_048_576;
@@ -231,10 +232,12 @@ export function startPaged(
 		try {
 			// P1 (follow-up 7): grow the shared arena to the paged size before the boot, so the frames
 			// fill it; 800 frames sat in 58 MiB of a 104 MiB arena in run H
+			// with the codec on, an overrun's retry takes the larger pool instead of the 104 MiB arena
+			const retryArena = site.keelOverran === true && !pageCodecFrom(site.env);
 			const target = Math.max(
 				physical,
 				Math.floor(
-					Math.min(bytes, site.keelOverran ? 104 * MIB : pagedArenaBytes(site.env)) / PAGE
+					Math.min(bytes, retryArena ? 104 * MIB : pagedArenaBytes(site.env)) / PAGE
 				)
 			);
 			const missing = target - memory.buffer.byteLength / PAGE;
@@ -258,12 +261,18 @@ export function startPaged(
 		let spill: SqlBlockSpill | undefined;
 		let store: PageStore;
 		let epochStore: EpochPageStore | undefined;
+		let epochPool = 0;
 		if (options?.stream) {
+			epochPool = epochPoolBytes(
+				site.env,
+				config.store.kind === 'derived'
+					? DEFAULT_PACKED_POOL_MIB * MIB
+					: config.store.poolBytes,
+				pageCodecFrom(site.env) !== undefined,
+				site.keelOverran === true
+			);
 			epochStore = new EpochPageStore(site.sql as unknown as SqlLike, STREAM_OP, {
-				poolBytes:
-					config.store.kind === 'derived'
-						? DEFAULT_PACKED_POOL_MIB * MIB
-						: config.store.poolBytes,
+				poolBytes: epochPool,
 				committedEpoch: options.stream.committedEpoch,
 				rowBudget: config.spillRows,
 				codec: pageCodecFrom(site.env)
@@ -301,7 +310,13 @@ export function startPaged(
 		keelTrace(site, 'paged-built', {
 			physicalBytes: memory.buffer.byteLength,
 			store: config.store.kind,
-			poolBytes: epochStore ? 'epoch' : 'store'
+			frames: config.frames,
+			poolBytes: epochStore
+				? epochPool
+				: config.store.kind === 'derived'
+					? 0
+					: config.store.poolBytes,
+			overran: site.keelOverran === true
 		});
 		const refusals: PagedSession['refusals'] = [];
 		site.seamOverride = {

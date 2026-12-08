@@ -84,6 +84,10 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_CODEC?: string;
 	/** MiB of stored page bytes one paged commit may carry; default 64 */
 	KEEL_COMMIT_MIB?: string | number;
+	/** MiB of stored page forms the paged epoch store pools before spilling to rows, with the codec on; default 32 */
+	KEEL_POOL_MIB?: string | number;
+	/** the same pool for the attempt after an overrun; default 48 */
+	KEEL_OVERRUN_POOL_MIB?: string | number;
 	/** ms an admission waiter waits for the slot before it is refused; default 15000 */
 	KEEL_ADMISSION_WAIT_MS?: string | number;
 	/** names the limit model the frame planner bounds frames by; unset leaves `ELASTIC_FRAMES` alone */

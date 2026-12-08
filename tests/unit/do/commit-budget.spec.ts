@@ -3,7 +3,9 @@ import {
 	commitBudgetBytes,
 	commitBudgetReached,
 	crossedEvery,
-	governorWriteBudget
+	governorWriteBudget,
+	retryAttempt,
+	SliceOverrun
 } from '../../../src/do/slice-budget';
 
 /** N15: the slice parks before its commit can pass the stored-byte budget */
@@ -51,5 +53,27 @@ describe('the overrun with the codec on', () => {
 		expect(overrunReached(64 * 1_048_576, 2_560, budget, 2_048, true)).toBe(false);
 		expect(overrunReached(129 * 1_048_576, 2_560, budget, 2_048, true)).toBe(true);
 		expect(overrunReached(10 * 1_048_576, 2_049, budget, 2_048, false)).toBe(true);
+	});
+});
+
+describe('G23: the retry after an overrun keeps its flag', () => {
+	const prior = { k: 3, polls: 40, lost: 1 };
+
+	it('carries overran from the slice marker and the phase it reached', () => {
+		expect(retryAttempt(prior, { phase: 'run', overran: true }, new Error('killed'))).toEqual({
+			...prior,
+			phase: 'run',
+			overran: true
+		});
+	});
+
+	it('carries overran from the SliceOverrun itself when the marker never landed', () => {
+		expect(retryAttempt(prior, undefined, new SliceOverrun(5_750, 2_048)).overran).toBe(true);
+	});
+
+	it('adds no flag to a retry that did not overrun', () => {
+		const next = retryAttempt(prior, { phase: 'boot' }, new Error('killed'));
+		expect(next).toEqual({ ...prior, phase: 'boot' });
+		expect('overran' in next).toBe(false);
 	});
 });

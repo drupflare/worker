@@ -41,3 +41,48 @@ export async function withDeadline<T>(work: Promise<T>, ms: number, phase: strin
 
 /** N1: the run phase's awaits (park fetches, host calls) get this long; a synchronous span cannot be cut by it */
 export const RUN_DEADLINE_MS = 30_000;
+
+/**
+ * N1 and section 9 Q8: `withDeadline` that also aborts `controller` when it fires, so work that holds
+ * the signal (a park fetch, the hook) stops instead of finishing late beside the next attempt.
+ */
+export async function withCancellingDeadline<T>(
+	work: (signal: AbortSignal) => Promise<T>,
+	ms: number,
+	phase: string,
+	controller = new AbortController()
+): Promise<T> {
+	try {
+		return await withDeadline(work(controller.signal), ms, phase);
+	} catch (e) {
+		if (e instanceof SliceStalled) controller.abort(e);
+		throw e;
+	}
+}
+
+/**
+ * N16: a park fetch that first commits what the slice has pending. The platform holds an outgoing
+ * fetch until the pending writes are durable anyway (run P, P-C); syncing first makes that wait one
+ * bounded commit, timed, and inside the deadline, and the fetch carries the deadline's signal.
+ */
+export function syncedFetch(
+	sync: () => Promise<void>,
+	inner: typeof fetch,
+	signal: AbortSignal,
+	note: (syncMs: number, fetchMs: number) => void
+): typeof fetch {
+	return (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const t0 = Date.now();
+		await sync();
+		const t1 = Date.now();
+		if (signal.aborted) throw signal.reason;
+		try {
+			return await inner(input, {
+				...init,
+				signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal
+			});
+		} finally {
+			note(t1 - t0, Date.now() - t1);
+		}
+	}) as typeof fetch;
+}

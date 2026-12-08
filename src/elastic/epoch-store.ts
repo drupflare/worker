@@ -5,6 +5,7 @@ import type { PageStore } from './pager';
 import type { SqlLike } from './tiered-store';
 
 const GROUP = 8;
+const PAGE = 65_536;
 
 /** Epoch-versioned page rows for one paged operation, with a bounded pool in front of them. */
 export class EpochPageStore implements PageStore {
@@ -145,6 +146,39 @@ export class EpochPageStore implements PageStore {
 		else into.set(stored);
 	}
 
+	/**
+	 * G22: with the codec on, the pool holds stored forms, so a 32 MiB pool holds about 1,400 pages at run
+	 * J's ratio instead of 512 raw ones. A page evicted again while pooled replaces its entry and never
+	 * reaches SQL, which is what a poll-free span that thrashes the frames needs.
+	 */
+	private get pooled(): boolean {
+		return this.options.codec !== undefined;
+	}
+
+	private pool(bytes: Uint8Array): Uint8Array {
+		if (!this.pooled) return bytes.slice();
+		if (isZeroPage(bytes)) return new Uint8Array(0);
+		return this.options.codec!.encode(bytes).slice();
+	}
+
+	private unpool(entry: Uint8Array, into: Uint8Array) {
+		if (!this.pooled) into.set(entry);
+		else if (entry.length === 0) into.fill(0);
+		else this.options.codec!.decode(entry, into);
+	}
+
+	/** G22: pages waiting in the dirty pool */
+	get pendingPages(): number {
+		return this.dirty.size;
+	}
+
+	/** N15 with G22: stored bytes waiting in the dirty pool, which the cut will write */
+	get pendingBytes(): number {
+		let n = 0;
+		for (const entry of this.dirty.values()) n += entry.length;
+		return n;
+	}
+
 	get rowsWritten() {
 		return this.rows;
 	}
@@ -159,14 +193,14 @@ export class EpochPageStore implements PageStore {
 		this.prepare();
 		const dirty = this.dirty.get(page);
 		if (dirty) {
-			into.set(dirty);
+			this.unpool(dirty, into);
 			return;
 		}
 		const clean = this.clean.get(page);
 		if (clean) {
 			this.clean.delete(page);
 			this.clean.set(page, clean);
-			into.set(clean);
+			this.unpool(clean, into);
 			return;
 		}
 		if (!this.readRow(this.epoch, page, into))
@@ -190,8 +224,9 @@ export class EpochPageStore implements PageStore {
 		}
 		const dirty = this.dirty.get(page);
 		if (dirty) this.bytes -= dirty.length;
-		this.dirty.set(page, bytes.slice());
-		this.bytes += bytes.length;
+		const entry = this.pool(bytes);
+		this.dirty.set(page, entry);
+		this.bytes += entry.length;
 		this.peak = Math.max(this.peak, this.bytes);
 		this.trim();
 	}
@@ -273,14 +308,11 @@ export class EpochPageStore implements PageStore {
 			pages.push(k);
 			mask |= 1 << k;
 			cols.push(`p${k}`);
-			const stored = isZeroPage(bytes)
-				? null
-				: this.options.codec
-					? this.options.codec.encode(bytes)
-					: bytes;
+			// with a codec the pool entry is already the stored form, empty for a zero page
+			const stored = (this.pooled ? bytes.length === 0 : isZeroPage(bytes)) ? null : bytes;
 			values.push(stored);
 			this.bytesStored += stored?.byteLength ?? 0;
-			this.bytesRaw += bytes.byteLength;
+			this.bytesRaw += PAGE;
 		}
 		const marks = cols.map(() => '?').join(', ');
 		const update = cols.map((c) => `, ${c} = excluded.${c}`).join('');

@@ -29,6 +29,7 @@ import { FOLIO_CODEC } from '../runtime/folio-codec';
 import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
 import { beatAdmission } from './admission';
+import { ballastMaxMiB, ballastSlice, runBallast } from './ballast';
 import { prewarmPaged } from './boot/prewarm';
 import {
 	BOOT_DEADLINE_MS,
@@ -42,7 +43,7 @@ import {
 import { startPaged, type ElasticConfig, type PagedSession } from './elastic';
 import { INTERPRETER_IDENTITY, spareMemoryBytes } from './isolate';
 import { keelStats } from './keel-stats';
-import { keelTrace } from './keel-trace';
+import { keelTrace, keelTraceOn } from './keel-trace';
 import { sleepBudgetMs } from './levers';
 import { meterParts } from './meter-parts';
 import {
@@ -59,6 +60,7 @@ import { PagedStreamError } from './paged-stream';
 import { REAP_ROWS_PER_COMMIT, reapRetired } from './retire';
 import {
 	attemptPageCeiling,
+	collectorOnStack,
 	commitBudgetBytes,
 	commitBudgetReached,
 	crossedEvery,
@@ -685,6 +687,20 @@ async function runSliceBody(
 		const names = captureHandles(site.handleIndex(binary as never) as never, binary as never);
 		if (names.unnameable.length > 0) return undefined;
 	}
+	// a measurement: the real memory margin at rest, read off the last trace line before a reset
+	if (session && held && step.attempt.lost === 0 && step.attempt.k === ballastSlice(site.env)) {
+		keelTrace(site, 'ballast-start', { slice: step.attempt.k, ...meterParts(site, session) });
+		const total = await runBallast({
+			maxMiB: ballastMaxMiB(site.env),
+			stepMiB: 4,
+			wait: () => new Promise((resolve) => setTimeout(resolve, 250)),
+			onRung: (heldMiB) => {
+				beatAdmission();
+				keelTrace(site, 'ballast', { heldMiB });
+			}
+		});
+		keelTrace(site, 'ballast-done', { heldMiB: total });
+	}
 	void step.markAttempt(step.attempt, 'run');
 
 	const epochStore = session?.epochStore;
@@ -701,6 +717,42 @@ async function runSliceBody(
 		const ceiling = attemptPageCeiling(site.env);
 		const commitBudget = commitBudgetBytes(site.env);
 		let lastN = 0;
+		// a kill leaves the last trace line, and a pooled eviction fires no onPagesWritten, so sample here
+		epochStore.onWrite = (writes) => {
+			if (writes % 256 !== 0 || !keelTraceOn(site.env)) return;
+			const counts = session?.pager?.counts;
+			let stack = {};
+			if (writes % 1024 === 0) {
+				const limit = Error.stackTraceLimit;
+				Error.stackTraceLimit = 64;
+				const raw = new Error('sample').stack;
+				Error.stackTraceLimit = limit;
+				stack = overrunCapture(raw, writes, epochStore);
+				// G25: the cycle collector must never run in the paged lane; say so the moment it does
+				const frames = String((stack as { wasm?: string }).wasm ?? '');
+				if (collectorOnStack(frames))
+					keelTrace(site, 'collector-running', { writes, frames });
+			}
+			keelTrace(site, 'evict-sample', {
+				writes,
+				encodes: epochStore.encodes,
+				decodes: epochStore.decodes,
+				spills: epochStore.spills,
+				...epochStore.poolSplit(),
+				stored: epochStore.bytesStored,
+				rowsWritten: epochStore.rowsWritten,
+				rowsRead: epochStore.rowsRead,
+				flushedPages: epochStore.pagesWritten,
+				distinct: epochStore.distinctWritten,
+				evictions: counts?.evictions ?? -1,
+				writebacks: counts?.writebacks ?? -1,
+				hard: counts?.hard ?? -1,
+				soft: counts?.soft ?? -1,
+				arenaBytes: session?.pager?.memory?.buffer.byteLength ?? 0,
+				logicalBytes: session?.pager?.logicalBytes ?? 0,
+				...stack
+			});
+		};
 		epochStore.onPagesWritten = (n) => {
 			const last = lastN;
 			lastN = n;

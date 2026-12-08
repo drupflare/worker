@@ -134,6 +134,28 @@ export class EpochPageStore implements PageStore {
 	bytesRaw = 0;
 	/** N18: row reads by the restore and by faults, one per `readRow` */
 	rowsRead = 0;
+	/** pages handed to `write`, the evictions the pool absorbed or spilled */
+	writes = 0;
+	/** pages passed through the codec's `encode`, at pool entry */
+	encodes = 0;
+	/** pages passed through the codec's `decode`, from the pool or from a row */
+	decodes = 0;
+	/** groups the pool moved to rows because it was over budget */
+	spills = 0;
+	/** called after every `write`, for a sampled trace */
+	onWrite?: (writes: number) => void;
+
+	/** pages and bytes in each pool, for the trace */
+	poolSplit() {
+		let dirtyBytes = 0;
+		for (const entry of this.dirty.values()) dirtyBytes += entry.length;
+		return {
+			dirtyPages: this.dirty.size,
+			dirtyBytes,
+			cleanPages: this.clean.size,
+			cleanBytes: this.bytes - dirtyBytes
+		};
+	}
 
 	/** N15: whether pages are stored through a codec, so raw page counts overstate the bytes */
 	get compressing() {
@@ -142,8 +164,10 @@ export class EpochPageStore implements PageStore {
 
 	private decodeInto(value: unknown, into: Uint8Array) {
 		const stored = value instanceof ArrayBuffer ? new Uint8Array(value) : (value as Uint8Array);
-		if (this.options.codec) this.options.codec.decode(stored, into);
-		else into.set(stored);
+		if (this.options.codec) {
+			this.decodes++;
+			this.options.codec.decode(stored, into);
+		} else into.set(stored);
 	}
 
 	/**
@@ -158,13 +182,17 @@ export class EpochPageStore implements PageStore {
 	private pool(bytes: Uint8Array): Uint8Array {
 		if (!this.pooled) return bytes.slice();
 		if (isZeroPage(bytes)) return new Uint8Array(0);
+		this.encodes++;
 		return this.options.codec!.encode(bytes).slice();
 	}
 
 	private unpool(entry: Uint8Array, into: Uint8Array) {
 		if (!this.pooled) into.set(entry);
 		else if (entry.length === 0) into.fill(0);
-		else this.options.codec!.decode(entry, into);
+		else {
+			this.decodes++;
+			this.options.codec!.decode(entry, into);
+		}
 	}
 
 	/** G22: pages waiting in the dirty pool */
@@ -229,6 +257,8 @@ export class EpochPageStore implements PageStore {
 		this.bytes += entry.length;
 		this.peak = Math.max(this.peak, this.bytes);
 		this.trim();
+		this.writes++;
+		this.onWrite?.(this.writes);
 	}
 
 	/** Writes every dirty group into its row at the pending epoch, oldest first. */
@@ -291,6 +321,7 @@ export class EpochPageStore implements PageStore {
 				continue;
 			}
 			if (!this.dirty.size) break;
+			this.spills++;
 			this.flushGroup(Math.floor(this.dirty.keys().next().value! / GROUP));
 		}
 	}

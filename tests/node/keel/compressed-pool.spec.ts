@@ -24,6 +24,9 @@ function sqlite(): SqlLike & { writes: number } {
 const page = (fill: number) =>
 	Uint8Array.from({ length: 65_536 }, (_, i) => (i % 251 === 0 ? fill : 7));
 
+const noise = (seed: number) =>
+	Uint8Array.from({ length: 65_536 }, (_, i) => ((i + seed) * 2_654_435_761) >>> 24);
+
 describe('the compressed pool', () => {
 	it('absorbs 800 evictions of 200 pages into one write per group at the flush, and reads them back', () => {
 		const sql = sqlite();
@@ -67,5 +70,26 @@ describe('the compressed pool', () => {
 		const into = new Uint8Array(65_536).fill(9);
 		store.read(3, into);
 		expect(into.every((b) => b === 0)).toBe(true);
+	});
+
+	it('counts writes, encodes, decodes and spills, and calls onWrite for each write', () => {
+		const store = new EpochPageStore(sqlite(), 'cut', {
+			poolBytes: 64 * 1024,
+			committedEpoch: 0,
+			codec: deflatePageCodec()
+		});
+		const seen: number[] = [];
+		store.onWrite = (n) => seen.push(n);
+		for (let p = 0; p < 40; p++) store.write(p, noise(p));
+		store.write(41, new Uint8Array(65_536));
+		expect(seen).toEqual(Array.from({ length: 41 }, (_, i) => i + 1));
+		expect(store.writes).toBe(41);
+		expect(store.encodes).toBe(40);
+		expect(store.spills).toBeGreaterThan(0);
+		const before = store.decodes;
+		store.read(39, new Uint8Array(65_536));
+		expect(store.decodes).toBe(before + 1);
+		const split = store.poolSplit();
+		expect(split.dirtyBytes + split.cleanBytes).toBe(store.storedBytes);
 	});
 });

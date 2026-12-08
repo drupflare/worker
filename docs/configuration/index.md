@@ -157,6 +157,8 @@ Every variable and binding on the configuration pages, once each.
 | `KEEL_PAGED_ARENA_MIB`          | 80 (16 to 104; 64 under `KEEL=1`)     | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_CODEC`                    | off (`deflate`; on under `KEEL=1`)    | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_COMMIT_MIB`               | 64                                    | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_POOL_MIB`                 | 32 with the codec on                  | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_OVERRUN_POOL_MIB`         | 48 with the codec on                  | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_SLICE_WALL_MS`            | 8,000                                 | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_PAGED_BUDGET`             | off (`1` on)                          | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_NO_FLAT_RETRY`            | off (`1` on)                          | [Runtime](runtime.md#the-streaming-cut)                  |

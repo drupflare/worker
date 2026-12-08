@@ -35,6 +35,8 @@ import {
 	deadlineMs,
 	PROBE_DEADLINE_MS,
 	RUN_DEADLINE_MS,
+	syncedFetch,
+	withCancellingDeadline,
 	withDeadline
 } from './deadline';
 import { startPaged, type ElasticConfig, type PagedSession } from './elastic';
@@ -57,13 +59,17 @@ import { PagedStreamError } from './paged-stream';
 import { REAP_ROWS_PER_COMMIT, reapRetired } from './retire';
 import {
 	attemptPageCeiling,
+	commitBudgetBytes,
+	commitBudgetReached,
+	crossedEvery,
+	governorWriteBudget,
 	overrunCapture,
+	overrunReached,
 	pagedGcOff,
 	pagedPollBudget,
 	SliceGovernor,
 	SliceOverrun,
-	sliceWallMs,
-	writeBudget
+	sliceWallMs
 } from './slice-budget';
 import { bindLease, unbindLease } from './slice-lease';
 
@@ -684,7 +690,7 @@ async function runSliceBody(
 	const epochStore = session?.epochStore;
 	const governor = epochStore
 		? new SliceGovernor({
-				writeBudget: writeBudget(site.env),
+				writeBudget: governorWriteBudget(site.env, epochStore.compressing),
 				wallMs: sliceWallMs(site.env),
 				now: Date.now,
 				arm: () => arm(binary, 1)
@@ -693,10 +699,22 @@ async function runSliceBody(
 	if (epochStore && governor) {
 		// N4: a ceiling in bytes, the same at every lost count; a thrashing frame gets frames, not bytes
 		const ceiling = attemptPageCeiling(site.env);
+		const commitBudget = commitBudgetBytes(site.env);
+		let lastN = 0;
 		epochStore.onPagesWritten = (n) => {
+			const last = lastN;
+			lastN = n;
 			governor.noteWrites(n);
 			// thrown inside the eviction, so it unwinds the wasm run; the marker makes the retry lost
-			if (n > ceiling) {
+			if (
+				overrunReached(
+					epochStore.bytesStored,
+					n,
+					commitBudget,
+					ceiling,
+					epochStore.bytesRaw > epochStore.bytesStored
+				)
+			) {
 				// N3: what was running, so the next attempt can say; written before the throw, kept by its commit
 				const capture = overrunCapture(new Error('overrun').stack, n, epochStore);
 				keelTrace(site, 'slice-overrun', {
@@ -708,13 +726,29 @@ async function runSliceBody(
 				void step.markAttempt(step.attempt, 'run', { overran: true, ...capture });
 				throw new SliceOverrun(n, ceiling);
 			}
+			// N15: park when the stored bytes plus the cut's bound reach the per-commit budget
+			if (crossedEvery(last, n, 64) && session?.pager) {
+				const ratio =
+					epochStore.bytesRaw > 0 ? epochStore.bytesStored / epochStore.bytesRaw : 1;
+				const dirty = session.pager.written().length;
+				if (
+					commitBudgetReached(
+						epochStore.bytesStored,
+						dirty,
+						session.config.frames,
+						ratio,
+						commitBudget
+					)
+				)
+					arm(binary, 1);
+			}
 			// N2: counters in the marker at each 1,024 pages; kept only if an await follows before a kill
-			if (n % 1024 === 0)
+			if (crossedEvery(last, n, 1024))
 				void step.markAttempt(step.attempt, 'run', {
 					evicted: n,
 					rows: epochStore.rowsWritten
 				});
-			if (n % 64 === 0)
+			if (crossedEvery(last, n, 64))
 				keelTrace(site, 'evict-writes', { pages: n, peakBytes: epochStore.peakBytes });
 		};
 	}
@@ -725,7 +759,12 @@ async function runSliceBody(
 	const refusalsBefore = stat(binary, 8);
 	const kind = session ? 'derived' : (held?.store ?? continuationStore(site.env));
 
+	// N16: the run's work is cancelled, not only raced, when its deadline fires; a late hook does nothing
+	const runCancel = new AbortController();
+	// N18: the wall of each await in the slice, never a delta across a synchronous span
+	const awaits = { parkSyncMs: 0, parkFetchMs: 0, parkFetches: 0 };
 	const hook = (out: string): void => {
+		if (runCancel.signal.aborted) return;
 		const state = stateOf(out);
 		if (state === 'DONE') {
 			trace('done');
@@ -791,24 +830,36 @@ async function runSliceBody(
 	let left = 0;
 	let refusalsNow = 0;
 	try {
-		run = await withDeadline(
-			drivePark(
-				{ runText: (c: string) => site.run(c, hook) },
-				site.parkSocketTable(),
-				site.env,
-				held ? '' : step.fragment,
-				site.parkFetchDep ?? fetch,
-				(site.sleepBudget ??= { remainingMs: sleepBudgetMs(site.env, 'request') }),
-				{
-					...(held ? { resume: true } : {}),
-					beforeResume: () => {
-						governor?.noteBoundary();
-						beatAdmission();
+		run = await withCancellingDeadline(
+			(signal) =>
+				drivePark(
+					{ runText: (c: string) => site.run(c, hook) },
+					site.parkSocketTable(),
+					site.env,
+					held ? '' : step.fragment,
+					// N16: sync before every park fetch, under the deadline's signal
+					syncedFetch(
+						() => site.storage.sync(),
+						site.parkFetchDep ?? fetch,
+						signal,
+						(syncMs, fetchMs) => {
+							awaits.parkSyncMs += syncMs;
+							awaits.parkFetchMs += fetchMs;
+							awaits.parkFetches++;
+						}
+					),
+					(site.sleepBudget ??= { remainingMs: sleepBudgetMs(site.env, 'request') }),
+					{
+						...(held ? { resume: true } : {}),
+						beforeResume: () => {
+							governor?.noteBoundary();
+							beatAdmission();
+						}
 					}
-				}
-			),
+				),
 			deadlineMs(site.env, 'KEEL_RUN_DEADLINE_MS', RUN_DEADLINE_MS),
-			'run'
+			'run',
+			runCancel
 		);
 		// before the disarm below, which resets the countdown this reads
 		left = stat(binary, 6);
@@ -835,7 +886,7 @@ async function runSliceBody(
 		return step.onNoState(run.output);
 	}
 	if (governor) {
-		keelStats.writeBudget = writeBudget(site.env);
+		keelStats.writeBudget = governorWriteBudget(site.env, epochStore?.compressing === true);
 		keelStats.sliceEndedBy = governor.endedBy(cut !== undefined, finished);
 		keelTrace(site, 'slice-ended', {
 			by: keelStats.sliceEndedBy,
@@ -863,6 +914,20 @@ async function runSliceBody(
 	// the full-frame retry was for the attempt that overran; later slices go back to the stated arena
 	site.keelOverran = undefined;
 	const commitMs = Date.now() - commitAt;
+	// N18: the commit's own wall and what it carried; unawaited, so the next slice's first await keeps it
+	site.metaSet(
+		'keel_last_commit',
+		JSON.stringify({
+			commitSyncMs: commitMs,
+			...awaits,
+			storedBytes: epochStore?.bytesStored ?? 0,
+			rawBytes: epochStore?.bytesRaw ?? 0,
+			rowsWritten: epochStore?.rowsWritten ?? 0,
+			rowsRead: epochStore?.rowsRead ?? 0,
+			staleRows: epochStore?.staleRowsDeleted ?? 0,
+			reaped
+		})
+	);
 	const phases: SlicePhases = { bootMs, attemptMs, commitMs, sliceMs: Date.now() - sliceAt };
 	trace('slice-end', { ...phases, state: cut ? 'cut' : 'finished' });
 	if (cut && report) {

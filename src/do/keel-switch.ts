@@ -15,7 +15,10 @@ export const KEEL_DEFAULTS: Readonly<Record<string, string>> = {
 	KEEL_PAGED_BUDGET: '1',
 	KEEL_RERUN_GUARD: '1',
 	KEEL_RENDER_JOB: '1',
-	KEEL_ADMISSION: '1'
+	KEEL_ADMISSION: '1',
+	KEEL_CODEC: 'deflate',
+	KEEL_COMMIT_MIB: '64',
+	KEEL_PAGED_ARENA_MIB: '64'
 };
 
 /** N9: the parts `KEEL=0` (the kill switch) forces off, whatever else is set */

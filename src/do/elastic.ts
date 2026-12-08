@@ -2,6 +2,7 @@ import { DerivedPageStore } from '../elastic/derived-store';
 import { EpochPageStore } from '../elastic/epoch-store';
 import { glueArgs } from '../elastic/glue';
 import { PACKED_TABLE, PackedPageStore, SpillBudgetSpent } from '../elastic/packed-store';
+import { pageCodecFrom } from '../elastic/page-codec';
 import {
 	LogicalHeap,
 	Pager,
@@ -264,7 +265,8 @@ export function startPaged(
 						? DEFAULT_PACKED_POOL_MIB * MIB
 						: config.store.poolBytes,
 				committedEpoch: options.stream.committedEpoch,
-				rowBudget: config.spillRows
+				rowBudget: config.spillRows,
+				codec: pageCodecFrom(site.env)
 			});
 			store = epochStore;
 		} else if (config.store.kind === 'tiered') {

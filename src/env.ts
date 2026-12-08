@@ -80,6 +80,10 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_RENDER_JOB?: string;
 	/** `1` admits heavy synchronous spans one at a time per isolate; default off */
 	KEEL_ADMISSION?: string;
+	/** `deflate` stores each paged page deflated (raw if it does not shrink); default off */
+	KEEL_CODEC?: string;
+	/** MiB of stored page bytes one paged commit may carry; default 64 */
+	KEEL_COMMIT_MIB?: string | number;
 	/** ms an admission waiter waits for the slot before it is refused; default 15000 */
 	KEEL_ADMISSION_WAIT_MS?: string | number;
 	/** names the limit model the frame planner bounds frames by; unset leaves `ELASTIC_FRAMES` alone */

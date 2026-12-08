@@ -145,3 +145,62 @@ export function overrunCapture(
 		wasm: frames.join(',')
 	};
 }
+
+/** N15: stored bytes one commit may carry, `KEEL_COMMIT_MIB`, default 64 MiB (below the platform's knee, run P) */
+export const DEFAULT_COMMIT_MIB = 64;
+
+/** N15: the per-commit budget in bytes */
+export function commitBudgetBytes(env: SiteEnv | undefined): number {
+	const mib = whole(env?.KEEL_COMMIT_MIB) ?? DEFAULT_COMMIT_MIB;
+	return Math.max(8, mib) * 1024 * 1024;
+}
+
+/**
+ * N15: the governor's raw page budget. With the codec on, stored bytes bound the slice (and the overrun
+ * backstop bounds a run that does not compress), so a raw 1,024-page rule would park a compressing slice
+ * at a third of its byte budget; only an explicit `KEEL_WRITE_BUDGET` still applies.
+ */
+export function governorWriteBudget(env: SiteEnv | undefined, compressing: boolean): number {
+	const set = whole(env?.KEEL_WRITE_BUDGET);
+	if (set !== undefined) return set;
+	return compressing ? Number.MAX_SAFE_INTEGER : DEFAULT_WRITE_BUDGET;
+}
+
+/**
+ * N15: whether a running count has moved into a new multiple of `every` since `last`. The page count
+ * moves by up to 8 per row written, so `n % every === 0` can be stepped over.
+ */
+export function crossedEvery(last: number, n: number, every: number): boolean {
+	return Math.floor(n / every) > Math.floor(last / every);
+}
+
+/**
+ * N15: whether a slice should park now: the stored bytes it has written plus the most its cut can add
+ * (every resident dirty page, at the store's running ratio) reach the budget. The cut is bounded by the
+ * frames, so the commit never carries more than the budget.
+ */
+export function commitBudgetReached(
+	storedSoFar: number,
+	dirtyPages: number,
+	frames: number,
+	ratio: number,
+	budget: number
+): boolean {
+	const cutBound = Math.min(dirtyPages, frames) * 65_536 * Math.min(1, Math.max(ratio, 0.05));
+	return storedSoFar + cutBound >= budget;
+}
+
+/**
+ * N4 with N15: an attempt overruns when its stored bytes pass twice the per-commit budget, or, as a
+ * backstop for incompressible pages, when its raw pages pass the raw ceiling (four times it while the
+ * codec is shrinking pages). A raw-only ceiling would stop a compressing slice before its byte budget.
+ */
+export function overrunReached(
+	storedBytes: number,
+	rawPages: number,
+	commitBudget: number,
+	rawCeilingPages: number,
+	compressing: boolean
+): boolean {
+	return storedBytes > 2 * commitBudget || rawPages > rawCeilingPages * (compressing ? 4 : 1);
+}

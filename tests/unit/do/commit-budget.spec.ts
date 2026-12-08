@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import {
+	commitBudgetBytes,
+	commitBudgetReached,
+	crossedEvery,
+	governorWriteBudget
+} from '../../../src/do/slice-budget';
+
+/** N15: the slice parks before its commit can pass the stored-byte budget */
+describe('the per-commit budget', () => {
+	const budget = commitBudgetBytes(undefined);
+	it('is 64 MiB by default and follows KEEL_COMMIT_MIB', () => {
+		expect(budget).toBe(64 * 1_048_576);
+		expect(commitBudgetBytes({ KEEL_COMMIT_MIB: '32' } as never)).toBe(32 * 1_048_576);
+	});
+
+	it('counts the most the cut can add, bounded by the frames, at the running ratio', () => {
+		// 1,191 resident dirty pages at a ratio of 1/3 can add about 24.8 MiB, so 40 MiB written is enough
+		expect(commitBudgetReached(40 * 1_048_576, 5_000, 1_191, 1 / 3, budget)).toBe(true);
+		expect(commitBudgetReached(30 * 1_048_576, 5_000, 1_191, 1 / 3, budget)).toBe(false);
+	});
+
+	it('without a codec the cut alone can fill the budget, so it parks with nothing evicted', () => {
+		expect(commitBudgetReached(0, 1_191, 1_191, 1, budget)).toBe(true);
+	});
+});
+
+describe('the governor beside the byte budget', () => {
+	it('keeps the raw page rule without the codec and lifts it with the codec', () => {
+		expect(governorWriteBudget(undefined, false)).toBe(1_024);
+		expect(governorWriteBudget(undefined, true)).toBe(Number.MAX_SAFE_INTEGER);
+	});
+
+	it('still honours an explicit KEEL_WRITE_BUDGET with the codec on', () => {
+		expect(governorWriteBudget({ KEEL_WRITE_BUDGET: '300' } as never, true)).toBe(300);
+	});
+
+	it('sees a multiple of 64 that a row of several pages stepped over', () => {
+		// a count that moves by 3 never lands on 64 exactly: 63 then 66
+		expect(crossedEvery(63, 66, 64)).toBe(true);
+		expect(crossedEvery(60, 63, 64)).toBe(false);
+		expect(crossedEvery(0, 3_000, 1_024)).toBe(true);
+	});
+});
+
+describe('the overrun with the codec on', () => {
+	it('lets a compressing slice reach its byte budget before the raw ceiling stops it', async () => {
+		const { overrunReached } = await import('../../../src/do/slice-budget');
+		const budget = 64 * 1_048_576;
+		// 160 MiB raw evicted at a ratio of 0.4 is 64 MiB stored: within budget, not an overrun
+		expect(overrunReached(64 * 1_048_576, 2_560, budget, 2_048, true)).toBe(false);
+		expect(overrunReached(129 * 1_048_576, 2_560, budget, 2_048, true)).toBe(true);
+		expect(overrunReached(10 * 1_048_576, 2_049, budget, 2_048, false)).toBe(true);
+	});
+});

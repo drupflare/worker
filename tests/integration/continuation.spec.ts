@@ -63,10 +63,11 @@ const rowsOf = (site: ServeDo) =>
 		.toArray()
 		.map((r) => r['v']);
 
+/** the live checkpoint tables; a finished or abandoned job renames its tables to `_retired_` for the reaper */
 const tablesOf = (site: ServeDo) =>
 	site.sql
 		.exec(
-			"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cfw_cont%' ORDER BY name"
+			"SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cfw_cont%' AND name NOT LIKE '%\\_retired\\_%' ESCAPE '\\' ORDER BY name"
 		)
 		.toArray()
 		.map((r) => String(r['name']));
@@ -243,9 +244,9 @@ describe('a step cut across invocations', () => {
 			const first = ats.slice(0, ats.indexOf('slice-end') + 1);
 			expect(first).toEqual([
 				'slice-start',
-				'booted',
 				'attempt-start',
 				'attempt-done',
+				'booted',
 				'run-start',
 				'interrupt',
 				'save-start',
@@ -337,16 +338,19 @@ describe('a step cut across invocations', () => {
 				probe(site, { CONTINUATION_POLLS: '8000', CONTINUATION_STORE: 'plain' });
 				await site.ensurePhp();
 				let during = 0;
+				const seen = new Set<string>();
 				const ran = await drive(
 					site,
 					() => LOOP(),
 					() => {
 						during = Math.max(during, checkpointRows(site));
+						for (const t of tablesOf(site)) seen.add(t);
 					}
 				);
 				return {
 					reply: ran.reply,
-					tables: tablesOf(site),
+					tables: [...seen].sort(),
+					live: tablesOf(site),
 					during,
 					after: checkpointRows(site)
 				};
@@ -354,6 +358,7 @@ describe('a step cut across invocations', () => {
 			const want = await control(() => LOOP());
 			expect(out.reply).toEqual(want.reply);
 			expect(out.tables).toEqual(['cfw_contp_groups', 'cfw_contp_manifest']);
+			expect(out.live).toEqual([]);
 			expect(out.during).toBeGreaterThan(0);
 			expect(out.after).toBe(0);
 		},

@@ -915,19 +915,18 @@ async function runSliceBody(
 	site.keelOverran = undefined;
 	const commitMs = Date.now() - commitAt;
 	// N18: the commit's own wall and what it carried; unawaited, so the next slice's first await keeps it
-	site.metaSet(
-		'keel_last_commit',
-		JSON.stringify({
-			commitSyncMs: commitMs,
-			...awaits,
-			storedBytes: epochStore?.bytesStored ?? 0,
-			rawBytes: epochStore?.bytesRaw ?? 0,
-			rowsWritten: epochStore?.rowsWritten ?? 0,
-			rowsRead: epochStore?.rowsRead ?? 0,
-			staleRows: epochStore?.staleRowsDeleted ?? 0,
-			reaped
-		})
-	);
+	const lastCommit = {
+		commitSyncMs: commitMs,
+		...awaits,
+		storedBytes: epochStore?.bytesStored ?? 0,
+		rawBytes: epochStore?.bytesRaw ?? 0,
+		rowsWritten: epochStore?.rowsWritten ?? 0,
+		rowsRead: epochStore?.rowsRead ?? 0,
+		staleRows: epochStore?.staleRowsDeleted ?? 0,
+		reaped
+	};
+	site.metaSet('keel_last_commit', JSON.stringify(lastCommit));
+	keelTrace(site, 'last-commit', lastCommit);
 	const phases: SlicePhases = { bootMs, attemptMs, commitMs, sliceMs: Date.now() - sliceAt };
 	trace('slice-end', { ...phases, state: cut ? 'cut' : 'finished' });
 	if (cut && report) {

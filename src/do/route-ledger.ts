@@ -89,6 +89,7 @@ export function deadFlatRender(site: SitePhpDurableObject): string | undefined {
 /** N8: records a flat render that died (its marker outlived its instance); clears the marker */
 export function noteKilledRender(site: SitePhpDurableObject, path: string): void {
 	site.metaSet(FLAT_RENDER_KEY, '');
+	startFlatCooldown(site);
 	table(site);
 	site.sql.exec(
 		'INSERT INTO cfw_route_ledger (path, refused_at, peak, count, pin) VALUES (?, ?, 0, 1, ?) ON CONFLICT (path) DO UPDATE SET refused_at = excluded.refused_at, count = count + 1',
@@ -99,10 +100,32 @@ export function noteKilledRender(site: SitePhpDurableObject, path: string): void
 	keelTrace(site, 'route-ledger', { path, why: 'killed' });
 }
 
+/** Q4: after a flat memory kill, or a paged job that failed, no flat boot for this long (site-wide) */
+export const FLAT_COOLDOWN_MS = 10 * 60_000;
+export const FLAT_COOLDOWN_KEY = 'keel_flat_cooldown';
+
+/**
+ * Q4: a site-wide hold on flat boots of job-capable routes. A ledger entry is per path, so a fresh-first
+ * pass over several paths took one memory kill per path before each was ledgered (run J: three kills in
+ * nine seconds). The hold covers every path while the cause, a resident paged arena or a failed chain,
+ * may still be there.
+ */
+export function startFlatCooldown(site: SitePhpDurableObject, ms = FLAT_COOLDOWN_MS): void {
+	site.metaSet(FLAT_COOLDOWN_KEY, String(site.nowMs() + ms));
+	keelTrace(site, 'flat-cooldown', { ms });
+}
+
+/** Q4: whether the site-wide hold is on */
+export function flatCooldownOn(site: SitePhpDurableObject): boolean {
+	const until = Number(site.metaGet(FLAT_COOLDOWN_KEY) ?? 0);
+	return Number.isFinite(until) && until > site.nowMs();
+}
+
 /** N8: a paged job, cut or lease is live, so no flat boot may start beside it; a flat step job does not count */
 export function pagedWorkLive(site: SitePhpDurableObject): boolean {
 	const host = site as unknown as { contOpen?: boolean; sliceLease?: unknown };
 	if (host.contOpen === true || host.sliceLease !== undefined) return true;
+	if (flatCooldownOn(site)) return true;
 	const raw = site.metaGet(STEP_JOB_KEY);
 	if (raw === null) return false;
 	try {

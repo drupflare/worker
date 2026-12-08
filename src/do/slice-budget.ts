@@ -147,7 +147,7 @@ export function overrunCapture(
 }
 
 /** N15: stored bytes one commit may carry, `KEEL_COMMIT_MIB`, default 64 MiB (below the platform's knee, run P) */
-export const DEFAULT_COMMIT_MIB = 64;
+export const DEFAULT_COMMIT_MIB = 56;
 
 /** N15: the per-commit budget in bytes */
 export function commitBudgetBytes(env: SiteEnv | undefined): number {
@@ -179,15 +179,31 @@ export function crossedEvery(last: number, n: number, every: number): boolean {
  * (every resident dirty page, at the store's running ratio) reach the budget. The cut is bounded by the
  * frames, so the commit never carries more than the budget.
  */
+/**
+ * G26: what a cut can add beyond the rows already written and the pool, counted at the raw page size
+ * (no codec credit), plus the identity pages and the root. The bound no longer depends on a running
+ * ratio, so a commit cannot carry more than the budget plus this allowance: by construction.
+ */
+export const CUT_ALLOWANCE_BYTES = 89 * 65_536 + 1_048_576;
+
+/**
+ * N15 and G26: whether a slice should park now. `storedSoFar` is the stored bytes written and pooled;
+ * every page still dirty in a frame is counted at 64 KiB, so the commit is at most `budget` plus
+ * {@link CUT_ALLOWANCE_BYTES}. `_ratio` is kept for callers and no longer read.
+ */
 export function commitBudgetReached(
 	storedSoFar: number,
 	dirtyPages: number,
 	frames: number,
-	ratio: number,
+	_ratio: number,
 	budget: number
 ): boolean {
-	const cutBound = Math.min(dirtyPages, frames) * 65_536 * Math.min(1, Math.max(ratio, 0.05));
-	return storedSoFar + cutBound >= budget;
+	return storedSoFar + Math.min(dirtyPages, frames) * 65_536 + CUT_ALLOWANCE_BYTES >= budget;
+}
+
+/** G26: the largest commit a parked slice can carry, for the 30 s line: budget plus the allowance */
+export function worstParkedCommitBytes(budget: number): number {
+	return budget + CUT_ALLOWANCE_BYTES;
 }
 
 /**
@@ -223,10 +239,10 @@ export function retryAttempt<A extends object>(
 	};
 }
 
-/** G22: the epoch store's pool with the codec on, `KEEL_POOL_MIB`, default 32 MiB of stored forms */
-export const DEFAULT_CODEC_POOL_MIB = 32;
-/** G22: the pool for the attempt after an overrun, `KEEL_OVERRUN_POOL_MIB`, default 48 MiB */
-export const DEFAULT_OVERRUN_POOL_MIB = 48;
+/** G22: the epoch store's pool with the codec on, `KEEL_POOL_MIB`, default 6 MiB of stored forms (32 reset the isolate, run K) */
+export const DEFAULT_CODEC_POOL_MIB = 6;
+/** G22: the pool for the attempt after an overrun, `KEEL_OVERRUN_POOL_MIB`, default 6 MiB */
+export const DEFAULT_OVERRUN_POOL_MIB = 6;
 
 /**
  * G22: the pool the epoch store gets. Without the codec it keeps the configured raw pool. With it, the
@@ -244,4 +260,16 @@ export function epochPoolBytes(
 		? (whole(env?.KEEL_OVERRUN_POOL_MIB) ?? DEFAULT_OVERRUN_POOL_MIB)
 		: (whole(env?.KEEL_POOL_MIB) ?? DEFAULT_CODEC_POOL_MIB);
 	return Math.max(configured, mib * 1024 * 1024);
+}
+
+/**
+ * G25: the translated module's function index of `zend_gc_collect_cycles` (php8.5.elastic-call.wasm,
+ * sha1 b8d03b5d, from its export table). An eviction under it means the cycle collector is running in
+ * the paged lane, which is the slice 25 failure; the next run's pass criterion is that this never shows.
+ */
+export const GC_COLLECT_WASM_INDEX = 12137;
+
+/** G25: whether a sampled wasm stack (comma-separated indexes) is inside the cycle collector */
+export function collectorOnStack(frames: string): boolean {
+	return frames.split(',').includes(String(GC_COLLECT_WASM_INDEX));
 }

@@ -383,8 +383,11 @@ async function runStepJob(
 		});
 		totals.lost += 1;
 		// N4: an attempt that overran retries at full frames
+		// an overrun now ends in an abort, which discards the `overran` the slice wrote, so a loss in the
+		// run phase counts as one
+		const attempt = job.attempt as { overran?: boolean; phase?: string };
 		site.keelOverran =
-			site.keelOverran === true || (job.attempt as { overran?: boolean }).overran === true;
+			site.keelOverran === true || attempt.overran === true || attempt.phase === 'run';
 		keelTrace(site, 'slice-lost', {
 			lost,
 			next: job.next,
@@ -559,6 +562,14 @@ async function runStepJob(
 						e
 					)
 				};
+				// G26: an overrun has left up to twice the budget pending, and committing it is what timed out
+				// in run L (127 and 144 MiB, 27 to 33 s). Deleting it in the same transaction does not shrink
+				// the commit (lab 14), so reset the object: the platform discards the uncommitted writes and
+				// retries the alarm. The marker from the slice start says `run`, which the lost path reads.
+				if (e instanceof SliceOverrun && site.env?.KEEL_OVERRUN_ABORT !== '0') {
+					keelTrace(site, 'overrun-abort', { index, lost: before.attempt?.lost ?? 0 });
+					site.ctx.abort('keel: slice-overrun, pending writes discarded');
+				}
 				site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 				return { state: 'more', job, steps, why: 'lost', reply: last };
 			}

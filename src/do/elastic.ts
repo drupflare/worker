@@ -31,7 +31,7 @@ import { keelStats } from './keel-stats';
 import { keelTrace } from './keel-trace';
 import { RERUN_MARKS_KEY } from './keys';
 import { STREAM_OP } from './paged-cut';
-import { epochPoolBytes } from './slice-budget';
+import { epochPoolBytes, pagedGcOff } from './slice-budget';
 import { leaseHeld } from './slice-lease';
 
 const MIB = 1_048_576;
@@ -325,6 +325,7 @@ export function startPaged(
 			elastic: {
 				memory,
 				bound: false,
+				gcOff: pagedGcOff(site.env),
 				moduleArgs: glueArgs(heap),
 				imports: pager.imports as unknown as Record<string, Record<string, unknown>>,
 				resize(requested: number) {

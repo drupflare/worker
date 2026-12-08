@@ -77,8 +77,15 @@ export type PhpSeam = {
 		moduleArgs: Record<string, unknown>;
 		/** set once the session's interpreter has booted; a second boot over it is refused */
 		bound?: boolean;
+		/** the cycle collector stays off for the whole boot, so no root is ever buffered */
+		gcOff?: boolean;
 	};
 };
+
+/** the boot ini a paged lane adds: a runtime `gc_disable()` was seen not to hold across slices */
+export function pagedIni(elastic: PhpSeam['elastic']): string[] {
+	return elastic?.gcOff ? ['zend.enable_gc=0'] : [];
+}
 
 /**
  * The interpreter, built the way prof.js builds it (static-free-v1, so recorded per-query numbers
@@ -111,6 +118,7 @@ export class PhpStatic extends PhpBase {
 				ini: [
 					// the opcache seam; `OPCACHE_MODE` selects the arm
 					...opcacheIni(mode),
+					...pagedIni(seam.elastic),
 					// not a guard: `USE_ZEND_ALLOC=0` turns the enforcing allocator off
 					// (an 8M cap held 38 MB)
 					'memory_limit=96M',

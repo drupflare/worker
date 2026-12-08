@@ -37,7 +37,8 @@ const KEYS = [
 	'KEEL_ONE_MEMORY',
 	'KEEL_TRACE',
 	'ARENA_MIB',
-	'REBUILD_STEPPED'
+	'REBUILD_STEPPED',
+	'KEEL_OVERRUN_ABORT'
 ];
 
 /** the settings of one run; the env object is shared across objects, so a run clears what the last set */
@@ -56,7 +57,9 @@ const PAGED = {
 	ELASTIC_FRAMES: '64',
 	ELASTIC_STORE: 'tiered:1',
 	ELASTIC_TRIGGER: 'always',
-	CONTINUATION_POLLS: '8000'
+	CONTINUATION_POLLS: '8000',
+	// an overrun resets the object in production; here the retry bookkeeping is what is under test
+	KEEL_OVERRUN_ABORT: '0'
 };
 
 const rowsOf = (site: ServeDo) =>
@@ -181,6 +184,86 @@ function seedRebuild(site: ServeDo) {
 
 afterEach(() => {
 	vi.restoreAllMocks();
+});
+
+describe('an overrun discards its pending writes by resetting the object', () => {
+	it(
+		'calls ctx.abort on a SliceOverrun, and leaves the stored job as the slice start wrote it',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				delete vars(site)['KEEL_OVERRUN_ABORT'];
+				const abort = vi.fn((_reason?: string) => {
+					throw new Error('aborted');
+				});
+				const real = (site as unknown as { ctx: object }).ctx;
+				Object.defineProperty(site, 'ctx', {
+					configurable: true,
+					value: new Proxy(real, {
+						get(target, key) {
+							if (key === 'abort') return abort;
+							const v = (target as Record<string | symbol, unknown>)[key];
+							return typeof v === 'function' ? v.bind(target) : v;
+						}
+					})
+				});
+				lose(
+					site,
+					(call) => call === 1,
+					() => new SliceOverrun(9_000, 4_096)
+				);
+				const outcome = await advanceStepJob(
+					asSite(site),
+					'op',
+					async () => ['a'],
+					() => LOOP()
+				).catch((e: Error) => e.message);
+				const row = JSON.parse(site.metaGet(STEP_JOB_KEY)!) as StepJob;
+				return { outcome, calls: abort.mock.calls, row };
+			});
+			expect(got.outcome).toBe('aborted');
+			expect(got.calls).toHaveLength(1);
+			expect(String(got.calls[0]?.[0])).toContain('slice-overrun');
+			expect((got.row.attempt as { overran?: boolean } | undefined)?.overran).toBeUndefined();
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'does not abort when KEEL_OVERRUN_ABORT is 0',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				const abort = vi.fn();
+				const real = (site as unknown as { ctx: object }).ctx;
+				Object.defineProperty(site, 'ctx', {
+					configurable: true,
+					value: new Proxy(real, {
+						get(target, key) {
+							if (key === 'abort') return abort;
+							const v = (target as Record<string | symbol, unknown>)[key];
+							return typeof v === 'function' ? v.bind(target) : v;
+						}
+					})
+				});
+				lose(
+					site,
+					(call) => call === 1,
+					() => new SliceOverrun(9_000, 4_096)
+				);
+				const first = await advanceStepJob(
+					asSite(site),
+					'op',
+					async () => ['a'],
+					() => LOOP()
+				);
+				return { first, calls: abort.mock.calls.length };
+			});
+			expect(got.first).toMatchObject({ state: 'more', why: 'lost' });
+			expect(got.calls).toBe(0);
+		},
+		REQUEST_TIMEOUT
+	);
 });
 
 describe('a lost slice is retried, not abandoned', () => {

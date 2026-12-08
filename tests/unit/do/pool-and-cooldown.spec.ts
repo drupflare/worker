@@ -14,9 +14,12 @@ describe('the epoch pool size', () => {
 		expect(epochPoolBytes(undefined, 6 * MiB, false, false)).toBe(6 * MiB);
 		expect(epochPoolBytes(undefined, 6 * MiB, false, true)).toBe(6 * MiB);
 	});
-	it('is 32 MiB of stored forms with the codec, and 48 MiB for the attempt after an overrun', () => {
-		expect(epochPoolBytes(undefined, 6 * MiB, true, false)).toBe(32 * MiB);
-		expect(epochPoolBytes(undefined, 6 * MiB, true, true)).toBe(48 * MiB);
+	it('is 6 MiB of stored forms with the codec, and the same after an overrun, unless set', () => {
+		expect(epochPoolBytes(undefined, 6 * MiB, true, false)).toBe(6 * MiB);
+		expect(epochPoolBytes(undefined, 6 * MiB, true, true)).toBe(6 * MiB);
+		expect(epochPoolBytes({ KEEL_OVERRUN_POOL_MIB: '48' } as never, 6 * MiB, true, true)).toBe(
+			48 * MiB
+		);
 		expect(epochPoolBytes({ KEEL_POOL_MIB: '24' } as never, 6 * MiB, true, false)).toBe(
 			24 * MiB
 		);

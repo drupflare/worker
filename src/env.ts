@@ -82,12 +82,18 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_ADMISSION?: string;
 	/** `deflate` stores each paged page deflated (raw if it does not shrink); default off */
 	KEEL_CODEC?: string;
-	/** MiB of stored page bytes one paged commit may carry; default 64 */
+	/** MiB of stored page bytes one paged commit may carry; default 56 */
 	KEEL_COMMIT_MIB?: string | number;
-	/** MiB of stored page forms the paged epoch store pools before spilling to rows, with the codec on; default 32 */
+	/** MiB of stored page forms the paged epoch store pools before spilling to rows, with the codec on; default 6 */
 	KEEL_POOL_MIB?: string | number;
-	/** the same pool for the attempt after an overrun; default 48 */
+	/** the same pool for the attempt after an overrun; default 6 */
 	KEEL_OVERRUN_POOL_MIB?: string | number;
+	/** the slice (first attempt, after the restore) that holds ballast until the isolate resets; unset is off */
+	KEEL_BALLAST_SLICE?: string | number;
+	/** the most ballast that slice holds, in MiB; default 80 */
+	KEEL_BALLAST_MAX_MIB?: string | number;
+	/** `0` commits an overrun's pending writes instead of resetting the object to discard them; default on */
+	KEEL_OVERRUN_ABORT?: string;
 	/** ms an admission waiter waits for the slot before it is refused; default 15000 */
 	KEEL_ADMISSION_WAIT_MS?: string | number;
 	/** names the limit model the frame planner bounds frames by; unset leaves `ELASTIC_FRAMES` alone */

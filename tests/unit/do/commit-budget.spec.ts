@@ -11,15 +11,15 @@ import {
 /** N15: the slice parks before its commit can pass the stored-byte budget */
 describe('the per-commit budget', () => {
 	const budget = commitBudgetBytes(undefined);
-	it('is 64 MiB by default and follows KEEL_COMMIT_MIB', () => {
-		expect(budget).toBe(64 * 1_048_576);
+	it('is 56 MiB by default and follows KEEL_COMMIT_MIB', () => {
+		expect(budget).toBe(56 * 1_048_576);
 		expect(commitBudgetBytes({ KEEL_COMMIT_MIB: '32' } as never)).toBe(32 * 1_048_576);
 	});
 
-	it('counts the most the cut can add, bounded by the frames, at the running ratio', () => {
-		// 1,191 resident dirty pages at a ratio of 1/3 can add about 24.8 MiB, so 40 MiB written is enough
-		expect(commitBudgetReached(40 * 1_048_576, 5_000, 1_191, 1 / 3, budget)).toBe(true);
-		expect(commitBudgetReached(30 * 1_048_576, 5_000, 1_191, 1 / 3, budget)).toBe(false);
+	it('counts the most the cut can add, bounded by the frames, at 64 KiB a page', () => {
+		// 1,191 resident dirty pages can add 74.4 MiB raw, so a slice with them parks at once
+		expect(commitBudgetReached(0, 5_000, 1_191, 1 / 3, budget)).toBe(true);
+		expect(commitBudgetReached(0, 100, 1_191, 1 / 3, budget)).toBe(false);
 	});
 
 	it('without a codec the cut alone can fill the budget, so it parks with nothing evicted', () => {
@@ -75,5 +75,29 @@ describe('G23: the retry after an overrun keeps its flag', () => {
 		const next = retryAttempt(prior, { phase: 'boot' }, new Error('killed'));
 		expect(next).toEqual({ ...prior, phase: 'boot' });
 		expect('overran' in next).toBe(false);
+	});
+});
+
+describe('G26: the parked commit is bounded by construction', async () => {
+	const { CUT_ALLOWANCE_BYTES, DEFAULT_COMMIT_MIB, worstParkedCommitBytes, commitBudgetReached } =
+		await import('../../../src/do/slice-budget');
+	it('counts every frame-dirty page at 64 KiB, with no codec credit', () => {
+		const budget = DEFAULT_COMMIT_MIB * 1_048_576;
+		// 935 dirty frames reserve 58.4 MiB raw, so with 0 written the slice parks only if that plus the allowance passes
+		expect(commitBudgetReached(0, 935, 935, 0.05, budget)).toBe(true);
+		expect(commitBudgetReached(0, 100, 935, 0.05, budget)).toBe(false);
+	});
+	it("puts the worst parked commit at 56 MiB plus 6.6 MiB, 18.6 s on run L's fit and under the 30 s line", () => {
+		const worst = worstParkedCommitBytes(DEFAULT_COMMIT_MIB * 1_048_576) / 1_048_576;
+		expect(worst).toBeCloseTo(56 + CUT_ALLOWANCE_BYTES / 1_048_576, 6);
+		expect(9.0 + 0.153 * worst).toBeLessThan(20);
+	});
+});
+
+describe('G25: the collector sensor', async () => {
+	const { collectorOnStack } = await import('../../../src/do/slice-budget');
+	it('finds zend_gc_collect_cycles (12137) on a sampled stack from run L', () => {
+		expect(collectorOnStack('12949,12137,1971,11352,11351,2314,2334,11717')).toBe(true);
+		expect(collectorOnStack('12949,12517,10357,10676,10747,10720,10672,10652')).toBe(false);
 	});
 });

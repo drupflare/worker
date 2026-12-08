@@ -18,7 +18,7 @@ function fakeSite() {
 		sql: {
 			exec(q: string, ...b: unknown[]) {
 				const st = db.prepare(q);
-				if (/^\s*SELECT/i.test(q)) {
+				if (/^\s*(SELECT|PRAGMA)/i.test(q)) {
 					const rows = st.all(...(b as never[]));
 					return { toArray: () => rows, rowsWritten: 0 };
 				}
@@ -74,12 +74,13 @@ describe('retire and reap', () => {
 		expect(cleared).toEqual([1]);
 	});
 
-	it('drops a retired table with no rowid whole instead of failing on it', () => {
+	it('reaps a retired table with no rowid by key, then drops it once a batch finds it empty', () => {
 		const site = fakeSite();
 		site.db.exec('CREATE TABLE cfw_contd_manifest (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID');
 		site.db.prepare("INSERT INTO cfw_contd_manifest VALUES ('a', 'b')").run();
 		retireCheckpoints(site as never, ['cfw_contd_manifest']);
-		expect(() => reapRetired(site as never, 64)).not.toThrow();
+		expect(reapRetired(site as never, 64)).toBe(1);
+		expect(reapRetired(site as never, 64)).toBe(0);
 		expect(
 			site.db
 				.prepare(

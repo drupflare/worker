@@ -41,13 +41,13 @@ export function reapRetired(site: SitePhpDurableObject, maxRows: number): number
 	for (const row of rows) {
 		if (left <= 0) break;
 		const name = String(row['name']);
-		// a table with no rowid is the small manifest kind, so it goes whole
-		if (/WITHOUT ROWID/i.test(String(row['sql'] ?? ''))) {
-			site.sql.exec(`DROP TABLE ${name}`);
-			continue;
-		}
+		// N17: rows go by key in bounded batches whatever the table's kind; a table is dropped only once a
+		// batch finds it empty (a drop of a full flushed table costs about 15 ms per MiB, run P)
+		const key = /WITHOUT ROWID/i.test(String(row['sql'] ?? ''))
+			? primaryKeyOf(site, name)
+			: 'rowid';
 		const cursor = site.sql.exec(
-			`DELETE FROM ${name} WHERE rowid IN (SELECT rowid FROM ${name} LIMIT ${left})`
+			`DELETE FROM ${name} WHERE (${key}) IN (SELECT ${key} FROM ${name} LIMIT ${left})`
 		);
 		// the count is read after the cursor is consumed, as `deleteStaged` does
 		cursor.toArray();
@@ -58,4 +58,15 @@ export function reapRetired(site: SitePhpDurableObject, maxRows: number): number
 	}
 	if (reaped > 0) keelTrace(site, 'checkpoints-reaped', { rows: reaped });
 	return reaped;
+}
+
+/** N17: the primary key columns of a table, for a bounded delete of a `WITHOUT ROWID` table */
+export function primaryKeyOf(site: SitePhpDurableObject, table: string): string {
+	const cols = site.sql
+		.exec(`PRAGMA table_info(${table})`)
+		.toArray()
+		.filter((c) => Number(c['pk']) > 0)
+		.sort((a, b) => Number(a['pk']) - Number(b['pk']))
+		.map((c) => String(c['name']));
+	return cols.length > 0 ? cols.join(', ') : 'rowid';
 }

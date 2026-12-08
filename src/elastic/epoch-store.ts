@@ -1,5 +1,6 @@
 import { isZeroPage } from '@gmitch215/folio/derived';
 import { SpillBudgetSpent } from './packed-store';
+import type { PageCodec } from './page-codec';
 import type { PageStore } from './pager';
 import type { SqlLike } from './tiered-store';
 
@@ -23,7 +24,13 @@ export class EpochPageStore implements PageStore {
 	constructor(
 		private readonly sql: SqlLike,
 		private readonly op: string,
-		private readonly options: { poolBytes: number; committedEpoch: number; rowBudget?: number }
+		private readonly options: {
+			poolBytes: number;
+			committedEpoch: number;
+			rowBudget?: number;
+			/** C3: encodes a page for its row and decodes it back; absent stores raw pages */
+			codec?: PageCodec;
+		}
 	) {
 		const { poolBytes, committedEpoch, rowBudget } = options;
 		if (
@@ -120,6 +127,24 @@ export class EpochPageStore implements PageStore {
 		return this.written.size;
 	}
 
+	/** N15: bytes the rows hold after the codec, for the per-commit budget */
+	bytesStored = 0;
+	/** N15: the raw page bytes those rows stand for */
+	bytesRaw = 0;
+	/** N18: row reads by the restore and by faults, one per `readRow` */
+	rowsRead = 0;
+
+	/** N15: whether pages are stored through a codec, so raw page counts overstate the bytes */
+	get compressing() {
+		return this.options.codec !== undefined;
+	}
+
+	private decodeInto(value: unknown, into: Uint8Array) {
+		const stored = value instanceof ArrayBuffer ? new Uint8Array(value) : (value as Uint8Array);
+		if (this.options.codec) this.options.codec.decode(stored, into);
+		else into.set(stored);
+	}
+
 	get rowsWritten() {
 		return this.rows;
 	}
@@ -185,6 +210,7 @@ export class EpochPageStore implements PageStore {
 	}
 
 	private readRow(epoch: number, page: number, into: Uint8Array): boolean {
+		this.rowsRead++;
 		const bit = page % GROUP;
 		// P2: a point read at the page's last write when the index knows it, so the read is one row at any
 		// epoch; a page written above `epoch` (this slice's own writes) falls back to the scan
@@ -201,10 +227,7 @@ export class EpochPageStore implements PageStore {
 			if (hit) {
 				const value = hit['b'];
 				if (value === null) into.fill(0);
-				else
-					into.set(
-						value instanceof ArrayBuffer ? new Uint8Array(value) : (value as Uint8Array)
-					);
+				else this.decodeInto(value, into);
 				return true;
 			}
 		}
@@ -220,7 +243,7 @@ export class EpochPageStore implements PageStore {
 		if (!row) return false;
 		const value = row['b'];
 		if (value === null) into.fill(0);
-		else into.set(value instanceof ArrayBuffer ? new Uint8Array(value) : (value as Uint8Array));
+		else this.decodeInto(value, into);
 		return true;
 	}
 
@@ -250,7 +273,14 @@ export class EpochPageStore implements PageStore {
 			pages.push(k);
 			mask |= 1 << k;
 			cols.push(`p${k}`);
-			values.push(isZeroPage(bytes) ? null : bytes);
+			const stored = isZeroPage(bytes)
+				? null
+				: this.options.codec
+					? this.options.codec.encode(bytes)
+					: bytes;
+			values.push(stored);
+			this.bytesStored += stored?.byteLength ?? 0;
+			this.bytesRaw += bytes.byteLength;
 		}
 		const marks = cols.map(() => '?').join(', ');
 		const update = cols.map((c) => `, ${c} = excluded.${c}`).join('');

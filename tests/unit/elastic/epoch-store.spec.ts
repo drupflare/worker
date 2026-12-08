@@ -6,6 +6,7 @@ import { type EpochRoot, EpochRootStore, epochRootKey } from '../../../src/elast
 import { EpochPageStore } from '../../../src/elastic/epoch-store';
 import type { PagedStreamRoot } from '../../../src/elastic/epoch-types';
 import { SpillBudgetSpent } from '../../../src/elastic/packed-store';
+import { deflatePageCodec } from '../../../src/elastic/page-codec';
 import type { SqlLike } from '../../../src/elastic/tiered-store';
 
 const PAGE = 65536;
@@ -135,6 +136,56 @@ describe('EpochPageStore', () => {
 			const out = filled(9);
 			expect(store.readAt(1, 2, out)).toBe(true);
 			expect(out).toEqual(zero());
+		}));
+
+	it('round-trips deflated pages through a real row, counts stored bytes, and reads raw rows back', () =>
+		withSql((sql) => {
+			const codec = deflatePageCodec();
+			const text = Uint8Array.from({ length: PAGE }, (_, i) => (i % 97 === 0 ? i : 65) & 255);
+			let x = 2463534242;
+			const noise = Uint8Array.from(
+				{ length: PAGE },
+				() => ((x ^= x << 13), (x ^= x >>> 17), (x ^= x << 5), x) & 255
+			);
+			const writer = new EpochPageStore(sql, 'op', {
+				poolBytes: 0,
+				committedEpoch: 0,
+				codec
+			});
+			writer.write(0, text);
+			writer.write(1, noise);
+			writer.write(2, zero());
+			writer.flush();
+			expect(writer.bytesRaw).toBe(3 * PAGE);
+			expect(writer.bytesStored).toBeGreaterThan(PAGE);
+			expect(writer.bytesStored).toBeLessThan(PAGE + 4_000);
+
+			const reader = new EpochPageStore(sql, 'op', {
+				poolBytes: 0,
+				committedEpoch: 1,
+				codec
+			});
+			for (const [page, want] of [
+				[0, text],
+				[1, noise],
+				[2, zero()]
+			] as const) {
+				const out = filled(9);
+				expect(reader.readAt(1, page, out)).toBe(true);
+				expect(out).toEqual(want);
+			}
+
+			const plain = new EpochPageStore(sql, 'op2', { poolBytes: 0, committedEpoch: 0 });
+			plain.write(0, text);
+			plain.flush();
+			const mixed = new EpochPageStore(sql, 'op2', {
+				poolBytes: 0,
+				committedEpoch: 1,
+				codec
+			});
+			const out = new Uint8Array(PAGE);
+			expect(mixed.readAt(1, 0, out)).toBe(true);
+			expect(out).toEqual(text);
 		}));
 
 	it('deletes epoch 2 rows left by an earlier store on first use at committed epoch 1', () =>

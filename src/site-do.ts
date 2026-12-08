@@ -1001,6 +1001,7 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 
 	constructor(ctx: DurableObjectState, env: SiteEnv) {
 		super(ctx, env);
+		this.env = keelEnv(this.env);
 		this.out = [];
 		this.bootDiag = [];
 		this.migrated = false;
@@ -2518,18 +2519,20 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	 */
 	async adoptSettings(): Promise<void> {
 		const kv = (this.env as { CONFIG_KV?: PlanKv } | undefined)?.CONFIG_KV;
-		if (!kv) return;
-		const settings = await resolveSettings(kv, Date.now(), this.siteName());
-		// spread once, not per name (one allocation instead of eleven on the gated lane)
-		const overrides: Record<string, string> = {};
-		for (const name of KV_OVERRIDABLE) {
-			const value = settings[name];
-			if (value !== undefined) overrides[name] = value;
+		if (kv) {
+			const settings = await resolveSettings(kv, Date.now(), this.siteName());
+			// spread once, not per name (one allocation instead of eleven on the gated lane)
+			const overrides: Record<string, string> = {};
+			for (const name of KV_OVERRIDABLE) {
+				const value = settings[name];
+				if (value !== undefined) overrides[name] = value;
+			}
+			// which names came from KV, so `cfwSettings` can report a source without a second read
+			this.kvLeverNames = new Set(Object.keys(overrides));
+			if (Object.keys(overrides).length > 0) this.env = { ...this.env, ...overrides };
 		}
-		// which names came from KV, so `cfwSettings` can report a source without a second read
-		this.kvLeverNames = new Set(Object.keys(overrides));
-		if (Object.keys(overrides).length > 0) this.env = { ...this.env, ...overrides };
-		// N9: one switch fills the Keel flags; KEEL=0 or a stored kill switch forces every part off
+		// N9: Keel is on by default and fills its flags; KEEL=0, set or stored in KV, forces every part
+		// off. It runs without CONFIG_KV too, since a deploy with no KV binding is still a Keel site
 		this.env = keelEnv(this.env);
 	}
 

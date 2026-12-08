@@ -349,6 +349,9 @@ export default defineConfig({
 							// hermetic; forwarded because the pool has its own env
 							bindings: {
 								PW_DIAGNOSTICS: '1',
+								// Keel is on by default; a spec that is not about it runs the flat path, and the specs
+								// that are name every flag they want
+								KEEL: 'explicit',
 								// specs boot and fill in one breath; the hold's own case sets it back
 								FILL_SETTLE_MS: '0',
 								DRUPFLARE_MEASURE: process.env.DRUPFLARE_MEASURE ?? '0',

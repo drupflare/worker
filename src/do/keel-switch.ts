@@ -1,7 +1,7 @@
 import type { SiteEnv } from '../env';
 
 /**
- * N9: the parts `KEEL=1` turns on, with the values run I needed. A part set explicitly keeps its value,
+ * N9: the parts Keel turns on, with the values run I needed. A part set explicitly keeps its value,
  * so an experiment can still override one part.
  */
 export const KEEL_DEFAULTS: Readonly<Record<string, string>> = {
@@ -34,18 +34,22 @@ export const KEEL_OFF: Readonly<Record<string, string>> = {
 };
 
 /**
- * N9: the env a request sees. `KEEL=1` fills every unset part from {@link KEEL_DEFAULTS}; `KEEL=0`
- * forces {@link KEEL_OFF}; anything else leaves the env as it is, so today's flag list still works.
- * It runs where the stored overrides are applied, so a stored `KEEL=0` is a kill switch without a deploy.
+ * N9: the env a request sees. Keel is on unless `KEEL=0`: every unset part is filled from
+ * {@link KEEL_DEFAULTS} and a part set explicitly keeps its value. `KEEL=0` (or a stored kill switch)
+ * forces {@link KEEL_OFF}, and `KEEL=explicit` fills nothing. It runs where the stored overrides are applied, so a stored `KEEL=0` is a
+ * kill switch without a deploy. An env that already holds every part comes back as it is.
  */
 export function keelEnv(env: SiteEnv): SiteEnv {
 	const record = env as unknown as Record<string, unknown>;
 	const master = String(record['KEEL'] ?? '');
 	if (master === '0') return { ...env, ...KEEL_OFF } as SiteEnv;
-	if (master !== '1') return env;
+	// only the parts set explicitly: a measurement or a spec that names every flag it wants
+	if (master === 'explicit') return env;
+	const missing = Object.keys(KEEL_DEFAULTS).filter(
+		(name) => record[name] === undefined || record[name] === ''
+	);
+	if (missing.length === 0) return env;
 	const filled: Record<string, unknown> = { ...record };
-	for (const [name, value] of Object.entries(KEEL_DEFAULTS)) {
-		if (filled[name] === undefined || filled[name] === '') filled[name] = value;
-	}
+	for (const name of missing) filled[name] = KEEL_DEFAULTS[name];
 	return filled as unknown as SiteEnv;
 }

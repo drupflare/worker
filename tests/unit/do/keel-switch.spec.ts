@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { KEEL_DEFAULTS, keelEnv } from '../../../src/do/keel-switch';
 
-/** N9 and E5, E8: one switch, a kill switch, and no change when neither is set */
+/** N9 and E5, E8: Keel is on by default, KEEL=0 is the kill switch, and a part set explicitly wins */
 describe('keelEnv', () => {
-	it('fills every unset part when KEEL=1 and keeps a part set explicitly', () => {
+	it('fills every unset part, with KEEL unset or 1, and keeps a part set explicitly', () => {
 		const env = keelEnv({ KEEL: '1', ELASTIC_FRAMES: '1191' } as never) as unknown as Record<
 			string,
 			string
@@ -25,8 +25,24 @@ describe('keelEnv', () => {
 		expect(env['ELASTIC_TRIGGER']).toBe('off');
 	});
 
-	it('returns the same env object when the switch is unset (the flat path sees no change)', () => {
-		const env = { REBUILD_STEPPED: '1' } as never;
+	it('is on when KEEL is unset', () => {
+		const env = keelEnv({} as never) as unknown as Record<string, string>;
+		for (const [name, value] of Object.entries(KEEL_DEFAULTS)) expect(env[name]).toBe(value);
+	});
+
+	it('fills nothing under KEEL=explicit', () => {
+		const env = { KEEL: 'explicit', REBUILD_STEPPED: '1' } as never;
 		expect(keelEnv(env)).toBe(env);
+	});
+
+	it('returns the same env object when every part is already set', () => {
+		const env = { ...KEEL_DEFAULTS } as never;
+		expect(keelEnv(env)).toBe(env);
+	});
+
+	it('keeps a part switched off explicitly while the rest stay on', () => {
+		const env = keelEnv({ KEEL_RENDER_JOB: '0' } as never) as unknown as Record<string, string>;
+		expect(env['KEEL_RENDER_JOB']).toBe('0');
+		expect(env['KEEL_CUT']).toBe('stream');
 	});
 });

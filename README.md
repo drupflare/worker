@@ -1,7 +1,7 @@
 <div style="display: flex; align-items: center; flex-direction: column;" align="center">
     <img align="center" style="align-self: center; max-width: 256px" src="https://cdn.drupflare.com/drupflare.png" width="30%" alt="" />
     <h1 style="text-align: center;">Drupflare</h1>
-    <p style="text-align: center;">Drupal and WordPress on Cloudflare Workers</p>
+    <p style="text-align: center;">Hosting on Cloudflare Workers</p>
     <div align="center">
         <img src="https://img.shields.io/github/v/release/drupflare/worker" alt="release">
         <img src="https://img.shields.io/github/license/drupflare/worker" alt="license">
@@ -17,20 +17,7 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/drupflare/worker)
 
-**Drupal 11 and WordPress running on Cloudflare Workers.** No VPS, no container, no origin server. PHP 8.5
-executes as WebAssembly inside a Durable Object, with the Durable Object's own SQLite as the
-database. PHP 8.5 is what ships, with no extension dropped to fit. Drupal is the CMS the project
-certifies against real codebases; WordPress renders, logs in, serves its admin and REST API, and
-manages plugins from a Durable Object, and has been measured on deployed workers. Joomla has local
-proofs and no running site. See [WordPress](docs/architecture/wordpress.md).
-
-The interpreter ships as a raw WebAssembly module that the platform compiles ahead of time, so
-startup costs a few milliseconds. A paid site holds its interpreter warm between requests; a quiet
-free site pays a cold boot unless it opts into warming. See [Free vs Paid](docs/impact/economics/free-vs-paid/index.md).
-
-A site is one Durable Object by default and does not have to be. `REPLICA_COUNT` gives it read
-replica lanes, each a separate object filled from the primary and kept current by a replication log,
-so an authenticated read workload scales past one thread. See [Replica Lanes](docs/operating/replica-lanes.md).
+Run traditional websites on Cloudflare Workers, with a PHP runtime, a database and a cache, all in one Durable Object.
 
 ---
 

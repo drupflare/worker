@@ -103,7 +103,7 @@ The discard is real only for what the refused run could not have sent out. Where
 - The growth log row: written after the rollback, on purpose, so the refusal stays on record.
 - Outbound calls (HTTP, sockets, mail, file writes, settings writes): not undone by anything. A render that made one is not re-run. The effects ledger decides this, through `effectsSince`.
 - In-memory counters: the deferred-fetch count is reset before the re-run. Rows the rolled-back run wrote still count toward `rowsSinceFlush`, so they are billed.
-- Interpreter state, including PHP's in-memory filesystem: dropped with the interpreter. This follows from the continuation layer's design. It is not measured here.
+- Interpreter state: dropped with the interpreter. PHP's in-memory filesystem is dropped too, except for the files a continuation carries (see "Files across a resume" below).
 
 A refusal is answered as it was before, with the class in `/serve-stats` under `serveRetry.refused`, when:
 
@@ -130,6 +130,34 @@ These are the reason the serve path does not yet park. The watermark would arm t
 
 The earlier build ended in four deployed runs. Run 1 refused nothing. Run 2 escalated inside the isolate that had just refused and died on memory resets for about 25 requests: the dropped native heap was still charged. That can repeat. The refusal path drops the interpreter and answers, and the paged boot happens in a later invocation, but a later invocation can land in the same isolate. Runs 3 and 4 ended `exceededWallTime` because a translated step ran as one invocation. A cut bounds a slice by polls rather than by wall time, and the paged interpreter spends more wall per poll, so a slice can still overrun. The default poll budget was set for native speed and is untested on the platform at 2.4 to 4.7 times the wall. Routes that were not stepped, such as the first run and the flush, cannot reach the pager through the trigger.
 
+## The unified module under eviction and cuts
+
+The default build runs one module, paged or unpaged (`config/unified.lock.json`, 20,287,630 bytes). The paged arm needs evidence that it keeps interpreter state intact when pages are evicted and when a step is cut and restored. `tests/integration/paged-continuation.spec.ts` carries six cases for it, run through the unified arm. Each builds a few hundred PHP classes and interfaces with `eval`, fills arrays until the pager evicts, then checks `instanceof`, `is_subclass_of`, `class_implements` and a checksum of the arrays. Each result is compared with the same script run unpaged on the same module.
+
+| frames | cuts                                                   | what it isolates                            | result           |
+| ------ | ------------------------------------------------------ | ------------------------------------------- | ---------------- |
+| 64     | none, one slice                                        | eviction alone (evictions asserted above 0) | equal to unpaged |
+| 768    | none, one slice                                        | no eviction                                 | equal to unpaged |
+| 768    | every 2,000 polls, at least 3                          | cut and restore alone                       | equal to unpaged |
+| 64     | every 2,000 polls                                      | eviction and cuts together                  | equal to unpaged |
+| 64     | every 2,000 polls, `KEEL_CUT=stream`                   | the epoch-store cut                         | equal to unpaged |
+| 64     | one cut each at 300, 700, 1,100, 1,900 and 2,600 polls | where in the run the cut lands              | equal to unpaged |
+
+The whole spec file passes, 38 cases with 16 skipped (the measurement-only blocks). The control is the same module unpaged, so a fault shared by both arms would not show. The cycle collector is off on a paged slice by design (`gc_disable()` on the first paged slice), so the oracle does not count collected cycles.
+
+Local lane results on the default config, with the planner and heavy routes at their defaults (n=1 each, local workerd):
+
+- Thunder: claim paged-first, 200 after eight 503 holds, 1,382 frames, no refusals, no stream cuts.
+- farmOS: claim paged-first, 200 after four holds, 1,213 frames, no refusals, no stream cuts.
+- Thunder `update`: units run paged-first through `runUpdbUnit`; `serveRetry` retried 14 to 16 with none failed, 1,428 frames, `memoryOverCap` 0.
+- Resume chain, forced slices (`CONTINUATION_POLLS=1000000`): slices 6 to 10 ran with a held checkpoint and restored epochs 5 to 8, so the epoch advances.
+
+A deployed varbase run on the same tree (one throwaway worker, torn down) finished the claim job in about 99 s with 4 cuts, epoch 5 and 935 frames, with no lost slice, refusal or recycle. That install was degraded by a rig fault (the frozen copy had no sibling `drangler`, so the custom upload failed and no module was enabled), so it does not show the full module install.
+
+## Files across a resume
+
+A cut records the working directory, open streams and handles. It also carries the files a slice changed under the writable roots (the site files directory and `/tmp`) and the boot files it deleted, in the same record as the epoch (`src/do/continuation-files.ts`), so a stale set never pairs with newer memory. A restore replays them before it loads memory. The set is capped at 512 KiB; a larger set ends the job with the named refusal `fs-carry` and is never dropped silently. Empty directories a slice creates are not carried.
+
 ## Varbase
 
 On 2026-12-01, a paid-account smoke used the pinned call arm, 800 frames, the shared arena
@@ -143,6 +171,15 @@ and lane-specific poll budget were not in this deployed build.
 The claim, flush and module enables can now reach the paged stepper, but the smoke has not shown
 that they complete without resets. Varbase's first render needs about 95 MiB of heap; the serve-path
 re-run does not cover the claim's module install.
+
+On 2026-12-09 the local varbase claim (default config, native database prebuilt) still ended
+`failed` in four runs, with a different `module-failed` error each time: `canvas`
+`StringItemOverride::propertyDefinitions()`, Views `Page::__construct()` handed a `MenuStorage`,
+`ConfigEntityStorage::__construct()` called with one argument, and `FieldBlockDeriver::__construct()`
+handed a `LayoutBuilderEntityViewDisplayStorage`. The core files involved are byte-identical in the
+pack and the native install, and each failed check is true by the class declarations. The paging
+stress above does not reproduce it. The run that would separate paging from the install, the same
+claim with Keel off or on the tuned module, has not been made.
 
 ## What a deployed read must settle
 

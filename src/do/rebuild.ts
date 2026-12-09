@@ -14,6 +14,7 @@ import { cmsOf } from '../util/cms';
 import { errorMessage } from '../util/errors';
 import { phpRender } from '../util/php';
 import { GROWTH_REFUSED_HEADER } from './growth/cap';
+import { heavyRoutesOn } from './heavy-routes';
 import { REBUILD_LAST_KEY, STEP_JOB_KEY } from './keys';
 import {
 	abandonStepJob,
@@ -144,9 +145,10 @@ export function startRebuild(
 	// abandoned; the retry then starts on the paged one instead of walking into the same refusal
 	const last = lastRebuild(site);
 	const refusedBefore =
-		last?.['state'] === 'refused' &&
-		last['step'] === plan[0] &&
-		elasticTrigger(site.env) === 'refusal';
+		(last?.['state'] === 'refused' &&
+			last['step'] === plan[0] &&
+			elasticTrigger(site.env) === 'refusal') ||
+		(heavyRoutesOn(site.env) && kind !== 'claim' && elasticTrigger(site.env) !== 'off');
 	const job: StepJob = {
 		name: REBUILD_JOB,
 		plan,

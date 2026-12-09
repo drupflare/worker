@@ -1284,4 +1284,35 @@ describe('a retry after a refused step', () => {
 			(await startedWith({ ...refused, state: 'done' }, 'refusal'))?.paged
 		).toBeUndefined();
 	});
+
+	it('starts a flush or container rebuild on the paged interpreter when heavy routes are on and the trigger is not off', async () => {
+		const heavy = async (
+			trigger: string,
+			flag: string,
+			kind: 'flush' | 'container' | 'claim'
+		) =>
+			inObject(freshSite(), async (site: ServeDo) => {
+				for (const k of KEYS) delete vars(site)[k];
+				vars(site)['ELASTIC_TRIGGER'] = trigger;
+				vars(site)['KEEL_HEAVY_ROUTES'] = flag;
+				const started = startRebuild(host(site), kind);
+				return started.ok ? started.job : undefined;
+			});
+		expect((await heavy('refusal', '1', 'flush'))?.paged).toBe(0);
+		expect((await heavy('always', '1', 'flush'))?.paged).toBe(0);
+		expect((await heavy('refusal', '1', 'container'))?.paged).toBe(0);
+		expect((await heavy('off', '1', 'flush'))?.paged).toBeUndefined();
+		expect((await heavy('refusal', '0', 'flush'))?.paged).toBeUndefined();
+	});
+
+	it('leaves the install claim flat when heavy routes are on', async () => {
+		const started = await inObject(freshSite(), async (site: ServeDo) => {
+			for (const k of KEYS) delete vars(site)[k];
+			vars(site)['ELASTIC_TRIGGER'] = 'refusal';
+			vars(site)['KEEL_HEAVY_ROUTES'] = '1';
+			const job = startRebuild(host(site), 'claim');
+			return job.ok ? job.job : undefined;
+		});
+		expect(started?.paged).toBeUndefined();
+	});
 });

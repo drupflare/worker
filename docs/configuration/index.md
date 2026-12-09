@@ -160,6 +160,8 @@ Every variable and binding on the configuration pages, once each.
 | `KEEL_POOL_MIB`                 | 6 with the codec on                           | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_OVERRUN_POOL_MIB`         | 6 with the codec on                           | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_OVERRUN_ABORT`            | on (`0` commits an overrun's writes)          | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_HEAVY_ROUTES`             | on (`0` runs every route flat first)          | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_HEAVY_PATHS`              | none                                          | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_SLICE_WALL_MS`            | 8,000                                         | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_PAGED_BUDGET`             | off (`1` on)                                  | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_NO_FLAT_RETRY`            | off (`1` on)                                  | [Runtime](runtime.md#the-streaming-cut)                  |

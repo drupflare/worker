@@ -18,7 +18,8 @@ export const KEEL_DEFAULTS: Readonly<Record<string, string>> = {
 	KEEL_ADMISSION: '1',
 	KEEL_CODEC: 'deflate',
 	KEEL_COMMIT_MIB: '64',
-	KEEL_PAGED_ARENA_MIB: '64'
+	KEEL_PAGED_ARENA_MIB: '64',
+	KEEL_HEAVY_ROUTES: '1'
 };
 
 /** N9: the parts `KEEL=0` (the kill switch) forces off, whatever else is set */
@@ -30,7 +31,8 @@ export const KEEL_OFF: Readonly<Record<string, string>> = {
 	KEEL_PAGED_BUDGET: '0',
 	KEEL_RERUN_GUARD: '0',
 	KEEL_RENDER_JOB: '0',
-	KEEL_ADMISSION: '0'
+	KEEL_ADMISSION: '0',
+	KEEL_HEAVY_ROUTES: '0'
 };
 
 /**

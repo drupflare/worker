@@ -94,6 +94,8 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_BALLAST_MAX_MIB?: string | number;
 	/** `0` commits an overrun's pending writes instead of resetting the object to discard them; default on */
 	KEEL_OVERRUN_ABORT?: string;
+	KEEL_HEAVY_ROUTES?: string;
+	KEEL_HEAVY_PATHS?: string;
 	/** ms an admission waiter waits for the slot before it is refused; default 15000 */
 	KEEL_ADMISSION_WAIT_MS?: string | number;
 	/** names the limit model the frame planner bounds frames by; unset leaves `ELASTIC_FRAMES` alone */

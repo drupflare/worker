@@ -25,6 +25,7 @@ import { firstRow } from '../util/sql';
 import { wordpressRender } from '../wordpress/site-php';
 import { rerunPagedAfterRefusal } from './elastic';
 import { GrowthRefused } from './growth/cap';
+import { heavyRefusal, isHeavyRoute, renderHeavyPaged } from './heavy-routes';
 import { pageTagList, passThroughHeaders, variesByRequest } from './helpers';
 import { httpDrainEnabled } from './levers';
 import { FILL_BINS } from './limits';
@@ -157,9 +158,10 @@ export async function fillOne(
 	const killed = viaJob ? deadFlatRender(site) : undefined;
 	if (killed !== undefined) noteKilledRender(site, killed);
 	const ledger = viaJob ? routeLedger(site, path) : undefined;
-	const direct = viaJob && (ledger !== undefined || pagedWorkLive(site));
+	const heavy = targetPath !== undefined && isHeavyRoute(site.env, request.method ?? 'GET', path);
+	const direct = heavy || (viaJob && (ledger !== undefined || pagedWorkLive(site)));
 	try {
-		if (direct) throw ledgerRefusal(path, ledger);
+		if (direct) throw heavy ? heavyRefusal(path) : ledgerRefusal(path, ledger);
 		// durable before the PHP runs: the boot's mount fetch waits on the output gate for it
 		if (viaJob) markFlatRender(site, path);
 		try {
@@ -174,7 +176,9 @@ export async function fillOne(
 		if (viaJob && !direct) noteRouteRefused(site, path, e);
 		result = viaJob
 			? await renderViaJob(site, visit, fragment, e)
-			: await rerunPagedAfterRefusal(site, e, elasticTrigger(site.env), render, path);
+			: heavy
+				? await renderHeavyPaged(site, path, render)
+				: await rerunPagedAfterRefusal(site, e, elasticTrigger(site.env), render, path);
 	}
 	if (viaJob) await retireRenderJob(site, visit);
 	if (oneShot) {

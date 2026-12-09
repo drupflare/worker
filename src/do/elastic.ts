@@ -588,13 +588,18 @@ function clearRerunInflight(site: SitePhpDurableObject): void {
  * before PHP runs. An isolate killed mid-rerun leaves the mark, and the next refusal of that path
  * within the cooldown is answered at once and not run again. Arm D repeated a 70 s rerun four times
  * in a row, each kill taking the object's other work with it.
+ *
+ * `untouched` is for a run that starts paged with no flat attempt before it: nothing has run, so the
+ * effects ledger, which has no base until the interpreter boots, would answer unknown for a request
+ * that has sent nothing.
  */
 export async function rerunPagedAfterRefusal<T>(
 	site: SitePhpDurableObject,
 	refusal: GrowthRefused,
 	trigger: RefusalFacts['trigger'],
 	render: () => Promise<T>,
-	path?: string
+	path?: string,
+	untouched = false
 ): Promise<T> {
 	const config = elasticConfig(site.env);
 	const key = rerunGuardOn(site.env) && path !== undefined ? path.slice(0, 200) : undefined;
@@ -624,7 +629,7 @@ export async function rerunPagedAfterRefusal<T>(
 		sliceRunning: leaseHeld(site),
 		killedBefore,
 		rolledBack: refusal.rolledBack,
-		effects: effectsSince(site, site.effectBase)
+		effects: untouched ? 'none' : effectsSince(site, site.effectBase)
 	});
 	if (!verdict.retry || config === undefined) {
 		if (!verdict.retry && verdict.refused !== 'trigger-off') {

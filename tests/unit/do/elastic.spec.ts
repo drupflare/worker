@@ -228,6 +228,37 @@ describe('rerunPagedAfterRefusal', () => {
 		});
 	});
 
+	it('judges effects unknown with no base, and reaches the paged start when the run is untouched', async () => {
+		const unknown = fakeSite({});
+		(unknown.site as { effectBase?: unknown }).effectBase = undefined;
+		const refusal = new GrowthRefused(undefined, undefined, true);
+		await expect(
+			rerunPagedAfterRefusal(unknown.site as never, refusal, 'refusal', async () => ({}))
+		).rejects.toBe(refusal);
+		expect((unknown.site as { serveRetry?: { refused: object } }).serveRetry?.refused).toEqual({
+			'effects-unknown': 1
+		});
+
+		const fresh = fakeSite({});
+		(fresh.site as { effectBase?: unknown }).effectBase = undefined;
+		await expect(
+			rerunPagedAfterRefusal(
+				fresh.site as never,
+				refusal,
+				'refusal',
+				async () => ({}),
+				undefined,
+				true
+			)
+		).rejects.not.toBe(refusal);
+		expect(
+			(fresh.site as { serveRetry?: { retried: number; refused: object } }).serveRetry
+		).toMatchObject({
+			retried: 1,
+			refused: {}
+		});
+	});
+
 	it('answers the refusal without counting it when the trigger is off', async () => {
 		const { site } = fakeSite({});
 		site.env = env({ ELASTIC_FRAMES: 64 });

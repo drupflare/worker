@@ -25,6 +25,7 @@ import { firstRow } from '../../util/sql';
 import { continuationEnabled } from '../continuation';
 import { GIT_TOKEN_HEADER } from '../git/handler';
 import { GROWTH_REFUSED_HEADER } from '../growth/cap';
+import { heavyRoutesOn } from '../heavy-routes';
 import { installLockPost, installLockRollback } from '../install-lock';
 import { lazyMountBytes } from '../lazy-mount';
 import { holdForRebuild, rebuildJob } from '../rebuild';
@@ -34,6 +35,7 @@ import {
 	abandonStepJob,
 	advanceStepJob,
 	clearStepJob,
+	elasticTrigger,
 	plannedOverBudget,
 	readStepJob,
 	stepMode
@@ -598,7 +600,8 @@ export async function enable(
 			async () => steps ?? [name],
 			(m) =>
 				`<?php $GLOBALS['__cfw_enable_module'] = ${phpSingle(m)}; $GLOBALS['__cfw_enable_with'] = []; $GLOBALS['__cfw_enable_dry'] = false; $GLOBALS['__cfw_enable_stop'] = '';\n${body}`,
-			BOOT_KERNEL
+			BOOT_KERNEL,
+			{ startPaged: heavyRoutesOn(site.env) && elasticTrigger(site.env) !== 'off' }
 		);
 		site.suppressBump = priorSuppress;
 		if (stepped.state === 'done') {

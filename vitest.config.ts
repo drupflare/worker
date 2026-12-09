@@ -4,6 +4,7 @@ import { availableParallelism, totalmem } from 'node:os';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
 
+import { UNIFIED_OUT } from './scripts/build/unified.ts';
 import {
 	TUNED_GLUE,
 	emitTunedGlue,
@@ -37,7 +38,7 @@ const PRISTINE_GLUE = '.interp/php8.5-worker.mjs';
 const PRISTINE_WASM_PATH = PRISTINE_WASM;
 
 /**
- * The TUNED binary, which is what `src/runtime/php-binary-raw.ts` imports.
+ * The TUNED binary, which the unified module is translated from. The seam imports the unified one.
  *
  * Emitted here when it is missing for the same reason as the glue below: INITIAL_MEMORY lives in the
  * module's memory section, so a gate running the pristine 96 MiB while production runs 80 is a lane
@@ -55,7 +56,7 @@ if (
 }
 
 /**
- * The TUNED glue, which is what `src/runtime/php-binary-85.ts` imports.
+ * The TUNED glue, which the unified glue is patched from.
  *
  * Emitted here when it is missing so the gate cannot run a different heap-growth policy from
  * production. That divergence has happened before at this exact seam -- CLAUDE.md records the whole
@@ -144,8 +145,8 @@ if (abiWasm && abiPristine && !(existsSync(abiWasm) && existsSync(abiPristine)))
 const abiGlue = abi ? tunedGlueFor(abi) : null;
 if (abiGlue && !existsSync(abiGlue)) emitTunedGlue(process.cwd(), abi as Abi);
 
-const activeWasm = abiWasm ?? SHIPPING_WASM;
-const activeGlue = abiGlue ?? growthGlue ?? SHIPPING_GLUE;
+const activeWasm = abiWasm ?? UNIFIED_OUT.wasm;
+const activeGlue = abiGlue ?? growthGlue ?? UNIFIED_OUT.glue;
 const haveShipping = existsSync(activeWasm) && existsSync(activeGlue);
 const haveBinary = haveShipping || existsSync(DEFAULT_SEAM);
 
@@ -181,7 +182,7 @@ if (haveShipping && abi) {
 } else if (haveShipping) {
 	console.error('[vitest] running the SHIPPING PHP 8.5 interpreter from .interp/');
 } else if (haveBinary) {
-	console.error(`[vitest] no ${SHIPPING_WASM}: falling back to PHP 8.3 from ${DEFAULT_SEAM}.`);
+	console.error(`[vitest] no ${UNIFIED_OUT.wasm}: falling back to PHP 8.3 from ${DEFAULT_SEAM}.`);
 }
 
 // never a silent reduction in coverage: the lane says what it dropped and how to get it back
@@ -222,9 +223,9 @@ const seamAlias = (from: string, to: string) => ({
  * raw `CompiledWasm` import: pre-compiled by the platform, no inflate, no codegen anywhere. Both
  * lanes can therefore resolve the same module, and this alias is the same one wrangler applies.
  *
- * The arm aliases still repoint the raw seam's OWN two imports, so `DRUPFLARE_ABI` and
- * `DRUPFLARE_GROWTH_STEP` keep working; with no arm selected they resolve to the files the seam
- * already names and the substitution is a no-op.
+ * The arm aliases repoint the seam's two imports at the arm's own files, so `DRUPFLARE_ABI` and
+ * `DRUPFLARE_GROWTH_STEP` run that arm unpaged: an arm has no unified build. With no arm selected
+ * they resolve to the files the seam already names and the substitution is a no-op.
  */
 const SHIPPING_SEAM = 'src/runtime/php-binary-raw.ts';
 const shippingSeamAlias = {
@@ -235,8 +236,8 @@ const shippingSeamAlias = {
 const binaryAlias = haveShipping
 	? [
 			shippingSeamAlias,
-			seamAlias(SHIPPING_WASM, activeWasm),
-			seamAlias(TUNED_GLUE, activeGlue),
+			seamAlias(UNIFIED_OUT.wasm, activeWasm),
+			seamAlias(UNIFIED_OUT.glue, activeGlue),
 			seamAlias(`${DEFAULT_SEAM}.wasm`, activeWasm),
 			seamAlias(DEFAULT_SEAM, activeGlue)
 		]

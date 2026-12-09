@@ -216,7 +216,7 @@ suite('the bake targeted the interpreter that ships', () => {
 		// the template class name, so a binary bump invalidates the whole cache in one step
 		const seamPath = shippingSeam();
 		const alias = await readFile(seamPath, 'utf8');
-		const found = alias.match(/php(\d+\.\d+)-worker(?:\.tuned)?\.mjs/);
+		const found = alias.match(/php(\d+\.\d+)-worker(?:\.tuned|\.unified)?\.mjs/);
 		expect(
 			found,
 			`no php<major>.<minor>-worker[.tuned].mjs import in ${seamPath}`

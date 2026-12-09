@@ -17,7 +17,7 @@ instruments. The shape of the table is what is meant to last; the numbers in it 
 | `scripts/`          | 17M  | yes     | committed                                                                    | no               |
 | `docs/`             | 1.1M | yes     | committed                                                                    | no               |
 | `assets/`           | 207M | 5 files | `bun run hydrate`; `bun run build:local` in full                             | no               |
-| `.interp/`          | 251M | no      | `bun install` restores 2 of 3; `bun run hydrate` or `build:local` the rest   | no               |
+| `.interp/`          | 251M | no      | `bun install` restores and derives; `hydrate` or `build:local` the rest      | no               |
 | `.siblings/`        | --   | no      | `bun run build:local`, only when the modules are not checked out beside this | yes, regenerable |
 | `vendor/`           | 198M | no      | not reproducible; restored from `drupflare-cdn/vendor/`. Not a deploy input  | never            |
 | `drupal-src/`       | 173M | no      | `bun run fetch:drupal`, which `build.yml` also calls                         | yes, regenerable |

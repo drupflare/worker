@@ -17,7 +17,7 @@ const ROOT = resolve(import.meta.dirname, '..', '..');
 export const PACK_SQLITE = resolve(ROOT, 'assets', 'drupal', 'site.sqlite');
 
 /** the interpreter the worker bundles, whose heap an image is a copy of */
-export const INTERPRETER_WASM = resolve(ROOT, '.interp', 'php8.5.tuned.wasm');
+export const INTERPRETER_WASM = resolve(ROOT, '.interp', 'php8.5.unified.wasm');
 
 /** the config digest of the packed database, computed by the same function the object runs */
 export function packConfigDigest(path = PACK_SQLITE): string {

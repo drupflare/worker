@@ -152,7 +152,7 @@ function satisfiedTree(): string {
 
 /** writes a tuned interpreter and boot image indexes that name it */
 function publishBootImages(root: string, wasm: string): void {
-	writeFileSync(join(root, '.interp/php8.5.tuned.wasm'), wasm);
+	writeFileSync(join(root, '.interp/php8.5.unified.wasm'), wasm);
 	const interpreter = createHash('sha256').update(wasm).digest('hex');
 	for (const variant of ['pack', 'claimed']) {
 		mkdirSync(join(root, `assets/bootimage/${variant}`), { recursive: true });
@@ -360,7 +360,7 @@ describe('planning is pure, so the resume decision is one testable function', ()
 		// `BOOT_IMAGE` is on by default and an image keyed to another interpreter boots every site
 		// plain without a word, so presence cannot be the key
 		const root = satisfiedTree();
-		writeFileSync(join(root, '.interp/php8.5.tuned.wasm'), 'another interpreter');
+		writeFileSync(join(root, '.interp/php8.5.unified.wasm'), 'another interpreter');
 		const planned = planLocalBuild(root);
 		expect(planned.find((p) => p.step.id === 'bootimage')?.run).toBe(true);
 		publishBootImages(root, 'another interpreter');

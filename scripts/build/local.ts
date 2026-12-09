@@ -282,7 +282,7 @@ const BOOT_IMAGE_INDEXES = ['pack', 'claimed'].map((v) => `assets/bootimage/${v}
  * against a freshly migrated site; this only answers whether the step has work to do.
  */
 function bootImagesMatchInterpreter(root: string): boolean {
-	const wasm = join(root, '.interp/php8.5.tuned.wasm');
+	const wasm = join(root, '.interp/php8.5.unified.wasm');
 	if (!existsSync(wasm)) return false;
 	const digest = createHash('sha256').update(readFileSync(wasm)).digest('hex');
 	return BOOT_IMAGE_INDEXES.every((path) => {

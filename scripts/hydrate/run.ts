@@ -350,7 +350,8 @@ const HYDRATED_MARKERS = [
 	'assets/drupal-pf/core.pf.json',
 	'assets/drupal-pf/core.pf.bin',
 	'assets/drupal-sql/manifest.json',
-	'assets/drupal/twig-bake.json'
+	'assets/drupal/twig-bake.json',
+	'.interp/php8.5.unified.wasm'
 ] as const;
 
 /** the marker paths a tree is missing, so a refusal can NAME them rather than say "incomplete" */

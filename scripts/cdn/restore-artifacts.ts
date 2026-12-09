@@ -26,6 +26,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { emitElasticCall } from '../build/elastic-call';
+import { emitUnified } from '../build/unified';
 import { emitTunedGlue, glueFor } from '../measure/growth/glue';
 import { emitTunedWasm, INITIAL_PAGES, mib } from '../measure/initial/memory';
 import {
@@ -161,6 +162,19 @@ if (import.meta.main) {
 	} catch (e) {
 		console.warn(
 			`restore-artifacts: could not emit the tuned interpreter: ${(e as Error).message}`
+		);
+		if (strict) process.exit(1);
+	}
+	// the unified module is what the shipping seam imports, so it is built from the tuned one
+	// above and checked against config/unified.lock.json; a mismatch is a failed restore
+	try {
+		const u = emitUnified(ROOT);
+		console.log(
+			`restore-artifacts: unified interpreter -> ${u.bytes} bytes, ${u.exports} exports, ${u.clones} clones`
+		);
+	} catch (e) {
+		console.warn(
+			`restore-artifacts: could not build the unified interpreter: ${(e as Error).message}`
 		);
 		if (strict) process.exit(1);
 	}

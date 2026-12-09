@@ -267,8 +267,23 @@ export function payloadPlan(root: string): {
 	return {
 		assets: PAYLOAD_ASSETS,
 		records: PAYLOAD_RECORDS,
-		interpreter: interpreterFiles(root)
+		interpreter: [...new Set([...interpreterFiles(root), ...unifiedFiles(root)])].sort()
 	};
+}
+
+/**
+ * The unified module, its glue and its layout, as `config/unified.lock.json` names them.
+ *
+ * The seam imports the first two, but `elastic-binary.ts` (imported by `site-do.ts` on every build)
+ * also imports the layout, and the seam scan cannot see that file.
+ */
+export function unifiedFiles(root: string): string[] {
+	const lock = JSON.parse(readFileSync(join(root, 'config/unified.lock.json'), 'utf8')) as {
+		module: { path: string };
+		glue: { path: string };
+		layout: { path: string };
+	};
+	return [lock.module.path, lock.glue.path, lock.layout.path];
 }
 
 /** every file under `dir`, repo-relative and sorted, so a payload's order is stable */
@@ -332,6 +347,10 @@ const PRODUCED_BY: Record<string, string> = {
 	'assets/drupal-pf': 'bun run assets:twig && bun run assets:core && bun run assets:pack',
 	'assets/drupal-sql': 'bun run assets:sql (needs assets/drupal/site.sqlite)',
 	'assets/wordpress-site': 'bun scripts/pack/wordpress.ts --site (needs wordpress-src)',
+	'.interp/php8.5.unified.wasm':
+		'bun run restore:artifacts (translates .interp/php8.5.tuned.wasm)',
+	'.interp/php8.5-worker.unified.mjs': 'bun run restore:artifacts (patches the tuned glue)',
+	'.interp/php8.5.unified.json': 'bun run restore:artifacts (written beside the unified module)',
 	'.interp': 'bun run build:wasm (needs docker and gh auth to drupflare/phasm)'
 };
 

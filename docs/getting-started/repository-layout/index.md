@@ -92,7 +92,8 @@ flowchart TD
   F --> H["bun run deploy"]
 ```
 
-`bun install` restores two of the three `.interp/` files, and `hydrate` or `build:local` supplies the
+`bun install` restores the pristine interpreter, then derives the tuned build and the unified module the
+seam imports (`config/unified.lock.json` pins the unified bytes). `hydrate` or `build:local` supplies the
 rest. `bun run deploy` is `wrangler deploy -c wrangler.jsonc`. Workers Builds runs `bun run hydrate` as
 its build command (`build.command` in `wrangler.jsonc`), so its build takes the same route. A managed
 deployment uses `wrangler.managed.jsonc` instead, which adds the R2 and `send_email` bindings; see

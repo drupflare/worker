@@ -261,7 +261,7 @@ describe('a glue that already carries a step', () => {
 	});
 });
 
-describe('the tuned glue the shipping seam imports', () => {
+describe('the tuned glue the unified glue is patched from', () => {
 	it('carries SHIPPING_STEP and not emscripten default', () => {
 		// ASSERTED AGAINST THE FILE, not against a render. With `OPCACHE_MODE=off` an anonymous
 		// render no longer grows the heap at all, so nothing at runtime reveals the step any more --

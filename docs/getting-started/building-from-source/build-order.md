@@ -49,7 +49,7 @@ first-run claim, `assets/bootimage/claimed/`. `BOOT_IMAGE` is on by default, and
 the image when its context equals the bake's: the same pack, driver, interpreter, module set, settings
 and PHP fragments. An image that matches nothing costs a plain boot and never a wrong page, which is
 also why a stale one goes unnoticed. The step is judged by its artifact: it reruns when an index names
-another interpreter than `.interp/php8.5.tuned.wasm`, and `tests/integration/boot-image.spec.ts`
+another interpreter than `.interp/php8.5.unified.wasm`, and `tests/integration/boot-image.spec.ts`
 checks the whole context against a freshly migrated site.
 
 ### 18, The Prefill

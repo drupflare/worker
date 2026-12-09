@@ -64,6 +64,21 @@ function checkout(seam: string, ignore?: string): string {
 	mkdirSync(join(root, 'assets/drupal-pf'), { recursive: true });
 	mkdirSync(join(root, 'assets/drupal-sql'), { recursive: true });
 	mkdirSync(join(root, '.interp'), { recursive: true });
+	mkdirSync(join(root, 'config'), { recursive: true });
+	const unified = [
+		'.interp/php8.5.unified.wasm',
+		'.interp/php8.5-worker.unified.mjs',
+		'.interp/php8.5.unified.json'
+	];
+	writeFileSync(
+		join(root, 'config/unified.lock.json'),
+		JSON.stringify({
+			module: { path: unified[0] },
+			glue: { path: unified[1] },
+			layout: { path: unified[2] }
+		})
+	);
+	for (const path of unified) writeFileSync(join(root, path), '');
 
 	writeFileSync(
 		join(root, 'wrangler.jsonc'),

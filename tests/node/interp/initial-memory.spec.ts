@@ -130,7 +130,7 @@ describe.skipIf(artifactGate([PRISTINE_WASM]))('the binaries on disk', () => {
 
 	it('is what the shipping seam imports, not the pristine one', () => {
 		const seam = readFileSync(resolve(ROOT, 'src/runtime/php-binary-raw.ts'), 'utf8');
-		expect(seam).toContain(TUNED_WASM.replace('.interp/', ''));
+		expect(seam).toContain('php8.5.unified.wasm');
 		expect(seam).not.toMatch(/from '\.\.\/\.\.\/\.interp\/php8\.5\.wasm'/);
 	});
 });

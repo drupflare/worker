@@ -1,8 +1,11 @@
+import PHPFactory from '../../.interp/php8.5-worker.unified.mjs';
+import layout from '../../.interp/php8.5.unified.json';
+import wasmModule from '../../.interp/php8.5.unified.wasm';
 import type { ElasticArm } from '../do/elastic';
 
-/**
- * The default bundle carries no paged interpreter. `wrangler.paged.jsonc` aliases this module to
- * `elastic-binary-call.ts`, which is the only place the translated wasm is imported, so a worker
- * built from `wrangler.jsonc` never holds its 18.6 MB.
- */
-export const elasticArm: ElasticArm | undefined = undefined;
+/** the unified module as a paged arm, over the file `php-binary-raw.ts` imports */
+export const elasticArm: ElasticArm | undefined = {
+	factory: PHPFactory,
+	module: wasmModule as unknown as WebAssembly.Module,
+	layout: layout as unknown as ElasticArm['layout']
+};

@@ -1,0 +1,51 @@
+{
+	"name": "drupflare-unified-pin",
+	"version": 1,
+	"shape": "call",
+	"cloneShape": "inline",
+	"clones": {
+		"path": "config/unified-clone.json",
+		"bytes": 5430,
+		"sha256": "1f966ad7aa620cae6a9e5466df65c4c4abc0fd2046eb407d285eec44de9cb44f",
+		"count": 566
+	},
+	"source": {
+		"path": ".interp/php8.5.tuned.wasm",
+		"bytes": 14046752,
+		"sha256": "0d4a813d88e4c6a208baea05f147b0e0070a373703b17f32009601d90b4d5eb9"
+	},
+	"glueSource": {
+		"path": ".interp/php8.5-worker.tuned.mjs",
+		"bytes": 434292,
+		"sha256": "c1450a6c309c572a2a11ff577f4eeae1f71ba7415a8c8714d87e7df68a44bc91"
+	},
+	"pass": {
+		"files": [
+			{
+				"name": "unified-pass.ts",
+				"sha256": "5ca6afd2ed14aaea69eb4a1c7aab97982575ecaa1e60de631fbe5a1069beadbd"
+			},
+			{
+				"name": "unified-walk.ts",
+				"sha256": "967d0e924ff78248d4ec0140590c1d1efed2c4bce5d1312402356e5a408dbb07"
+			}
+		],
+		"sha256": "547177ecf77b062739f594613d77bd98aaced4ccb90f1334641902f7a6589e2f"
+	},
+	"module": {
+		"path": ".interp/php8.5.unified.wasm",
+		"bytes": 20287630,
+		"sha256": "e65bc1884a51369321c97f9dbabf813f78c0da1918008d91de0a3ab40ab503ef"
+	},
+	"glue": {
+		"path": ".interp/php8.5-worker.unified.mjs",
+		"bytes": 435016,
+		"sha256": "bac9063d70219dedef6eec43fbddcab7c35714c02c546fe771d152dc468e6e0a"
+	},
+	"layout": {
+		"path": ".interp/php8.5.unified.json",
+		"bytes": 524,
+		"sha256": "ec5f10bed7cfe3de4f1e6c4eab024ad789afd1070d16c995b47261eda62f4ee2"
+	},
+	"exports": 4879
+}

@@ -1,6 +1,6 @@
 # Keel
 
-Keel is the memory mechanism for work that needs more memory than one isolate holds. It is a set of parts that share one idea: the interpreter's memory is bounded by a size the worker chooses, and what does not fit goes to the object's SQLite instead of resetting the isolate. The parts are on by default and `KEEL=0` turns them off. A worker carries the paged interpreter only when built from `wrangler.paged.jsonc`; on any other build the parts are read and ignored, and a refused run answers `no-paged-arm`.
+Keel is the memory mechanism for work that needs more memory than one isolate holds. It is a set of parts that share one idea: the interpreter's memory is bounded by a size the worker chooses, and what does not fit goes to the object's SQLite instead of resetting the isolate. The parts are on by default and `KEEL=0` turns them off. The default build ships one interpreter that runs both unpaged and paged: the unified module, 20,287,630 bytes (`config/unified.lock.json`), which replaces the 14,046,752-byte tuned module and adds 6.2 MB. A second paged interpreter would have added 17.41 MiB (`config/elastic.lock.json`), which the project owner does not accept. `wrangler.paged.jsonc` still builds that older separate module.
 
 Labels: measured (instrument named), derived (arithmetic from measured numbers), unknown. Local figures come from `wrangler dev`-class workerd on a laptop or on paisley-park, not from the platform. Deployed figures say so.
 
@@ -63,7 +63,9 @@ Deployed, on the paid account, n=5 per arm with no spread across objects: a memo
 
 ## The weight planner
 
-With `ARENA_PLANNER=1`, a table `cfw_weight` in the object's SQLite records each route class's peak. A row is written only for a new class, a peak that rises 8 MiB or more, or a first escalation, so a repeated peak writes nothing. The next isolate's arena is the stored peak plus 10 MiB, clamped to 64 to 104; a class that escalated gets 104. The choice is made when an isolate starts. A long-lived object never reconsiders it.
+The planner is on by default; `ARENA_PLANNER=0`, or `KEEL=0`, turns it off. A table `cfw_weight` in the object's SQLite records each route class's peak. A row is written only for a new class, a peak that rises 8 MiB or more, or a first escalation, so a repeated peak writes nothing. The next isolate's arena is the stored peak plus 10 MiB, clamped to 64 to 104; a class that escalated gets 104. The choice is made when an isolate starts. A long-lived object never reconsiders it.
+
+A route that refuses on its flat run is written as escalated, and its next request runs paged first. A flat run of a class whose peak is at least 75% of the growth cap, or of an escalated class, writes an in-flight row (`run:` plus the route) and clears it when the run ends. A kill never reaches that point, so a row still present at the next boot marks the class escalated. Ordinary classes write no in-flight row.
 
 ## When it runs
 

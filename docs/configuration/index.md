@@ -125,7 +125,7 @@ Every variable and binding on the configuration pages, once each.
 | `ARENA_MIB`                     | unset (grown as needed)                       | [Runtime](runtime.md#arena)                              |
 | `ARENA_INITIAL_MIB`             | 64                                            | [Runtime](runtime.md#arena)                              |
 | `ARENA_WATERMARK_MIB`           | arena less 10                                 | [Runtime](runtime.md#arena)                              |
-| `ARENA_PLANNER`                 | off (`1` on)                                  | [Runtime](runtime.md#arena)                              |
+| `ARENA_PLANNER`                 | on (`0` off)                                  | [Runtime](runtime.md#arena)                              |
 | `GROWTH_ROLLBACK`               | on                                            | [Runtime](runtime.md#refusal-tiers)                      |
 | `GROWTH_RETRY`                  | on                                            | [Runtime](runtime.md#repeating-a-refusal)                |
 | `GROWTH_RETRY_ALLOWANCE_BYTES`  | 8388608                                       | [Runtime](runtime.md#repeating-a-refusal)                |

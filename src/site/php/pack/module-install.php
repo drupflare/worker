@@ -19,7 +19,7 @@ try {
 	// and a bare boot has loaded no .module file at all
 	Drupal::moduleHandler()->loadAll();
 } catch (Throwable $e) {
-	$fixed[] = 'includes-failed:' . substr($e->getMessage(), 0, 120);
+	$fixed[] = 'includes-failed:' . substr($e->getMessage(), 0, 400);
 }
 // ONE install() for both modules: each call rebuilds the container and the router, and on a
 // migrated 160-module site two rebuilds took the claim to 25 s of CPU against a 30 s limit
@@ -31,10 +31,15 @@ try {
 		$driverModule !== 'core' &&
 		!Drupal::moduleHandler()->moduleExists($driverModule)
 	) {
-		$want[$driverModule] = 'module';
+		// one install() takes every name, so an undiscoverable one also fails the drupflare install
+		if (isset(Drupal::service('extension.list.module')->getList()[$driverModule])) {
+			$want[$driverModule] = 'module';
+		} else {
+			$fixed[] = 'driver-undiscoverable:' . $driverModule;
+		}
 	}
 } catch (Throwable $e) {
-	$fixed[] = 'module-failed:' . substr($e->getMessage(), 0, 120);
+	$fixed[] = 'module-failed:' . substr($e->getMessage(), 0, 400);
 }
 // a migrated database never had the platform module; without it core's requirements for a php.ini
 // this runtime does not have stay errors, and every database update run halts on them
@@ -48,7 +53,7 @@ try {
 		$want['drupflare'] = 'drupflare';
 	}
 } catch (Throwable $e) {
-	$fixed[] = 'drupflare-failed:' . substr($e->getMessage(), 0, 120);
+	$fixed[] = 'drupflare-failed:' . substr($e->getMessage(), 0, 400);
 }
 if ($want) {
 	try {
@@ -59,7 +64,7 @@ if ($want) {
 		}
 	} catch (Throwable $e) {
 		foreach ($want as $kind) {
-			$fixed[] = $kind . '-failed:' . substr($e->getMessage(), 0, 120);
+			$fixed[] = $kind . '-failed:' . substr($e->getMessage(), 0, 400);
 		}
 	}
 }

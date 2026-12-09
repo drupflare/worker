@@ -20,6 +20,7 @@ import { updbUnit } from '../../src/drupal/php/updb';
 import { PACKED_TABLE } from '../../src/elastic/packed-store';
 import { enabledModules } from '../../src/ops/reconcile';
 import { FIRST_RUN_KEY } from '../../src/ops/setup-page';
+import { ensureUpdbTables } from '../../src/ops/updb';
 import { elasticArm } from '../../src/runtime/elastic-binary-call';
 import { differing, digestTables, type TableDigest } from '../helpers/db-digest';
 import { freshSite, inObject, type ServeDo } from '../helpers/serve-do';
@@ -1305,14 +1306,44 @@ describe('a retry after a refused step', () => {
 		expect((await heavy('refusal', '0', 'flush'))?.paged).toBeUndefined();
 	});
 
-	it('leaves the install claim flat when heavy routes are on', async () => {
-		const started = await inObject(freshSite(), async (site: ServeDo) => {
-			for (const k of KEYS) delete vars(site)[k];
-			vars(site)['ELASTIC_TRIGGER'] = 'refusal';
-			vars(site)['KEEL_HEAVY_ROUTES'] = '1';
-			const job = startRebuild(host(site), 'claim');
-			return job.ok ? job.job : undefined;
-		});
-		expect(started?.paged).toBeUndefined();
+	it('starts the install claim on the paged interpreter when heavy routes are on and the trigger is not off', async () => {
+		const heavy = async (trigger: string, flag: string) =>
+			inObject(freshSite(), async (site: ServeDo) => {
+				for (const k of KEYS) delete vars(site)[k];
+				vars(site)['ELASTIC_TRIGGER'] = trigger;
+				vars(site)['KEEL_HEAVY_ROUTES'] = flag;
+				const started = startRebuild(host(site), 'claim');
+				return started.ok ? started.job : undefined;
+			});
+		expect((await heavy('refusal', '1'))?.paged).toBe(0);
+		expect((await heavy('always', '1'))?.paged).toBe(0);
+		expect((await heavy('off', '1'))?.paged).toBeUndefined();
+		expect((await heavy('refusal', '0'))?.paged).toBeUndefined();
 	});
+});
+
+describe('a claim while a database update is running', () => {
+	it(
+		'waits for the update instead of storing a job the update gate would starve',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				for (const k of KEYS) delete vars(site)[k];
+				vars(site)['REBUILD_STEPPED'] = '1';
+				ensureUpdbTables(host(site).sql);
+				host(site).sql.exec(
+					"INSERT INTO cfw_updb_run (id, schema_version, phase, started_at, updated_at) VALUES ('r1', 1, 'planning', 0, 0)"
+				);
+				const started = startRebuild(host(site), 'claim');
+				const held = await holdForRebuild(host(site), 'claim');
+				return {
+					started: started.ok,
+					job: rebuildJob(host(site)) ?? null,
+					status: held?.status,
+					waiting: held?.headers.get('x-cfw-rebuild')
+				};
+			});
+			expect(out).toEqual({ started: false, job: null, status: 503, waiting: 'waiting' });
+		},
+		TIMEOUT
+	);
 });

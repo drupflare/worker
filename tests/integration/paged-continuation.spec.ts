@@ -15,7 +15,7 @@ import {
 import { syncGrowthCap } from '../../src/do/growth/cap';
 import { keelStats, resetKeelStats } from '../../src/do/keel-stats';
 import { STEP_JOB_KEY } from '../../src/do/keys';
-import { loadPaged, savePaged, zeroPageAdapter } from '../../src/do/paged-cut';
+import { loadPaged, savePaged } from '../../src/do/paged-cut';
 import { secretStore } from '../../src/do/secrets';
 import { serveStatsSync } from '../../src/do/stats';
 import { advanceStepJob, clearStepJob, type StepJob } from '../../src/do/stepper';
@@ -23,6 +23,7 @@ import { ENABLE_MODULE } from '../../src/drupal/php/enable';
 import { BOOT_KERNEL } from '../../src/drupal/php/site';
 import { epochRootKey, EpochRootStore } from '../../src/elastic/epoch-root';
 import type { SqlLike } from '../../src/elastic/tiered-store';
+import { elasticArm as unifiedArm } from '../../src/runtime/elastic-binary';
 import { elasticArm } from '../../src/runtime/elastic-binary-call';
 import { FOLIO_CODEC } from '../../src/runtime/folio-codec';
 import { differing, digestTables } from '../helpers/db-digest';
@@ -188,6 +189,23 @@ for ($i = 0; $i < ${iterations}; $i++) {
 echo json_encode(['ok' => true, 'acc' => $acc, 'h' => $h, 'cwd' => getcwd()]);
 `;
 
+/** LOOP with a file written before the first cut and read after the last */
+const CARRY = `<?php
+chdir('/tmp');
+file_put_contents('/tmp/carried.bin', str_repeat('carry', 4000));
+$f = vrzno_env('cfwSqlExec');
+$acc = 0; $h = 'seed';
+for ($i = 0; $i < 20000; $i++) {
+	$h = md5($h . $i);
+	$acc += ord($h[0]);
+	if ($i % 4000 === 0) {
+		$f(json_encode(pw_encode(['sql' => "INSERT INTO step_probe (v) VALUES ('" . $h . "')", 'params' => []])));
+	}
+}
+$back = file_get_contents('/tmp/carried.bin');
+echo json_encode(['ok' => $back !== false, 'md5' => md5((string) $back), 'acc' => $acc, 'h' => $h, 'cwd' => getcwd()]);
+`;
+
 /** fills 100 MB, which a cap 8 MiB over the boot refuses, and answers a digest of it */
 const BIG = `<?php
 $s = str_repeat('ab', 50000000);
@@ -285,6 +303,152 @@ async function control(fragment: () => string, set: Record<string, string> = {})
 const cutsOf = (outcomes: Outcome[]) =>
 	outcomes.flatMap((o) => (o.state === 'more' && o.slice ? [o.slice] : []));
 
+/** 240 eval'd interfaces and a class chain, audited each round, then a rewrite of the arrays; a true check reads 0 bad */
+const CLASSES = `<?php
+class SCBase {}
+for ($i = 0; $i < 240; $i++) eval('interface SI' . $i . ($i ? ' extends SI' . ($i - 1) : '') . ' {}');
+for ($i = 0; $i < 240; $i++) eval('class SC' . $i . ' extends ' . ($i ? 'SC' . ($i - 1) : 'SCBase') . ' implements SI' . $i . ' {}');
+function audit($n) {
+	$bad = 0;
+	for ($i = 0; $i < $n; $i++) {
+		$c = 'SC' . $i;
+		$o = new $c();
+		if (!($o instanceof SCBase) || !is_a($o, 'SI' . $i)) $bad++;
+		if (!is_subclass_of($c, 'SCBase') || count(class_implements($c)) !== $i + 1) $bad++;
+		if (count(class_parents($c)) !== $i + 1) $bad++;
+	}
+	return $bad;
+}
+$keep = [];
+$h = 'seed';
+$bads = [];
+for ($round = 0; $round < 8; $round++) {
+	for ($k = 0; $k < 400; $k++) $keep[] = str_repeat(chr(65 + ($round + $k) % 26), 4096);
+	$bads[] = audit(240);
+	$h = md5($h . count($keep));
+}
+foreach ($keep as $j => $s) $keep[$j] = str_repeat(chr(97 + $j % 26), 4096);
+$bads[] = audit(240);
+foreach ($keep as $s) $h = md5($h . $s);
+echo json_encode(['ok' => true, 'bads' => $bads, 'h' => $h, 'n' => count($keep)]);
+`;
+
+describe('the unified module keeps class state through eviction and cuts', () => {
+	beforeEach(() => resetKeelStats());
+
+	it(
+		'evicts at 64 frames in one slice, and the classes and the checksum equal the flat control',
+		async () => {
+			const want = await control(() => CLASSES);
+			expect((want.reply as { bads: number[] }).bads.every((b) => b === 0)).toBe(true);
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(
+					site,
+					{ ...PAGED, ELASTIC_FRAMES: '64', CONTINUATION_POLLS: '2000000000' },
+					false
+				);
+				(site as { elasticArm?: unknown }).elasticArm = unifiedArm;
+				const ran = await drive(site, () => CLASSES);
+				const last = (site as { lastElastic?: { pagerStats?: { evictions: number } } })
+					.lastElastic;
+				return {
+					reply: ran.reply,
+					end: ran.end.state,
+					evictions: last?.pagerStats?.evictions ?? 0
+				};
+			});
+			expect(got.evictions, 'the 64-frame run never evicted').toBeGreaterThan(0);
+			expect(got.end).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'pages at 768 frames in one slice with no eviction, and the classes and the checksum equal the flat control',
+		async () => {
+			const want = await control(() => CLASSES);
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(
+					site,
+					{ ...PAGED, ELASTIC_FRAMES: '768', CONTINUATION_POLLS: '2000000000' },
+					false
+				);
+				(site as { elasticArm?: unknown }).elasticArm = unifiedArm;
+				const ran = await drive(site, () => CLASSES);
+				return { reply: ran.reply, end: ran.end.state };
+			});
+			expect(got.end).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	for (const frames of ['768', '64'])
+		it(
+			`cuts and restores every 2000 polls at ${frames} frames, and the classes and the checksum equal the flat control`,
+			async () => {
+				const want = await control(() => CLASSES);
+				const got = await inObject(freshSite(), async (site: ServeDo) => {
+					probe(site, { ...PAGED, ELASTIC_FRAMES: frames, CONTINUATION_POLLS: '2000' });
+					(site as { elasticArm?: unknown }).elasticArm = unifiedArm;
+					const ran = await drive(site, () => CLASSES);
+					const last = (site as { lastElastic?: { pagerStats?: { evictions: number } } })
+						.lastElastic;
+					return {
+						reply: ran.reply,
+						end: ran.end.state,
+						cuts: cutsOf(ran.outcomes).length,
+						evictions: last?.pagerStats?.evictions ?? 0
+					};
+				});
+				expect(got.cuts, 'the run did not cut three times').toBeGreaterThanOrEqual(3);
+				expect(got.end).toBe('done');
+				expect(got.reply).toEqual(want.reply);
+			},
+			REQUEST_TIMEOUT
+		);
+
+	it(
+		'cuts into the epoch store at 64 frames every 2000 polls, and the classes and the checksum equal the flat control',
+		async () => {
+			const want = await control(() => CLASSES);
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { ...STREAM, ELASTIC_FRAMES: '64', CONTINUATION_POLLS: '2000' });
+				(site as { elasticArm?: unknown }).elasticArm = unifiedArm;
+				const ran = await drive(site, () => CLASSES);
+				return { reply: ran.reply, end: ran.end.state, cuts: cutsOf(ran.outcomes).length };
+			});
+			expect(got.cuts, 'the streaming run did not cut three times').toBeGreaterThanOrEqual(3);
+			expect(got.end).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'moves the cut point across the run at 64 frames, and every cut position equals the flat control',
+		async () => {
+			const want = await control(() => CLASSES);
+			for (const polls of ['300', '700', '1100', '1900', '2600']) {
+				const got = await inObject(freshSite(), async (site: ServeDo) => {
+					probe(site, { ...PAGED, ELASTIC_FRAMES: '64', CONTINUATION_POLLS: polls });
+					(site as { elasticArm?: unknown }).elasticArm = unifiedArm;
+					const ran = await drive(site, () => CLASSES);
+					return {
+						reply: ran.reply,
+						end: ran.end.state,
+						cuts: cutsOf(ran.outcomes).length
+					};
+				});
+				expect(got.end, `polls ${polls}`).toBe('done');
+				expect(got.reply, `polls ${polls}, ${got.cuts} cuts`).toEqual(want.reply);
+			}
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
 describe('a step paged and cut across invocations', () => {
 	it(
 		'equals the unsliced flat run across three or more cuts, each a delta on the last',
@@ -319,6 +483,22 @@ describe('a step paged and cut across invocations', () => {
 			expect(got.seam).toBeUndefined();
 			expect(got.spillTable).toBe(false);
 			expect(got.resident).toBe(false);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'carries a file written in one slice into the slice that reads it',
+		async () => {
+			const want = await control(() => CARRY);
+			expect((want.reply as any).ok).toBe(true);
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				return drive(site, () => CARRY);
+			});
+			expect(cutsOf(got.outcomes).length, 'the loop did not cut').toBeGreaterThanOrEqual(2);
+			expect(got.end.state).toBe('done');
+			expect(got.reply).toEqual(want.reply);
 		},
 		REQUEST_TIMEOUT
 	);
@@ -473,32 +653,6 @@ describe('a step paged and cut across invocations', () => {
 			expect(got.first).toBe('more');
 			expect(got.paged).toBeUndefined();
 			expect(got.reply).toEqual(want.reply);
-		},
-		REQUEST_TIMEOUT
-	);
-
-	it(
-		'needs the zero-page adapter under the installed folio and fails with the named error without it',
-		async () => {
-			const thrown = await inObject(freshSite(), async (site: ServeDo) => {
-				probe(site, PAGED);
-				zeroPageAdapter.on = false;
-				try {
-					const out = await advanceStepJob(
-						asSite(site),
-						'op',
-						async () => ['a'],
-						() => LOOP()
-					);
-					return out.state === 'failed' ? JSON.stringify(out.reply) : out.state;
-				} catch (e) {
-					return `${(e as Error).name}: ${(e as Error).message}`;
-				} finally {
-					zeroPageAdapter.on = true;
-				}
-			});
-			// when a published folio fixes this, the adapter and this test go: see paged-cut.ts
-			expect(thrown).toContain('has no block in its group');
 		},
 		REQUEST_TIMEOUT
 	);

@@ -32,6 +32,13 @@ import { beatAdmission } from './admission';
 import { ballastMaxMiB, ballastSlice, runBallast } from './ballast';
 import { prewarmPaged } from './boot/prewarm';
 import {
+	captureTree,
+	CARRIED_FILE_BYTES,
+	replayTree,
+	treeBytes,
+	type CarriedTree
+} from './continuation-files';
+import {
 	BOOT_DEADLINE_MS,
 	deadlineMs,
 	PROBE_DEADLINE_MS,
@@ -121,6 +128,8 @@ export interface ContRecord {
 	streams: StreamRecord[];
 	/** the vrzno handles, by name */
 	handles: HandleRecord[];
+	/** files changed since the boot, and boot files removed; absent on an older record */
+	tree?: CarriedTree;
 	/** what the checkpoint is valid under */
 	identity: ContIdentity;
 	/** the store the memory was written to */
@@ -154,6 +163,7 @@ export type ContReason =
 	| 'stream-replay'
 	| 'handle-replay'
 	| 'unnameable-handle'
+	| 'fs-carry'
 	| 'slice-lost';
 
 /** thrown when a job cannot continue and must end `failed`; the step's committed rows stay */
@@ -861,6 +871,7 @@ async function runSliceBody(
 				cwd: captured.cwd,
 				streams: captured.streams,
 				handles: captured.handles,
+				tree: captured.tree,
 				identity: contIdentity(site, session),
 				store: kind,
 				slices: (held?.slices ?? 0) + 1,
@@ -1057,13 +1068,24 @@ function cutStream(
 function captureState(
 	site: SitePhpDurableObject,
 	binary: SliceBinary
-): { cwd: string; streams: StreamRecord[]; handles: HandleRecord[] } {
+): { cwd: string; streams: StreamRecord[]; handles: HandleRecord[]; tree: CarriedTree } {
 	const streams = captureStreams(binary.FS);
 	const named = captureHandles(site.handleIndex(binary as never) as never, binary as never);
 	if (named.unnameable.length > 0) {
 		throw new CutRefused(named.unnameable.map((u) => `${u.id} ${u.kind}`).join(', '));
 	}
-	return { cwd: binary.FS.cwd(), streams, handles: named.handles };
+	const { bytes, files, removed } = captureTree(binary.FS);
+	if (bytes > CARRIED_FILE_BYTES)
+		throw new ContinuationFailed(
+			'fs-carry',
+			`${bytes} bytes of changed files, over the ${CARRIED_FILE_BYTES} byte cap`
+		);
+	return {
+		cwd: binary.FS.cwd(),
+		streams,
+		handles: named.handles,
+		tree: { files, removed }
+	};
 }
 
 /** the named reason a streaming restore's refusal maps to; undefined for an error it does not own */
@@ -1091,6 +1113,19 @@ function restoreInto(
 	session: PagedSession | undefined
 ): void {
 	try {
+		if (held.tree) {
+			const bytes = treeBytes(held.tree);
+			if (bytes > CARRIED_FILE_BYTES)
+				throw new ContinuationFailed(
+					'fs-carry',
+					`${bytes} bytes of changed files, over the ${CARRIED_FILE_BYTES} byte cap`
+				);
+			try {
+				replayTree(binary.FS, held.tree);
+			} catch (e) {
+				throw new ContinuationFailed('fs-carry', errorMessage(e));
+			}
+		}
 		binary.FS.chdir(held.cwd);
 		const streams = replayStreams(binary.FS, held.streams);
 		if (streams.failed.length > 0) {

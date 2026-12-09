@@ -16,6 +16,7 @@ import { phpRender } from '../util/php';
 import { GROWTH_REFUSED_HEADER } from './growth/cap';
 import { heavyRoutesOn } from './heavy-routes';
 import { REBUILD_LAST_KEY, STEP_JOB_KEY } from './keys';
+import { updbActive } from './reconcile';
 import {
 	abandonStepJob,
 	abandonStepJobStaged,
@@ -137,6 +138,9 @@ export function startRebuild(
 ): { ok: true; job: StepJob } | { ok: false; error: string } {
 	const held = rebuildJob(site);
 	if (held) return { ok: true, job: held };
+	// the update gate runs ahead of this job, so a job started under it never advances
+	if (updbActive(site))
+		return { ok: false, error: 'a database update is running; the rebuild waits for it' };
 	if (site.metaGet(STEP_JOB_KEY) !== null) {
 		return { ok: false, error: 'another stepped job is open; finish or abandon it first' };
 	}
@@ -148,7 +152,7 @@ export function startRebuild(
 		(last?.['state'] === 'refused' &&
 			last['step'] === plan[0] &&
 			elasticTrigger(site.env) === 'refusal') ||
-		(heavyRoutesOn(site.env) && kind !== 'claim' && elasticTrigger(site.env) !== 'off');
+		(heavyRoutesOn(site.env) && elasticTrigger(site.env) !== 'off');
 	const job: StepJob = {
 		name: REBUILD_JOB,
 		plan,
@@ -181,6 +185,11 @@ export async function holdForRebuild(
 		return Response.json(
 			{ ok: false, error: 'paged rebuild failed; abandon it before retrying' },
 			{ status: 503, headers: { 'retry-after': '60', 'x-cfw-rebuild': 'failed' } }
+		);
+	if (!rebuildOpen(site) && owed !== undefined && updbActive(site))
+		return Response.json(
+			{ ok: false, error: 'a database update is running; retry when it finishes' },
+			{ status: 503, headers: { 'retry-after': '5', 'x-cfw-rebuild': 'waiting' } }
 		);
 	if (!rebuildOpen(site) && !(owed !== undefined && startRebuild(site, owed).ok))
 		return undefined;
@@ -288,6 +297,8 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 			? `refused: ${stepped.step}`
 			: `failed: ${String(stepped.reply['error'] ?? '')}`;
 	await abandonStepJobStaged(site, reason);
+	// the drop path ends the run's db handle and releases its growth cap; the setter does neither
+	site.dropInterpreter();
 	site.php = undefined;
 	if (stepped.state === 'refused') {
 		site.metaSet(

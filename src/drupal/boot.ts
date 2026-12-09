@@ -4,6 +4,7 @@ import {
 	mountDrupalLazy,
 	mountDrupalStreaming
 } from '@drupflare/cartridge/fs';
+import { markTreeBoot } from '../do/continuation-files';
 import { bindLiveBlob, packCachedEnv } from '../do/lazy-mount';
 import { migrateEngine } from '../do/levers';
 import { mountInstalledModules } from '../do/packages';
@@ -96,4 +97,6 @@ export async function bootDrupalTree(
 	}
 
 	writeDrupalSettings(site, binary);
+	// after the mount, so a continuation replays only what the slices changed since this boot
+	markTreeBoot(binary.FS);
 }

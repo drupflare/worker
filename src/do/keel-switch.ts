@@ -19,7 +19,8 @@ export const KEEL_DEFAULTS: Readonly<Record<string, string>> = {
 	KEEL_CODEC: 'deflate',
 	KEEL_COMMIT_MIB: '64',
 	KEEL_PAGED_ARENA_MIB: '64',
-	KEEL_HEAVY_ROUTES: '1'
+	KEEL_HEAVY_ROUTES: '1',
+	ARENA_PLANNER: '1'
 };
 
 /** N9: the parts `KEEL=0` (the kill switch) forces off, whatever else is set */
@@ -32,14 +33,16 @@ export const KEEL_OFF: Readonly<Record<string, string>> = {
 	KEEL_RERUN_GUARD: '0',
 	KEEL_RENDER_JOB: '0',
 	KEEL_ADMISSION: '0',
-	KEEL_HEAVY_ROUTES: '0'
+	KEEL_HEAVY_ROUTES: '0',
+	ARENA_PLANNER: '0'
 };
 
 /**
  * N9: the env a request sees. Keel is on unless `KEEL=0`: every unset part is filled from
  * {@link KEEL_DEFAULTS} and a part set explicitly keeps its value. `KEEL=0` (or a stored kill switch)
- * forces {@link KEEL_OFF}, and `KEEL=explicit` fills nothing. It runs where the stored overrides are applied, so a stored `KEEL=0` is a
- * kill switch without a deploy. An env that already holds every part comes back as it is.
+ * forces {@link KEEL_OFF}, and `KEEL=explicit` fills nothing. It runs where the stored overrides are
+ * applied, so a stored `KEEL=0` is a kill switch without a deploy. The default build ships the
+ * unified interpreter, which runs unpaged and paged, so these defaults page without a paged config.
  */
 export function keelEnv(env: SiteEnv): SiteEnv {
 	const record = env as unknown as Record<string, unknown>;

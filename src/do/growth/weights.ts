@@ -7,9 +7,20 @@ export const PLANNER_MARGIN_MIB = 10;
 /** a peak must rise this far over the stored one before the row is written */
 export const WEIGHT_WRITE_STEP_MIB = 8;
 
+/** the share of the growth cap a learned peak must reach before its runs get a marker */
+export const KILL_MARK_SHARE = 0.75;
+
+/** the prefix of the in-flight marker row, so a marker never shares a name with a route */
+const RUN_PREFIX = 'run:';
+
 /** whether `ARENA_PLANNER=1` asks for the planner */
 export function plannerOn(env: SiteEnv | undefined): boolean {
 	return String(env?.ARENA_PLANNER ?? '') === '1';
+}
+
+/** the weight class a request path is filed under: its path, no query, the key `noteDemand` uses */
+export function routeClassOf(path: string): string {
+	return path.split('?')[0] ?? path;
 }
 
 /**
@@ -52,14 +63,52 @@ export class WeightTable {
 		this.sql.exec(
 			'CREATE TABLE IF NOT EXISTS cfw_weight(class TEXT PRIMARY KEY, peak_mib REAL, escalated INTEGER, updated INTEGER)'
 		);
+		const stranded: [string, number][] = [];
 		for (const r of this.sql
 			.exec('SELECT class, peak_mib, escalated FROM cfw_weight')
-			.toArray())
-			this.rows.set(String(r['class']), {
+			.toArray()) {
+			const name = String(r['class']);
+			if (name.startsWith(RUN_PREFIX)) {
+				stranded.push([name.slice(RUN_PREFIX.length), Number(r['peak_mib'])]);
+				continue;
+			}
+			this.rows.set(name, {
 				peakMib: Number(r['peak_mib']),
 				escalated: Number(r['escalated']) === 1
 			});
+		}
 		this.loaded = true;
+		// a marker a dead run left behind: the run was killed before it could clear it
+		for (const [route, peakMib] of stranded) {
+			this.sql.exec('DELETE FROM cfw_weight WHERE class = ?', RUN_PREFIX + route);
+			this.note(route, peakMib, true);
+		}
+	}
+
+	/** whether a run of this class gets a marker: a learned peak near the cap, or an escalated class */
+	shouldMark(route: string, capBytes: number | undefined): boolean {
+		const row = this.rows.get(route);
+		if (row === undefined) return false;
+		return (
+			row.escalated ||
+			(capBytes !== undefined && row.peakMib * 1_048_576 >= KILL_MARK_SHARE * capBytes)
+		);
+	}
+
+	/** writes a run's marker; one still present at the next load means the run was killed */
+	markRun(route: string): void {
+		const peak = this.rows.get(route)?.peakMib ?? 0;
+		this.sql.exec(
+			'INSERT OR REPLACE INTO cfw_weight(class, peak_mib, escalated, updated) VALUES (?, ?, 0, ?)',
+			RUN_PREFIX + route,
+			peak,
+			Date.now()
+		);
+	}
+
+	/** clears the in-flight marker of a run that finished, or threw */
+	clearRun(route: string): void {
+		this.sql.exec('DELETE FROM cfw_weight WHERE class = ?', RUN_PREFIX + route);
 	}
 
 	/** records a class's peak; returns whether a row was written */

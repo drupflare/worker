@@ -2,6 +2,7 @@ import type { SiteEnv } from '../env';
 import type { SitePhpDurableObject } from '../site-do';
 import { rerunPagedAfterRefusal } from './elastic';
 import { GrowthRefused } from './growth/cap';
+import { loadedWeightsOf, plannerOn, routeClassOf } from './growth/weights';
 import { elasticTrigger } from './stepper';
 
 /** form posts that rebuild the whole site in one request; the cache clear on the performance page */
@@ -41,7 +42,8 @@ export function heavyRefusal(path: string): GrowthRefused {
 export async function renderHeavyPaged<T>(
 	site: SitePhpDurableObject,
 	path: string,
-	render: () => Promise<T>
+	render: () => Promise<T>,
+	flat: () => Promise<T> = render
 ): Promise<T> {
 	const refusal = heavyRefusal(path);
 	const before = site.serveRetry?.retried ?? 0;
@@ -56,6 +58,73 @@ export async function renderHeavyPaged<T>(
 		);
 	} catch (e) {
 		if (e !== refusal || (site.serveRetry?.retried ?? 0) > before) throw e;
-		return render();
+		return flat();
+	}
+}
+
+/** the path the database update runner reports its paged runs under */
+const UPDB_PATH = '/updb';
+
+/**
+ * Runs one unit of a database update the way a stepped enable runs its steps: paged first when heavy
+ * routes are on, otherwise flat. A flat run the governor refuses is re-run paged. That run is not
+ * untouched, because the unit may already have written, so the effects ledger decides.
+ */
+export async function runUpdbUnit<T>(
+	site: SitePhpDurableObject,
+	render: () => Promise<T>
+): Promise<T> {
+	const flat = async (): Promise<T> => {
+		try {
+			return await render();
+		} catch (e) {
+			if (!(e instanceof GrowthRefused)) throw e;
+			return rerunPagedAfterRefusal(
+				site,
+				e,
+				elasticTrigger(site.env),
+				render,
+				UPDB_PATH,
+				false
+			);
+		}
+	};
+	if (!heavyRoutesOn(site.env) || elasticTrigger(site.env) === 'off') return flat();
+	return renderHeavyPaged(site, UPDB_PATH, render, flat);
+}
+
+/** whether the weight table has learned that this route refused, or was killed, on its flat run */
+export function learnedHeavy(site: SitePhpDurableObject, path: string): boolean {
+	if (!heavyRoutesOn(site.env) || elasticTrigger(site.env) === 'off') return false;
+	return loadedWeightsOf(site).rows.get(routeClassOf(path))?.escalated === true;
+}
+
+/** files a route that refused on its flat run as escalated, so its next request runs paged first */
+export function learnRefusal(site: SitePhpDurableObject, path: string, e: GrowthRefused): void {
+	if (!plannerOn(site.env)) return;
+	const peakMib = (e.refusal?.toBytes ?? 0) / 1_048_576;
+	loadedWeightsOf(site).note(routeClassOf(path), peakMib, true);
+}
+
+/**
+ * Runs a flat render, with an in-flight marker when its class is near the cap or already escalated.
+ * A kill never reaches the end of the run, so the marker outlives it and the next boot escalates
+ * the class. A refusal is not a kill, so the marker goes on a throw too.
+ */
+export async function markedFlatRun<T>(
+	site: SitePhpDurableObject,
+	path: string,
+	run: () => Promise<T>
+): Promise<T> {
+	if (!plannerOn(site.env)) return run();
+	const table = loadedWeightsOf(site);
+	const route = routeClassOf(path);
+	if (!table.shouldMark(route, site.growthCap)) return run();
+	// two runs of one class in one object share the row; the first to finish clears it
+	table.markRun(route);
+	try {
+		return await run();
+	} finally {
+		table.clearRun(route);
 	}
 }

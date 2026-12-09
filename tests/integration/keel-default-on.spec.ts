@@ -18,6 +18,7 @@ describe('Keel on by default', () => {
 		});
 		expect(env['KEEL_CUT']).toBe(KEEL_DEFAULTS['KEEL_CUT']);
 		expect(env['REBUILD_STEPPED']).toBe('1');
+		expect(env['ARENA_PLANNER']).toBe('1');
 		expect(env['KEEL_RENDER_JOB']).toBe('0');
 	});
 
@@ -34,5 +35,6 @@ describe('Keel on by default', () => {
 		});
 		expect(env['KEEL_CUT']).toBe('');
 		expect(env['REBUILD_STEPPED']).toBe('0');
+		expect(env['ARENA_PLANNER']).toBe('0');
 	});
 });

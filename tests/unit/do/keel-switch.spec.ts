@@ -23,6 +23,15 @@ describe('keelEnv', () => {
 		expect(env['KEEL_CUT']).toBe('');
 		expect(env['REBUILD_STEPPED']).toBe('0');
 		expect(env['ELASTIC_TRIGGER']).toBe('off');
+		expect(env['KEEL_HEAVY_ROUTES']).toBe('0');
+		expect(env['ARENA_PLANNER']).toBe('0');
+	});
+
+	it('turns the weight planner on by default', () => {
+		expect(KEEL_DEFAULTS['ARENA_PLANNER']).toBe('1');
+		expect((keelEnv({} as never) as unknown as Record<string, string>)['ARENA_PLANNER']).toBe(
+			'1'
+		);
 	});
 
 	it('is on when KEEL is unset', () => {

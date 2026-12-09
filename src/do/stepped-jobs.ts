@@ -1,7 +1,9 @@
 import { opsRun } from '../drupal/php/site';
 import { parseJsonReply } from '../ops/json-reply';
 import { updbOptions, updbStep, type UpdbDeps } from '../ops/updb';
+import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
+import { runUpdbUnit } from './heavy-routes';
 import type { SteppedHost } from './host';
 import { OPS_JOB_KEY } from './keys';
 import type { OpsJob, Payload } from './types';
@@ -75,10 +77,10 @@ export async function opsJobBeat(host: SteppedHost): Promise<{ opsJob: Payload }
 }
 
 /** the one dependency bag every updb entry point takes; nothing here holds state */
-export function updbDeps(host: SteppedHost): UpdbDeps {
+export function updbDeps(host: SitePhpDurableObject): UpdbDeps {
 	return {
 		sql: host.sql,
-		runJson: (code: string) => host.runJson(code),
+		runJson: (code: string) => runUpdbUnit(host, () => host.runJson(code)),
 		// no `phpReady`: a unit boots a cold interpreter itself (free's 10 ms cap does not fail
 		// a DO invocation)
 		txn: (fn: () => void) => host.storage.transactionSync(fn),
@@ -93,7 +95,10 @@ export function updbDeps(host: SteppedHost): UpdbDeps {
  * The gate is a non-reentrant FIFO chain and `fetch()` already holds it; a second acquire
  * inside the router hangs forever. `alarm()` is its own event and needs the explicit acquire.
  */
-export async function updbBeat(host: SteppedHost, gated: boolean): Promise<{ updb: Payload }> {
+export async function updbBeat(
+	host: SitePhpDurableObject,
+	gated: boolean
+): Promise<{ updb: Payload }> {
 	const beat = () => updbStep(updbDeps(host), updbOptions(host.env));
 	try {
 		const step = gated ? await host.gate.run(beat, 'alarm-updb') : await beat();
@@ -111,6 +116,6 @@ export async function updbBeat(host: SteppedHost, gated: boolean): Promise<{ upd
  * Advances a database-update run by one beat; `updbStep()` owns no transport, alarm or env, so
  * the dependency bag is built here.
  */
-export async function updbStepOnce(host: SteppedHost): Promise<{ updb: Payload }> {
+export async function updbStepOnce(host: SitePhpDurableObject): Promise<{ updb: Payload }> {
 	return updbBeat(host, true);
 }

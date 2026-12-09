@@ -1,5 +1,6 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
+import { GrowthRefused } from '../../../src/do/growth/cap';
 import { UPDB_VERIFY, updbPlan, updbUnit } from '../../../src/drupal/php/updb';
 import {
 	UPDB_FLUSH_STEPS,
@@ -1420,6 +1421,29 @@ describe('preconditions refuse before PHP is entered', () => {
 		expect(out.haltReason).toBe('unit-error');
 		// the class site-do.js had to fix at the bridge
 		expect(String(out.haltDetail)).toContain('Asyncify');
+	});
+
+	it('halts on a refused unit with the refusal as the reason, so the paged re-run is the only retry', async () => {
+		const out = await withSite(async (site) => {
+			const sql = site.sql;
+			seedSite(sql);
+			const respond = effectfulRespond(
+				sql,
+				{},
+				{
+					update: async () => {
+						throw new GrowthRefused(undefined, new Error('cap'), true);
+					}
+				}
+			);
+			const d = driver(site, respond);
+			prepare(d.deps);
+			await chainTo(d.deps, 40);
+			return runOf(sql);
+		});
+		expect(out.phase).toBe('halted');
+		expect(out.haltReason).toBe('unit-error');
+		expect(String(out.haltDetail)).toContain('ran out of memory');
 	});
 });
 

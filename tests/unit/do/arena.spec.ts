@@ -262,4 +262,48 @@ describe('the weight table', () => {
 			expect(read.plannedBytes('/user/login')).toBe(64 * MIB);
 			expect(read.plannedBytes('/never-seen')).toBe(104 * MIB);
 		}));
+
+	it('escalates a class whose marked run never cleared, on the next boot', () =>
+		inObject(freshSite(), async (object) => {
+			const sql = sqlOf(object as unknown as SitePhpDurableObject);
+			const died = new WeightTable(sql);
+			died.load();
+			died.note('/', 90);
+			died.markRun('/');
+			const next = new WeightTable(sql);
+			next.load();
+			expect(next.rows.get('/')).toEqual({ peakMib: 90, escalated: true });
+			expect(next.plannedBytes('/')).toBe(104 * MIB);
+			expect(
+				sql.exec("SELECT class FROM cfw_weight WHERE class LIKE 'run:%'").toArray()
+			).toEqual([]);
+		}));
+
+	it('leaves a class as it was when its marked run cleared', () =>
+		inObject(freshSite(), async (object) => {
+			const sql = sqlOf(object as unknown as SitePhpDurableObject);
+			const table = new WeightTable(sql);
+			table.load();
+			table.note('/', 90);
+			table.markRun('/');
+			table.clearRun('/');
+			const next = new WeightTable(sql);
+			next.load();
+			expect(next.rows.get('/')).toEqual({ peakMib: 90, escalated: false });
+		}));
+
+	it('marks a run only for a class at 75% of the cap, or one already escalated', () =>
+		inObject(freshSite(), async (object) => {
+			const table = new WeightTable(sqlOf(object as unknown as SitePhpDurableObject));
+			table.load();
+			table.note('/near', 75);
+			table.note('/far', 74);
+			table.note('/esc', 10, true);
+			const cap = 100 * MIB;
+			expect(table.shouldMark('/near', cap)).toBe(true);
+			expect(table.shouldMark('/far', cap)).toBe(false);
+			expect(table.shouldMark('/esc', cap)).toBe(true);
+			expect(table.shouldMark('/unknown', cap)).toBe(false);
+			expect(table.shouldMark('/near', undefined)).toBe(false);
+		}));
 });

@@ -25,7 +25,14 @@ import { firstRow } from '../util/sql';
 import { wordpressRender } from '../wordpress/site-php';
 import { rerunPagedAfterRefusal } from './elastic';
 import { GrowthRefused } from './growth/cap';
-import { heavyRefusal, isHeavyRoute, renderHeavyPaged } from './heavy-routes';
+import {
+	heavyRefusal,
+	isHeavyRoute,
+	learnedHeavy,
+	learnRefusal,
+	markedFlatRun,
+	renderHeavyPaged
+} from './heavy-routes';
 import { pageTagList, passThroughHeaders, variesByRequest } from './helpers';
 import { httpDrainEnabled } from './levers';
 import { FILL_BINS } from './limits';
@@ -158,14 +165,16 @@ export async function fillOne(
 	const killed = viaJob ? deadFlatRender(site) : undefined;
 	if (killed !== undefined) noteKilledRender(site, killed);
 	const ledger = viaJob ? routeLedger(site, path) : undefined;
-	const heavy = targetPath !== undefined && isHeavyRoute(site.env, request.method ?? 'GET', path);
+	const heavy =
+		targetPath !== undefined &&
+		(isHeavyRoute(site.env, request.method ?? 'GET', path) || learnedHeavy(site, path));
 	const direct = heavy || (viaJob && (ledger !== undefined || pagedWorkLive(site)));
 	try {
 		if (direct) throw heavy ? heavyRefusal(path) : ledgerRefusal(path, ledger);
 		// durable before the PHP runs: the boot's mount fetch waits on the output gate for it
 		if (viaJob) markFlatRender(site, path);
 		try {
-			result = await render();
+			result = await markedFlatRun(site, path, render);
 		} finally {
 			// a throw is not a kill, so the marker goes; only a death leaves it for the next instance
 			if (viaJob) clearFlatRender(site);
@@ -173,6 +182,8 @@ export async function fillOne(
 	} catch (e) {
 		// a targeted fill is a request, so its effects ledger started with it; an alarm fill's did not
 		if (!(e instanceof GrowthRefused) || targetPath === undefined) throw e;
+		// a stand-in refusal is not one the flat run made, so it teaches nothing
+		if (!direct) learnRefusal(site, path, e);
 		if (viaJob && !direct) noteRouteRefused(site, path, e);
 		result = viaJob
 			? await renderViaJob(site, visit, fragment, e)

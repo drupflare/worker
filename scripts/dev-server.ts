@@ -140,8 +140,9 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
 		stdio: ['ignore', 'pipe', 'pipe']
 	});
 	const sink = createWriteStream(logFile);
-	child.stdout?.pipe(sink);
-	child.stderr?.pipe(sink);
+	// end: false, or the first stream to close ends the sink and the other one's next write throws
+	child.stdout?.pipe(sink, { end: false });
+	child.stderr?.pipe(sink, { end: false });
 
 	let stopped = false;
 	const server: DevServer = {
@@ -152,7 +153,10 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
 			if (stopped) return;
 			stopped = true;
 			live.delete(server);
-			if (child.exitCode === null) child.kill('SIGTERM');
+			if (child.exitCode === null) {
+				child.once('close', () => sink.end());
+				child.kill('SIGTERM');
+			} else sink.end();
 			if (keep) {
 				log?.(`[${label}] --keep: leaving ${stateDir}`);
 				return;

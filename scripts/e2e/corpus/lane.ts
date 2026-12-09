@@ -1999,6 +1999,41 @@ export function haltedBeat(json: Record<string, unknown>): string | null {
 	return `the run halted: ${String(last['reason'] ?? last['kind'])}${last['detail'] ? `: ${String(last['detail']).slice(0, 240)}` : ''}`;
 }
 
+/** the beats one updb drain answer reports, in order */
+function drainBeats(json: Record<string, unknown>): Record<string, unknown>[] {
+	return (json['ran'] as { beats?: Record<string, unknown>[] } | undefined)?.beats ?? [];
+}
+
+/** the plan a plan beat carries, cut to the fields that say where an update was dropped */
+export function planFields(result: unknown): Record<string, unknown> | undefined {
+	const plan = result as Record<string, unknown> | undefined;
+	if (!plan) return undefined;
+	const updates = (plan['updates'] ?? []) as { fn?: unknown }[];
+	return {
+		startingUpdates: plan['startingUpdates'],
+		updates: updates.map((u) => u.fn),
+		disallowed: plan['disallowed'],
+		postUpdates: plan['postUpdates'],
+		counts: plan['counts'],
+		warnings: plan['warnings']
+	};
+}
+
+/** re-reads after each fill while the answer is a 503, the answer of a queued render */
+export async function readSettled<T extends { res: Pick<Response, 'status'> }>(
+	read: () => Promise<T>,
+	fill: () => Promise<unknown>,
+	pauseMs = 2000
+): Promise<T> {
+	let got = await read();
+	for (let i = 0; i < 20 && got.res.status === 503; i++) {
+		await fill();
+		await new Promise((r) => setTimeout(r, pauseMs));
+		got = await read();
+	}
+	return got;
+}
+
 /** whether an updb drain answer says another beat is owed */
 function moreBeats(json: Record<string, unknown>): boolean {
 	const beats = ((json['ran'] as { beats?: { more?: boolean }[] } | undefined)?.beats ?? []) as {
@@ -2147,12 +2182,18 @@ async function driveCapabilities(
 		let bad: { status: number; json: Record<string, unknown> } | undefined;
 		let prepared = { status: 0, json: {} as Record<string, unknown> };
 		let drained = prepared;
+		// every drain answer carries one beat, so the note reads all of them, not the last call's
+		let beats: Record<string, unknown>[] = [];
 		for (let attempt = 0; attempt < 2; attempt++) {
 			await site.page('/admin/modules', true);
 			prepared = await site.owned('/updb?action=prepare', { method: 'POST' });
+			beats = [];
 			drained = await site.owned('/updb?action=drain', { method: 'POST' });
-			for (let i = 0; i < 120 && drained.status === 200 && moreBeats(drained.json); i++)
+			beats.push(...drainBeats(drained.json));
+			for (let i = 0; i < 120 && drained.status === 200 && moreBeats(drained.json); i++) {
 				drained = await site.owned('/updb?action=drain', { method: 'POST' });
+				beats.push(...drainBeats(drained.json));
+			}
 			bad = [prepared, drained].find(
 				(r) =>
 					r.status !== 200 || r.json['error'] !== undefined || haltedBeat(r.json) !== null
@@ -2166,12 +2207,27 @@ async function driveCapabilities(
 			);
 			await site.owned('/ops?op=state-set&arg=system.maintenance_mode&arg=0');
 		}
+		console.log(
+			`[lane-updb] ${JSON.stringify({
+				prepared: prepared.json['ran'] ?? prepared.json,
+				beats: beats.map((b) => ({
+					beat: b['beat'],
+					kind: b['kind'],
+					fn: b['fn'],
+					ran: b['ran'],
+					more: b['more'],
+					phase: b['phase'],
+					reason: b['reason'],
+					plan: b['kind'] === 'plan' ? planFields(b['result']) : undefined
+				}))
+			})}`
+		);
 		set(
 			'update',
 			bad ? 'unsupported' : 'inline',
 			bad
 				? (haltedBeat(bad.json) ?? JSON.stringify(bad.json).slice(0, 300))
-				: updateNote(prepared.json, drained.json)
+				: updateNote(prepared.json, { ran: { beats } })
 		);
 	});
 
@@ -2194,13 +2250,14 @@ async function driveCapabilities(
 			...hiddenFields(form),
 			op: 'Clear all caches'
 		});
-		const shown = await site.page('/admin/config/development/performance', true);
-		let home = await site.page('/');
-		for (let i = 0; i < 20 && home.res.status === 503; i++) {
-			await site.owned('/fill');
-			await new Promise((r) => setTimeout(r, 2000));
-			home = await site.page('/');
-		}
+		const shown = await readSettled(
+			() => site.page('/admin/config/development/performance', true),
+			() => site.owned('/fill')
+		);
+		let home = await readSettled(
+			() => site.page('/'),
+			() => site.owned('/fill')
+		);
 		// a front page set to another path (govcms and thunder use /user/login) answers a redirect
 		const moved = home.res.headers.get('location');
 		if ([301, 302, 303, 307].includes(home.res.status) && moved !== null) {
@@ -2412,6 +2469,27 @@ export function nativeInstall(
 			700
 		)
 	};
+}
+
+/** installed schema a lane seeds per repository, so its newer hook_update_N run as pending units */
+const SEEDED_SCHEMA: Record<string, { module: string; schema: number }> = {
+	// thunder_update_8327 is the last removed update, so 8327 is the oldest schema that still applies
+	thunder: { module: 'thunder', schema: 8327 }
+};
+
+/** lowers one module's installed schema in a native database; a missing row is an error, not a no-op */
+export function seedSchema(db: string, module: string, schema: number): void {
+	const conn = new DatabaseSync(db);
+	try {
+		const done = conn
+			.prepare(
+				"UPDATE key_value SET value = ? WHERE collection = 'system.schema' AND name = ?"
+			)
+			.run(`i:${schema};`, module);
+		if (Number(done.changes) !== 1) throw new Error(`no system.schema row for ${module}`);
+	} finally {
+		conn.close();
+	}
 }
 
 /** what a migrated site needs delivered: its locked contrib, the profile, and any custom code */
@@ -2980,9 +3058,13 @@ async function driveRepo(
 			`${e instanceof Error ? e.message : String(e)}${tail ? `; wrangler: ${tail.replace(/\s+/g, ' ')}` : ''}`
 		);
 	} finally {
+		// before stop(), which removes the state directory the log sits in
+		if (process.env.CORPUS_TRACE && existsSync(dev.logFile)) {
+			const logs = join(workRoot, '..', 'logs');
+			mkdirSync(logs, { recursive: true });
+			copyFileSync(dev.logFile, join(logs, `wrangler-${repo.id}.log`));
+		}
 		dev.stop();
-		if (process.env.CORPUS_TRACE && existsSync(dev.logFile))
-			copyFileSync(dev.logFile, join(workRoot, '..', 'logs', `wrangler-${repo.id}.log`));
 		restoreDb();
 		if (!remote && !process.argv.includes('--keep'))
 			rmSync(dev.stateDir, { recursive: true, force: true });
@@ -3096,6 +3178,8 @@ async function main(): Promise<void> {
 					nativeNote = nativeNoteText(
 						nativeNotes(native.out, join(dir, repo.root ?? '.'))
 					);
+					const seed = SEEDED_SCHEMA[repo.id];
+					if (seed) seedSchema(join(native.out, 'site.sqlite'), seed.module, seed.schema);
 					migrated = native;
 				}
 			}

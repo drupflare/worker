@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { checkNotVerifiable, rowsFor } from '../../scripts/e2e/certification';
@@ -53,8 +54,10 @@ import {
 	parseCorpusVars,
 	pickSensors,
 	pickStats,
+	planFields,
 	projectEnv,
 	readableNote,
+	readSettled,
 	recordDeployed,
 	redirectTarget,
 	refusalFor,
@@ -64,6 +67,7 @@ import {
 	requiredText,
 	resultPaths,
 	routePaths,
+	seedSchema,
 	setAside,
 	settleRows,
 	stampRun,
@@ -2156,6 +2160,41 @@ describe('who refused a request that answered 5xx', () => {
 		expect(flushHeaderNote(answer({}).headers)).not.toContain('x-cfw-effects');
 	});
 
+	it('reads the update plan off a plan beat, so a dropped update shows where it went', () => {
+		const result = {
+			startingUpdates: { thunder: 8328 },
+			updates: [{ fn: 'thunder_update_8328', module: 'thunder', number: 8328 }],
+			disallowed: { thunder_update_8329: ['system_update_11101'] },
+			postUpdates: [],
+			counts: { updates: 1, postUpdates: 0 },
+			warnings: {}
+		};
+		expect(planFields(result)).toEqual({
+			startingUpdates: { thunder: 8328 },
+			updates: ['thunder_update_8328'],
+			disallowed: { thunder_update_8329: ['system_update_11101'] },
+			postUpdates: [],
+			counts: { updates: 1, postUpdates: 0 },
+			warnings: {}
+		});
+		expect(planFields(undefined)).toBeUndefined();
+	});
+
+	it('re-reads after each fill while the answer is a 503, and stops at the first other', async () => {
+		const answers = [503, 503, 200, 503];
+		let fills = 0;
+		const got = await readSettled(
+			async () => ({ res: { status: answers.shift()! } }),
+			async () => {
+				fills++;
+			},
+			0
+		);
+		expect(got.res.status).toBe(200);
+		expect(fills).toBe(2);
+		expect(answers).toEqual([503]);
+	});
+
 	it('says no header is readable when the answer is the platform reset page', () => {
 		expect(flushHeaderNote(new Response(null).headers, true)).toBe(
 			'the flush POST: a platform reset page carries no x-cfw header'
@@ -2259,5 +2298,49 @@ describe('the memory readings kept around a failing row', () => {
 			'isolateBytes',
 			'recycles'
 		]);
+	});
+});
+
+describe('seedSchema lowers one installed schema row', () => {
+	const schemas = (db: string) =>
+		new DatabaseSync(db).prepare('SELECT name, value FROM key_value ORDER BY name').all() as {
+			name: string;
+			value: string;
+		}[];
+
+	it('moves the named module and leaves the other rows alone', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'seed-schema-'));
+		try {
+			const db = join(dir, 'site.sqlite');
+			const conn = new DatabaseSync(db);
+			conn.exec(
+				"CREATE TABLE key_value (collection TEXT, name TEXT, value TEXT); INSERT INTO key_value VALUES ('system.schema','thunder','i:8329;'),('system.schema','system','i:11100;');"
+			);
+			conn.close();
+			seedSchema(db, 'thunder', 8327);
+			expect(schemas(db)).toEqual([
+				{ name: 'system', value: 'i:11100;' },
+				{ name: 'thunder', value: 'i:8327;' }
+			]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('refuses a module with no row, rather than seeding nothing', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'seed-schema-'));
+		try {
+			const db = join(dir, 'site.sqlite');
+			const conn = new DatabaseSync(db);
+			conn.exec(
+				"CREATE TABLE key_value (collection TEXT, name TEXT, value TEXT); INSERT INTO key_value VALUES ('system.schema','system','i:11100;');"
+			);
+			conn.close();
+			expect(() => seedSchema(db, 'thunder', 8327)).toThrow(
+				'no system.schema row for thunder'
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

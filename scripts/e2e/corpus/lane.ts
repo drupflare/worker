@@ -26,6 +26,8 @@
  *
  * `CORPUS_VARS` adds dev-server vars after the project's own, as `NAME:value` pairs split on commas,
  * with `+` standing for a comma inside a value: `CORPUS_VARS=DURABLEDB_FRAGMENT:1,DURABLEDB_PACK:cfw_page+cfw_plan`.
+ * `CORPUS_CONFIG` names the wrangler config the dev server runs (default `wrangler.jsonc`); the paged
+ * interpreter is in the bundle only under `wrangler.paged.jsonc`.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -505,12 +507,38 @@ export function pickStats(stats: Record<string, unknown>): Record<string, unknow
 	return Object.fromEntries(keys.filter((k) => k in stats).map((k) => [k, stats[k]]));
 }
 
+/** the counters that tell a governor refusal, a paged re-run and a platform kill apart */
+export function pickSensors(stats: Record<string, unknown>): Record<string, unknown> {
+	const keys = [
+		'rowsToday',
+		'rowsWritten',
+		'doRequestsToday',
+		'fragment',
+		'keel',
+		'serveRetry',
+		'rebuild',
+		'growthCap',
+		'growthExempt',
+		'growthRefusals',
+		'governedRuns',
+		'rolledBackRuns',
+		'lastGoverned',
+		'isolateBytes',
+		'recycles',
+		'incarnation',
+		'renderJob',
+		'admission'
+	];
+	return Object.fromEntries(keys.filter((k) => k in stats).map((k) => [k, stats[k]]));
+}
+
 /** the readings taken after a row, for a run that wants to see the memory state around a failure */
 export const statsSnapshots: { after: string; stats: Record<string, unknown> }[] = [];
 
 async function snapshotStats(site: Local, after: string): Promise<void> {
 	const read = await site.owned('/serve-stats');
 	statsSnapshots.push({ after, stats: pickStats(read.json) });
+	console.log(`[lane-snap] ${JSON.stringify({ after, ...pickSensors(read.json) })}`);
 }
 
 /** the 5xx answers of the repository being driven, so a failing row can say who refused */
@@ -2528,6 +2556,7 @@ async function driveRepo(
 				...(process.env.CORPUS_PLAN ? { PLAN: process.env.CORPUS_PLAN } : {}),
 				...parseCorpusVars(process.env.CORPUS_VARS)
 			},
+			...(process.env.CORPUS_CONFIG ? { config: process.env.CORPUS_CONFIG } : {}),
 			keep: true,
 			...(stateDir ? { stateDir } : {})
 		});
@@ -2942,15 +2971,7 @@ async function driveRepo(
 			}
 		// the run's own meter, which a certification record reads the same way before teardown
 		const meters = (await site.owned('/serve-stats')).json;
-		console.log(
-			`[lane-meters] ${JSON.stringify({
-				repo: repo.id,
-				rowsToday: meters['rowsToday'],
-				rowsWritten: meters['rowsWritten'],
-				doRequestsToday: meters['doRequestsToday'],
-				fragment: meters['fragment']
-			})}`
-		);
+		console.log(`[lane-meters] ${JSON.stringify({ repo: repo.id, ...pickSensors(meters) })}`);
 		return rows;
 	} catch (e) {
 		// the dev server's log is deleted with it, and it is the only account of a crash

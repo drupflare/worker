@@ -51,6 +51,7 @@ import {
 	nativeCause,
 	nativeLibraries,
 	parseCorpusVars,
+	pickSensors,
 	pickStats,
 	projectEnv,
 	readableNote,
@@ -152,6 +153,28 @@ describe('CORPUS_VARS passthrough', () => {
 	it('refuses an entry with no name before the colon', () => {
 		expect(() => parseCorpusVars('1')).toThrow('is not NAME:value');
 		expect(() => parseCorpusVars(':1')).toThrow('is not NAME:value');
+	});
+});
+
+describe('the lane sensors', () => {
+	it('keeps the governor, paged re-run and packed counters and drops the rest', () => {
+		const picked = pickSensors({
+			rowsToday: 7,
+			growthRefusals: 2,
+			serveRetry: { reruns: 1 },
+			fragment: { flushes: 3 },
+			unrelated: 'x'
+		});
+		expect(picked).toEqual({
+			rowsToday: 7,
+			growthRefusals: 2,
+			serveRetry: { reruns: 1 },
+			fragment: { flushes: 3 }
+		});
+	});
+
+	it('skips a counter the object does not report', () => {
+		expect(pickSensors({})).toEqual({});
 	});
 });
 

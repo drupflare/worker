@@ -23,6 +23,9 @@
  * the owner token, password and session cookie there as JSON, mode 0600. Every login
  * overwrites the file, so it holds the last repository logged into. Nothing is written
  * when neither variable is set.
+ *
+ * `CORPUS_VARS` adds dev-server vars after the project's own, as `NAME:value` pairs split on commas,
+ * with `+` standing for a comma inside a value: `CORPUS_VARS=DURABLEDB_FRAGMENT:1,DURABLEDB_PACK:cfw_page+cfw_plan`.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -54,6 +57,7 @@ import {
 	sessionFrom,
 	textFields
 } from '../live-deploy';
+import { shaEnv } from '../upstream';
 import { D7_INSTALL, prepareD7, rowAfterEnables } from './d7';
 import {
 	configIdMismatches,
@@ -1260,6 +1264,22 @@ export function missingDependency(message: string): string | null {
 /** a project's environment as the worker's `DRUPAL_ENV_<NAME>` vars, which PHP reads with `getenv()` */
 export function projectEnv(env: Record<string, string> | undefined): Record<string, string> {
 	return Object.fromEntries(Object.entries(env ?? {}).map(([k, v]) => [`DRUPAL_ENV_${k}`, v]));
+}
+
+/**
+ * `CORPUS_VARS` as dev-server vars: `NAME:value` entries split on commas. A `+` in a value stands
+ * for a comma, so a list such as `DURABLEDB_PACK` fits the separator (`cfw_page+cfw_plan`).
+ */
+export function parseCorpusVars(raw: string | undefined): Record<string, string> {
+	const vars: Record<string, string> = {};
+	for (const entry of (raw ?? '').split(',')) {
+		const item = entry.trim();
+		if (item === '') continue;
+		const colon = item.indexOf(':');
+		if (colon <= 0) throw new Error(`CORPUS_VARS entry "${item}" is not NAME:value`);
+		vars[item.slice(0, colon).trim()] = item.slice(colon + 1).replaceAll('+', ',');
+	}
+	return vars;
 }
 
 /** the module whose namespace a missing-class refusal names, or null for core and other shapes */
@@ -2505,7 +2525,8 @@ async function driveRepo(
 			vars: {
 				PW_DIAGNOSTICS: '1',
 				...projectEnv(repo.env),
-				...(process.env.CORPUS_PLAN ? { PLAN: process.env.CORPUS_PLAN } : {})
+				...(process.env.CORPUS_PLAN ? { PLAN: process.env.CORPUS_PLAN } : {}),
+				...parseCorpusVars(process.env.CORPUS_VARS)
 			},
 			keep: true,
 			...(stateDir ? { stateDir } : {})
@@ -2919,6 +2940,17 @@ async function driveRepo(
 						note: `${cell.note}; the probe was redirected to ${walled} and never reached its page`
 					};
 			}
+		// the run's own meter, which a certification record reads the same way before teardown
+		const meters = (await site.owned('/serve-stats')).json;
+		console.log(
+			`[lane-meters] ${JSON.stringify({
+				repo: repo.id,
+				rowsToday: meters['rowsToday'],
+				rowsWritten: meters['rowsWritten'],
+				doRequestsToday: meters['doRequestsToday'],
+				fragment: meters['fragment']
+			})}`
+		);
 		return rows;
 	} catch (e) {
 		// the dev server's log is deleted with it, and it is the only account of a crash
@@ -2951,6 +2983,7 @@ async function main(): Promise<void> {
 			throw new Error('--deployed drives one worker, so it needs exactly one --repo=<id>');
 	}
 	const corpus = parse(readFileSync(join(root, 'config', 'corpus.yml'), 'utf8')) as Corpus;
+	for (const repo of corpus.repos) repo.sha = process.env[shaEnv(repo.id)] ?? repo.sha;
 	checkNotVerifiable(corpus);
 	const anachron = anachronDir(args, process.env, root);
 	forceInstalls = anachron !== undefined;

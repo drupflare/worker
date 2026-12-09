@@ -50,6 +50,7 @@ import {
 	moduleDir,
 	nativeCause,
 	nativeLibraries,
+	parseCorpusVars,
 	pickStats,
 	projectEnv,
 	readableNote,
@@ -134,6 +135,25 @@ const corpus: Corpus = {
 		}
 	]
 };
+
+describe('CORPUS_VARS passthrough', () => {
+	it('reads NAME:value pairs and turns a plus into a comma', () => {
+		expect(parseCorpusVars('DURABLEDB_FRAGMENT:1,DURABLEDB_PACK:cfw_page+cfw_plan')).toEqual({
+			DURABLEDB_FRAGMENT: '1',
+			DURABLEDB_PACK: 'cfw_page,cfw_plan'
+		});
+	});
+
+	it('reads nothing from an unset or empty variable', () => {
+		expect(parseCorpusVars(undefined)).toEqual({});
+		expect(parseCorpusVars(' , ')).toEqual({});
+	});
+
+	it('refuses an entry with no name before the colon', () => {
+		expect(() => parseCorpusVars('1')).toThrow('is not NAME:value');
+		expect(() => parseCorpusVars(':1')).toThrow('is not NAME:value');
+	});
+});
 
 describe('the compatibility matrix', () => {
 	it('prints unknown and never for a repository nothing has run against', () => {

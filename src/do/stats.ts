@@ -252,6 +252,10 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		// `countingSql()` over the storage handle and is complete, so use it for quota decisions
 		rowsWritten: site.rowsWritten ?? 0,
 		rowsToday: site.dailyRows(),
+		// null unless DURABLEDB_FRAGMENT is on; flushes and segments are the packed side's billed rows
+		fragment: site.fragment
+			? { mode: site.env.DURABLEDB_FRAGMENT, ...site.fragment.stats() }
+			: null,
 		// invocations that reached this object; an edge-cache hit never enters the isolate
 		doRequestsToday: site.dailyDoRequests(),
 		// the image cap follows content (a transformation per style per image); null when absent

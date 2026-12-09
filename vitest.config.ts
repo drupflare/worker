@@ -316,6 +316,36 @@ const lockAsText = {
 	}
 };
 
+/**
+ * The durabledb packed-mode arms for the `workers-packed` project, selected by `DDB_ARM`.
+ *
+ * `fill` packs the page and queue tables, `wide` adds the host tables that a fill touches, and
+ * `default` packs only the non-`cfw_` tables. The `cfw_*` lists are the ones named in
+ * `docs/configuration/index.md`; `keel`, heap, pack, module and queue tables are never listed.
+ */
+const PACK_FILL = ['cfw_page', 'cfw_plan', 'cfw_fill_queue'];
+const DDB_ARMS: Record<string, string[]> = {
+	fill: PACK_FILL,
+	wide: [
+		...PACK_FILL,
+		'cfw_meta',
+		'cfw_shell',
+		'cfw_shell_verified',
+		'cfw_http_cache',
+		'cfw_route_ledger',
+		'cfw_health',
+		'cfw_weight',
+		'cfw_fleet',
+		'cfw_fragment'
+	],
+	default: []
+};
+const ddbArm = process.env.DDB_ARM ?? 'fill';
+if (!(ddbArm in DDB_ARMS)) {
+	throw new Error(`DDB_ARM must be one of ${Object.keys(DDB_ARMS).join(', ')}; got ${ddbArm}`);
+}
+const ddbPack = DDB_ARMS[ddbArm] ?? [];
+
 export default defineConfig({
 	test: {
 		projects: [
@@ -433,6 +463,48 @@ export default defineConfig({
 					// own constant so the two cannot drift; the margin is for the request in flight
 					// when the wait expires.
 					hookTimeout: GATE_WAIT_MS + 30_000
+				}
+			},
+			{
+				plugins: [
+					cloudflareTest({
+						remoteBindings: false,
+						wrangler: { configPath: './wrangler.jsonc' },
+						miniflare: {
+							r2Buckets: ['FILES'],
+							d1Databases: ['FLEET_DB'],
+							kvNamespaces: ['PAGE_KV', 'CONFIG_KV'],
+							bindings: {
+								PW_DIAGNOSTICS: '1',
+								KEEL: 'explicit',
+								FILL_SETTLE_MS: '0',
+								DRUPFLARE_MEASURE: process.env.DRUPFLARE_MEASURE ?? '0',
+								DRUPFLARE_PLAN_ON_DPC: process.env.DRUPFLARE_PLAN_ON_DPC ?? '0',
+								DRUPFLARE_PLAN_ROUTES: process.env.DRUPFLARE_PLAN_ROUTES ?? '0',
+								DRUPFLARE_PLAN_TIMING_N:
+									process.env.DRUPFLARE_PLAN_TIMING_N ?? '15',
+								DURABLEDB_FRAGMENT: '1',
+								...(ddbPack.length > 0 ? { DURABLEDB_PACK: ddbPack.join(',') } : {})
+							},
+							isolatedStorage: true
+						}
+					})
+				],
+				resolve: { alias: binaryAlias },
+				define: {
+					__DRUPFLARE_ABI__: JSON.stringify(abi ?? ''),
+					__DRUPFLARE_PACK_FROM_SOURCE__: JSON.stringify(
+						process.env.PACK_FROM_SOURCE === '1'
+					),
+					__DRUPFLARE_CONTRIB_FIXTURE__: JSON.stringify(
+						process.env.CONTRIB_FIXTURE === '1'
+					)
+				},
+				test: {
+					name: 'workers-packed',
+					include: ['tests/packed/**/*.spec.ts'],
+					maxWorkers: workerLanes(),
+					testTimeout: 30000
 				}
 			}
 		],

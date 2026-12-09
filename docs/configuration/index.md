@@ -235,6 +235,30 @@ Every variable and binding on the configuration pages, once each.
 | `AI`                            | none                                          | [Integrations](integrations/index.md)                    |
 | `AI_MODELS`                     | four model ids                                | [Integrations](integrations/index.md)                    |
 | `OIDC_CLIENT_SECRET`            | binding                                       | [Integrations](integrations/index.md)                    |
+| `DURABLEDB_FRAGMENT`            | off                                           | [Configuration](index.md#packed-storage)                 |
+| `DURABLEDB_NATIVE_PREFIX`       | `cfw_`                                        | [Configuration](index.md#packed-storage)                 |
+| `DURABLEDB_PACK`                | none                                          | [Configuration](index.md#packed-storage)                 |
+| `DURABLEDB_SNAPSHOT`            | none                                          | [Configuration](index.md#packed-storage)                 |
+
+## Packed storage
+
+These four variables control the durabledb packed mode, which stores most Drupal tables as BLOB pages in a
+bundled SQLite engine. Packed mode is opt-in. It is off by default, and the Worker must set the
+`nodejs_compat` compatibility flag (already set in `wrangler.jsonc`).
+
+- `DURABLEDB_FRAGMENT`: `1` packs the tables selected below on the next construction of each Durable Object.
+  `shadow` answers from native and checks the packed engine against it in memory. Unset or `0` reverts a
+  converted site to native rows.
+- `DURABLEDB_NATIVE_PREFIX`: tables whose names start with this prefix stay native. Every other table packs.
+  The default keeps the worker's own `cfw_` tables native.
+- `DURABLEDB_PACK`: a comma list of host tables to pack even when they match the native prefix. Entries are
+  exact names or `prefix*` patterns. A malformed list throws at construction, and `__ddb_*` cannot be listed.
+- `DURABLEDB_SNAPSHOT`: an R2 bucket binding. Before a forward conversion, the object streams a SQL dump of its
+  native tables to `durabledb/<id>/forward-2.sql` in that bucket.
+
+Packed rows bill at the flush, not at the statement, so `rowsWritten` on a single statement reads 0. The
+worker's daily rows meter reads the flush. See the [durabledb technical report](https://github.com/drupflare/durabledb)
+for the measurements and the open limits.
 
 ## Bindings
 

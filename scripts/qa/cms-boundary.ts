@@ -116,6 +116,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/keel-stats.ts': 'host',
 	'src/do/keel-trace.ts': 'host',
 	'src/do/paged-stream.ts': 'host',
+	'src/do/ballast.ts': 'host',
 	'src/do/slice-budget.ts': 'host',
 	'src/do/slice-lease.ts': 'host',
 	'src/do/slice.ts': 'host',

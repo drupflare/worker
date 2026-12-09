@@ -126,7 +126,7 @@
 	"dependencies": {
 		"@drupflare/burrow": "^1.1.1",
 		"@drupflare/cartridge": "^1.0.0",
-		"@drupflare/durabledb": "^1.0.0",
+		"@drupflare/durabledb": "^1.0.1",
 		"@drupflare/spool": "^1.0.0",
 		"@drupflare/untarl": "^0.1.1",
 		"@gmitch215/folio": "^1.3.1",
@@ -138,7 +138,7 @@
 		"edgeport": "^1.1.0",
 		"fflate": "^0.8.4",
 		"fzstd": "^0.1.1",
-		"mysql2": "^3.26.1",
+		"mysql2": "^3.26.3",
 		"pg": "^8.23.1",
 		"php-wasm": "0.2.0"
 	},

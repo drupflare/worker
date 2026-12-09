@@ -5,7 +5,6 @@ import {
 	rotationPeriodDays,
 	runCost,
 	runsPerDay,
-	staleDays,
 	type Candidate
 } from '../../scripts/e2e/rotation';
 
@@ -167,11 +166,6 @@ describe('the window', () => {
 		for (const window of [7, 14, 30])
 			for (let n = 1; n <= 200; n++)
 				expect(rotationPeriodDays(n, window)).toBeLessThanOrEqual(window);
-	});
-
-	it('lapses a certification after twice the window', () => {
-		expect(staleDays()).toBe(14);
-		expect(staleDays(14)).toBe(28);
 	});
 
 	it('takes the day size from the window, so a wider window runs fewer a day', () => {

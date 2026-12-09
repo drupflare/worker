@@ -4,11 +4,16 @@
  * published history.
  *
  *   bun scripts/e2e/certify.ts --fixture=<id> --out=<dir> [--plan=free|paid] [--cpu-ms=<n>] [--anachron]
- *     [--fallback]
- *   bun scripts/e2e/certify.ts --select [--history=<file>] [--paid=true|false]
+ *     [--fallback] [--sha=<commit>]
+ *   bun scripts/e2e/certify.ts --resolve=<json> [--history=<file>]
+ *   bun scripts/e2e/certify.ts --select [--history=<file>] [--heads=<json>] [--paid=true|false]
  *   bun scripts/e2e/certify.ts --teardown --fixture=<id>
  *   bun scripts/e2e/certify.ts --aggregate --records=<dir> --history=<file> --status=<file>
- *     [--interval-days=<n>]
+ *     [--interval-days=<n>] [--heads=<json>]
+ *
+ * A fixture is certified at its upstream HEAD, resolved with `git ls-remote` (`--sha` names it
+ * instead, as the matrix does). `--resolve` writes those heads, with the committer date of each,
+ * once per run; `--select` and `--aggregate` read that file so the plan and the publish agree.
  *
  * A run deploys `cfw-e2e-cert-<id>` through the same path the deployed corpus lane uses, drives the
  * rows with `corpus/lane.ts --deployed`, always tears the worker down, and compares the account with
@@ -43,9 +48,11 @@ import {
 	failingRows,
 	freeLimitCause,
 	rowsFor,
+	standingOf,
 	statusFile,
 	type CertRecord,
-	type CertRow
+	type CertRow,
+	type Standing
 } from './certification';
 import { deployArgs } from './corpus/deploy';
 import { anachronDir, type Compatibility, type Corpus } from './corpus/lane';
@@ -66,6 +73,7 @@ import {
 	type Candidate,
 	type RotationConfig
 } from './rotation';
+import { resolveHeads, shaEnv, type Upstream } from './upstream';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 
@@ -221,6 +229,8 @@ async function certify(args: string[]): Promise<number> {
 	const repo = corpus.repos.find((r) => r.id === fixture);
 	if (!repo) throw new Error(`no fixture ${fixture} in config/corpus.yml`);
 	const listed = rowsFor(corpus.rows, repo);
+	const sha = flag(args, 'sha') ?? (await resolveHeads([repo]))[fixture]!.head;
+	process.env[shaEnv(fixture)] = sha;
 	const anachron = args.includes('--anachron');
 	// a paid worker can raise the per-request CPU ceiling past the 30 s default, up to 300,000 ms
 	const cpuMs = plan === 'paid' ? Number(flag(args, 'cpu-ms') ?? 0) : 0;
@@ -295,7 +305,7 @@ async function certify(args: string[]): Promise<number> {
 			const got = existsSync(file)
 				? (JSON.parse(readFileSync(file, 'utf8')) as Compatibility).repos[fixture]?.deployed
 				: undefined;
-			reached = got !== undefined && got.sha === repo.sha;
+			reached = got !== undefined && got.sha === sha;
 			if (existsSync(nativeDb))
 				skipped = nativeNotes(
 					join(nativeRoot(), nativeFixtureOf(repo)),
@@ -331,7 +341,7 @@ async function certify(args: string[]): Promise<number> {
 	const record: CertRecord = {
 		cms: 'drupal',
 		fixture,
-		sha: repo.sha,
+		sha,
 		release: releaseId(),
 		plan,
 		rows,
@@ -387,16 +397,23 @@ type CertifyConfig = RotationConfig & {
 const certifyConfig = (): CertifyConfig =>
 	parse(readFileSync(join(ROOT, 'config', 'corpus-certify.yml'), 'utf8')) as CertifyConfig;
 
-/** the fixtures today's run certifies, with their job timeouts, and the days one rotation takes */
+/**
+ * The fixtures today's run certifies, with their job timeouts, the commit each one runs at, and the days
+ * one rotation takes. A fixture Certified at its HEAD is left out, and so is one with no HEAD. Demoted
+ * fixtures run first, then the not yet certified, then those with a newer commit, newest push first.
+ */
 export function selectDay(
 	cfg: CertifyConfig,
 	history: readonly CertRecord[],
 	rows: readonly string[],
+	heads: Record<string, Upstream>,
 	allowPaid = false,
-	windowDays = WINDOW_DAYS
+	windowDays = WINDOW_DAYS,
+	standing: (fixture: string, head: string) => Standing = () => 'new'
 ): {
 	include: {
 		fixture: string;
+		sha: string;
 		timeout: number;
 		plan: string;
 		fallback: boolean;
@@ -406,24 +423,31 @@ export function selectDay(
 } {
 	const paid = new Set(cfg.paidFixtures ?? []);
 	const candidates: Candidate[] = cfg.fixtures
-		.filter((id) => allowPaid || !paid.has(id))
-		.map((id) => {
+		.filter((id) => heads[id] !== undefined && (allowPaid || !paid.has(id)))
+		.flatMap((id): Candidate[] => {
+			const st = standing(id, heads[id]!.head);
+			if (st === 'current') return [];
 			const runs = history
 				.filter((r) => r.fixture === id)
 				.sort((a, b) => Date.parse(b.at ?? b.date) - Date.parse(a.at ?? a.date));
 			const last = runs[0];
 			const firstPass = runs.findIndex((r) => failingRows(r, rows).length === 0);
-			return {
-				id,
-				cost: runCost(cfg, id),
-				...(last
-					? {
-							lastRun: last.date,
-							lastPassed: failingRows(last, rows).length === 0,
-							failedRuns: firstPass === -1 ? runs.length : firstPass
-						}
-					: {})
-			};
+			const pushedAt = heads[id]!.pushed_at;
+			return [
+				{
+					id,
+					cost: runCost(cfg, id),
+					tier: TIER[st],
+					...(pushedAt ? { pushedAt } : {}),
+					...(last
+						? {
+								lastRun: last.date,
+								lastPassed: failingRows(last, rows).length === 0,
+								failedRuns: firstPass === -1 ? runs.length : firstPass
+							}
+						: {})
+				}
+			];
 		});
 	const periodDays = rotationPeriodDays(cfg.fixtures.length, windowDays);
 	const day = planDay(candidates, dayBudget(cfg), windowDays);
@@ -435,6 +459,7 @@ export function selectDay(
 		const fallback = allowPaid && !paid.has(fixture);
 		return {
 			fixture,
+			sha: heads[fixture]!.head,
 			timeout: (cfg.profileFixtures.includes(fixture) ? 150 : 90) * (fallback ? 2 : 1),
 			plan: paid.has(fixture) ? 'paid' : 'free',
 			fallback,
@@ -444,20 +469,60 @@ export function selectDay(
 	return { include, periodDays };
 }
 
-function select(args: string[]): void {
-	const historyPath = flag(args, 'history');
-	const history =
-		historyPath && existsSync(historyPath)
-			? (JSON.parse(readFileSync(historyPath, 'utf8')) as CertRecord[])
-			: [];
+const TIER: Record<Exclude<Standing, 'current'>, 1 | 2 | 3> = { demoted: 1, new: 2, moved: 3 };
+
+/** the run history a file holds, or none when the file is absent */
+function loadHistory(path: string | undefined): CertRecord[] {
+	return path && existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as CertRecord[]) : [];
+}
+
+/** the repositories a head resolution covers: the pool, and every fixture with a run */
+const wanted = (
+	corpus: Corpus,
+	cfg: CertifyConfig,
+	history: readonly CertRecord[]
+): Corpus['repos'] =>
+	corpus.repos.filter(
+		(r) => cfg.fixtures.includes(r.id) || history.some((h) => h.fixture === r.id)
+	);
+
+/** writes the upstream HEAD of every fixture the plan and the aggregate read, so both agree on one HEAD */
+async function resolve(args: string[]): Promise<void> {
+	const out = flag(args, 'resolve')!;
+	const history = loadHistory(flag(args, 'history'));
+	const heads = await resolveHeads(wanted(corpusOf(), certifyConfig(), history));
+	writeFileSync(out, `${JSON.stringify(heads, null, '\t')}\n`);
+}
+
+async function select(args: string[]): Promise<void> {
+	const history = loadHistory(flag(args, 'history'));
 	const cfg = certifyConfig();
+	const corpus = corpusOf();
 	const windowDays = Number(flag(args, 'window')) || WINDOW_DAYS;
+	const now = new Date().toISOString().slice(0, 10);
+	const intervalDays = rotationPeriodDays(cfg.fixtures.length, windowDays);
+	const headsPath = flag(args, 'heads');
+	const heads: Record<string, Upstream> = headsPath
+		? JSON.parse(readFileSync(headsPath, 'utf8'))
+		: await resolveHeads(wanted(corpus, cfg, history));
+	const standing = (fixture: string, head: string): Standing => {
+		const repo = corpus.repos.find((r) => r.id === fixture);
+		return repo
+			? standingOf(
+					history,
+					{ fixture, rows: rowsFor(corpus.rows, repo), now, intervalDays },
+					head
+				)
+			: 'new';
+	};
 	const day = selectDay(
 		cfg,
 		history,
-		corpusOf().rows,
+		corpus.rows,
+		heads,
 		flag(args, 'paid') !== 'false',
-		windowDays
+		windowDays,
+		standing
 	);
 	console.log(JSON.stringify(day));
 	if (process.env['GITHUB_OUTPUT'])
@@ -474,7 +539,7 @@ export const isRecord = (value: unknown): value is CertRecord => {
 	return typeof r?.fixture === 'string' && typeof r.rows === 'object' && r.rows !== null;
 };
 
-function aggregate(args: string[]): void {
+async function aggregate(args: string[]): Promise<void> {
 	const records = flag(args, 'records');
 	const historyPath = flag(args, 'history');
 	const statusPath = flag(args, 'status');
@@ -493,13 +558,23 @@ function aggregate(args: string[]): void {
 		? (JSON.parse(readFileSync(historyPath, 'utf8')) as unknown[]).filter(isRecord)
 		: [];
 	const merged = appendRecords(history, added);
+	const corpus = corpusOf();
+	const headsPath = flag(args, 'heads');
+	const upstream: Record<string, Upstream> = headsPath
+		? JSON.parse(readFileSync(headsPath, 'utf8'))
+		: await resolveHeads(wanted(corpus, cfg, merged));
+	const unresolved = corpus.repos
+		.filter((r) => merged.some((m) => m.fixture === r.id) && !upstream[r.id])
+		.map((r) => r.id);
+	if (unresolved.length > 0)
+		throw new Error(`no upstream HEAD for ${unresolved.join(', ')}; the status is not written`);
 	writeFileSync(historyPath, `${JSON.stringify(merged)}\n`);
 	const status = statusFile(
 		merged,
-		corpusOf(),
+		corpus,
 		new Date().toISOString().slice(0, 10),
 		interval,
-		windowDays
+		upstream
 	);
 	writeFileSync(statusPath, `${JSON.stringify(status, null, '\t')}\n`);
 	console.log(
@@ -510,8 +585,9 @@ function aggregate(args: string[]): void {
 if (import.meta.main) {
 	const args = process.argv.slice(2);
 	const fixture = flag(args, 'fixture');
-	if (args.includes('--aggregate')) aggregate(args);
-	else if (args.includes('--select')) select(args);
+	if (args.includes('--aggregate')) await aggregate(args);
+	else if (args.includes('--select')) await select(args);
+	else if (flag(args, 'resolve')) await resolve(args);
 	else if (args.includes('--teardown') && fixture) await teardownByName(certName(fixture), ROOT);
 	else process.exit(await certify(args));
 }

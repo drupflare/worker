@@ -56,13 +56,24 @@ jobs:
             echo "::error::the history fetch answered $code"
             exit 1
           fi
+      - name: Resolve the Upstream Heads
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun scripts/e2e/certify.ts --resolve=upstream-heads.json --history=history.json
       - name: Pick Today's Fixtures
         id: pick
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           PAID_INPUT: ${{ inputs.certify_paid }}
           PAID_VAR: ${{ vars.CERTIFY_PAID }}
           CERTIFY_WINDOW: ${{ inputs.window_days || vars.CERTIFY_WINDOW_DAYS || '7' }}
-        run: bun scripts/e2e/certify.ts --select --history=history.json --paid="${PAID_INPUT:-${PAID_VAR:-true}}" --window="$CERTIFY_WINDOW"
+        run: bun scripts/e2e/certify.ts --select --history=history.json --heads=upstream-heads.json --paid="${PAID_INPUT:-${PAID_VAR:-true}}" --window="$CERTIFY_WINDOW"
+      - name: Share the Upstream Heads
+        uses: actions/upload-artifact@v7
+        with:
+          name: upstream-heads
+          path: upstream-heads.json
+          retention-days: 14
 
   certify:
     name: Certify ${{ matrix.fixture }} on ${{ matrix.plan }}
@@ -155,7 +166,7 @@ jobs:
           DRANGLER: ${{ github.workspace }}/.siblings/drangler/src/cli.ts
         run: |
           code=0
-          bun scripts/e2e/certify.ts --fixture=${{ matrix.fixture }} --out=certified-records --plan=free ${{ matrix.anachron && '--anachron' || '' }} ${{ matrix.fallback && '--fallback' || '' }} || code=$?
+          bun scripts/e2e/certify.ts --fixture=${{ matrix.fixture }} --sha=${{ matrix.sha }} --out=certified-records --plan=free ${{ matrix.anachron && '--anachron' || '' }} ${{ matrix.fallback && '--fallback' || '' }} || code=$?
           if [ "$code" = 4 ]; then
             echo "::warning::${{ matrix.fixture }} hit a free plan limit, so it runs again on paid"
             echo "limited=true" >> "$GITHUB_OUTPUT"
@@ -180,7 +191,7 @@ jobs:
           DRANGLER: ${{ github.workspace }}/.siblings/drangler/src/cli.ts
         run: |
           code=0
-          bun scripts/e2e/certify.ts --fixture=${{ matrix.fixture }} --out=certified-records/paid --plan=paid --cpu-ms=300000 ${{ matrix.anachron && '--anachron' || '' }} || code=$?
+          bun scripts/e2e/certify.ts --fixture=${{ matrix.fixture }} --sha=${{ matrix.sha }} --out=certified-records/paid --plan=paid --cpu-ms=300000 ${{ matrix.anachron && '--anachron' || '' }} || code=$?
           if [ "$code" = 3 ]; then
             echo "::warning::the account had no budget left for ${{ matrix.fixture }}, so no record was written"
           elif [ "$code" != 0 ]; then
@@ -231,6 +242,11 @@ jobs:
           pattern: certify-*
           path: certified-records
           merge-multiple: true
+      - name: Download the Upstream Heads
+        uses: actions/download-artifact@v8
+        with:
+          name: upstream-heads
+          path: upstream
       - name: Fetch the History
         run: |
           set -e
@@ -242,7 +258,7 @@ jobs:
             exit 1
           fi
       - name: Fold the Records
-        run: bun scripts/e2e/certify.ts --aggregate --records=certified-records --history=history.json --status=status.json --window=${{ needs.plan-certify.outputs.window }}
+        run: bun scripts/e2e/certify.ts --aggregate --records=certified-records --history=history.json --status=status.json --heads=upstream/upstream-heads.json --window=${{ needs.plan-certify.outputs.window }}
       - name: Attest the Status
         uses: actions/attest-build-provenance@v4
         with:
@@ -262,3 +278,32 @@ jobs:
             echo
             node -e "const s=require('./status.json');for(const [id,f] of Object.entries(s.fixtures))console.log('- '+id+': '+f.state)" || echo "- no status file was written"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  notify-certify-failures:
+    name: Comment the Certification Failures
+    needs: [certify, publish-certified]
+    if: ${{ always() && !cancelled() && needs.certify.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 'latest'
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+      - name: Download the Records
+        uses: actions/download-artifact@v8
+        with:
+          pattern: certify-*
+          path: certified-records
+          merge-multiple: true
+      - name: Comment on the Commit
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun scripts/e2e/certify-notify.ts --records=certified-records --repo=${{ github.repository }} --sha=${{ github.sha }} --run-url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

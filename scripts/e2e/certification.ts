@@ -1,6 +1,6 @@
 import { DAILY_ROWS_QUOTA } from '../../src/ops/meters/auth-budget';
 import { classifyLimit } from '../../src/ops/meters/platform-limits';
-import { staleDays } from './rotation';
+import type { Upstream } from './upstream';
 
 /** one capability row as a lane records it */
 export type CertRow = { state: string; note?: string };
@@ -87,7 +87,7 @@ export type CertStatus = {
 	release: string;
 	plan: string;
 	date: string;
-	/** the day the evidence stops counting: the latest run plus two intervals */
+	/** the date of the latest passing run; no longer a lapse date, kept for older readers */
 	expires: string;
 	/** when the latest run finished, an ISO 8601 timestamp in UTC */
 	at: string;
@@ -98,6 +98,17 @@ export type CertStatus = {
 	anachron?: string;
 	/** rows that did not pass in the latest run */
 	failing: string[];
+	/** the upstream HEAD at aggregation; absent in a status written before the upstream fields existed */
+	head?: string;
+	/** the default branch name, when HEAD is on one */
+	branch?: string;
+	/** the latest stable release tag and the commit it names */
+	tag?: string;
+	tag_commit?: string;
+	/** the newest commit that held Certified; equals `head` while HEAD is certified */
+	last_certified_by?: string;
+	/** when the run that certified `last_certified_by` finished, `YYYY-MM-DD` */
+	last_certified_date?: string;
 };
 
 /** the published status file */
@@ -183,105 +194,128 @@ export function addDays(date: string, days: number): string {
 /**
  * Applies the Certified rule to one fixture's history.
  *
- * A fixture earns Certified the first time it has three consecutive deployed runs on one plan, at the
- * pinned commit, that passed every row. After that it keeps Certified while at least three of its
- * newest four runs passed and the newest run passed (see `holds`). A blip therefore shows Deployed
- * until the next pass brings the window back, and a failure that repeats does not come back until it
- * leaves the window. It also drops when no run has passed for twice the window, and then has to earn
- * the three straight passes again. A
- * fixture that ever passed at the pin is Deployed, and one that never did has no state. The plan
- * reported is the cheapest on which the fixture is Certified, free before paid; a pass on one plan
- * is not evidence on another. A run at another commit is not evidence for the pin.
+ * A fixture earns Certified the first time it has three consecutive deployed runs on one plan, at one
+ * commit, that passed every row. After that it keeps Certified while at least three of its newest four
+ * runs passed and the newest run passed (see `holds`). A blip therefore shows Deployed until the next
+ * pass brings the window back, and a failure that repeats does not come back until it leaves the
+ * window. The runs of every commit form one sequence, so a new commit neither resets the streak nor
+ * drops Certified; the status then names the newest passing run's commit in `last_certified_by`. A
+ * fixture that ever passed is Deployed, and one that never did has no state. The plan reported is the
+ * cheapest on which the fixture is Certified, free before paid; a pass on one plan is not evidence on
+ * another.
  */
 export function certificationState(history: readonly CertRecord[], opts: JudgeOptions): CertStatus {
-	const free = stateOn(history, opts, 'free');
-	if (free.state === 'certified') return free;
-	const paid = stateOn(history, opts, 'paid');
-	if (paid.state === 'certified') return paid;
-	return free.state === 'none' && paid.state !== 'none' ? paid : free;
+	return judgeFixture(history, opts).status;
 }
+
+/** the judgement of one fixture, and whether it ever earned Certified on any plan */
+function judgeFixture(
+	history: readonly CertRecord[],
+	opts: JudgeOptions
+): { status: CertStatus; earned: boolean } {
+	const free = stateOn(history, opts, 'free');
+	const paid = stateOn(history, opts, 'paid');
+	const earned = free.earned || paid.earned;
+	if (free.status.state === 'certified') return { status: free.status, earned };
+	if (paid.status.state === 'certified') return { status: paid.status, earned };
+	const pick =
+		free.status.state === 'none' && paid.status.state !== 'none' ? paid.status : free.status;
+	return { status: pick, earned };
+}
+
+/**
+ * Where a fixture stands for selection: `demoted` when it earned Certified and no longer holds it,
+ * `new` when it never did, `moved` when it holds Certified but its newest run is not at `head`, and
+ * `current` when it holds Certified at `head`.
+ */
+export function standingOf(
+	history: readonly CertRecord[],
+	opts: Omit<JudgeOptions, 'sha'>,
+	head: string
+): Standing {
+	const { status, earned } = judgeFixture(history, opts);
+	if (status.state === 'certified') return status.sha === head ? 'current' : 'moved';
+	return earned ? 'demoted' : 'new';
+}
+
+/** where a fixture stands for selection; `current` is never picked */
+export type Standing = 'demoted' | 'new' | 'moved' | 'current';
 
 /** what a judgement needs besides the history */
 export type JudgeOptions = {
 	fixture: string;
-	sha: string;
 	rows: readonly string[];
 	now: string;
 	/** the rotation period in days, which the status file states */
 	intervalDays: number;
-	/** the window the pool is covered within; a Certified fixture lapses after twice this many days */
-	windowDays?: number;
 };
 
-/** the rule on one plan: replays the runs oldest first, because earning and losing the badge is a sequence */
-function stateOn(history: readonly CertRecord[], opts: JudgeOptions, plan: string): CertStatus {
-	const STALE_DAYS = staleDays(opts.windowDays);
+/**
+ * The rule on one plan over every commit the fixture ran at. The runs replay oldest first as one
+ * sequence, so a change of commit neither resets the streak nor drops Certified.
+ */
+function stateOn(
+	history: readonly CertRecord[],
+	opts: JudgeOptions,
+	plan: string
+): { status: CertStatus; earned: boolean } {
 	const own = history
-		.filter(
-			(r) =>
-				r.fixture === opts.fixture && r.sha === opts.sha && r.plan === plan && !r.experiment
-		)
+		.filter((r) => r.fixture === opts.fixture && r.plan === plan && !r.experiment)
 		.sort((a, b) => whenOf(a) - whenOf(b));
 	const latest = own.at(-1);
 	if (!latest) {
 		return {
-			cms: 'drupal',
-			state: 'none',
-			sha: opts.sha,
-			release: '',
-			plan,
-			date: '',
-			at: '',
-			source: 'manual',
-			expires: '',
-			streak: 0,
-			failing: []
+			status: {
+				cms: 'drupal',
+				state: 'none',
+				sha: '',
+				release: '',
+				plan,
+				date: '',
+				at: '',
+				source: 'manual',
+				expires: '',
+				streak: 0,
+				failing: []
+			},
+			earned: false
 		};
 	}
 	let streak = 0;
 	let earned = false;
 	let lastPass: string | undefined;
-	let window: CertRecord[] = [];
-	const lapsed = (date: string) =>
-		lastPass !== undefined && Date.parse(date) - Date.parse(lastPass) > STALE_DAYS * DAY_MS;
+	let lastEarned: CertRecord | undefined;
 	for (const r of own) {
-		if (earned && lapsed(r.date)) {
-			earned = false;
-			streak = 0;
-			window = [];
-		}
-		window = [...window, r].slice(-KEEP_WINDOW);
 		if (recordPassed(r, opts.rows)) {
 			streak++;
 			lastPass = r.date;
 			if (streak >= REQUIRED_STREAK) earned = true;
+			if (earned) lastEarned = r;
 		} else {
 			streak = 0;
 		}
 	}
-	if (
-		earned &&
-		lastPass !== undefined &&
-		Date.parse(opts.now) - Date.parse(lastPass) > STALE_DAYS * DAY_MS
-	) {
-		earned = false;
-		streak = 0;
-	}
-	const certified = earned && holds(window, opts.rows);
+	const certified = earned && holds(own.slice(-KEEP_WINDOW), opts.rows);
 	const state = certified ? 'certified' : lastPass !== undefined ? 'deployed' : 'none';
 	return {
-		cms: latest.cms,
-		state,
-		sha: latest.sha,
-		release: latest.release,
-		plan: latest.plan,
-		date: latest.date,
-		at: latest.at ?? `${latest.date}T00:00:00Z`,
-		source: latest.trigger === 'schedule' ? 'scheduled' : 'manual',
-		expires: lastPass === undefined ? '' : addDays(lastPass, STALE_DAYS),
-		streak,
-		...(latest.anachron ? { anachron: latest.anachron } : {}),
-		failing: failingRows(latest, opts.rows)
+		status: {
+			cms: latest.cms,
+			state,
+			sha: latest.sha,
+			release: latest.release,
+			plan: latest.plan,
+			date: latest.date,
+			at: latest.at ?? `${latest.date}T00:00:00Z`,
+			source: latest.trigger === 'schedule' ? 'scheduled' : 'manual',
+			expires: lastPass ?? '',
+			streak,
+			...(latest.anachron ? { anachron: latest.anachron } : {}),
+			failing: failingRows(latest, opts.rows),
+			...(lastEarned
+				? { last_certified_by: lastEarned.sha, last_certified_date: lastEarned.date }
+				: {})
+		},
+		earned
 	};
 }
 
@@ -302,28 +336,38 @@ export function appendRecords(
 	});
 }
 
-/** the status file for every fixture the corpus pins that has a record */
+/** the status file for every fixture that has a record, with the upstream HEAD when one is given */
 export function statusFile(
 	history: readonly CertRecord[],
 	corpus: {
 		rows: readonly string[];
-		repos: readonly { id: string; sha: string; not_verifiable?: Record<string, string> }[];
+		repos: readonly { id: string; not_verifiable?: Record<string, string> }[];
 	},
 	now: string,
 	intervalDays: number,
-	windowDays?: number
+	upstream?: Record<string, Upstream>
 ): StatusFile {
 	const fixtures: Record<string, CertStatus> = {};
 	for (const repo of corpus.repos) {
 		if (!history.some((r) => r.fixture === repo.id)) continue;
-		fixtures[repo.id] = certificationState(history, {
+		const judged = certificationState(history, {
 			fixture: repo.id,
-			sha: repo.sha,
 			rows: rowsFor(corpus.rows, repo),
 			now,
-			intervalDays,
-			...(windowDays === undefined ? {} : { windowDays })
+			intervalDays
 		});
+		const up = upstream?.[repo.id];
+		fixtures[repo.id] = up ? withUpstream(judged, up) : judged;
 	}
 	return { generated: now, intervalDays, fixtures };
+}
+
+/** a judgement with the upstream HEAD, branch and release tag it was made against */
+export function withUpstream(status: CertStatus, up: Upstream): CertStatus {
+	return {
+		...status,
+		head: up.head,
+		...(up.branch ? { branch: up.branch } : {}),
+		...(up.tag ? { tag: up.tag, tag_commit: up.tag_commit } : {})
+	};
 }

@@ -9,6 +9,10 @@ export type Candidate = {
 	failedRuns?: number;
 	/** the rows one deployed run is expected to write */
 	cost: number;
+	/** 1 demoted, 2 not yet certified (the default), 3 certified with a newer upstream commit */
+	tier?: 1 | 2 | 3;
+	/** the committer date of the upstream HEAD, for tier 3: the newest pushed runs first */
+	pushedAt?: string;
 };
 
 /** days the whole pool is covered within, unless the workflow input says otherwise */
@@ -22,15 +26,14 @@ export const runsPerDay = (n: number, windowDays = WINDOW_DAYS): number =>
 export const rotationPeriodDays = (n: number, windowDays = WINDOW_DAYS): number =>
 	n <= 0 ? 0 : Math.min(windowDays, n / runsPerDay(n, windowDays));
 
-/** days with no passing run after which a Certified fixture drops to Deployed */
-export const staleDays = (windowDays = WINDOW_DAYS): number => 2 * windowDays;
-
 /** what one day's plan decided, and whether the budget cut it below the pool's cap */
 export type DayPlan = { ids: string[]; cap: number; loweredByBudget: boolean };
 
 /**
- * The fixtures one day's run certifies: one that failed once first so it is retried the next day,
- * then one never run, then the least recently run, up to `runsPerDay` of the pool. A fixture that
+ * The fixtures one day's run certifies, by tier: demoted fixtures, then not-yet-certified ones, then
+ * certified ones with a newer upstream commit, newest push first. Within the first two, one that failed
+ * once goes first so it is retried the next day, then one never run, then the least recently run. Up to
+ * `runsPerDay` of the pool. A fixture that
  * failed twice in a row is a defect and not a blip, so it goes back to rotating by its last run and
  * cannot hold a slot every day. The row budget can lower the count, and the plan then says so; the
  * first pick is always taken so nothing starves.
@@ -43,9 +46,17 @@ export function planDay(
 	const cap = Math.min(runsPerDay(candidates.length, windowDays), candidates.length);
 	const retry = (c: Candidate) => c.lastPassed === false && (c.failedRuns ?? 1) <= 1;
 	const rank = (c: Candidate) => (c.lastRun === undefined ? 1 : retry(c) ? 0 : 2);
+	const tierOf = (c: Candidate) => c.tier ?? 2;
+	const newerPushFirst = (a: Candidate, b: Candidate) => {
+		if (a.pushedAt === b.pushedAt) return 0;
+		if (a.pushedAt === undefined) return 1;
+		if (b.pushedAt === undefined) return -1;
+		return b.pushedAt.localeCompare(a.pushedAt);
+	};
 	const order = [...candidates].sort(
 		(a, b) =>
-			rank(a) - rank(b) ||
+			tierOf(a) - tierOf(b) ||
+			(tierOf(a) === 3 ? newerPushFirst(a, b) : rank(a) - rank(b)) ||
 			Date.parse(a.lastRun ?? '1970-01-01') - Date.parse(b.lastRun ?? '1970-01-01') ||
 			a.id.localeCompare(b.id)
 	);

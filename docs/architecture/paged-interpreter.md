@@ -1,6 +1,6 @@
 # Keel
 
-Keel is the memory mechanism for work that needs more memory than one isolate holds. It is a set of parts that share one idea: the interpreter's memory is bounded by a size the worker chooses, and what does not fit goes to the object's SQLite instead of resetting the isolate. Every part is off by default. A worker carries the paged interpreter only when built from `wrangler.paged.jsonc`.
+Keel is the memory mechanism for work that needs more memory than one isolate holds. It is a set of parts that share one idea: the interpreter's memory is bounded by a size the worker chooses, and what does not fit goes to the object's SQLite instead of resetting the isolate. The parts are on by default and `KEEL=0` turns them off. A worker carries the paged interpreter only when built from `wrangler.paged.jsonc`; on any other build the parts are read and ignored, and a refused run answers `no-paged-arm`.
 
 Labels: measured (instrument named), derived (arithmetic from measured numbers), unknown. Local figures come from `wrangler dev`-class workerd on a laptop or on paisley-park, not from the platform. Deployed figures say so.
 

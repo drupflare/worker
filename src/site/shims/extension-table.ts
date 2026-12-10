@@ -1,13 +1,17 @@
 import { GD_MANIFEST } from '../generated/gd-manifest';
+import { MYSQLI_API } from '../generated/mysqli-api';
+import { MYSQLI_MANIFEST } from '../generated/mysqli-manifest';
 import { SODIUM_API } from '../generated/sodium-api';
 import { SODIUM_MANIFEST } from '../generated/sodium-manifest';
 import { GD_API } from './gd-surface';
 
-/** the names of an extension's API: its functions, constants and classes */
+/** the names of an extension's API: its functions, constants and classes, and the methods and properties of its classes */
 export type ApiSurface = {
 	functions: readonly string[];
 	constants: readonly string[];
 	classes: readonly string[];
+	/** `Class::method` and `Class::$property` names; a surface without them checks only the lists above */
+	members?: readonly string[];
 };
 
 /** the built-ins the stand-in replaces, removed through `disable_functions` at boot */
@@ -103,9 +107,20 @@ export function covers(manifest: ApiSurface, api: ApiSurface): boolean {
 	return (
 		has(manifest.functions, api.functions) &&
 		has(manifest.constants, api.constants) &&
-		has(manifest.classes, api.classes)
+		has(manifest.classes, api.classes) &&
+		has(manifest.members ?? [], api.members ?? [])
 	);
 }
+
+/** the mysqli surface, with its methods and properties, from the generated inventory */
+export const mysqliSurface = (
+	api: ApiSurface & { readonly members: readonly string[] }
+): ApiSurface => ({
+	functions: api.functions,
+	constants: api.constants,
+	classes: api.classes,
+	members: api.members
+});
 
 /** an extension a shim stands in for, with the API it must cover and the manifest that says it does */
 export type ShimClaim = { api: ApiSurface; manifest: ApiSurface };
@@ -113,7 +128,8 @@ export type ShimClaim = { api: ApiSurface; manifest: ApiSurface };
 /** the extensions a shim claims to cover; gd claims the tier 1 surface in `gd-surface.ts`, not all of ext-gd */
 export const SHIM_CLAIMS: Readonly<Record<string, ShimClaim>> = {
 	sodium: { api: surfaceOf(SODIUM_API), manifest: SODIUM_MANIFEST },
-	gd: { api: GD_API, manifest: GD_MANIFEST }
+	gd: { api: GD_API, manifest: GD_MANIFEST },
+	mysqli: { api: mysqliSurface(MYSQLI_API), manifest: mysqliSurface(MYSQLI_MANIFEST) }
 };
 
 /**

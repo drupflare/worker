@@ -25,6 +25,7 @@ import { CURL_FIX } from '../../site/shims/curl-fix';
 import { EXTENSIONS_FIX } from '../../site/shims/extensions-fix';
 import { ICONV_FIX } from '../../site/shims/iconv-fix';
 import { MB_FIX } from '../../site/shims/mb-fix';
+import { MYSQLI_FIX } from '../../site/shims/mysqli-fix';
 import { OPENSSL_FIX, installSign } from '../../site/shims/openssl-fix';
 import { SODIUM_FIX } from '../../site/shims/sodium/fix';
 import { installSodium } from '../../site/shims/sodium/lib';
@@ -50,6 +51,7 @@ import { forwardTo } from '../helpers';
 import { INTERPRETER_MEMORY, isolateResidency, shimGlobals, takeSpareMemory } from '../isolate';
 import { keelTrace, keelTraceOn } from '../keel-trace';
 import { installMysqlBridge } from '../mysql-bridge';
+import { installPgBridge } from '../pg-bridge';
 import { assertSessionFree } from '../slice-lease';
 import type { PhpOutputEvent, SiteBinary } from '../types';
 import {
@@ -351,6 +353,8 @@ export async function bootPhp(
 	site.installCapabilities.call(self, binary);
 	// installed for every CMS: nothing calls it from Drupal, and the tallies list it by name
 	const mysql = installTagBridge(self, binary, installMysqlBridge(self, binary));
+	// no PHP side calls it yet: the native pgsql driver is a later lane
+	installPgBridge(self, binary);
 	// ext-zlib over fflate, masked (a sync deflate is a long JS frame); installed even where
 	// zlib exists (the PHP half then defines nothing)
 	installZlib(binary as unknown as Record<string, unknown>, withMask);
@@ -521,5 +525,7 @@ export async function bootPhp(
 	await site.run(`<?php ${XMLWRITER_FIX}`);
 	// ZipArchive, finfo, Transliterator and exif, plus the degraded sleep, exec and gd names
 	await site.run(`<?php ${STANDIN_FIX}`);
+	// the mysqli classes are class_alias()ed, so they follow the autoloader the stand-ins register
+	await site.run(`<?php ${MYSQLI_FIX}`);
 	return site.php;
 }

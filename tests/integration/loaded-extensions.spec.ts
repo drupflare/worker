@@ -4,7 +4,13 @@ import {
 	PLATFORM_PHP_VERSION,
 	POLYFILLED_PLATFORM
 } from '../../src/ops/composer/packagist';
-import { EXTENSION_TABLE } from '../../src/site/shims/extension-table';
+import {
+	covers,
+	EXTENSION_TABLE,
+	extensionTable,
+	SHIM_CLAIMS,
+	type ShimClaim
+} from '../../src/site/shims/extension-table';
 import { freshSite, inObject, type ServeDo } from '../helpers/serve-do';
 
 /**
@@ -60,6 +66,23 @@ describe('the version the platform map claims', () => {
 		});
 		expect(out.version).toBe(PLATFORM_PHP_VERSION);
 	}, 900_000);
+});
+
+describe('the stand-in claims, read from the table', () => {
+	it('answers mysqli only because its manifest covers the whole API', () => {
+		const claim = SHIM_CLAIMS.mysqli as ShimClaim;
+		expect(claim, 'mysqli is claimed').toBeDefined();
+		expect(covers(claim.manifest, claim.api)).toBe(true);
+		expect(EXTENSION_TABLE.mysqli).toContain('mysqli_connect');
+		expect(EXTENSION_TABLE.pdo_mysql, 'an unclaimed extension answers nothing').toBeUndefined();
+	});
+
+	it('drops the mysqli claim when its manifest misses one function', () => {
+		const claim = SHIM_CLAIMS.mysqli as ShimClaim;
+		const short = { ...claim.manifest, functions: claim.manifest.functions.slice(1) };
+		const table = extensionTable({ mysqli: { api: claim.api, manifest: short } });
+		expect(table.mysqli).toBeUndefined();
+	});
 });
 
 describe('the extensions the shipping binary loads', () => {

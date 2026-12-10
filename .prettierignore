@@ -17,6 +17,7 @@ tests/fixtures/unicode-corpus.json
 src/ops/generated/
 src/wordpress/generated/
 src/site/generated/assets.ts
+scripts/gen/mysqli/mysqli.stub.php
 src/site/html/
 scripts/generated/
 src/ops/composer/shipped-lock.ts

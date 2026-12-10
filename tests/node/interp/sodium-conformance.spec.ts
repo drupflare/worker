@@ -35,9 +35,9 @@ const native = nativePhp() !== undefined;
 describe('the declared extension table', () => {
 	const api = surfaceOf(SODIUM_API);
 
-	it('answers true for sodium only because the manifest covers the whole API', () => {
+	it('answers true only for the claims whose manifest covers the whole API', () => {
 		expect(covers(SODIUM_MANIFEST, api)).toBe(true);
-		expect(Object.keys(EXTENSION_TABLE)).toEqual(['sodium', 'gd']);
+		expect(Object.keys(EXTENSION_TABLE)).toEqual(['sodium', 'gd', 'mysqli']);
 		expect(EXTENSION_TABLE['sodium']).toEqual(SODIUM_API.functions.map((f) => f.name));
 	});
 

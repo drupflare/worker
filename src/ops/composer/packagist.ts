@@ -134,7 +134,9 @@ export const STANDIN_PLATFORM: PlatformVersions = {
 	'ext-fileinfo': PLATFORM_PHP_VERSION,
 	'ext-xmlwriter': PLATFORM_PHP_VERSION,
 	// the whole ext-sodium API, held by the conformance gate; `extension_loaded('sodium')` is true
-	'ext-sodium': PLATFORM_PHP_VERSION
+	'ext-sodium': PLATFORM_PHP_VERSION,
+	// the mysqli surface over the MySQL bridge, held by the manifest gate in scripts/gen/mysqli
+	'ext-mysqli': PLATFORM_PHP_VERSION
 };
 
 /** everything a requirement can resolve against; the split is what the verdict reports */

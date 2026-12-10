@@ -104,6 +104,16 @@ for (const file of files) {
 			)
 		].map((d) => d[1] as string)
 	);
+	// an imported binding shadows the export of the same name, as a local declaration does
+	for (const m of text.matchAll(/^import\s+[^;]*?\{([^}]*)\}\s*from/gm)) {
+		for (const spec of (m[1] as string).split(',')) {
+			const name = spec
+				.trim()
+				.split(/\s+as\s+/)
+				.pop();
+			if (name) localFns.add(name);
+		}
+	}
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i] as string;
 		for (const m of line.matchAll(/\bawait\s+([A-Za-z0-9_$]+)\s*\(/g)) {

@@ -3,7 +3,7 @@
 	"name": "@drupflare/worker",
 	"version": "1.1.0",
 	"schema": {
-		"version": 7,
+		"version": 8,
 		"accepts": 7
 	},
 	"type": "module",
@@ -57,6 +57,9 @@
 		"gen:sodium-api": "bun scripts/gen/sodium/api.ts",
 		"gen:sodium-api:check": "bun scripts/gen/sodium/api.ts --check",
 		"gen:sodium-manifest": "bun scripts/gen/sodium/manifest.ts",
+		"gen:mysqli": "bun scripts/gen/mysqli/surface.ts",
+		"gen:mysqli:check": "bun scripts/gen/mysqli/surface.ts --check",
+		"gen:mysqli-manifest": "bun scripts/gen/mysqli/manifest.ts",
 		"gen:assets": "bun scripts/gen/assets.ts",
 		"gen:assets:check": "bun scripts/gen/assets.ts --check",
 		"gen:core-pack": "bun scripts/gen/core-pack.ts",

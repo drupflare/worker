@@ -2,6 +2,7 @@ import { gzipSync, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { changeModuleFiles } from '../../../../src/do/module-files';
 import { install as installRoute } from '../../../../src/do/routes/packages';
+import { underLibraryRoot } from '../../../../src/ops/composer/library-root';
 import {
 	ANACHRON_PACKAGE_NAME,
 	asksForBranch,
@@ -1725,5 +1726,15 @@ describe('installing a module whose classes override typed core methods', () => 
 				path
 			).toBe(source);
 		}
+	});
+});
+
+describe('the library roots', () => {
+	it('holds the libraries, profile libraries and site libraries, and nothing inside a module', () => {
+		expect(underLibraryRoot('libraries/l/a.js')).toBe(true);
+		expect(underLibraryRoot('profiles/p/libraries/l/a.js')).toBe(true);
+		expect(underLibraryRoot('sites/default/libraries/l/a.js')).toBe(true);
+		expect(underLibraryRoot('modules/custom/x/libraries/l/a.js')).toBe(false);
+		expect(underLibraryRoot('profiles/p/modules/x/a.txt')).toBe(false);
 	});
 });

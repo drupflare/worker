@@ -388,6 +388,55 @@ describe('a revision may carry binary files and keep the ones it does not name',
 		expect(seen.bytes).toEqual({ bytes: LOGO.length });
 	}, 900_000);
 
+	it('delivers a library package to PHP and to the front worker under the path Drupal searches', async () => {
+		const LIBRARY = 'profiles/panopoly/libraries/demo';
+		const PHP = '<?php\nclass DemoClient {}\n';
+		const seen = await inObject(freshSite(), async (site: ServeDo) => {
+			const call = modify(site, await ownerToken(site));
+			const hash = await sha256Bytes(LOGO);
+			const phpHash = await sha256(PHP);
+			const blobs = await call(
+				'blobs',
+				{ package: 'lib_panopoly_demo' },
+				{
+					blobs: [
+						{ hash, source: toBase64(LOGO), encoding: 'base64' },
+						{ hash: phpHash, source: PHP }
+					]
+				}
+			);
+			const commit = await call(
+				'commit',
+				{ package: 'lib_panopoly_demo', label: 'library', origin: '/local' },
+				{
+					files: [
+						{ path: `${LIBRARY}/pixel.png`, hash },
+						{ path: `${LIBRARY}/Client.php`, hash: phpHash }
+					]
+				}
+			);
+			site.php = undefined;
+			const read = (await site.runJson(
+				`<?php echo json_encode(['exists' => file_exists('/drupal/${LIBRARY}/pixel.png'), 'php' => file_exists('/drupal/${LIBRARY}/Client.php'), 'b64' => base64_encode(file_get_contents('/drupal/${LIBRARY}/pixel.png'))]);`
+			)) as { exists: boolean; php: boolean; b64: string };
+			const asset = await site.fetch(
+				new Request(
+					`${ORIGIN}/__moduleasset?path=${encodeURIComponent(`${LIBRARY}/pixel.png`)}`
+				)
+			);
+			return {
+				blobs,
+				commit,
+				read,
+				served: new Uint8Array(await asset.arrayBuffer())
+			};
+		});
+		expect(seen.blobs.body).toMatchObject({ stored: 2, rejected: [] });
+		expect(seen.commit.body).toMatchObject({ ok: true, applied: true });
+		expect(seen.read).toEqual({ exists: true, php: true, b64: toBase64(LOGO) });
+		expect([...seen.served]).toEqual([...LOGO]);
+	}, 900_000);
+
 	it('refuses base64 whose bytes do not match the hash over the wire', async () => {
 		const seen = await inObject(freshSite(), async (site: ServeDo) => {
 			const call = modify(site, await ownerToken(site));

@@ -1,6 +1,7 @@
 import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { normaliseUri } from '../../../src/db/file-store';
+import { LIBRARY_KEEP, LIBRARY_ROOT } from '../../../src/ops/composer/library-root';
 import { transformPath, type Transform } from '../../../src/ops/image/transform';
 import worker, { moduleAssetPath, publicFileUri } from '../../../src/site';
 import { druplicon } from '../../fixtures/png';
@@ -358,6 +359,48 @@ describe('a delivered module asset is served by the front worker', () => {
 			'modules/custom/probe/img/logo.png',
 			'themes/custom/t/fonts/a.woff2'
 		]);
+	});
+
+	// a cookie keeps these out of the spool, which decorates an anonymous text/html answer as a page
+	// and asks the object for its vector; the spy answers plain bytes, so the library assertions read
+	// the route alone
+	it('serves the library types under a library root, with their own types', async () => {
+		const spy = fileSpy(200, 'x', css);
+		const headers = { cookie: 'cfw-spec=1' };
+		const map = await get('/libraries/l/app.js.map', spy.namespace, headers);
+		expect(map.contentType).toBe('application/json; charset=utf-8');
+		const html = await get('/profiles/p/libraries/l/demo.html', spy.namespace, headers);
+		expect(html.contentType).toBe('text/html; charset=utf-8');
+		expect(reads(spy.seen)).toEqual([
+			'libraries/l/app.js.map',
+			'profiles/p/libraries/l/demo.html'
+		]);
+	});
+
+	it('serves a library-only type under a library root and not under a module, theme or profile root', () => {
+		expect(moduleAssetPath('GET', '/libraries/l/a.txt')).toBe('libraries/l/a.txt');
+		expect(moduleAssetPath('GET', '/profiles/p/libraries/l/a.html')).toBe(
+			'profiles/p/libraries/l/a.html'
+		);
+		expect(moduleAssetPath('GET', '/modules/custom/probe/README.txt')).toBeUndefined();
+		expect(moduleAssetPath('GET', '/themes/custom/t/a.xml')).toBeUndefined();
+		expect(moduleAssetPath('GET', '/profiles/custom/p/a.map')).toBeUndefined();
+		expect(moduleAssetPath('GET', '/modules/custom/probe/a.css')).toBe(
+			'modules/custom/probe/a.css'
+		);
+	});
+
+	it('serves every file the uploader keeps under a library root', () => {
+		const types =
+			'png jpg jpeg gif webp avif ico svg woff woff2 ttf otf eot map html htm txt xml';
+		for (const type of types.split(' ')) {
+			const name = `a.${type}`;
+			expect(LIBRARY_KEEP.test(name), name).toBe(true);
+			expect(LIBRARY_ROOT.test(`libraries/${name}`), name).toBe(true);
+			expect(moduleAssetPath('GET', `/libraries/l/${name}`), name).toBe(
+				`libraries/l/${name}`
+			);
+		}
 	});
 
 	it('falls through to Drupal for an asset the site does not hold', async () => {

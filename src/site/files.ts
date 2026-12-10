@@ -1,5 +1,6 @@
 import { normaliseUri } from '../db/file-store';
 import { defaultCache } from '../ops/cache/api';
+import { LIBRARY_ONLY_EXTENSIONS, underLibraryRoot } from '../ops/composer/library-root';
 import { parseTransformPath, runImageTransform } from '../ops/image/runtime';
 import { resolveSite, siteStubOptions } from '../ops/site/id';
 import { cmsOf, type Cms } from '../util/cms';
@@ -66,7 +67,14 @@ const MODULE_ASSET_TYPES: Record<string, string> = {
 	woff: 'font/woff',
 	woff2: 'font/woff2',
 	ttf: 'font/ttf',
-	otf: 'font/otf'
+	otf: 'font/otf',
+	// what a library ships beside its web files; the uploader keeps these under a library root only
+	eot: 'application/vnd.ms-fontobject',
+	map: 'application/json; charset=utf-8',
+	html: 'text/html; charset=utf-8',
+	htm: 'text/html; charset=utf-8',
+	txt: 'text/plain; charset=utf-8',
+	xml: 'application/xml; charset=utf-8'
 };
 
 /**
@@ -86,8 +94,10 @@ export function moduleAssetPath(method: string, pathname: string): string | unde
 		return undefined;
 	}
 	if (/[\0\\]|\/\/|(^|\/)\.\.?(\/|$)/.test(path)) return undefined;
-	const type = MODULE_ASSET_TYPES[path.slice(path.lastIndexOf('.') + 1).toLowerCase()];
-	return type === undefined ? undefined : path;
+	const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
+	if (MODULE_ASSET_TYPES[ext] === undefined) return undefined;
+	if (LIBRARY_ONLY_EXTENSIONS.has(ext) && !underLibraryRoot(path)) return undefined;
+	return path;
 }
 
 /** the edge cache, then the site object, for a file route; undefined falls through to Drupal */

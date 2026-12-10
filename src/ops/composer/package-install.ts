@@ -624,6 +624,8 @@ export const KEEP = [
 	/\.css$/,
 	// twig and svg_image read svg from the mount, so a zip keeps it as a tarball does
 	/\.svg$/,
+	// a Drupal 7 module's own info file, which module_filter stats beside the converted info.yml
+	/\.info$/,
 	// data PHP reads at runtime (jquery_ui's library list is a json file)
 	/\.json$/
 ] as const;

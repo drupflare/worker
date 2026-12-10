@@ -67,8 +67,25 @@ above applies to the stored form, which is a third larger than the file.
 
 The front worker serves a delivered file under `/modules/`, `/themes/`, `/profiles/` and
 `/libraries/` with the type its extension names: `css`, `js`, `mjs`, `svg`, `png`, `jpg`, `jpeg`,
-`gif`, `webp`, `avif`, `ico`, `woff`, `woff2`, `ttf` and `otf`. A path the site does not hold falls
-through to Drupal.
+`gif`, `webp`, `avif`, `ico`, `woff`, `woff2`, `ttf`, `otf`, `eot`, `map`, `html`, `htm`, `txt` and
+`xml`. A path the site does not hold falls through to Drupal.
+
+### Libraries
+
+A library is a directory under `libraries/` or `profiles/<name>/libraries/`. The D7 libraries module
+searches those paths, so a library is delivered at the same path it has in the repository, as one
+package per library directory. The filter also keeps files under `sites/<name>/libraries/`, but the front
+worker does not serve that path yet and the lane never sends one. `drangler modify upload` keeps the web types above
+under a library root and the text types it keeps everywhere, and drops `tests/`, `vendor/`, `node_modules/`
+and dot-files. A library that vendors PHP under `vendor/` loses that PHP.
+
+A binary file under a library root is sent as base64 and its bytes are stored as delivered. The limit is
+the 2 MiB request body, which holds a file of about 1.5 MiB raw once base64 is counted, not the 2,199,995
+character row cap. An oversized file is refused by name in the upload reply and is not truncated. An R2
+overflow for files over that limit is not built; it is the next step if a library needs one.
+
+The corpus lane delivers libraries with `--anachron`, on the migrated install path only. A library the upload refuses is named in the install
+row note.
 
 A `commit` replaces the whole package unless it sets `keep` to `true`. With `keep`, the files the
 commit names replace their paths in the active revision and every other file stays, so one changed

@@ -3592,6 +3592,17 @@ async function driveRepo(
 						anachron
 					)
 				: null;
+		// a Drupal 7 profile keeps its front-end libraries beside it, and the converted tree carries none
+		const d7Libraries =
+			modular && d7Tree !== undefined
+				? await uploadLibraries(
+						site,
+						libraryDirsFrom([d7Tree, join(nativeRoot(), repo.id, 'site')]),
+						drangler
+					)
+				: undefined;
+		if (modular && d7Libraries) modular.failures.push(...d7Libraries.failures);
+		const libraryText = d7Libraries?.note ? `; ${d7Libraries.note}` : '';
 		if (modular && modules.length > 0 && modular.enabled.length === 0) {
 			const why = modular.failures.join('; ');
 			for (const row of fixtureRows)
@@ -3621,18 +3632,19 @@ async function driveRepo(
 				);
 		} else if (modular) {
 			const { failures, enabled } = modular;
-			if (failures.length === 0) set('install', 'inline');
+			if (failures.length === 0)
+				set('install', 'inline', libraryText ? libraryText.slice(2) : undefined);
 			else if (enabled.length === modules.length)
 				set(
 					'install',
 					'inline',
-					`all ${modules.length} modules enabled; the registry reported ${failures.join('; ')}`
+					`all ${modules.length} modules enabled; the registry reported ${failures.join('; ')}${libraryText}`
 				);
 			else
 				set(
 					'install',
 					'unsupported',
-					`${failures.join('; ')}; ${enabled.length} of ${modules.length} modules enabled`
+					`${failures.join('; ')}; ${enabled.length} of ${modules.length} modules enabled${libraryText}`
 				);
 			set('container build', 'inline', 'the container was rebuilt by the enable');
 		} else {

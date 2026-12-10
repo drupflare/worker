@@ -521,10 +521,13 @@ async function runStepJob(
 								polls,
 								lost: before.attempt?.lost ?? 0
 							},
-							markAttempt: async (attempt, phase = 'boot') => {
+							markAttempt: async (attempt, phase = 'boot', notes) => {
 								site.metaSet(
 									STEP_JOB_KEY,
-									JSON.stringify({ ...before, attempt: { ...attempt, phase } })
+									JSON.stringify({
+										...before,
+										attempt: { ...attempt, phase, ...notes }
+									})
 								);
 								syncInBackground(site, 'attempt');
 							},

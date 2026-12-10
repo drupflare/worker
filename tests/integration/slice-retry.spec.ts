@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmContext } from '../../src/do/alarm/context';
 import { rebuildPhase } from '../../src/do/alarm/stepped';
+import type { AttemptNotes, ContAttempt, SlicePhase } from '../../src/do/continuation';
 import { SliceStalled } from '../../src/do/deadline';
 import { REBUILD_LAST_KEY, STEP_JOB_KEY } from '../../src/do/keys';
 import { advanceRebuild, REBUILD_JOB, REBUILD_STEP, rebuildJob } from '../../src/do/rebuild';
@@ -261,6 +262,53 @@ describe('an overrun discards its pending writes by resetting the object', () =>
 			});
 			expect(got.first).toMatchObject({ state: 'more', why: 'lost' });
 			expect(got.calls).toBe(0);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+describe('a marker keeps the counters a slice writes into it', () => {
+	it(
+		'stores the notes markAttempt is given beside the attempt before the slice dies',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				let stored: ContAttempt | undefined;
+				const continued = async (
+					_site: unknown,
+					opts: {
+						attempt: ContAttempt;
+						markAttempt: (
+							attempt: ContAttempt,
+							phase?: SlicePhase,
+							notes?: AttemptNotes
+						) => Promise<void>;
+					}
+				) => {
+					await opts.markAttempt(opts.attempt, 'run', {
+						overran: true,
+						evicted: 1024,
+						rows: 7
+					});
+					stored = (JSON.parse(site.metaGet(STEP_JOB_KEY)!) as StepJob).attempt;
+					throw new SliceStalled('run', 1);
+				};
+				await advanceStepJob(
+					asSite(site),
+					'op',
+					async () => ['a'],
+					() => LOOP(),
+					undefined,
+					{ continued: continued as never }
+				);
+				return { stored };
+			});
+			expect(got.stored).toMatchObject({
+				phase: 'run',
+				overran: true,
+				evicted: 1024,
+				rows: 7
+			});
 		},
 		REQUEST_TIMEOUT
 	);

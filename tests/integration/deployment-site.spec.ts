@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	DEPLOYMENT_KEY,
 	KV_READ_TIMEOUT_MS,
+	kvReadFallbacks,
 	resetDeploymentMemo
 } from '../../src/ops/deployment-site';
 import { resetHostMemo, resolveSite, siteKvKey } from '../../src/ops/site/id';
@@ -193,6 +194,40 @@ describe('a site claimed before the deployment document existed', () => {
 		).toEqual({ site: name, from: 'primary' });
 		expect(await inObject(stub, drupalRows)).toBe(before);
 	});
+});
+
+describe('a deployment document that cannot be re-read at the front door', () => {
+	it('answers 503 naming the key class, and the second read is the one that hangs', async () => {
+		resetDeploymentMemo();
+		resetHostMemo();
+		const claimed = [`alpha-${run}`, `beta-${run}`];
+		const doc = JSON.stringify({ primary: null, claimed });
+		let deploymentReads = 0;
+		const scoped = {
+			...env,
+			CONFIG_KV: {
+				get: (key: string) => {
+					if (key !== DEPLOYMENT_KEY) return kv().get(key);
+					deploymentReads++;
+					return deploymentReads === 1
+						? Promise.resolve(doc)
+						: new Promise<null>(() => {});
+				},
+				put: (key: string, value: string) => kv().put(key, value)
+			}
+		} as unknown as SiteWorkerEnv;
+		const before = kvReadFallbacks.refused.deployment;
+		const res = await worker.fetch(
+			new Request(`https://unmapped-${run}.example.test/`),
+			scoped
+		);
+		expect(res.status).toBe(503);
+		expect(res.headers.get('x-cfw-kv-refused')).toBe('deployment');
+		expect(res.headers.get('retry-after')).toBe('2');
+		expect(await res.text()).not.toContain(claimed[0] as string);
+		expect(kvReadFallbacks.refused.deployment).toBe(before + 1);
+		expect(deploymentReads).toBe(2);
+	}, 20_000);
 });
 
 describe('an alias host mapped to the site', () => {

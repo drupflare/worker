@@ -1,3 +1,4 @@
+import { KV_READ_TIMEOUT_MS, kvReadFallbacks, TIMED_OUT, within } from '../../ops/deployment-site';
 import {
 	beginLogin,
 	callbackUri,
@@ -195,7 +196,12 @@ export async function recoverToken(
 		return refuse(501, 'no-kv', 'this deployment has no CONFIG_KV binding to verify against');
 
 	const key = await recoverKey(url.host, nonce);
-	const raw = await kv.get(key);
+	const raw = await within(kv.get(key), KV_READ_TIMEOUT_MS);
+	// a hung read is an unknown proof here, which is the retryable answer this route already gives
+	if (raw === TIMED_OUT) {
+		kvReadFallbacks.recovery++;
+		return refuse(404, 'unknown', 'no such proof');
+	}
 	if (raw === null) return refuse(404, 'unknown', 'no such proof');
 	let record: unknown;
 	try {

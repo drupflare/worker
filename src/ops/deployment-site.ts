@@ -66,6 +66,72 @@ export async function within<T>(read: Promise<T>, ms: number): Promise<T | typeo
 /** how long a KV read may wait; a warm read is 4 ms and a cold key 46-140 ms */
 export const KV_READ_TIMEOUT_MS = 2_000;
 
+/** the KV documents a read-modify-write refuses for, named in a refusal without the key */
+export type KvKeyClass = 'deployment' | 'settings' | 'retire' | 'hosts';
+
+/** reads that outlasted {@link KV_READ_TIMEOUT_MS} per isolate, by what answered in their place */
+export const kvReadFallbacks = {
+	plan: 0,
+	settings: 0,
+	lanes: 0,
+	grant: 0,
+	recovery: 0,
+	/** read-modify-writes refused rather than written from a default, by the document they read */
+	refused: { deployment: 0, settings: 0, retire: 0, hosts: 0 }
+};
+
+/** a read-modify-write whose document could not be read, so it wrote nothing */
+export class KvReadRefused extends Error {
+	constructor(
+		readonly keyClass: KvKeyClass,
+		readonly why: 'timeout' | 'error'
+	) {
+		super(`the ${keyClass} document could not be read (${why}); nothing was written`);
+		this.name = 'KvReadRefused';
+	}
+}
+
+/**
+ * Reads a key whose value the caller is about to write back, and refuses rather than answer a
+ * default: a default here would write over what the read could not see.
+ *
+ * @throws {@link KvReadRefused} when the read outlasts {@link KV_READ_TIMEOUT_MS} or fails
+ */
+export async function readForWrite(
+	kv: { get(key: string): Promise<string | null> },
+	key: string,
+	keyClass: KvKeyClass
+): Promise<string | null> {
+	let read: string | null | typeof TIMED_OUT;
+	try {
+		read = await within(kv.get(key), KV_READ_TIMEOUT_MS);
+	} catch {
+		kvReadFallbacks.refused[keyClass]++;
+		throw new KvReadRefused(keyClass, 'error');
+	}
+	if (read === TIMED_OUT) {
+		kvReadFallbacks.refused[keyClass]++;
+		throw new KvReadRefused(keyClass, 'timeout');
+	}
+	return read;
+}
+
+/** the retry hint on a refused read, in seconds: one read timeout */
+const KV_REFUSAL_RETRY_S = Math.ceil(KV_READ_TIMEOUT_MS / 1000);
+
+/** the 503 an HTTP edge answers for a refusal; the header names the key class, never the key */
+export function kvRefusalResponse(refused: KvReadRefused): Response {
+	return new Response(`${refused.message}\n`, {
+		status: 503,
+		headers: {
+			'retry-after': String(KV_REFUSAL_RETRY_S),
+			'x-cfw-kv-refused': refused.keyClass,
+			'cache-control': 'no-store',
+			'content-type': 'text/plain; charset=utf-8'
+		}
+	});
+}
+
 const EMPTY: DeploymentSites = { primary: null, claimed: [] };
 
 /** how long an isolate reuses the document; the same trade-off as the host memo */
@@ -186,6 +252,7 @@ export function chooseByContent(census: readonly SiteCensus[]): string | undefin
  *
  * @param count - asks one site's object what it holds
  * @returns the primary now in force
+ * @throws {@link KvReadRefused} when the document cannot be re-read, so nothing is chosen
  */
 export async function settlePrimary(
 	kv: DeploymentKv,
@@ -197,7 +264,7 @@ export async function settlePrimary(
 	);
 	const pick = chooseByContent(census);
 	if (pick === undefined) return undefined;
-	const doc = parseDeployment(await kv.get(DEPLOYMENT_KEY));
+	const doc = parseDeployment(await readForWrite(kv, DEPLOYMENT_KEY, 'deployment'));
 	// sticky: an explicit choice, or one another isolate made first, stands
 	if (doc.primary !== null) return doc.primary;
 	if (typeof kv.put === 'function') {
@@ -223,7 +290,7 @@ export async function recordClaimed(
 	asPrimary: boolean
 ): Promise<DeploymentSites | undefined> {
 	if (!kv || typeof kv.put !== 'function' || site === '') return undefined;
-	const doc = parseDeployment(await kv.get(DEPLOYMENT_KEY));
+	const doc = parseDeployment(await readForWrite(kv, DEPLOYMENT_KEY, 'deployment'));
 	const firstOfAll = doc.primary === null && doc.claimed.length === 0;
 	const known = doc.claimed.includes(site);
 	if (known && !(asPrimary && firstOfAll)) return doc;
@@ -252,7 +319,7 @@ export async function choosePrimary(
 ): Promise<{ ok: true; deployment: DeploymentSites } | { ok: false; error: string }> {
 	if (typeof kv.put !== 'function')
 		return { ok: false, error: 'this CONFIG_KV binding is read-only' };
-	const doc = parseDeployment(await kv.get(DEPLOYMENT_KEY));
+	const doc = parseDeployment(await readForWrite(kv, DEPLOYMENT_KEY, 'deployment'));
 	if (!doc.claimed.includes(site)) {
 		return {
 			ok: false,
@@ -290,7 +357,7 @@ export async function forgetClaimed(
 	site: string
 ): Promise<DeploymentSites | undefined> {
 	if (!kv || typeof kv.put !== 'function') return undefined;
-	const doc = parseDeployment(await kv.get(DEPLOYMENT_KEY));
+	const doc = parseDeployment(await readForWrite(kv, DEPLOYMENT_KEY, 'deployment'));
 	if (doc.primary === site) return undefined;
 	const next: DeploymentSites = {
 		primary: doc.primary,

@@ -3,6 +3,7 @@ import {
 	DEPLOYMENT_KEY,
 	forgetClaimed,
 	parseDeployment,
+	readForWrite,
 	unmappedSite
 } from '../ops/deployment-site';
 import { forgetSite } from '../ops/fleet';
@@ -33,7 +34,7 @@ export async function retireRoute(f: FrontEntry): Promise<Response> {
 	const force = url.searchParams.get('force') === '1';
 	// the entry stage does not check this route, since its credential depends on the target
 	const token = f.ownerToken ?? (await ownerCredential(request, env, url));
-	const doc = parseDeployment(await kv.get(DEPLOYMENT_KEY));
+	const doc = parseDeployment(await readForWrite(kv, DEPLOYMENT_KEY, 'deployment'));
 	const claimed = doc.claimed.includes(site);
 	const primary = unmappedSite(doc);
 	let proof = token;

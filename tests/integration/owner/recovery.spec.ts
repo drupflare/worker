@@ -1,6 +1,7 @@
 import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recoverToken, rotatetoken } from '../../../src/do/routes/auth';
+import { kvReadFallbacks } from '../../../src/ops/deployment-site';
 import {
 	OWNER_FAIL_LIMIT,
 	ownerRefusedForNow,
@@ -171,6 +172,23 @@ describe('the object route', () => {
 		expect(res.status).toBe(404);
 		expect(await res.json()).toMatchObject({ reason: 'unknown' });
 	});
+
+	it('answers 404 unknown when the proof read never settles, and counts it', async () => {
+		const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+			fn();
+			return 0;
+		}) as never);
+		const before = kvReadFallbacks.recovery;
+		try {
+			const hung = { get: () => new Promise<string | null>(() => {}) };
+			const res = await present(fakeSite({ kv: hung as never }), nonce('h'));
+			expect(res.status).toBe(404);
+			expect(await res.json()).toMatchObject({ reason: 'unknown' });
+			expect(kvReadFallbacks.recovery).toBe(before + 1);
+		} finally {
+			timer.mockRestore();
+		}
+	}, 1_500);
 
 	it('refuses a nonce that is not 43 base64url characters, and a stored record that is junk', async () => {
 		const site = fakeSite();

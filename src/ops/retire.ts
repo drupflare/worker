@@ -1,3 +1,4 @@
+import { readForWrite } from './deployment-site';
 import {
 	AUDIT_GENESIS,
 	type AuditCall,
@@ -44,7 +45,7 @@ export async function appendRetireLog(
 	kv: RetireKv & { put: NonNullable<RetireKv['put']> },
 	call: AuditCall
 ): Promise<AuditEntry> {
-	const log = parseRetireLog(await kv.get(RETIRE_LOG_KEY));
+	const log = parseRetireLog(await readForWrite(kv, RETIRE_LOG_KEY, 'retire'));
 	const last = log.at(-1);
 	const body = { ...call, seq: (last?.seq ?? 0) + 1, prev: last?.hash ?? AUDIT_GENESIS };
 	const entry: AuditEntry = { ...body, hash: await entryHash(body) };
@@ -72,7 +73,7 @@ export async function forgetHostMappings(
 	for (let page = 0; page < HOST_MAP_PAGES; page++) {
 		const listed = await kv.list({ prefix, ...(cursor ? { cursor } : {}) });
 		for (const { name } of listed.keys) {
-			if ((await kv.get(name)) !== site) continue;
+			if ((await readForWrite(kv, name, 'hosts')) !== site) continue;
 			await kv.delete(name);
 			removed.push(name.slice(prefix.length));
 		}

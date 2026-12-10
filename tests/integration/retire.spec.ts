@@ -4,8 +4,13 @@ import {
 	runDurableObjectAlarm,
 	waitOnExecutionContext
 } from 'cloudflare:test';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEPLOYMENT_KEY, resetDeploymentMemo } from '../../src/ops/deployment-site';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+	DEPLOYMENT_KEY,
+	kvReadFallbacks,
+	KvReadRefused,
+	resetDeploymentMemo
+} from '../../src/ops/deployment-site';
 import { ensureFleetTable, listSites, reportSite, type FleetDb } from '../../src/ops/fleet';
 import {
 	OWNER_FAIL_LIMIT,
@@ -13,7 +18,7 @@ import {
 	resetOwnerFailures
 } from '../../src/ops/owner/admin-session';
 import { verifyAuditChain } from '../../src/ops/owner/audit';
-import { RETIRE_LOG_KEY } from '../../src/ops/retire';
+import { appendRetireLog, forgetHostMappings, RETIRE_LOG_KEY } from '../../src/ops/retire';
 import { resetHostMemo, siteKvKey } from '../../src/ops/site/id';
 import { mintOwnerToken } from '../../src/ops/site/secrets';
 import worker from '../../src/site';
@@ -417,4 +422,55 @@ describe('a retired object stays retired', () => {
 		},
 		TIMEOUT
 	);
+});
+
+describe('the retirement log and host mappings cannot be read in time', () => {
+	const hang = (): Promise<string | null> => new Promise(() => {});
+	const firesAtOnce = () =>
+		vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+			fn();
+			return 0;
+		}) as never);
+	const call = { at: 0, route: '/retire?site=x', method: 'POST', actor: 'test', status: 200 };
+
+	it('refuses the audit append, so a retirement never wipes an object unlogged', async () => {
+		const timer = firesAtOnce();
+		const put = vi.fn(async (_key: string, _value: string) => {});
+		const before = kvReadFallbacks.refused.retire;
+		try {
+			await expect(appendRetireLog({ get: hang, put }, call)).rejects.toBeInstanceOf(
+				KvReadRefused
+			);
+			expect(put).not.toHaveBeenCalled();
+			expect(kvReadFallbacks.refused.retire).toBe(before + 1);
+		} finally {
+			timer.mockRestore();
+		}
+	}, 1_000);
+
+	it('a host whose mapping cannot be read is refused, and no mapping is deleted', async () => {
+		const timer = firesAtOnce();
+		const del = vi.fn(async (_key: string) => {});
+		const kv = {
+			get: hang,
+			put: async () => {},
+			delete: del,
+			list: async () => ({ keys: [{ name: 'site:host:a.example' }], list_complete: true })
+		};
+		try {
+			await expect(forgetHostMappings(kv, 'x')).rejects.toBeInstanceOf(KvReadRefused);
+			expect(del).not.toHaveBeenCalled();
+		} finally {
+			timer.mockRestore();
+		}
+	}, 1_000);
+
+	it('control: the audit append writes when the log answers', async () => {
+		const stored = new Map<string, string>();
+		const put = vi.fn(async (key: string, value: string) => {
+			stored.set(key, value);
+		});
+		await appendRetireLog({ get: async (key) => stored.get(key) ?? null, put }, call);
+		expect(put).toHaveBeenCalledWith(RETIRE_LOG_KEY, expect.any(String));
+	});
 });

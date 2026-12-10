@@ -1,4 +1,5 @@
 import { ABSORBED_REPORT_MAX } from '../ops/cold/encounter';
+import { KV_READ_TIMEOUT_MS, kvReadFallbacks, TIMED_OUT, within } from '../ops/deployment-site';
 import { type AuthSpend, utcDayKey } from '../ops/meters/auth-budget';
 import {
 	believedLanes,
@@ -76,7 +77,13 @@ export async function primeLanes(
 			return;
 		}
 		if (!kv) return;
-		const stored = parseLanesPointer(await kv.get(lanesKvKey(site)));
+		const read = await within(kv.get(lanesKvKey(site)), KV_READ_TIMEOUT_MS);
+		// a hung read caches no absence, or the colo hides the pool for the TTL
+		if (read === TIMED_OUT) {
+			kvReadFallbacks.lanes++;
+			return;
+		}
+		const stored = parseLanesPointer(read);
 		if (stored && stored.lanes > 0) {
 			rememberLanes(site, stored.lanes, Date.now(), stored.epoch);
 			await writeLanes(cache, origin, site, stored.lanes, stored.epoch);

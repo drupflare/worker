@@ -36,6 +36,7 @@ import {
 	type FileBuckets
 } from '../../../src/db/file-store';
 import { installCapabilities } from '../../../src/do/capabilities';
+import { kvReadFallbacks } from '../../../src/ops/deployment-site';
 import { driveAlarms, freshSite, inObject, namedSite } from '../../helpers/serve-do';
 
 /**
@@ -1687,6 +1688,34 @@ describe('R2 as the file store', () => {
 			expect(out.granted).toEqual(['a.example', 'c.example']);
 			expect(out.ungranted).toEqual([]);
 		});
+
+		it('answers the last grant when the platform key never settles', async () => {
+			const kv = (env as unknown as { CONFIG_KV: KVNamespace }).CONFIG_KV;
+			await kv.put('file_clone:grant-hung.example', 'a.example');
+			const out = await inObject(freshSite(), async (site) => {
+				const host = site as unknown as Record<string, unknown>;
+				host.siteName = () => 'grant-hung.example';
+				const first = [...(await site.trustedFileSources())];
+				// the grant memo lasts 30 s; age it so the next call reads the key again
+				const offload = host.fileOffload as { grant?: unknown };
+				offload.grant = { at: 0, sources: new Set(first) };
+				host.env = { CONFIG_KV: { get: () => new Promise(() => {}) } };
+				const realSetTimeout = globalThis.setTimeout;
+				globalThis.setTimeout = ((fn: () => void) =>
+					realSetTimeout(fn, 0)) as typeof setTimeout;
+				const before = kvReadFallbacks.grant;
+				try {
+					const second = [...(await site.trustedFileSources())];
+					return { first, second, fallbacks: kvReadFallbacks.grant - before };
+				} finally {
+					globalThis.setTimeout = realSetTimeout;
+				}
+			});
+			await kv.delete('file_clone:grant-hung.example');
+			expect(out.first).toEqual(['a.example']);
+			expect(out.second).toEqual(['a.example']);
+			expect(out.fallbacks).toBe(1);
+		}, 1_500);
 	});
 });
 

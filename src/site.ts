@@ -1,3 +1,4 @@
+import { KvReadRefused, kvRefusalResponse } from './ops/deployment-site';
 import { edgeRules } from './ops/edge/rules';
 import { chunkStack, isLengthError } from './ops/error-probe';
 import { ensureFleetTable, listSites, warmTargets, type FleetRow } from './ops/fleet';
@@ -67,9 +68,14 @@ export default {
 		const t0 = Date.now();
 		// the tenant for the two KV documents; not `siteFor()`, which honours `?site=` off
 		// `PUBLIC_ROUTES` (a privilege boundary: a visitor's `?site=` would pick the tenant)
-		const { site: resolvedSite, from: resolvedFrom } = await resolveSite(url, env, {
-			allowParam: false
-		});
+		let resolution: Awaited<ReturnType<typeof resolveSite>>;
+		try {
+			resolution = await resolveSite(url, env, { allowParam: false });
+		} catch (e) {
+			if (e instanceof KvReadRefused) return kvRefusalResponse(e);
+			throw e;
+		}
+		const { site: resolvedSite, from: resolvedFrom } = resolution;
 		// issued together (a warm `CONFIG_KV.get()` is 4-6 ms; ten in series 54.5 ms, together 15)
 		const [plan, settings] = await Promise.all([
 			// resolved once and overlaid, so the many `isPaid(env)` call sites cannot disagree
@@ -113,6 +119,7 @@ export default {
 				? res
 				: aliasRewrite(res, canonical, url.origin);
 		} catch (e) {
+			if (e instanceof KvReadRefused) return kvRefusalResponse(e);
 			if (isLengthError(e)) {
 				const stack = chunkStack(String((e as Error)?.stack ?? ''));
 				console.error('cfw-range-error', {

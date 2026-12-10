@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { idleBounds, keepWarmMs, warmCeilingMs, warmIntervalMs } from '../../../src/ops/cron';
+import { kvReadFallbacks, KvReadRefused } from '../../../src/ops/deployment-site';
 import {
 	canWriteKv,
 	isPaid,
@@ -397,6 +398,54 @@ describe('writing the levers', () => {
 	});
 });
 
+describe('a settings write whose document cannot be read writes nothing', () => {
+	const hang = (): Promise<string | null> => new Promise(() => {});
+	const firesAtOnce = () =>
+		vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+			fn();
+			return 0;
+		}) as never);
+	const stored = JSON.stringify({ ARGON2: '1', MIRROR_LIMIT: '4' });
+
+	it('refuses on a hung read, and the tally counts the refusal, not a fallback', async () => {
+		const timer = firesAtOnce();
+		const put = vi.fn(async (_key: string, _value: string) => {});
+		const refused = kvReadFallbacks.refused.settings;
+		const fellBack = kvReadFallbacks.settings;
+		try {
+			await expect(
+				writeSettings({ get: hang, put }, { MIRROR_LIMIT: '9' })
+			).rejects.toMatchObject({ keyClass: 'settings', why: 'timeout' });
+			expect(put).not.toHaveBeenCalled();
+			expect(kvReadFallbacks.refused.settings).toBe(refused + 1);
+			expect(kvReadFallbacks.settings).toBe(fellBack);
+		} finally {
+			timer.mockRestore();
+		}
+	}, 1_000);
+
+	it('refuses on a failed read rather than writing back over the levers it could not see', async () => {
+		const put = vi.fn(async (_key: string, _value: string) => {});
+		const get = async (): Promise<string | null> => {
+			throw new Error('kv unavailable');
+		};
+		await expect(writeSettings({ get, put }, { MIRROR_LIMIT: '9' })).rejects.toBeInstanceOf(
+			KvReadRefused
+		);
+		expect(put).not.toHaveBeenCalled();
+	});
+
+	it('still merges onto the stored document when the read answers', async () => {
+		const put = vi.fn(async (_key: string, _value: string) => {});
+		await writeSettings({ get: async () => stored, put }, { MIRROR_LIMIT: '9' });
+		expect(put).toHaveBeenCalledTimes(1);
+		expect(JSON.parse(put.mock.calls[0]?.[1] ?? 'null')).toEqual({
+			ARGON2: '1',
+			MIRROR_LIMIT: '9'
+		});
+	});
+});
+
 describe('the marks and defaults the settings form reads', () => {
 	const intDomains = Object.entries(LEVER_DOMAINS).flatMap(([name, d]) =>
 		d.kind === 'int' ? [[name, d] as const] : []
@@ -480,4 +529,67 @@ describe('the marks and defaults the settings form reads', () => {
 		// the five figures in the warm marks; a zero here would pass the loop above vacuously
 		expect(checked).toBe(5);
 	});
+});
+
+describe('a KV read that never settles', () => {
+	const hang = (): Promise<string | null> => new Promise(() => {});
+	// the same stand-in the host mapping spec uses: every bounded read's timer fires at once
+	const firesAtOnce = () =>
+		vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+			fn();
+			return 0;
+		}) as never);
+
+	beforeEach(() => resetSettingsMemo());
+
+	it('resolves the plan to the deployed var when the site never read one', async () => {
+		const timer = firesAtOnce();
+		const before = kvReadFallbacks.plan;
+		try {
+			expect(await resolvePlan({ PLAN: 'paid' }, { get: hang }, 0, 'never-read')).toEqual({
+				plan: 'paid',
+				source: 'var'
+			});
+			expect(kvReadFallbacks.plan).toBe(before + 1);
+		} finally {
+			timer.mockRestore();
+		}
+	}, 1_000);
+
+	it('resolves the plan to the last one this site read, however old', async () => {
+		await resolvePlan({ PLAN: 'free' }, kvOf('paid'), 0, 'read-once');
+		const timer = firesAtOnce();
+		try {
+			const later = PLAN_MEMO_MS + 1;
+			expect(await resolvePlan({ PLAN: 'free' }, { get: hang }, later, 'read-once')).toEqual({
+				plan: 'paid',
+				source: 'kv'
+			});
+		} finally {
+			timer.mockRestore();
+		}
+	}, 1_000);
+
+	it('resolves the overrides to the last ones this site read, however old', async () => {
+		const stored = JSON.stringify({ ARGON2: 1 });
+		const kv = { get: async (key: string) => (key === SETTINGS_KV_KEY ? stored : null) };
+		expect(await resolveSettings(kv, 0, 'read-once')).toEqual({ ARGON2: '1' });
+		const timer = firesAtOnce();
+		try {
+			expect(await resolveSettings({ get: hang }, PLAN_MEMO_MS + 1, 'read-once')).toEqual({
+				ARGON2: '1'
+			});
+		} finally {
+			timer.mockRestore();
+		}
+	}, 1_000);
+
+	it('resolves the overrides to none when the site never read any', async () => {
+		const timer = firesAtOnce();
+		try {
+			expect(await resolveSettings({ get: hang }, 0, 'never-read')).toEqual({});
+		} finally {
+			timer.mockRestore();
+		}
+	}, 1_000);
 });

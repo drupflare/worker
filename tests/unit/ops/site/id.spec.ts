@@ -3,9 +3,13 @@ import {
 	chooseByContent,
 	choosePrimary,
 	DEPLOYMENT_KEY,
+	forgetClaimed,
+	kvReadFallbacks,
+	KvReadRefused,
 	recordClaimed,
 	resetDeploymentMemo,
 	settlePrimary,
+	type DeploymentKv,
 	type SiteCensus
 } from '../../../../src/ops/deployment-site';
 import { KV_OVERRIDABLE } from '../../../../src/ops/plan';
@@ -539,6 +543,44 @@ describe('one deployment is one site', () => {
 		).toEqual({ site: 'real', from: 'primary' });
 	});
 
+	it('refuses, and records nothing, when the choice cannot re-read the document', async () => {
+		const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+			fn();
+			return 0;
+		}) as never);
+		try {
+			const base = store();
+			await recordClaimed(base, 'real', false);
+			await recordClaimed(base, 'demo', false);
+			resetDeploymentMemo();
+			const put = vi.fn(async () => {});
+			let deploymentReads = 0;
+			const kv = {
+				get: (key: string) => {
+					if (key !== DEPLOYMENT_KEY) return base.get(key);
+					deploymentReads++;
+					return deploymentReads === 1 ? base.get(key) : new Promise<null>(() => {});
+				},
+				put
+			};
+			const table = {
+				real: census('real', 5, 0, 100),
+				demo: census('demo', 0, 0, 200)
+			};
+			const before = kvReadFallbacks.refused.deployment;
+			await expect(
+				resolveSite(at('https://anything.example/'), {
+					CONFIG_KV: kv,
+					SITE: namespace(table)
+				})
+			).rejects.toBeInstanceOf(KvReadRefused);
+			expect(put).not.toHaveBeenCalled();
+			expect(kvReadFallbacks.refused.deployment).toBe(before + 1);
+		} finally {
+			timer.mockRestore();
+		}
+	}, 1_500);
+
 	it('lets an explicit choice override the content count, and only among claimed sites', async () => {
 		const kv = store();
 		await recordClaimed(kv, 'real', false);
@@ -609,6 +651,66 @@ describe('SITE_ID_PORTS decides whether a port is part of the id', () => {
 			'example.com_3a8443'
 		);
 	});
+});
+
+describe('a deployment write whose document cannot be read writes nothing', () => {
+	const hang = (): Promise<string | null> => new Promise(() => {});
+	const firesAtOnce = () =>
+		vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+			fn();
+			return 0;
+		}) as never);
+	const writes: [string, (kv: DeploymentKv) => Promise<unknown>][] = [
+		['recordClaimed', (kv) => recordClaimed(kv, 'demo', false)],
+		['choosePrimary', (kv) => choosePrimary(kv, 'real')],
+		['forgetClaimed', (kv) => forgetClaimed(kv, 'demo')]
+	];
+
+	it.each(writes)(
+		'%s refuses on a hung read and puts nothing',
+		async (_name, write) => {
+			const timer = firesAtOnce();
+			const put = vi.fn(async (_key: string, _value: string) => {});
+			const refused = kvReadFallbacks.refused.deployment;
+			try {
+				await expect(write({ get: hang, put })).rejects.toBeInstanceOf(KvReadRefused);
+				expect(put).not.toHaveBeenCalled();
+				expect(kvReadFallbacks.refused.deployment).toBe(refused + 1);
+			} finally {
+				timer.mockRestore();
+			}
+		},
+		1_000
+	);
+
+	it.each(writes)('%s refuses on a failed read and puts nothing', async (_name, write) => {
+		const put = vi.fn(async (_key: string, _value: string) => {});
+		const get = async (): Promise<string | null> => {
+			throw new Error('kv unavailable');
+		};
+		await expect(write({ get, put })).rejects.toMatchObject({ why: 'error' });
+		expect(put).not.toHaveBeenCalled();
+	});
+
+	it.each(writes)(
+		'%s writes when the read answers, which is the control',
+		async (_name, write) => {
+			const entries: Record<string, string> = {
+				[DEPLOYMENT_KEY]: JSON.stringify({
+					primary: 'real',
+					claimed: ['real'],
+					chosen: 'first-claim'
+				})
+			};
+			const put = vi.fn(async (key: string, value: string) => {
+				entries[key] = value;
+			});
+			await expect(
+				write({ get: async (key) => entries[key] ?? null, put })
+			).resolves.toBeDefined();
+			expect(put).toHaveBeenCalledTimes(1);
+		}
+	);
 });
 
 describe('a KV read that never settles must not hang the request', () => {

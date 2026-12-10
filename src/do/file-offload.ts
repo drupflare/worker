@@ -1,12 +1,13 @@
 import {
+	hydrateFile,
 	MIRRORABLE_SCHEMES,
 	OFFLOAD_SCHEMES,
-	hydrateFile,
 	privateUriForPath,
 	type FileBucket,
 	type FileBuckets,
 	type MirrorBucket
 } from '../db/file-store';
+import { KV_READ_TIMEOUT_MS, kvReadFallbacks, TIMED_OUT, within } from '../ops/deployment-site';
 import type { FileOffloadHost } from './host';
 import { r2WriteBudget } from './levers';
 
@@ -39,13 +40,21 @@ export async function trustedFileSources(host: FileOffloadHost): Promise<Readonl
 	let sources = new Set<string>();
 	try {
 		const kv = (host.env as { CONFIG_KV?: KVNamespace } | undefined)?.CONFIG_KV;
-		const raw = kv ? await kv.get(`file_clone:${host.siteName()}`) : null;
-		sources = new Set(
-			String(raw ?? '')
-				.split(',')
-				.map((n) => n.trim())
-				.filter((n) => n !== '' && n !== host.siteName())
-		);
+		const read = kv
+			? await within(kv.get(`file_clone:${host.siteName()}`), KV_READ_TIMEOUT_MS)
+			: null;
+		if (read === TIMED_OUT) {
+			// a hung read answers with the last grant seen, however old
+			kvReadFallbacks.grant++;
+			sources = new Set(host.fileOffload.grant?.sources ?? []);
+		} else {
+			sources = new Set(
+				String(read ?? '')
+					.split(',')
+					.map((n) => n.trim())
+					.filter((n) => n !== '' && n !== host.siteName())
+			);
+		}
 	} catch (e) {
 		host.noteError('trustedFileSources', e);
 	}

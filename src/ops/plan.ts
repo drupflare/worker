@@ -1,5 +1,12 @@
 import { OPCACHE_MODES } from '../runtime/opcache';
 import { CSP_MODES, type CspMode } from './csp';
+import {
+	KV_READ_TIMEOUT_MS,
+	kvReadFallbacks,
+	readForWrite,
+	TIMED_OUT,
+	within
+} from './deployment-site';
 import { ruleDocumentRefusal } from './edge/rules';
 import { spoolExcludeRefusal } from './spool';
 import { parseWarmWindow } from './warm/window';
@@ -132,6 +139,8 @@ export function canWriteKv(kv?: PlanKv): kv is PlanKvWriter {
 }
 
 const memo = new Map<string, { at: number; value: ResolvedPlan }>();
+// the last plan a KV read answered per site, however old; served when a later read hangs
+const lastPlan = new Map<string, ResolvedPlan>();
 
 /** drops the isolate's memo; tests use it, and so does an explicit refresh */
 export function resetPlanMemo(): void {
@@ -161,14 +170,25 @@ export async function resolvePlan(
 		value = { plan: 'free', source: 'default' };
 	}
 	if (kv) {
+		let timedOut = false;
 		try {
 			// the deployment-wide default first, then this site's own document on top
 			for (const key of keyChain(PLAN_KV_KEY, site)) {
-				const raw = (await kv.get(key))?.trim().toLowerCase();
+				const read = await within(kv.get(key), KV_READ_TIMEOUT_MS);
+				if (read === TIMED_OUT) {
+					timedOut = true;
+					break;
+				}
+				const raw = read?.trim().toLowerCase();
 				if (raw === 'paid' || raw === 'free') value = { plan: raw, source: 'kv' };
 			}
+			if (!timedOut) lastPlan.set(cacheKey, value);
 		} catch {
 			// a KV read that failed leaves the deployed var in force; never an outage
+		}
+		if (timedOut) {
+			kvReadFallbacks.plan++;
+			value = lastPlan.get(cacheKey) ?? value;
 		}
 	}
 	memo.set(cacheKey, { at: nowMs, value });
@@ -450,6 +470,8 @@ const settingsMemo = new Map<
 	string,
 	{ at: number; value: Partial<Record<KvOverridable, string>> }
 >();
+// the last overrides a KV read answered per site, however old; served when a later read hangs
+const lastSettings = new Map<string, Partial<Record<KvOverridable, string>>>();
 
 /** drops the isolate's settings memo; tests use it, and so does an explicit refresh */
 export function resetSettingsMemo(): void {
@@ -470,13 +492,18 @@ export async function resolveSettings(
 	const cacheKey = String(site ?? '');
 	const held = settingsMemo.get(cacheKey);
 	if (held && nowMs - held.at < PLAN_MEMO_MS) return held.value;
-	const out: Partial<Record<KvOverridable, string>> = {};
+	let out: Partial<Record<KvOverridable, string>> = {};
 	if (kv) {
+		let timedOut = false;
 		try {
 			// deployment-wide defaults first, this site's own document on top
 			for (const key of keyChain(SETTINGS_KV_KEY, site)) {
-				const raw = await kv.get(key);
-				const parsed: unknown = raw ? JSON.parse(raw) : null;
+				const read = await within(kv.get(key), KV_READ_TIMEOUT_MS);
+				if (read === TIMED_OUT) {
+					timedOut = true;
+					break;
+				}
+				const parsed: unknown = read ? JSON.parse(read) : null;
 				if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
 					for (const name of KV_OVERRIDABLE) {
 						const value = (parsed as Record<string, unknown>)[name];
@@ -486,8 +513,13 @@ export async function resolveSettings(
 					}
 				}
 			}
+			if (!timedOut) lastSettings.set(cacheKey, { ...out });
 		} catch {
 			// unparseable or unreachable: the deployed vars stay in force
+		}
+		if (timedOut) {
+			kvReadFallbacks.settings++;
+			out = { ...(lastSettings.get(cacheKey) ?? out) };
 		}
 	}
 	settingsMemo.set(cacheKey, { at: nowMs, value: out });
@@ -521,11 +553,12 @@ export async function writeSettings(
 	// writes land on the caller's own site only (the credential is per site)
 	const key = siteScopedKey(SETTINGS_KV_KEY, site);
 	const allowed = new Set<string>(KV_OVERRIDABLE);
-	// read the raw key, not the memo (up to PLAN_MEMO_MS stale); an unparseable document restarts
-	// from empty, which the allow-list rebuild below makes safe
+	// read the raw key, not the memo (up to PLAN_MEMO_MS stale); a read that fails or hangs refuses,
+	// since writing back over an unseen document would drop every other lever in it; an unparseable
+	// document restarts from empty, which the allow-list rebuild below makes safe
+	const raw = await readForWrite(kv, key, 'settings');
 	let current: Record<string, unknown> = {};
 	try {
-		const raw = await kv.get(key);
 		const parsed: unknown = raw ? JSON.parse(raw) : null;
 		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
 			current = parsed as Record<string, unknown>;

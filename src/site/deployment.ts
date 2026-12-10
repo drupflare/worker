@@ -182,21 +182,25 @@ export async function settingsRoute(
 			return jsonError(reason, 400, { code: 'invalid_lever', name: 'WARM_WINDOW' });
 	}
 	const wantedPlan = patch['PLAN'] ?? patch['plan'];
-	let planResult = view.plan;
+	let asked: string | undefined;
 	if (wantedPlan !== undefined) {
-		const asked = String(wantedPlan ?? '').toLowerCase();
+		asked = String(wantedPlan ?? '').toLowerCase();
 		if (asked !== '' && asked !== 'free' && asked !== 'paid') {
 			return jsonError(`PLAN must be free, paid or empty; got ${asked}`, 400);
 		}
+	}
+
+	const { PLAN: _plan, plan: _lower, ...levers } = patch;
+	// first: a refused read here must leave the plan as it was
+	const written = await writeSettings(kv, levers, site);
+	let planResult = view.plan;
+	if (asked !== undefined) {
 		planResult = await writePlan(
 			kv,
 			asked === '' ? undefined : (asked as 'free' | 'paid'),
 			site
 		);
 	}
-
-	const { PLAN: _plan, plan: _lower, ...levers } = patch;
-	const written = await writeSettings(kv, levers, site);
 	await recordSettingsWrite(request, url, env, site);
 	const after = await settingsEtag(await read());
 	return Response.json({ ok: true, plan: planResult, ...written }, { headers: { etag: after } });

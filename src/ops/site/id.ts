@@ -11,6 +11,7 @@
 import {
 	censusOf,
 	KV_READ_TIMEOUT_MS,
+	KvReadRefused,
 	readDeployment,
 	settlePrimary,
 	TIMED_OUT,
@@ -225,7 +226,10 @@ export async function resolveSite(
 			const ns = env.SITE;
 			const chosen = await settlePrimary(env.CONFIG_KV, decided.candidates, (site) =>
 				censusOf(ns, site)
-			).catch(() => undefined);
+			).catch((e: unknown) => {
+				if (e instanceof KvReadRefused) throw e;
+				return undefined;
+			});
 			if (chosen !== undefined) return { site: chosen, from: 'primary' };
 		}
 	}

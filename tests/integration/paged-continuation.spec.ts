@@ -18,7 +18,7 @@ import { STEP_JOB_KEY } from '../../src/do/keys';
 import { loadPaged, savePaged } from '../../src/do/paged-cut';
 import { secretStore } from '../../src/do/secrets';
 import { serveStatsSync } from '../../src/do/stats';
-import { advanceStepJob, clearStepJob, type StepJob } from '../../src/do/stepper';
+import { advanceStepJob, clearStepJob, readStepJob, type StepJob } from '../../src/do/stepper';
 import { ENABLE_MODULE } from '../../src/drupal/php/enable';
 import { BOOT_KERNEL } from '../../src/drupal/php/site';
 import { epochRootKey, EpochRootStore } from '../../src/elastic/epoch-root';
@@ -204,6 +204,22 @@ for ($i = 0; $i < 20000; $i++) {
 }
 $back = file_get_contents('/tmp/carried.bin');
 echo json_encode(['ok' => $back !== false, 'md5' => md5((string) $back), 'acc' => $acc, 'h' => $h, 'cwd' => getcwd()]);
+`;
+
+/** LOOP with a working directory that exists only as a directory, made in the first slice */
+const CWD_ONLY = `<?php
+if (!is_dir('/tmp/cfw-cwd-only/inner')) mkdir('/tmp/cfw-cwd-only/inner', 0777, true);
+chdir('/tmp/cfw-cwd-only/inner');
+$f = vrzno_env('cfwSqlExec');
+$acc = 0; $h = 'seed';
+for ($i = 0; $i < 20000; $i++) {
+	$h = md5($h . $i);
+	$acc += ord($h[0]);
+	if ($i % 4000 === 0) {
+		$f(json_encode(pw_encode(['sql' => "INSERT INTO step_probe (v) VALUES ('" . $h . "')", 'params' => []])));
+	}
+}
+echo json_encode(['ok' => getcwd() === '/tmp/cfw-cwd-only/inner', 'acc' => $acc, 'h' => $h, 'cwd' => getcwd()]);
 `;
 
 /** fills 100 MB, which a cap 8 MiB over the boot refuses, and answers a digest of it */
@@ -495,6 +511,36 @@ describe('a step paged and cut across invocations', () => {
 			const got = await inObject(freshSite(), async (site: ServeDo) => {
 				probe(site, PAGED);
 				return drive(site, () => CARRY);
+			});
+			expect(cutsOf(got.outcomes).length, 'the loop did not cut').toBeGreaterThanOrEqual(2);
+			expect(got.end.state).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'reports pager faults in every cut slice, so a slice that ran PHP never reads as no progress',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				return drive(site, () => LOOP());
+			});
+			const cuts = cutsOf(got.outcomes);
+			expect(cuts.length, 'the loop did not cut').toBeGreaterThanOrEqual(1);
+			for (const cut of cuts) expect(cut.faults, `slice ${cut.slice}`).toBeGreaterThan(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'carries a directory a slice made, so the working directory it moved into survives the cut',
+		async () => {
+			const want = await control(() => CWD_ONLY);
+			expect((want.reply as any).ok).toBe(true);
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, PAGED);
+				return drive(site, () => CWD_ONLY);
 			});
 			expect(cutsOf(got.outcomes).length, 'the loop did not cut').toBeGreaterThanOrEqual(2);
 			expect(got.end.state).toBe('done');
@@ -852,6 +898,32 @@ describe('a step cut into the epoch store', () => {
 		REQUEST_TIMEOUT
 	);
 
+	it(
+		'ends failed by name when the epoch the root names has been retired',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, STREAM);
+				return drive(
+					site,
+					() => LOOP(),
+					['a'],
+					(_, i) => {
+						if (i === 0)
+							site.sql.exec(
+								'ALTER TABLE cfw_pg_epoch RENAME TO cfw_pg_epoch_retired_test_0'
+							);
+					}
+				);
+			});
+			expect(got.end.state).toBe('failed');
+			expect(JSON.stringify((got.end as { reply?: unknown }).reply)).toContain(
+				'restore-epoch-retired'
+			);
+			expect(got.reply).toBeUndefined();
+		},
+		REQUEST_TIMEOUT
+	);
+
 	it('rolls the sealed binding back with the transaction that staged it', async () => {
 		await inObject(freshSite(), async (site: ServeDo) => {
 			const sql = site.sql as unknown as SqlLike;
@@ -1117,6 +1189,120 @@ describe('a module enable paged through the route', () => {
 				[...flat.seen.at(-1)!.body['added']].sort()
 			);
 			expect(differing(paged.digest, flat.digest)).toEqual([]);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+/** a slice runner that cuts at once with the pager faults of each slice and runs no PHP */
+const cutting = (faults: number[]) => {
+	let slice = 0;
+	return (async (_site: unknown, step: { polls: number }) => {
+		slice += 1;
+		const f = faults[Math.min(slice - 1, faults.length - 1)] ?? 0;
+		return {
+			state: 'cut',
+			report: {
+				slice,
+				polls: 0,
+				budget: step.polls,
+				refusals: 0,
+				pages: 1,
+				epoch: slice,
+				bytes: 0,
+				rows: 0,
+				faults: f
+			},
+			cont: {
+				epoch: slice,
+				pages: 1,
+				cwd: '/',
+				streams: [],
+				handles: [],
+				store: 'derived',
+				slices: slice,
+				polls: 0
+			}
+		};
+	}) as never;
+};
+
+describe('forward progress in the stepper', () => {
+	beforeEach(() => {
+		resetKeelStats();
+	});
+
+	it(
+		'escalates after the idle limit, then fails the next idle cut by name',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { CONTINUATION: '1', KEEL_NOPROGRESS_SLICES: '2' }, false);
+				const continued = cutting([0]);
+				const seen: { state: string; idle: number | null; escalated: boolean | null }[] =
+					[];
+				for (let i = 0; i < 3; i++) {
+					const outcome = await advanceStepJob(
+						asSite(site),
+						'op',
+						async () => ['a'],
+						() => '<?php echo 1;',
+						undefined,
+						{ continued }
+					);
+					const job = readStepJob(asSite(site), 'op');
+					seen.push({
+						state: outcome.state,
+						idle: job?.cont?.idle ?? null,
+						escalated: job?.cont?.escalated ?? null
+					});
+				}
+				return { seen, failure: readStepJob(asSite(site), 'op')?.failure ?? null };
+			});
+			expect(out.seen).toEqual([
+				{ state: 'more', idle: 1, escalated: null },
+				{ state: 'more', idle: 2, escalated: true },
+				{ state: 'failed', idle: null, escalated: null }
+			]);
+			expect(out.failure?.reason).toBe('no-progress');
+			expect(keelStats.noProgress).toBe(3);
+			expect(keelStats.noProgressEscalations).toBe(1);
+			expect(keelStats.noProgressFailures).toBe(1);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'resets the idle count on a slice that advances, so a later stall starts from zero',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { CONTINUATION: '1', KEEL_NOPROGRESS_SLICES: '2' }, false);
+				const continued = cutting([0, 5, 0]);
+				const seen: { state: string; idle: number | null; escalated: boolean | null }[] =
+					[];
+				for (let i = 0; i < 4; i++) {
+					const outcome = await advanceStepJob(
+						asSite(site),
+						'op',
+						async () => ['a'],
+						() => '<?php echo 1;',
+						undefined,
+						{ continued }
+					);
+					const job = readStepJob(asSite(site), 'op');
+					seen.push({
+						state: outcome.state,
+						idle: job?.cont?.idle ?? null,
+						escalated: job?.cont?.escalated ?? null
+					});
+				}
+				return seen;
+			});
+			expect(out).toEqual([
+				{ state: 'more', idle: 1, escalated: null },
+				{ state: 'more', idle: 0, escalated: null },
+				{ state: 'more', idle: 1, escalated: null },
+				{ state: 'more', idle: 2, escalated: true }
+			]);
 		},
 		REQUEST_TIMEOUT
 	);

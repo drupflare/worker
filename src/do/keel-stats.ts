@@ -19,6 +19,14 @@ export interface KeelStats {
 	streamCuts: number;
 	/** memories created above the 104 MiB cap */
 	memoryOverCap: number;
+	/** cut slices that ran no PHP, counted since the isolate started */
+	noProgress: number;
+	/** jobs that escalated their frames after no-progress slices */
+	noProgressEscalations: number;
+	/** jobs that ended `no-progress` after an escalation did not help */
+	noProgressFailures: number;
+	/** jobs that ended `row-cap` */
+	rowCapFailures: number;
 }
 
 const fresh = (): KeelStats => ({
@@ -27,7 +35,11 @@ const fresh = (): KeelStats => ({
 	writeBudget: 0,
 	frames: 0,
 	streamCuts: 0,
-	memoryOverCap: 0
+	memoryOverCap: 0,
+	noProgress: 0,
+	noProgressEscalations: 0,
+	noProgressFailures: 0,
+	rowCapFailures: 0
 });
 
 /** the live counters; modules write them in place */

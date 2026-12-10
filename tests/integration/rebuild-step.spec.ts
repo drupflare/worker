@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { fillOne } from '../../src/do/fill';
 import { GrowthRefused, syncGrowthCap } from '../../src/do/growth/cap';
 import { takeSpareMemory } from '../../src/do/isolate';
-import { REBUILD_LAST_KEY } from '../../src/do/keys';
+import { REBUILD_LAST_KEY, REBUILD_STREAK_KEY } from '../../src/do/keys';
 import {
 	REBUILD_JOB,
 	claimRebuildKind,
+	containerDiag,
 	containerOwed,
 	holdForRebuild,
 	lastRebuild,
@@ -18,6 +19,7 @@ import type { StepJob } from '../../src/do/stepper';
 import { BOOT_KERNEL, drupalOp } from '../../src/drupal/php/site';
 import { updbUnit } from '../../src/drupal/php/updb';
 import { PACKED_TABLE } from '../../src/elastic/packed-store';
+import { DRIVER_DIGEST } from '../../src/ops/driver-digest';
 import { enabledModules } from '../../src/ops/reconcile';
 import { FIRST_RUN_KEY } from '../../src/ops/setup-page';
 import { ensureUpdbTables } from '../../src/ops/updb';
@@ -1343,6 +1345,98 @@ describe('a claim while a database update is running', () => {
 				};
 			});
 			expect(out).toEqual({ started: false, job: null, status: 503, waiting: 'waiting' });
+		},
+		TIMEOUT
+	);
+});
+
+describe('the container diagnostic and the restart loop', () => {
+	const facts = {
+		missing: true,
+		hostRows: 0,
+		reply: { ok: true, rows: 1, path: 'boot' },
+		driverDigest: 'b4e7e1570fab955b',
+		paged: true,
+		contEpoch: 2,
+		rowsWritten: 9
+	};
+
+	it('is absent when the container is present, and names what the job saw when it is not', () => {
+		expect(containerDiag({ ...facts, missing: false })).toBeUndefined();
+		expect(
+			containerDiag({ ...facts, reply: undefined, contEpoch: null, rowsWritten: null })
+		).toEqual({
+			reply: { ok: null, rows: null, path: null },
+			hostRows: 0,
+			driverDigest: 'b4e7e1570fab955b',
+			expectedDigest: DRIVER_DIGEST,
+			paged: true,
+			contEpoch: null,
+			rowsWritten: null
+		});
+	});
+
+	it(
+		'refuses a new job at the restart limit, and carries the diagnostic onto the failed record',
+		async () => {
+			const diag = containerDiag(facts);
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				Object.assign(vars(site), { REBUILD_STEPPED: '1', KEEL_REBUILD_RESTARTS: '3' });
+				host(site).metaSet(
+					REBUILD_LAST_KEY,
+					JSON.stringify({ state: 'done', kind: 'container', at: 0, diag })
+				);
+				host(site).metaSet(REBUILD_STREAK_KEY, '3');
+				return {
+					started: startRebuild(host(site), 'container'),
+					owed: containerOwed(host(site)),
+					job: rebuildJob(host(site)) ?? null,
+					last: lastRebuild(host(site))
+				};
+			});
+			expect(out.started).toEqual({ ok: false, error: 'restart-loop' });
+			expect(out.owed).toBe(false);
+			expect(out.job).toBeNull();
+			expect(out.last).toMatchObject({ state: 'failed', reason: 'restart-loop', diag });
+		},
+		TIMEOUT
+	);
+});
+
+describe('an inline claim after a failed rebuild it did not run', () => {
+	it(
+		'clears the failed record when the claim completes inline',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await install(site);
+				Object.assign(vars(site), {
+					REBUILD_STEPPED: '1',
+					STEP_FLOOR_MS: '1',
+					PW_DIAGNOSTICS: '1'
+				});
+				host(site).metaSet(
+					REBUILD_LAST_KEY,
+					JSON.stringify({ state: 'failed', kind: 'claim', at: 0, error: 'stale' })
+				);
+				host(site).dropInterpreter();
+				const starts = claimRebuildKind(host(site));
+				const res = await site.fetch(
+					new Request('https://do.local/__firstrun?force=1', {
+						method: 'POST',
+						body: JSON.stringify(CLAIM_BODY),
+						headers: { 'content-type': 'application/json' }
+					})
+				);
+				return {
+					starts,
+					status: res.status,
+					body: await res.text(),
+					last: lastRebuild(host(site))
+				};
+			});
+			expect(out.starts).toBeUndefined();
+			expect(out.status, out.body).toBe(200);
+			expect(out.last).toBeUndefined();
 		},
 		TIMEOUT
 	);

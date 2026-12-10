@@ -58,7 +58,7 @@ import { errorMessage } from '../../util/errors';
 import { jsonError } from '../../util/reply';
 import { firstRow } from '../../util/sql';
 import { wordpressClaim, type WordpressClaim } from '../../wordpress/claim';
-import { DEPLOYMENT_RECORDED_KEY } from '../keys';
+import { DEPLOYMENT_RECORDED_KEY, REBUILD_LAST_KEY } from '../keys';
 import { migrateEngine } from '../levers';
 import { OPS_DRIVERS } from '../limits';
 import { claimRebuildKind, holdForRebuild } from '../rebuild';
@@ -873,6 +873,8 @@ export async function firstrun(
 		// same reason as the drop at the end of `/__migrate`: a claim leaves a heap that puts
 		// the first authenticated render past the isolate limit
 		site.dropInterpreter();
+		// an inline claim runs outside the rebuild job, so its failed record would outlive the claim
+		site.sql.exec('DELETE FROM cfw_meta WHERE k = ?', REBUILD_LAST_KEY);
 		site.metaSet(FIRST_RUN_KEY, site.nowMs());
 		// the first claim on a deployment is its primary; later claims are only listed
 		if (!site.isReplica()) {

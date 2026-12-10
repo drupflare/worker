@@ -56,6 +56,12 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_PREWARM?: string;
 	/** wall ms after which a slice parks at its next await boundary; default 8000 */
 	KEEL_SLICE_WALL_MS?: string | number;
+	/** cut slices with no PHP progress before a paged job escalates, then fails; default 2 */
+	KEEL_NOPROGRESS_SLICES?: string | number;
+	/** rows one rebuild job may write before it ends `row-cap`; default 200000 */
+	KEEL_REBUILD_ROWS?: string | number;
+	/** rebuild jobs in a row that finish with the container still missing before starts stop; default 3 */
+	KEEL_REBUILD_RESTARTS?: string | number;
 	/** `1` logs a `keel:` line at each Keel phase with the isolate readings; default off */
 	KEEL_TRACE?: string;
 	/** `1` marks a serve-path paged rerun in storage and refuses a path whose last rerun was killed; default off */
@@ -284,6 +290,8 @@ export interface SiteEnv extends BaseSiteEnv {
 	VIRTUAL_CLOCK?: string;
 	/** milliseconds of PHP time per host call when `VIRTUAL_CLOCK` is on; see `src/runtime/virtual-clock.ts` */
 	VIRTUAL_CLOCK_KAPPA_MS?: string;
+	/** how long a LOCK TABLES held across a park lasts before the next statement ends it; 60000 when unset */
+	MYSQL_LOCK_LEASE_MS?: string;
 	/** argon2id password hashing; off unless `1`, because it rehashes every login */
 	ARGON2?: string;
 	DRUPAL_CRON?: string;

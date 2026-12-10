@@ -22,9 +22,11 @@ import {
 	type StreamRecord
 } from '../db/heap-store';
 import type { EpochPageStore } from '../elastic/epoch-store';
+import type { Pager } from '../elastic/pager';
 import type { SiteEnv } from '../env';
 import { DRIVER_DIGEST } from '../ops/driver-digest';
 import { drivePark, splitControl } from '../ops/park-drive';
+import { requestHeld } from '../ops/run-scope';
 import { FOLIO_CODEC } from '../runtime/folio-codec';
 import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
@@ -33,7 +35,7 @@ import { ballastMaxMiB, ballastSlice, runBallast } from './ballast';
 import { prewarmPaged } from './boot/prewarm';
 import {
 	captureTree,
-	CARRIED_FILE_BYTES,
+	CARRIED_RECORD_BYTES,
 	replayTree,
 	treeBytes,
 	type CarriedTree
@@ -140,6 +142,10 @@ export interface ContRecord {
 	polls: number;
 	/** present when the checkpoint is a paged guest's logical pages, with the frames it ran on */
 	paged?: { frames: number; stream?: true };
+	/** cut slices in a row that ran no PHP; see {@link stallVerdict} */
+	idle?: number;
+	/** the job's frames were raised once after no-progress slices; sticky for the job */
+	escalated?: true;
 }
 
 /** an attempt written and flushed before PHP runs; one still present at the next entry means it died */
@@ -160,11 +166,16 @@ export type ContReason =
 	| 'checkpoint-missing'
 	| 'checkpoint-corrupt'
 	| 'checkpoint-epoch'
+	| 'restore-epoch-retired'
 	| 'stream-replay'
 	| 'handle-replay'
 	| 'unnameable-handle'
+	| 'lock-held'
+	| 'tx-held'
 	| 'fs-carry'
-	| 'slice-lost';
+	| 'slice-lost'
+	| 'no-progress'
+	| 'row-cap';
 
 /** thrown when a job cannot continue and must end `failed`; the step's committed rows stay */
 export class ContinuationFailed extends Error {
@@ -176,10 +187,13 @@ export class ContinuationFailed extends Error {
 	}
 }
 
-/** thrown from the cut hook when the first slice's park cannot be checkpointed; the slice rolls back */
+/** thrown from the cut hook when the park cannot be checkpointed; the slice rolls back */
 export class CutRefused extends Error {
-	constructor(readonly unnameable: string) {
-		super(`a vrzno handle has no name in a fresh interpreter: ${unnameable}`);
+	constructor(
+		readonly reason: 'unnameable-handle' | 'lock-held' | 'tx-held',
+		detail: string
+	) {
+		super(`${reason}: ${detail}`);
 	}
 }
 
@@ -215,6 +229,17 @@ export interface SliceReport {
 	bytes: number;
 	/** rows the checkpoint wrote, as the host counted them */
 	rows: number;
+	/**
+	 * pager faults (soft, hard and zero fills) between the resume and the park, so PHP ran in the slice
+	 * when it is above 0; absent on a flat slice, which has no pager to count
+	 */
+	faults?: number;
+}
+
+/** the pager's fills and remaps, which PHP work after a restore always causes; see {@link SliceReport.faults} */
+function pagerFaults(pager: Pager): number {
+	const { soft, hard, zero } = pager.stats;
+	return soft + hard + zero;
 }
 
 /** the totals `/serve-stats` carries, since the object started */
@@ -523,6 +548,8 @@ export interface ContinuedStep {
 	pollsFor?: (frames: number) => number;
 	/** runs the step on the paged interpreter with this configuration; absent runs it flat */
 	paged?: ElasticConfig;
+	/** the job escalated; its arena takes the 104 MiB ceiling instead of `pagedArenaBytes` */
+	escalated?: true;
 	/** PHP run on a fresh paged interpreter before a first slice, which has no resident one to inherit */
 	prepare?: string;
 	/** the checkpoint to restore first; absent on a first slice */
@@ -579,12 +606,10 @@ export async function runContinued(
 	const stream = streamCutOn(site.env, step.cont);
 	if (stream && !step.cont) clearStream(site);
 	await prewarmPaged(site, step.paged, site.elasticArm);
-	const session = startPaged(
-		site,
-		step.paged,
-		undefined,
-		stream ? { stream: { committedEpoch: step.cont?.epoch ?? 0 } } : undefined
-	);
+	const session = startPaged(site, step.paged, undefined, {
+		...(stream ? { stream: { committedEpoch: step.cont?.epoch ?? 0 } } : {}),
+		...(step.escalated ? { escalated: true as const } : {})
+	});
 	try {
 		let sized = step;
 		if (step.pollsFor) {
@@ -849,6 +874,11 @@ async function runSliceBody(
 			trace('interrupt');
 			arm(binary, 0);
 			const refusals = stat(binary, 8) - refusalsBefore;
+			// read before the save, which faults pages in of its own
+			const faults =
+				session && faultsBefore !== undefined
+					? pagerFaults(session.pager) - faultsBefore
+					: undefined;
 			const captured = captureState(site, binary);
 			const blobs = { n: 0 };
 			const rowsAt = site.rowsSinceFlush ?? 0;
@@ -892,7 +922,8 @@ async function runSliceBody(
 				pages,
 				epoch: saved.epoch,
 				bytes: blobs.n,
-				rows: (site.rowsSinceFlush ?? 0) - rowsAt
+				rows: (site.rowsSinceFlush ?? 0) - rowsAt,
+				...(faults !== undefined ? { faults } : {})
 			};
 			trace('save-done', { epoch: saved.epoch, pages, bytes: blobs.n, rows: report.rows });
 			step.onCut(cut);
@@ -902,6 +933,7 @@ async function runSliceBody(
 
 	trace('run-start');
 	arm(binary, step.polls);
+	const faultsBefore = session ? pagerFaults(session.pager) : undefined;
 	let run;
 	let left = 0;
 	let refusalsNow = 0;
@@ -1069,22 +1101,30 @@ function captureState(
 	site: SitePhpDurableObject,
 	binary: SliceBinary
 ): { cwd: string; streams: StreamRecord[]; handles: HandleRecord[]; tree: CarriedTree } {
+	// a lock or transaction ends with its request, and the next slice runs under a new one
+	const held = requestHeld();
+	if (held !== undefined) {
+		throw new CutRefused(held, 'the request holds a LOCK TABLES or an open transaction');
+	}
 	const streams = captureStreams(binary.FS);
 	const named = captureHandles(site.handleIndex(binary as never) as never, binary as never);
 	if (named.unnameable.length > 0) {
-		throw new CutRefused(named.unnameable.map((u) => `${u.id} ${u.kind}`).join(', '));
+		throw new CutRefused(
+			'unnameable-handle',
+			named.unnameable.map((u) => `${u.id} ${u.kind}`).join(', ')
+		);
 	}
-	const { bytes, files, removed } = captureTree(binary.FS);
-	if (bytes > CARRIED_FILE_BYTES)
+	const { bytes, files, removed, dirs, removedDirs } = captureTree(binary.FS);
+	if (bytes > CARRIED_RECORD_BYTES)
 		throw new ContinuationFailed(
 			'fs-carry',
-			`${bytes} bytes of changed files, over the ${CARRIED_FILE_BYTES} byte cap`
+			`${bytes} encoded bytes of changed files, over the ${CARRIED_RECORD_BYTES} byte cap`
 		);
 	return {
 		cwd: binary.FS.cwd(),
 		streams,
 		handles: named.handles,
-		tree: { files, removed }
+		tree: { files, removed, dirs, removedDirs }
 	};
 }
 
@@ -1096,7 +1136,9 @@ function streamRefusal(e: unknown): ContinuationFailed | undefined {
 				? 'checkpoint-identity'
 				: e.code === 'epoch'
 					? 'checkpoint-epoch'
-					: 'checkpoint-corrupt';
+					: e.code === 'retired'
+						? 'restore-epoch-retired'
+						: 'checkpoint-corrupt';
 		return new ContinuationFailed(reason, e.message);
 	}
 	// a page that fails its digest surfaces during the PHP run, not here; the stepper's lost-slice path owns it
@@ -1115,10 +1157,10 @@ function restoreInto(
 	try {
 		if (held.tree) {
 			const bytes = treeBytes(held.tree);
-			if (bytes > CARRIED_FILE_BYTES)
+			if (bytes > CARRIED_RECORD_BYTES)
 				throw new ContinuationFailed(
 					'fs-carry',
-					`${bytes} bytes of changed files, over the ${CARRIED_FILE_BYTES} byte cap`
+					`${bytes} encoded bytes of changed files, over the ${CARRIED_RECORD_BYTES} byte cap`
 				);
 			try {
 				replayTree(binary.FS, held.tree);

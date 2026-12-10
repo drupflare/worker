@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import {
+	cutReserve,
+	DEFAULT_NOPROGRESS_SLICES,
+	DEFAULT_REBUILD_RESTARTS,
+	DEFAULT_REBUILD_ROWS,
 	DEFAULT_SLICE_WALL_MS,
 	DEFAULT_WRITE_BUDGET,
+	ESCALATED_MAX_FRAMES,
+	escalatedFrames,
+	nextRestartStreak,
+	noProgressSlices,
 	PAGED_FACTOR_MAX,
 	PAGED_FACTOR_MIN,
-	SliceGovernor,
-	cutReserve,
 	pagedFactor,
 	pagedPollBudget,
+	rebuildRestarts,
+	rebuildRowCap,
+	restartLoop,
+	SliceGovernor,
 	sliceWallMs,
+	stallVerdict,
 	writeBudget
 } from '../../../src/do/slice-budget';
 import type { SiteEnv } from '../../../src/env';
@@ -174,5 +185,81 @@ describe('SliceGovernor', () => {
 	it('throws when the slice neither parked nor finished', () => {
 		const { g } = governor(512, 8000, { t: 0 });
 		expect(() => g.endedBy(false, false)).toThrow('slice ended without parking or finishing');
+	});
+});
+
+describe('noProgressSlices', () => {
+	it('defaults to 2 when unset or invalid', () => {
+		expect(noProgressSlices(undefined)).toBe(DEFAULT_NOPROGRESS_SLICES);
+		expect(noProgressSlices(env({ KEEL_NOPROGRESS_SLICES: '0' }))).toBe(2);
+		expect(noProgressSlices(env({ KEEL_NOPROGRESS_SLICES: 'x' }))).toBe(2);
+	});
+
+	it('reads a whole number', () => {
+		expect(noProgressSlices(env({ KEEL_NOPROGRESS_SLICES: '4' }))).toBe(4);
+	});
+});
+
+describe('stallVerdict', () => {
+	it('resets the idle count on a slice that progressed', () => {
+		expect(stallVerdict({ idle: 1 }, true, 2)).toEqual({ idle: 0, action: 'continue' });
+	});
+
+	it('counts idle slices and continues under the limit', () => {
+		expect(stallVerdict({ idle: 0 }, false, 2)).toEqual({ idle: 1, action: 'continue' });
+	});
+
+	it('escalates once the idle count reaches the limit', () => {
+		expect(stallVerdict({ idle: 1 }, false, 2)).toEqual({ idle: 2, action: 'escalate' });
+	});
+
+	it('fails the job when an escalated job makes no progress on its next slice', () => {
+		expect(stallVerdict({ idle: 2, escalated: true }, false, 2)).toEqual({
+			idle: 3,
+			action: 'fail'
+		});
+	});
+
+	it('lets an escalated job continue once a slice progresses', () => {
+		expect(stallVerdict({ idle: 3, escalated: true }, true, 2)).toEqual({
+			idle: 0,
+			action: 'continue'
+		});
+	});
+});
+
+describe('escalatedFrames', () => {
+	it('doubles the frame count up to the 104 MiB arena', () => {
+		expect(escalatedFrames(600)).toBe(1200);
+		expect(escalatedFrames(1200)).toBe(ESCALATED_MAX_FRAMES);
+	});
+
+	it('never shrinks a count already past the cap', () => {
+		expect(escalatedFrames(2000)).toBe(2000);
+	});
+});
+
+describe('rebuild restart loop', () => {
+	it('defaults to 3 restarts and reads a whole number', () => {
+		expect(rebuildRestarts(undefined)).toBe(DEFAULT_REBUILD_RESTARTS);
+		expect(rebuildRestarts(env({ KEEL_REBUILD_RESTARTS: '5' }))).toBe(5);
+	});
+
+	it('grows the streak while the container stays missing and clears it on a healthy finish', () => {
+		expect(nextRestartStreak(0, true)).toBe(1);
+		expect(nextRestartStreak(2, true)).toBe(3);
+		expect(nextRestartStreak(2, false)).toBe(0);
+	});
+
+	it('stops starts at the limit, not before', () => {
+		expect(restartLoop(2, 3)).toBe(false);
+		expect(restartLoop(3, 3)).toBe(true);
+	});
+});
+
+describe('rebuildRowCap', () => {
+	it('defaults when unset and reads a whole number', () => {
+		expect(rebuildRowCap(undefined)).toBe(DEFAULT_REBUILD_ROWS);
+		expect(rebuildRowCap(env({ KEEL_REBUILD_ROWS: '5000' }))).toBe(5000);
 	});
 });

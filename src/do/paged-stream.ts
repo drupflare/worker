@@ -7,7 +7,7 @@ const digestBytes = 32;
 /** a refused or failed check in a streaming cut or restore; `code` names the check */
 export class PagedStreamError extends Error {
 	constructor(
-		readonly code: 'identity' | 'epoch' | 'globals' | 'manifest' | 'hash' | 'size',
+		readonly code: 'identity' | 'epoch' | 'retired' | 'globals' | 'manifest' | 'hash' | 'size',
 		detail: string
 	) {
 		super(detail);

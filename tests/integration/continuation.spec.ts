@@ -485,6 +485,76 @@ describe('a restore that is wrong', () => {
 	);
 });
 
+/** LOOP that writes a file of `bytes` into /tmp at iteration `at`, so the carried tree outgrows its cap; its 40 KB period is past deflate's 32 KB window, so it does not compress */
+const CARRY_LOOP = (at: number, bytes = 1100 * 1024) => `<?php
+chdir('/tmp');
+$f = vrzno_env('cfwSqlExec');
+$acc = 0; $h = 'seed';
+for ($i = 0; $i < 20000; $i++) {
+	$h = md5($h . $i);
+	$acc += ord($h[0]);
+	if ($i === ${at}) { $chunk = ''; for ($j = 0; $j < 2560; $j++) $chunk .= md5('b' . $j, true); file_put_contents('/tmp/carry-big.bin', substr(str_repeat($chunk, intdiv(${bytes}, 40960) + 1), 0, ${bytes})); }
+	if ($i % 4000 === 0) {
+		$f(json_encode(pw_encode(['sql' => "INSERT INTO step_probe (v) VALUES ('" . $h . "')", 'params' => []])));
+	}
+}
+echo json_encode(['ok' => true, 'acc' => $acc, 'h' => $h]);
+`;
+
+describe('a carried tree over its cap', () => {
+	it(
+		'runs a step plain when its first slice outgrows the cap, and finishes it once',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { CONTINUATION_POLLS: '8000', CONTINUATION_STORE: 'plain' });
+				await site.ensurePhp();
+				const states: string[] = [];
+				for (let i = 0; i < 20; i++) {
+					const next = await advanceStepJob(
+						asSite(site),
+						'op',
+						async () => ['a'],
+						() => CARRY_LOOP(1)
+					);
+					states.push(next.state);
+					if (next.state === 'done' || next.state === 'failed') break;
+				}
+				return { states, rows: rowsOf(site), checkpoint: checkpointRows(site) };
+			});
+			expect(out.states).not.toContain('failed');
+			expect(out.states.at(-1)).toBe('done');
+			expect(out.rows).toHaveLength(5);
+			expect(out.checkpoint).toBe(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'ends the job failed by name when a later slice outgrows the cap',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { CONTINUATION_POLLS: '8000', CONTINUATION_STORE: 'plain' });
+				await site.ensurePhp();
+				let last: Outcome | undefined;
+				for (let i = 0; i < 20; i++) {
+					last = await advanceStepJob(
+						asSite(site),
+						'op',
+						async () => ['a'],
+						() => CARRY_LOOP(10_000)
+					);
+					if (last.state === 'done' || last.state === 'failed') break;
+				}
+				return { last, checkpoint: checkpointRows(site) };
+			});
+			expect(out.last?.state).toBe('failed');
+			expect((out.last as any).reply.reason).toBe('fs-carry');
+			expect(out.checkpoint).toBe(0);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
 describe('a deploy between slices', () => {
 	it(
 		'ends the job failed with the identity that moved, keeps committed rows, and stays failed until abandoned',
@@ -572,8 +642,13 @@ describe('an isolate lost between slices', () => {
 					text.includes('"cont":') &&
 					!text.includes('"attempt"')
 				) {
-					cuts += 1;
-					if (armed && cuts === nth) throw new Error('killed after the checkpoint write');
+					// a cut writes its record twice (onCut, then the stepper's idle write); count each slice once
+					const slices = (JSON.parse(text) as { cont: { slices: number } }).cont.slices;
+					if (slices > cuts) {
+						cuts = slices;
+						if (armed && cuts === nth)
+							throw new Error('killed after the checkpoint write');
+					}
 				}
 				return realSet(key, value);
 			};
@@ -691,6 +766,88 @@ describe('an isolate lost between slices', () => {
 			});
 			expect(out.reason).toBe('slice-lost');
 			expect(out.ended.filter((s) => s === 'threw')).toHaveLength(6);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+describe('a cut while the request holds a lock', () => {
+	/** LOOP with a LOCK TABLES taken at iteration `at`; a negative `at` takes none */
+	const LOCKING = (at: number) => `<?php
+chdir('/tmp');
+$f = vrzno_env('cfwSqlExec');
+$m = vrzno_env('cfwMysqlExec');
+$acc = 0; $h = 'seed';
+for ($i = 0; $i < 20000; $i++) {
+	$h = md5($h . $i);
+	$acc += ord($h[0]);
+	if ($i === ${at}) $m(json_encode(['sql' => 'LOCK TABLES step_probe WRITE']));
+	if ($i % 4000 === 0) {
+		$f(json_encode(pw_encode(['sql' => "INSERT INTO step_probe (v) VALUES ('" . $h . "')", 'params' => []])));
+	}
+}
+echo json_encode(['ok' => true, 'acc' => $acc, 'h' => $h, 'cwd' => getcwd()]);
+`;
+
+	/** drives the job one invocation at a time; each outcome is its state, and `more` names why */
+	async function drive(at: number) {
+		return inObject(freshSite(), async (site: ServeDo) => {
+			probe(site, { CONTINUATION_POLLS: '8000' });
+			await site.ensurePhp();
+			const seen: string[] = [];
+			for (let i = 0; i < 60; i++) {
+				const o = await advanceStepJob(
+					asSite(site),
+					'op',
+					async () => ['a'],
+					() => LOCKING(at)
+				);
+				seen.push(o.state === 'more' ? `more:${o.why}` : o.state);
+				if (o.state !== 'more') {
+					return {
+						seen,
+						state: o.state,
+						reason:
+							o.state === 'failed'
+								? (o.reply as { reason?: string }).reason
+								: undefined,
+						reply: o.state === 'done' ? o.reply : undefined
+					};
+				}
+				site.dropInterpreter();
+			}
+			return { seen, state: 'unfinished', reason: undefined, reply: undefined };
+		});
+	}
+
+	it(
+		'control: with no lock every slice is cut and the job finishes',
+		async () => {
+			const out = await drive(-1);
+			expect(out.seen[0]).toBe('more:continuation');
+			expect(out.state).toBe('done');
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'refuses the first slice cut and runs the step plain, which finishes',
+		async () => {
+			const out = await drive(0);
+			expect(out.seen[0]).toBe('more:budget');
+			expect(out.state).toBe('done');
+			expect(out.reply).toMatchObject({ ok: true });
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'ends a later slice that holds a lock failed by name',
+		async () => {
+			const out = await drive(6000);
+			expect(out.seen[0]).toBe('more:continuation');
+			expect(out.state).toBe('failed');
+			expect(out.reason).toBe('lock-held');
 		},
 		REQUEST_TIMEOUT
 	);

@@ -1,6 +1,7 @@
 import { UPDB_FLUSH_STEPS, updbUnit } from '../drupal/php/updb';
 import type { SiteEnv } from '../env';
-import { enabledModules } from '../ops/reconcile';
+import { DRIVER_DIGEST } from '../ops/driver-digest';
+import { DRIVER_DIGEST_KEY, enabledModules } from '../ops/reconcile';
 import type { SitePhpDurableObject } from '../site-do';
 import {
 	CLAIM_BOOT_PHP,
@@ -13,10 +14,12 @@ import { HOST_HELPERS } from '../site/shims/host-helpers';
 import { cmsOf } from '../util/cms';
 import { errorMessage } from '../util/errors';
 import { phpRender } from '../util/php';
+import { firstRow } from '../util/sql';
 import { GROWTH_REFUSED_HEADER } from './growth/cap';
 import { heavyRoutesOn } from './heavy-routes';
-import { REBUILD_LAST_KEY, STEP_JOB_KEY } from './keys';
+import { REBUILD_LAST_KEY, REBUILD_STREAK_KEY, STEP_JOB_KEY } from './keys';
 import { updbActive } from './reconcile';
+import { nextRestartStreak, rebuildRestarts, rebuildRowCap, restartLoop } from './slice-budget';
 import {
 	abandonStepJob,
 	abandonStepJobStaged,
@@ -27,7 +30,7 @@ import {
 	type StepJob,
 	type StepOutcome
 } from './stepper';
-import type { Payload } from './types';
+import type { Payload, Row } from './types';
 
 /** the stepped job that compiles the container, or runs a cache flush; one slot, shared with a module enable */
 export const REBUILD_JOB = 'cfw_rebuild';
@@ -73,6 +76,63 @@ export function rebuildFragment(step: string): string {
 	return step === REBUILD_STEP ? REBUILD_CONTAINER : updbUnit({ kind: 'flush', step });
 }
 
+/** what a job that finished with the container still missing leaves in `rebuild_last`, for `/serve-stats` */
+export interface ContainerDiag {
+	/** the compile step's reply: whether it saw a row, how many, and the path it took */
+	reply: { ok: unknown; rows: unknown; path: unknown };
+	/** the host's own count of `cache_container` when the job finished, or null when the table is absent */
+	hostRows: number | null;
+	/** the driver digest the site recorded, against the one this pack ships */
+	driverDigest: string | null;
+	expectedDigest: string;
+	paged: boolean;
+	/** the epoch of the last checkpoint before the finishing slice, or null when the job never cut */
+	contEpoch: number | null;
+	/** rows the job wrote, or null when the job carried no starting count */
+	rowsWritten: number | null;
+}
+
+/** the facts a finished job reads, so `containerDiag` can decide and shape without a site */
+export interface DoneFacts {
+	missing: boolean;
+	hostRows: number | null;
+	reply: Payload | undefined;
+	driverDigest: string | null;
+	paged: boolean;
+	contEpoch: number | null;
+	rowsWritten: number | null;
+}
+
+/** the diagnostic for a finished job whose container is still missing; undefined when it is not */
+export function containerDiag(facts: DoneFacts): ContainerDiag | undefined {
+	if (!facts.missing) return undefined;
+	return {
+		reply: {
+			ok: facts.reply?.['ok'] ?? null,
+			rows: facts.reply?.['rows'] ?? null,
+			path: facts.reply?.['path'] ?? null
+		},
+		hostRows: facts.hostRows,
+		driverDigest: facts.driverDigest,
+		expectedDigest: DRIVER_DIGEST,
+		paged: facts.paged,
+		contEpoch: facts.contEpoch,
+		rowsWritten: facts.rowsWritten
+	};
+}
+
+/** the host's count of `cache_container`, or null when the table does not exist yet */
+function cacheContainerRows(site: SitePhpDurableObject): number | null {
+	try {
+		const row = firstRow(
+			site.sql.exec<Row<{ n: number }>>('SELECT COUNT(*) AS n FROM cache_container')
+		);
+		return Number(row?.n ?? 0);
+	} catch {
+		return null;
+	}
+}
+
 /** the stored rebuild job, or undefined */
 export function rebuildJob(site: SitePhpDurableObject): StepJob | undefined {
 	return readStepJob(site, REBUILD_JOB);
@@ -102,7 +162,35 @@ export function containerOwed(site: SitePhpDurableObject): boolean {
 	if (!rebuildStepped(site.env) || cmsOf(site.env) !== 'drupal') return false;
 	const last = lastRebuild(site);
 	if (last && last['state'] !== 'done') return false;
+	if (restartsExhausted(site)) return false;
 	return site.containerMissing();
+}
+
+/** the rebuild jobs in a row that finished with the container still missing */
+export function rebuildStreak(site: SitePhpDurableObject): number {
+	return Number(site.metaGet(REBUILD_STREAK_KEY) ?? 0) || 0;
+}
+
+/**
+ * Whether the restart streak has reached `KEEL_REBUILD_RESTARTS`. The first call that sees it records
+ * `rebuild_last` as failed with `restart-loop`, so a later poll reads the same reason.
+ */
+export function restartsExhausted(site: SitePhpDurableObject): boolean {
+	if (!restartLoop(rebuildStreak(site), rebuildRestarts(site.env))) return false;
+	const last = lastRebuild(site);
+	if (last?.['state'] !== 'failed' || last['reason'] !== 'restart-loop')
+		site.metaSet(
+			REBUILD_LAST_KEY,
+			JSON.stringify({
+				state: 'failed',
+				kind: 'container',
+				at: site.nowMs(),
+				reason: 'restart-loop',
+				error: `${rebuildStreak(site)} rebuild jobs finished with the container still missing`,
+				...(last?.['diag'] !== undefined ? { diag: last['diag'] } : {})
+			})
+		);
+	return true;
 }
 
 /**
@@ -138,6 +226,7 @@ export function startRebuild(
 ): { ok: true; job: StepJob } | { ok: false; error: string } {
 	const held = rebuildJob(site);
 	if (held) return { ok: true, job: held };
+	if (restartsExhausted(site)) return { ok: false, error: 'restart-loop' };
 	// the update gate runs ahead of this job, so a job started under it never advances
 	if (updbActive(site))
 		return { ok: false, error: 'a database update is running; the rebuild waits for it' };
@@ -158,6 +247,7 @@ export function startRebuild(
 		plan,
 		next: 0,
 		startedAt: site.nowMs(),
+		rowsAt: site.rowsSinceFlush ?? 0,
 		...(refusedBefore ? { paged: 0 } : {})
 	};
 	site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
@@ -228,7 +318,16 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 	site.suppressBump = true;
 	let stepped: StepOutcome;
 	try {
-		stepped = await advanceStepJob(site, REBUILD_JOB, async () => job.plan, rebuildFragment);
+		stepped = await advanceStepJob(
+			site,
+			REBUILD_JOB,
+			async () => job.plan,
+			rebuildFragment,
+			undefined,
+			{
+				rowCap: rebuildRowCap(site.env)
+			}
+		);
 	} catch (e) {
 		// a paged slice that threw (a spent spill budget, a failed restore) must not leave a job
 		// that every request waits on and every poll repeats
@@ -269,7 +368,21 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 		// the stale kernel held the old container, and a flushed site's cached pages are stale
 		site.php = undefined;
 		const bump = kind === 'flush' ? site.bumpGeneration('flush', { arm: false }) : null;
-		site.metaSet(REBUILD_LAST_KEY, JSON.stringify({ state: 'done', kind, at }));
+		const missing = site.containerMissing();
+		const diag = containerDiag({
+			missing,
+			hostRows: missing ? cacheContainerRows(site) : null,
+			reply: stepped.reply,
+			driverDigest: site.metaGet(DRIVER_DIGEST_KEY) ?? null,
+			paged,
+			contEpoch: job.cont?.epoch ?? null,
+			rowsWritten: job.rowsAt !== undefined ? (site.rowsSinceFlush ?? 0) - job.rowsAt : null
+		});
+		site.metaSet(
+			REBUILD_LAST_KEY,
+			JSON.stringify({ state: 'done', kind, at, ...(diag ? { diag } : {}) })
+		);
+		site.metaSet(REBUILD_STREAK_KEY, String(nextRestartStreak(rebuildStreak(site), missing)));
 		return {
 			status: 200,
 			body: { ...(stepped.reply ?? {}), ok: true, done: true, ...progress, bump },
@@ -325,6 +438,7 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 			kind,
 			at,
 			...pagedOutcome,
+			reason: stepped.reply['reason'],
 			error: String(stepped.reply['error'] ?? '')
 		})
 	);
@@ -336,5 +450,6 @@ export function abandonRebuild(site: SitePhpDurableObject): boolean {
 	const held = rebuildJob(site) !== undefined;
 	if (held) abandonStepJob(site, 'owner');
 	site.sql.exec('DELETE FROM cfw_meta WHERE k = ?', REBUILD_LAST_KEY);
+	site.sql.exec('DELETE FROM cfw_meta WHERE k = ?', REBUILD_STREAK_KEY);
 	return held;
 }

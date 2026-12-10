@@ -54,6 +54,9 @@ export const RERUN_MARKS_KEY = 'rerun_marks';
 /** how the last container rebuild or flush ended, as JSON; an automatic start is skipped after a failure */
 export const REBUILD_LAST_KEY = 'rebuild_last';
 
+/** how many rebuild jobs in a row finished with the container still missing; cleared by the owner's abandon */
+export const REBUILD_STREAK_KEY = 'rebuild_streak';
+
 /** the tag set an invocation has invalidated and not yet purged; see {@link notePendingTags} */
 export const PENDING_TAGS_KEY = 'pending_tags';
 

@@ -13,7 +13,7 @@ import type { SiteEnv } from '../env';
 import { FOLIO_CODEC } from '../runtime/folio-codec';
 import type { SitePhpDurableObject } from '../site-do';
 import type { PagedSession } from './elastic';
-import { loadPagedStreaming, savePagedStreaming } from './paged-stream';
+import { loadPagedStreaming, PagedStreamError, savePagedStreaming } from './paged-stream';
 import { secretStore } from './secrets';
 
 /** the tables a paged cut writes; the same as the flat derived store, one job at a time uses either */
@@ -153,11 +153,29 @@ export function loadStream(
 ): { epoch: number } | undefined {
 	const pages = session.epochStore;
 	if (!pages) throw new Error('loadStream needs a session with an epoch store');
+	const latest = streamAdapter(site, pages).latest();
+	if (latest && !epochRowsHeld(site, latest.epoch))
+		throw new PagedStreamError(
+			'retired',
+			`checkpoint epoch ${latest.epoch} has no rows in the store`
+		);
 	const root = loadPagedStreaming(streamAdapter(site, pages), session.pager as never, {
 		identity,
 		expectEpoch
 	});
 	return root ? { epoch: root.epoch } : undefined;
+}
+
+/** whether the epoch store still holds rows at or below `epoch`; a retired table reads as empty */
+export function epochRowsHeld(site: SitePhpDurableObject, epoch: number): boolean {
+	const rows = site.sql
+		.exec(
+			'SELECT COUNT(*) AS n FROM cfw_pg_epoch WHERE op = ? AND epoch <= ?',
+			STREAM_OP,
+			epoch
+		)
+		.toArray();
+	return Number(rows[0]?.['n'] ?? 0) > 0;
 }
 
 /** removes the root row and its sealed binding; a table never created is skipped */

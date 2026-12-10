@@ -273,3 +273,67 @@ export const GC_COLLECT_WASM_INDEX = 12137;
 export function collectorOnStack(frames: string): boolean {
 	return frames.split(',').includes(String(GC_COLLECT_WASM_INDEX));
 }
+
+/** consecutive cut slices with no PHP progress before a paged job escalates, `KEEL_NOPROGRESS_SLICES` */
+export const DEFAULT_NOPROGRESS_SLICES = 2;
+
+/** the no-progress limit: a whole number of slices, default {@link DEFAULT_NOPROGRESS_SLICES} */
+export function noProgressSlices(env: SiteEnv | undefined): number {
+	return whole(env?.KEEL_NOPROGRESS_SLICES) ?? DEFAULT_NOPROGRESS_SLICES;
+}
+
+/** rows one rebuild job may write across all its steps and slices before it ends `row-cap`, `KEEL_REBUILD_ROWS` */
+export const DEFAULT_REBUILD_ROWS = 200_000;
+
+/** the per-job row cap; a flush of stock Drupal wrote 48,268 rows at 384 frames, so the default clears it */
+export function rebuildRowCap(env: SiteEnv | undefined): number {
+	return whole(env?.KEEL_REBUILD_ROWS) ?? DEFAULT_REBUILD_ROWS;
+}
+
+/**
+ * the ceiling an escalated job's frames may reach. 80 MiB holds about 1,170 frames, so about 110
+ * pages are identity; 1,536 frames plus those fit the 104 MiB arena with room to spare.
+ */
+export const ESCALATED_MAX_FRAMES = 1_536;
+
+/** the frame count an escalated job runs on: double the configured count, capped at the arena, never fewer */
+export function escalatedFrames(frames: number): number {
+	return Math.max(frames, Math.min(frames * 2, ESCALATED_MAX_FRAMES));
+}
+
+/** what a cut slice's progress means for its job: the idle count it leaves, and what to do */
+export type StallAction = 'continue' | 'escalate' | 'fail';
+
+/**
+ * One cut slice's progress verdict. A slice that ran PHP resets the count. Idle slices count up, and
+ * at the limit the first time escalates (frames up, the job goes on) and the next idle slice after
+ * that fails the job. `escalated` is sticky for the job, so a job escalates at most once.
+ */
+export function stallVerdict(
+	prior: { idle: number; escalated?: true },
+	progressed: boolean,
+	limit: number
+): { idle: number; action: StallAction } {
+	if (progressed) return { idle: 0, action: 'continue' };
+	const idle = prior.idle + 1;
+	if (idle < limit) return { idle, action: 'continue' };
+	return { idle, action: prior.escalated ? 'fail' : 'escalate' };
+}
+
+/** rebuild jobs in a row that finish with the container still missing before starts stop, `KEEL_REBUILD_RESTARTS` */
+export const DEFAULT_REBUILD_RESTARTS = 3;
+
+/** the restart limit: a whole number of jobs, default {@link DEFAULT_REBUILD_RESTARTS} */
+export function rebuildRestarts(env: SiteEnv | undefined): number {
+	return whole(env?.KEEL_REBUILD_RESTARTS) ?? DEFAULT_REBUILD_RESTARTS;
+}
+
+/** the streak after a finished rebuild: it grows while the container is still missing, and a healthy finish clears it */
+export function nextRestartStreak(prior: number, containerMissing: boolean): number {
+	return containerMissing ? prior + 1 : 0;
+}
+
+/** whether the streak has reached the limit, so no new rebuild job may start */
+export function restartLoop(streak: number, limit: number): boolean {
+	return streak >= limit;
+}

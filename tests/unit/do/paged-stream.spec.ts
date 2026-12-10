@@ -8,6 +8,7 @@ import {
 	type StreamCutOptions
 } from '../../../src/do/paged-stream';
 import type { PagedStreamRoot, PagedStreamStore } from '../../../src/elastic/epoch-types';
+import { Pager, type PageStore } from '../../../src/elastic/pager';
 
 const PAGE = 65536;
 
@@ -323,5 +324,91 @@ describe('savePagedStreaming and loadPagedStreaming', () => {
 		const restored = new FakeGuest();
 		loadPagedStreaming(fake.store, restored, { expectEpoch: 2 });
 		expectSame(restored, guest);
+	});
+});
+
+// the real pager over 12 logical pages: identity 0 and 1, the table at 2, heap 3 to 11 in 4 frames
+function realPager(store: PageStore) {
+	const memory = new WebAssembly.Memory({ initial: 16 });
+	const pager = new Pager({
+		memory,
+		layout: {
+			tableBits: 8,
+			tableBase: 2 * PAGE,
+			identity: [[0, 2]],
+			heapStart: 3,
+			frameRuns: [[4, 8]]
+		},
+		frames: 4,
+		store,
+		logicalBytes: 12 * PAGE
+	});
+	return { pager, memory };
+}
+
+describe('a restored pager is clean until PHP writes a page', () => {
+	it('restores more pages than frames and flushes no page bytes', () => {
+		const writes: number[] = [];
+		const { pager } = realPager({
+			storedBytes: 0,
+			read: () => undefined,
+			write: (page) => writes.push(page)
+		});
+		pager.attach(
+			{
+				read(page, into) {
+					if (page < 3 || page > 11) return false;
+					into.fill(page);
+					return true;
+				}
+			},
+			12 * PAGE
+		);
+		for (let page = 3; page <= 11; page++) pager.base(page);
+		expect(pager.counts.evictions).toBeGreaterThan(0);
+		pager.flush();
+		expect(writes).toEqual([]);
+		expect(pager.written()).toEqual([]);
+	});
+
+	it('a cut with no new dirty page writes no page bytes, and a dirtied page writes one', () => {
+		const writes: number[] = [];
+		const fake = fakeStore();
+		const counted: PagedStreamStore = {
+			...fake.store,
+			write(page, bytes) {
+				writes.push(page);
+				fake.store.write(page, bytes);
+			}
+		};
+		const pageStore: PageStore = {
+			storedBytes: 0,
+			read: () => {
+				throw new Error('a restored pager read a page it never wrote');
+			},
+			write: (page, bytes) => counted.write(page, bytes)
+		};
+		const first = realPager(pageStore);
+		for (const page of [3, 4, 5]) {
+			const at = first.pager.base(page, true);
+			new Uint8Array(first.memory.buffer).fill(page + 1, at, at + PAGE);
+		}
+		savePagedStreaming(counted, first.pager as never).committed();
+		writes.length = 0;
+
+		const second = realPager(pageStore);
+		loadPagedStreaming(fake.store, second.pager as never, { expectEpoch: 1 });
+		for (let page = 3; page <= 11; page++) second.pager.base(page);
+		expect(second.pager.counts.evictions).toBeGreaterThan(0);
+		const cut = savePagedStreaming(counted, second.pager as never);
+		cut.committed();
+		expect(cut.identityWritten).toBe(0);
+		expect(cut.pagesHashed).toBe(0);
+		expect(writes).toEqual([]);
+
+		const at = second.pager.base(4, true);
+		new Uint8Array(second.memory.buffer)[at] = 0xee;
+		savePagedStreaming(counted, second.pager as never).committed();
+		expect(writes).toEqual([4]);
 	});
 });

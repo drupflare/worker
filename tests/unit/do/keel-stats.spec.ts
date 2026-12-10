@@ -11,7 +11,11 @@ describe('keelStats', () => {
 			writeBudget: 0,
 			frames: 0,
 			streamCuts: 0,
-			memoryOverCap: 0
+			memoryOverCap: 0,
+			noProgress: 0,
+			noProgressEscalations: 0,
+			noProgressFailures: 0,
+			rowCapFailures: 0
 		});
 	});
 

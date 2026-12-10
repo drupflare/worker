@@ -193,7 +193,7 @@ export function startPaged(
 	site: SitePhpDurableObject,
 	config: ElasticConfig,
 	arm: ElasticArm | undefined = site.elasticArm,
-	options?: { stream?: { committedEpoch: number } }
+	options?: { stream?: { committedEpoch: number }; escalated?: true }
 ): PagedSession {
 	if (!arm) throw new Error('this bundle carries no paged interpreter');
 	checkWriteTable(WebAssembly.Module.imports(arm.module), arm.layout);
@@ -233,7 +233,9 @@ export function startPaged(
 			// P1 (follow-up 7): grow the shared arena to the paged size before the boot, so the frames
 			// fill it; 800 frames sat in 58 MiB of a 104 MiB arena in run H
 			// with the codec on, an overrun's retry takes the larger pool instead of the 104 MiB arena
-			const retryArena = site.keelOverran === true && !pageCodecFrom(site.env);
+			const retryArena =
+				(site.keelOverran === true || options?.escalated === true) &&
+				!pageCodecFrom(site.env);
 			const target = Math.max(
 				physical,
 				Math.floor(
@@ -640,7 +642,8 @@ export async function rerunPagedAfterRefusal<T>(
 	tally.retried += 1;
 	keelTrace(site, 'rerun-start', {
 		refusal: refusal.refusal ?? null,
-		rolledBack: refusal.rolledBack
+		rolledBack: refusal.rolledBack,
+		standIn: refusal.standIn
 	});
 	site.deferredInRender = 0;
 	site.rerunLive = true;
@@ -656,7 +659,10 @@ export async function rerunPagedAfterRefusal<T>(
 		try {
 			// a boot restores no native heap: the paged memory is a different layout
 			await site.ensurePhp({ skipRestore: true });
-			return await render();
+			const value = await render();
+			const keys = typeof value === 'object' && value !== null ? Object.keys(value) : [];
+			keelTrace(site, 'rerun-render', { keys: keys.slice(0, 12) });
+			return value;
 		} catch (e) {
 			tally.failed += 1;
 			reset = isIsolateReset(e);

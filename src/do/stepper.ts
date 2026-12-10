@@ -23,13 +23,20 @@ import {
 	type SliceReport
 } from './continuation';
 import { SliceStalled } from './deadline';
-import { elasticConfig } from './elastic';
+import { elasticConfig, type ElasticConfig } from './elastic';
 import { GrowthRefused, syncGrowthCap } from './growth/cap';
+import { keelStats } from './keel-stats';
 import { keelTrace } from './keel-trace';
 import { STEP_JOB_KEY } from './keys';
 import { retireCheckpoints } from './retire';
 import { startFlatCooldown } from './route-ledger';
-import { retryAttempt, SliceOverrun } from './slice-budget';
+import {
+	escalatedFrames,
+	noProgressSlices,
+	retryAttempt,
+	SliceOverrun,
+	stallVerdict
+} from './slice-budget';
 import { acquireLease, releaseLease, runAsHolder, SliceInterpreterLost } from './slice-lease';
 import type { Payload, Row } from './types';
 
@@ -102,6 +109,8 @@ export interface StepJob {
 	plain?: number;
 	/** the step a governor refusal sent to the paged interpreter; cleared when it commits */
 	paged?: number;
+	/** the object's row meter when the job began; the row cap counts from it, absent when no cap was passed */
+	rowsAt?: number;
 }
 
 /** what `ELASTIC_TRIGGER` asks for: `refusal` pages a step the governor refused, `always` every step */
@@ -288,6 +297,15 @@ function failureReply(failure: { reason: ContReason; detail: string }): Payload 
 	};
 }
 
+/** what a caller asks of one advance; `rowCap` ends the job `row-cap` once it has written more rows than this */
+export interface StepOptions {
+	acceptAny?: boolean;
+	startPaged?: boolean;
+	rowCap?: number;
+	/** @internal a spec's stand-in for the slice runner, so the progress verdicts run without PHP */
+	continued?: typeof runContinued;
+}
+
 /** runs one invocation of a job under the object's lease, or answers `busy` and touches nothing */
 export async function advanceStepJob(
 	site: SitePhpDurableObject,
@@ -295,7 +313,7 @@ export async function advanceStepJob(
 	plan: () => Promise<string[]>,
 	fragment: (step: string) => string,
 	prepare?: string,
-	options?: { acceptAny?: boolean; startPaged?: boolean }
+	options?: StepOptions
 ): Promise<StepOutcome> {
 	const lease = acquireLease(site);
 	if (!lease) {
@@ -349,7 +367,7 @@ async function runStepJob(
 	plan: () => Promise<string[]>,
 	fragment: (step: string) => string,
 	prepare?: string,
-	options?: { acceptAny?: boolean; startPaged?: boolean }
+	options?: StepOptions
 ): Promise<StepOutcome> {
 	let job = readStepJob(site, name);
 	if (!job) {
@@ -362,7 +380,8 @@ async function runStepJob(
 			next: 0,
 			startedAt: site.nowMs(),
 			// N7: a job for a route that refused before starts paged, so it never boots flat
-			...(options?.startPaged ? { paged: 0 } : {})
+			...(options?.startPaged ? { paged: 0 } : {}),
+			...(options?.rowCap !== undefined ? { rowsAt: site.rowsSinceFlush ?? 0 } : {})
 		};
 		site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 	}
@@ -418,6 +437,20 @@ async function runStepJob(
 	let steps = 0;
 	let last: Payload | undefined;
 	while (job.next < job.plan.length) {
+		if (
+			options?.rowCap !== undefined &&
+			job.rowsAt !== undefined &&
+			(site.rowsSinceFlush ?? 0) - job.rowsAt > options.rowCap
+		) {
+			keelStats.rowCapFailures += 1;
+			return endFailed(
+				site,
+				job,
+				steps,
+				'row-cap',
+				`the job wrote more than ${options.rowCap} rows`
+			);
+		}
 		if (steps > 0 && spent >= budget)
 			return { state: 'more', job, steps, why: 'budget', reply: last };
 		if (steps > 0 && site.oversized())
@@ -473,10 +506,11 @@ async function runStepJob(
 		try {
 			const ran =
 				armed && before.plain !== index
-					? await runContinued(site, {
+					? await (options?.continued ?? runContinued)(site, {
 							fragment: fragment(step),
 							polls,
-							paged: runPaged ? pagedConfig : undefined,
+							paged: runPaged ? pagedFor(pagedConfig, before.cont) : undefined,
+							...(before.cont?.escalated ? { escalated: true as const } : {}),
 							pollsFor: pagedBudget
 								? (frames) => pagedPolls(basePolls, retry, frames)
 								: undefined,
@@ -508,6 +542,49 @@ async function runStepJob(
 				await site.run(fragment(step), (out) => finish(out));
 			} else if (ran.state === 'cut') {
 				site.contOpen = true;
+				// a slice that ran no PHP is a cut with nothing done; see stallVerdict
+				const stall = stallVerdict(
+					{ idle: before.cont?.idle ?? 0, escalated: before.cont?.escalated },
+					ran.report.faults === undefined || ran.report.faults > 0,
+					noProgressSlices(site.env)
+				);
+				const escalated =
+					before.cont?.escalated || stall.action === 'escalate'
+						? (true as const)
+						: undefined;
+				const cont: ContRecord = {
+					...ran.cont,
+					idle: stall.idle,
+					...(escalated ? { escalated } : {})
+				};
+				if (stall.idle > 0) {
+					keelStats.noProgress += 1;
+					keelTrace(site, 'no-progress', {
+						slice: ran.report.slice,
+						idle: stall.idle,
+						faults: ran.report.faults ?? null,
+						frames: cont.paged?.frames ?? null
+					});
+				}
+				if (stall.action === 'fail') {
+					keelStats.noProgressFailures += 1;
+					return endFailed(
+						site,
+						{ ...job, cont },
+						steps,
+						'no-progress',
+						`${stall.idle} cut slices in a row ran no PHP, the last at slice ${ran.report.slice}, after escalation`
+					);
+				}
+				if (stall.action === 'escalate') {
+					keelStats.noProgressEscalations += 1;
+					keelTrace(site, 'no-progress-escalate', {
+						slice: ran.report.slice,
+						frames: cont.paged?.frames ?? null
+					});
+				}
+				job = { ...job, cont };
+				site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 				return {
 					state: 'more',
 					job,
@@ -575,11 +652,17 @@ async function runStepJob(
 			}
 			// the step rolled back under a live interpreter that did not: it goes
 			site.dropInterpreter();
-			if (e instanceof ContinuationFailed)
+			// a first slice whose changed files outgrow the carry cap is refused like an unnameable handle
+			const firstRefusal =
+				before.cont === undefined &&
+				(e instanceof CutRefused ||
+					(e instanceof ContinuationFailed && e.reason === 'fs-carry'));
+			if (e instanceof ContinuationFailed && !firstRefusal)
 				return endFailed(site, before, steps, e.reason, e.message);
-			if (e instanceof CutRefused) {
-				if (before.cont)
-					return endFailed(site, before, steps, 'unnameable-handle', e.message);
+			if (e instanceof CutRefused && !firstRefusal)
+				return endFailed(site, before, steps, e.reason, e.message);
+			if (firstRefusal) {
+				keelTrace(site, 'first-cut-refused', { error: errorMessage(e) });
 				// the first slice rolled back whole; the step runs to its end, as it did before cuts
 				job = { ...before, plain: index, attempt: undefined };
 				site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
@@ -602,6 +685,11 @@ async function runStepJob(
 		spent += Math.max(site.php?.php.clock?.runMs() ?? 0, stepFloorMs(site.env));
 	}
 	return { state: 'done', job, steps, reply: last };
+}
+
+/** the paged config a slice runs on; an escalated job runs on raised frames for the rest of its life */
+function pagedFor(config: ElasticConfig, cont: ContRecord | undefined): ElasticConfig {
+	return cont?.escalated ? { ...config, frames: escalatedFrames(config.frames) } : config;
 }
 
 /** writes the job back without the attempt, for an invocation that ended by itself and not by a kill */

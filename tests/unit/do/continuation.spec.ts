@@ -19,6 +19,12 @@ import {
 	saveInPlace,
 	traceLine
 } from '../../../src/do/continuation';
+import {
+	captureTree,
+	CARRIED_RECORD_BYTES,
+	markTreeBoot,
+	replayTree
+} from '../../../src/do/continuation-files';
 import { pagedFactor, pagedPollBudget } from '../../../src/do/slice-budget';
 import type { SiteEnv } from '../../../src/env';
 
@@ -221,5 +227,108 @@ describe('loadByBatch', () => {
 		expect(() => loadByBatch(store, new WebAssembly.Memory({ initial: 20 }))).toThrow(
 			/page 7 fails its hash/
 		);
+	});
+});
+
+describe('the file tree a checkpoint carries', () => {
+	const boot = {
+		dirs: [
+			'/drupal',
+			'/drupal/sites',
+			'/drupal/sites/default',
+			'/drupal/sites/default/files',
+			'/drupal/sites/default/files/cache',
+			'/tmp'
+		],
+		files: { '/drupal/sites/default/files/cache/a.bin': 'boot' }
+	};
+	// an in-memory mount with the calls the carry makes; a boot entry has timestamp 0, a write since the mark does not
+	const mount = (start: typeof boot) => {
+		const dirs = new Set(start.dirs);
+		const files = new Map(
+			Object.entries(start.files).map(([p, s]) => [p, new TextEncoder().encode(s)])
+		);
+		const stamps = new Map<string, number>();
+		const parent = (path: string) => path.slice(0, path.lastIndexOf('/'));
+		return {
+			analyzePath: (path: string) => ({ exists: dirs.has(path) || files.has(path) }),
+			readdir: (dir: string) =>
+				[...dirs, ...files.keys()]
+					.filter((p) => parent(p) === dir)
+					.map((p) => p.slice(dir.length + 1)),
+			lookupPath: (path: string) => ({
+				node: { mode: dirs.has(path) ? 1 : 2, timestamp: stamps.get(path) ?? 0 }
+			}),
+			isDir: (mode: number) => mode === 1,
+			isFile: (mode: number) => mode === 2,
+			readFile: (path: string) => files.get(path)!,
+			stat: (path: string) => ({ size: files.get(path)!.byteLength }),
+			unlink: (path: string) => void files.delete(path),
+			rmdir: (path: string) => void dirs.delete(path),
+			mkdir: (path: string) => void dirs.add(path),
+			writeFile: (path: string, data: Uint8Array | string) => {
+				files.set(
+					path,
+					typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)
+				);
+				stamps.set(path, Date.now() + 1000);
+			},
+			analyzed: () => ({ dirs: [...dirs], files: [...files.keys()] })
+		};
+	};
+
+	it('removes a boot directory the slice removed, so it does not come back on resume', () => {
+		const live = mount(boot);
+		markTreeBoot(live);
+		live.unlink('/drupal/sites/default/files/cache/a.bin');
+		live.rmdir('/drupal/sites/default/files/cache');
+		const carried = captureTree(live);
+		const resumed = mount(boot);
+		replayTree(resumed, carried);
+		expect(resumed.analyzed().dirs).not.toContain('/drupal/sites/default/files/cache');
+		expect(resumed.analyzed().files).not.toContain('/drupal/sites/default/files/cache/a.bin');
+	});
+
+	it('does not carry a directory the slice made and removed again', () => {
+		const live = mount(boot);
+		markTreeBoot(live);
+		live.mkdir('/tmp/scratch');
+		live.rmdir('/tmp/scratch');
+		expect(captureTree(live).dirs).toEqual([]);
+	});
+
+	it('counts a changed file by the bytes the record holds, so compiled text fits the cap', () => {
+		const live = mount(boot);
+		markTreeBoot(live);
+		const php = '<?php class Compiled { public function render() { return "x"; } }\n'.repeat(
+			12_000
+		);
+		live.writeFile('/tmp/compiled.php', php);
+		const carried = captureTree(live);
+		const file = carried.files[0]!;
+		expect(file.size).toBe(php.length);
+		expect(file.z).toBe(true);
+		expect(carried.bytes).toBeLessThan(CARRIED_RECORD_BYTES);
+		expect(carried.bytes).toBeLessThan(php.length / 4);
+		const resumed = mount(boot);
+		replayTree(resumed, carried);
+		expect(new TextDecoder().decode(resumed.readFile('/tmp/compiled.php'))).toBe(php);
+	});
+
+	it('carries bytes that do not compress as they are and still restores them', () => {
+		const live = mount(boot);
+		markTreeBoot(live);
+		const noise = Uint8Array.from({ length: 4096 }, (_, i) => (i * 2654435761) >>> 24);
+		live.writeFile('/tmp/noise.bin', noise);
+		const carried = captureTree(live);
+		const resumed = mount(boot);
+		replayTree(resumed, carried);
+		expect([...resumed.readFile('/tmp/noise.bin')]).toEqual([...noise]);
+	});
+
+	it('refuses a carried file whose bytes do not match its recorded size', () => {
+		const resumed = mount(boot);
+		const files = [{ path: '/tmp/a.txt', size: 9, data: btoa('abc') }];
+		expect(() => replayTree(resumed, { files, removed: [] })).toThrow(/expected 9/);
 	});
 });

@@ -1,8 +1,8 @@
 /**
  * The packed driver's identity. GENERATED -- run `bun run assets:driver` after any change in a
- * sibling; `tests/node/driver-pack.spec.ts` fails on drift.
+ * sibling; `tests/node/pack/driver-pack.spec.ts` fails on drift.
  */
-export const DRIVER_DIGEST = '4da36482e40d8fb3';
+export const DRIVER_DIGEST = '11b4490d158b6f01';
 
 /**
  * The route names the packed modules declare, so a site can be asked whether its router has them.

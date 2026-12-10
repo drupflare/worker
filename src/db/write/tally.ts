@@ -114,7 +114,7 @@ export type SqlLike = {
 export function countingSql<T extends SqlLike>(
 	sql: T,
 	getTally: () => WriteTally | undefined,
-	onWrite?: (rows: number) => void,
+	onWrite?: (rows: number, table: string) => void,
 	schema?: SchemaHook
 ): T {
 	const wrapped: SqlLike = {
@@ -132,11 +132,11 @@ export function countingSql<T extends SqlLike>(
 				if (schema && change) schema.after(change);
 			}
 			// a `SELECT` cursor is a live iterator; reading rowsWritten would consume its rows
-			const isWrite = writeTargetTable(text) !== undefined;
-			if (!isWrite) return cursor;
+			const target = writeTargetTable(text);
+			if (target === undefined) return cursor;
 			const rows = cursor.rowsWritten;
 			// always on, unlike the route-armed tally: one addition per write, no allocation
-			onWrite?.(rows);
+			onWrite?.(rows, target);
 			const tally = getTally();
 			if (tally) tallyWrite(tally, text, rows);
 			return cursor;
@@ -189,12 +189,12 @@ export type SyncKvLike = {
 export function countingStorage<T extends object>(
 	storage: T,
 	getTally: () => WriteTally | undefined,
-	onWrite?: (rows: number) => void
+	onWrite?: (rows: number, table: string) => void
 ): T {
 	// the real handle's overloads do not match StorageLike
 	const s = storage as unknown as StorageLike;
 	const charge = (op: string, rows: number): void => {
-		onWrite?.(rows);
+		onWrite?.(rows, `${STORAGE_TABLE_PREFIX}${op}`);
 		const tally = getTally();
 		if (tally) tallyStorage(tally, op, rows);
 	};

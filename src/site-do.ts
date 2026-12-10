@@ -264,6 +264,7 @@ import {
 } from './do/replica/role';
 import { forgetRetained, resetPhp, retainInterpreter, retire, traceMemory } from './do/retention';
 import { ROUTES } from './do/routes/index';
+import { noteRowsByTable } from './do/row-attribution';
 import { backgroundHold, run, runJson, settleReply } from './do/run';
 import { adoptOwnerToken, adoptSecrets, readSecret, secretStore, writeSecret } from './do/secrets';
 import { pageResponse, replicaHandoff, serveFromStorage } from './do/serve';
@@ -913,6 +914,10 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	lastReconcile?: Payload;
 	/** writes accumulated since the last alarm folded them into the daily total */
 	rowsSinceFlush?: number;
+	/** rows written per table since this instance started, capped; capsule rows sit under `?capsule` */
+	rowsByTable?: Record<string, number>;
+	/** the packed engine's capsule row counter at the last fold, so each flush adds only the difference */
+	capsuleRowsSeen?: number;
 	/**
 	 * Durable Object invocations since the last flush; in memory, since a row each would inflate
 	 * the rows meter.
@@ -1009,8 +1014,9 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 		this.migrated = false;
 		// counts the host's writes as well as Drupal's, always (the daily rows meter is a product
 		// reading); the per-table tally stays route-gated
-		const charge = (rows: number) => {
+		const charge = (rows: number, table: string) => {
 			this.rowsSinceFlush = (this.rowsSinceFlush ?? 0) + rows;
+			noteRowsByTable(this, table, rows);
 		};
 		this.sql = countingSql(
 			this.sql,

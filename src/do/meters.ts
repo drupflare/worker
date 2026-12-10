@@ -18,9 +18,11 @@ import { dailyLimit, degradation as degradationFor, type Degradation } from '../
 import { isMissingTable } from '../util/errors';
 import { firstRow } from '../util/sql';
 import type { MeterHost } from './host';
+import { foldCapsuleRows, pendingCapsuleRows } from './row-attribution';
 
 /** folds every pending counter into one row and returns the totals after folding */
 export function flushMeters(site: MeterHost, nowMs = site.nowMs()): DayMeters {
+	foldCapsuleRows(site);
 	const rowsPending = site.rowsSinceFlush ?? 0;
 	const doPending = site.doRequestsSinceFlush ?? 0;
 	const servePending = site.serveRequestsPending ?? 0;
@@ -148,7 +150,8 @@ export function carriedServeTotal(site: MeterHost): number {
  * ceiling. The accumulator is in memory, so an eviction loses at most one interval of counting.
  */
 export function shouldFlushMeters(site: MeterHost, nowMs = site.nowMs()): boolean {
-	const pending = (site.rowsSinceFlush ?? 0) + (site.doRequestsSinceFlush ?? 0);
+	const pending =
+		(site.rowsSinceFlush ?? 0) + (site.doRequestsSinceFlush ?? 0) + pendingCapsuleRows(site);
 	if (pending === 0) return false;
 	const budget = meterFlushBudget(dailyRows(site, nowMs), DAILY_ROWS_QUOTA);
 	if (pending >= budget.rows) return true;
@@ -175,7 +178,7 @@ export function serveRequests(site: MeterHost): number {
 
 /** today's rows written, without flushing (for a read that must not write) */
 export function dailyRows(site: MeterHost, nowMs = site.nowMs()): number {
-	return storedMeters(site, nowMs).rows + (site.rowsSinceFlush ?? 0);
+	return storedMeters(site, nowMs).rows + (site.rowsSinceFlush ?? 0) + pendingCapsuleRows(site);
 }
 
 /**

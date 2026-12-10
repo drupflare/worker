@@ -42,6 +42,7 @@ import { lastRebuild, rebuildJob, rebuildStreak } from './rebuild';
 import { updbActive } from './reconcile';
 import { renderJobStats } from './render-job';
 import { laneOf, roleName } from './replica/role';
+import { rowsByTableStats } from './row-attribution';
 import type { ErrorNote, Payload } from './types';
 
 /** owner routes refused per isolate: `lease` by a held slice, `admission` by the isolate's slot */
@@ -260,6 +261,8 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		// `countingSql()` over the storage handle and is complete, so use it for quota decisions
 		rowsWritten: site.rowsWritten ?? 0,
 		rowsToday: site.dailyRows(),
+		// rows written since this instance started, by table; a packed table bills at its flush, under `?capsule`
+		rowsByTable: rowsByTableStats(site),
 		// null unless DURABLEDB_FRAGMENT is on; flushes and segments are the packed side's billed rows
 		fragment: site.fragment
 			? { mode: site.env.DURABLEDB_FRAGMENT, ...site.fragment.stats() }

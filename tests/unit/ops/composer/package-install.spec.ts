@@ -505,12 +505,14 @@ describe('unpacking', () => {
 			'token-1.0/js/token.js': bytes('// js'),
 			'token-1.0/tests/src/Kernel/TokenTest.php': bytes('<?php'),
 			'token-1.0/.gitignore': bytes('vendor'),
+			'token-1.0/images/icons/file-text.svg': bytes('<svg/>'),
 			'token-1.0/README.txt': bytes('hello')
 		});
 
 		const out = unpackZip(archive, 'modules/contrib/token');
 		const kept = out.files.map((f) => f.path).sort();
 		expect(kept).toEqual([
+			'modules/contrib/token/images/icons/file-text.svg',
 			'modules/contrib/token/js/token.js',
 			'modules/contrib/token/src/Tree.php',
 			'modules/contrib/token/token.info.yml',

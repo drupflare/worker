@@ -622,6 +622,8 @@ export const KEEP = [
 	/\.twig$/,
 	/\.js$/,
 	/\.css$/,
+	// twig and svg_image read svg from the mount, so a zip keeps it as a tarball does
+	/\.svg$/,
 	// data PHP reads at runtime (jquery_ui's library list is a json file)
 	/\.json$/
 ] as const;

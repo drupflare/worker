@@ -45,7 +45,7 @@ import {
 	writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parse } from 'yaml';
 import { repositoryValue, type Repository } from '../../../src/ops/composer/repositories';
@@ -2050,17 +2050,8 @@ async function deliverModules(
 				],
 				{ encoding: 'utf8', timeout: 600_000 }
 			);
-		await awaitRebuild(site);
-		let upload = send();
 		// a rebuild job started by the last enable answers an upload as busy
-		for (
-			let held = 0;
-			held < 5 && upload.status !== 0 && /busy/.test(upload.stderr + upload.stdout);
-			held++
-		) {
-			await awaitRebuild(site);
-			upload = send();
-		}
+		const upload = await untilNotBusy(send, site);
 		staged.cleanup();
 		if (upload.status !== 0) {
 			failures.push(
@@ -2191,6 +2182,37 @@ export async function awaitRebuild(
 	}
 	if (waited > 0) console.error(`[lane] waited ${waited * 5}s for a rebuild job to finish`);
 	return waited;
+}
+
+/** the wait before the nth retry of a busy answer: 2, 4, 8, 16 s, then 30 s */
+export function busyBackoffMs(held: number): number {
+	return Math.min(30_000, 2_000 * 2 ** held);
+}
+
+/**
+ * Runs a drangler call and, while it answers `busy`, waits for any open rebuild job and backs off
+ * before asking again, at most `limit` times. The final answer is returned whatever it says.
+ */
+export async function untilNotBusy<
+	T extends { status: number | null; stderr: string; stdout: string }
+>(
+	send: () => T,
+	site: Pick<Local, 'owned'>,
+	sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms)),
+	limit = 5
+): Promise<T> {
+	await awaitRebuild(site, undefined, sleep);
+	let answer = send();
+	for (
+		let held = 0;
+		held < limit && answer.status !== 0 && /busy/.test(answer.stderr + answer.stdout);
+		held++
+	) {
+		await awaitRebuild(site, undefined, sleep);
+		await sleep(busyBackoffMs(held));
+		answer = send();
+	}
+	return answer;
 }
 
 /** `/enable` with the restarts the local worker needs, since it never collects the interpreters a drop leaves */
@@ -2396,6 +2418,21 @@ export function libraryDirs(root: string): string[] {
 	return out;
 }
 
+/**
+ * The libraries of several trees, each at most once by its path inside its tree. A profile's own
+ * clone holds the profile only; its libraries come from the build that made the native site, so
+ * the first tree to carry a path wins and the rest add the paths it lacks.
+ */
+export function libraryDirsFrom(roots: readonly string[]): string[] {
+	const seen = new Map<string, string>();
+	for (const root of roots)
+		for (const dir of libraryDirs(root)) {
+			const key = relative(root, dir);
+			if (!seen.has(key)) seen.set(key, dir);
+		}
+	return [...seen.values()];
+}
+
 /** what the install row says about the libraries a run delivered; empty when it delivered none */
 export function libraryNote(count: number, bytes: number, refused: string[]): string {
 	if (count === 0 && refused.length === 0) return '';
@@ -2433,25 +2470,28 @@ async function uploadLibraries(
 	const refused: string[] = [];
 	for (const dir of dirs) {
 		const name = basename(dir);
-		await awaitRebuild(site);
-		const sent = spawnSync(
-			'bun',
-			[
-				drangler,
-				'modify',
-				'upload',
-				'--dir',
-				dir,
-				'--site',
-				site.origin,
-				'--token',
-				site.owner || 'pw-diagnostics',
-				'--yes',
-				'--json',
-				'--timeout',
-				UPLOAD_REQUEST_TIMEOUT_MS
-			],
-			{ encoding: 'utf8', timeout: 600_000 }
+		const sent = await untilNotBusy(
+			() =>
+				spawnSync(
+					'bun',
+					[
+						drangler,
+						'modify',
+						'upload',
+						'--dir',
+						dir,
+						'--site',
+						site.origin,
+						'--token',
+						site.owner || 'pw-diagnostics',
+						'--yes',
+						'--json',
+						'--timeout',
+						UPLOAD_REQUEST_TIMEOUT_MS
+					],
+					{ encoding: 'utf8', timeout: 600_000 }
+				),
+			site
 		);
 		const reply = uploadReply(sent.stdout);
 		if (sent.status !== 0 || reply.error !== null) {
@@ -2498,7 +2538,7 @@ async function uploadCustom(
 				],
 				{ encoding: 'utf8', timeout: 600_000 }
 			);
-		let up = send();
+		let up = await untilNotBusy(send, site);
 		// a 1,030-blob profile (farmOS) can outlast the local runtime; the blobs already sent stay
 		if (up.status !== 0 && revive && lostServer(new Error(up.stderr || up.stdout))) {
 			await revive();
@@ -3257,7 +3297,7 @@ function migratedPlan(
 		],
 		modules: [],
 		patches: Math.max(own.patches, native.patches),
-		libraries: anachron ? libraryDirs(cloneDir) : []
+		libraries: anachron ? libraryDirsFrom([cloneDir, site]) : []
 	};
 }
 

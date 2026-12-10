@@ -24,6 +24,7 @@ import {
 	answerRecord,
 	attributeDrops,
 	awaitRebuild,
+	busyBackoffMs,
 	cfwHeaders,
 	claimOwner,
 	claimStep,
@@ -52,6 +53,7 @@ import {
 	installUrl,
 	isRecordable,
 	libraryDirs,
+	libraryDirsFrom,
 	libraryNote,
 	linkLibraries,
 	lostServer,
@@ -87,6 +89,7 @@ import {
 	unknownRows,
 	unresolvedFailure,
 	unsettled,
+	untilNotBusy,
 	updateNote,
 	UPLOAD_REQUEST_TIMEOUT_MS,
 	waitForTimingLock,
@@ -2517,6 +2520,54 @@ describe('who refused a request that answered 5xx', () => {
 		expect(other.length).toBe(1);
 	});
 
+	it('backs off 2, 4, 8 and 16 s and then holds at 30 s between busy retries', () => {
+		expect([0, 1, 2, 3, 4, 9].map(busyBackoffMs)).toEqual([
+			2000, 4000, 8000, 16000, 30000, 30000
+		]);
+	});
+
+	it('asks again after each busy answer, waiting out the backoff, and returns the first real one', async () => {
+		const site = {
+			owned: async () => ({ status: 200, json: { rebuild: { job: null } } }) as never
+		};
+		const answers = [
+			{ status: 1, stderr: 'drangler: busy', stdout: '' },
+			{ status: 1, stderr: '', stdout: 'the site is busy' },
+			{ status: 0, stderr: '', stdout: '{}' }
+		];
+		const slept: number[] = [];
+		const got = await untilNotBusy(
+			() => answers.shift()!,
+			site,
+			async (ms) => void slept.push(ms)
+		);
+		expect(got.status).toBe(0);
+		expect(slept).toEqual([2000, 4000]);
+	});
+
+	it('gives up after its limit and returns the last busy answer; another failure returns at once', async () => {
+		const site = {
+			owned: async () => ({ status: 200, json: { rebuild: { job: null } } }) as never
+		};
+		let calls = 0;
+		const busy = await untilNotBusy(
+			() => ({ status: 1, stderr: `busy ${++calls}`, stdout: '' }),
+			site,
+			async () => {},
+			3
+		);
+		expect(calls).toBe(4);
+		expect(busy.stderr).toBe('busy 4');
+		let other = 0;
+		const failed = await untilNotBusy(
+			() => ({ status: 2, stderr: `boom ${++other}`, stdout: '' }),
+			site,
+			async () => {}
+		);
+		expect(other).toBe(1);
+		expect(failed.stderr).toBe('boom 1');
+	});
+
 	it('does not wait on an owner login page that answers 503 while no rebuild job is open', async () => {
 		const paths: string[] = [];
 		const waited = await awaitRebuild(
@@ -2743,6 +2794,26 @@ describe('the libraries a repository ships', () => {
 			]);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it('adds the libraries only a second tree carries and keeps a path once', () => {
+		const clone = mkdtempSync(join(tmpdir(), 'cfw-lib-clone-'));
+		const site = mkdtempSync(join(tmpdir(), 'cfw-lib-site-'));
+		try {
+			for (const dir of [
+				[clone, 'profiles/panopoly/libraries/backbone'],
+				[site, 'profiles/panopoly/libraries/backbone'],
+				[site, 'profiles/panopoly/libraries/jquery.imagesloaded']
+			] as const)
+				mkdirSync(join(dir[0], dir[1]), { recursive: true });
+			expect(libraryDirsFrom([clone, site])).toEqual([
+				join(clone, 'profiles', 'panopoly', 'libraries', 'backbone'),
+				join(site, 'profiles', 'panopoly', 'libraries', 'jquery.imagesloaded')
+			]);
+		} finally {
+			rmSync(clone, { recursive: true, force: true });
+			rmSync(site, { recursive: true, force: true });
 		}
 	});
 

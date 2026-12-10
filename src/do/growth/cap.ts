@@ -219,13 +219,15 @@ export function growthPhaseExempt(request: Request): boolean {
 
 /**
  * A run that a refused grow ended; the interpreter is already dropped when this is thrown.
- * `rolledBack` says the run's slice transaction undid its writes.
+ * `rolledBack` says the run's slice transaction undid its writes. `standIn` marks a refusal that
+ * never happened (a route the planner sends paged, or a ledger hit): nothing ran, so nothing to undo.
  */
 export class GrowthRefused extends Error {
 	constructor(
 		readonly refusal: GrowthRefusal | undefined,
 		cause: unknown,
-		readonly rolledBack = false
+		readonly rolledBack = false,
+		readonly standIn = false
 	) {
 		super('the request ran out of memory under the growth cap', { cause });
 		this.name = 'GrowthRefused';

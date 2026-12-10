@@ -17,6 +17,8 @@ export const RENDER_JOB_NAME = 'cfw_render';
 const MAX_AGE_MS = 5 * 60_000;
 
 const tally = { started: 0, done: 0, pending: 0, abandoned: 0, foreign: 0 };
+const endedBy: Record<string, number> = {};
+let lastDetail = '';
 
 const PENDING_HTML =
 	'<!doctype html><meta http-equiv="refresh" content="2"><title>Working</title>' +
@@ -40,9 +42,12 @@ export function renderJobEnabled(env: SiteEnv | undefined): boolean {
 	);
 }
 
-/** the render-job counts this isolate has kept, for a reader of `/serve-stats` */
-export function renderJobStats(): typeof tally {
-	return { ...tally };
+/** the render-job counts this isolate has kept, and why abandoned jobs ended, for `/serve-stats` */
+export function renderJobStats(): typeof tally & {
+	endedBy: Record<string, number>;
+	lastDetail: string;
+} {
+	return { ...tally, endedBy: { ...endedBy }, lastDetail };
 }
 
 /** the 503 a visitor gets while a render is still being built */
@@ -149,11 +154,13 @@ function clearOwner(site: SitePhpDurableObject): void {
 }
 
 /** ends the render job in the slot; the caller has checked that the slot holds it */
-function abandon(site: SitePhpDurableObject, reason: string): void {
+function abandon(site: SitePhpDurableObject, reason: string, detail = ''): void {
 	abandonStepJob(site, reason);
 	clearOwner(site);
 	tally.abandoned += 1;
-	keelTrace(site, 'render-job-abandoned', { reason });
+	endedBy[reason] = (endedBy[reason] ?? 0) + 1;
+	if (detail !== '') lastDetail = detail.slice(0, 300);
+	keelTrace(site, 'render-job-abandoned', { reason, detail: detail.slice(0, 300) });
 }
 
 /**
@@ -192,6 +199,8 @@ export async function renderViaJob(
 	if (slot !== undefined && (slot.name !== RENDER_JOB_NAME || !sameKey(ownerOf(site), key))) {
 		tally.foreign += 1;
 		keelTrace(site, 'render-job-foreign', { slot: slot.name });
+		// another visitor's render job: this request waits its turn and never drives or ends it
+		if (slot.name === RENDER_JOB_NAME) throw new RenderPending();
 		throw refusal;
 	}
 	if (slot === undefined) {
@@ -225,6 +234,12 @@ export async function renderViaJob(
 		keelTrace(site, 'render-job-pending', { state: outcome.state });
 		throw new RenderPending();
 	}
-	abandon(site, outcome.state);
+	if (outcome.state === 'failed') {
+		abandon(
+			site,
+			String(outcome.reply['reason'] ?? 'failed'),
+			String(outcome.reply['detail'] ?? '')
+		);
+	} else abandon(site, outcome.state);
 	throw refusal;
 }

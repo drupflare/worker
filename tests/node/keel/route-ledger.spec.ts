@@ -70,6 +70,15 @@ describe('the route ledger', () => {
 	});
 });
 
+describe('the ledger stand-in', () => {
+	it('is a rolled-back refusal that ran nothing, so the paged re-run does not name it not-rolled-back', () => {
+		const stand = ledger.ledgerRefusal('/user/login', undefined);
+		expect(stand.standIn).toBe(true);
+		expect(stand.rolledBack).toBe(true);
+		expect(stand.refusal).toBeUndefined();
+	});
+});
+
 describe('the flat render marker', () => {
 	it('is not dead while this instance holds it, and clears when this instance finishes', () => {
 		const site = fakeSite();

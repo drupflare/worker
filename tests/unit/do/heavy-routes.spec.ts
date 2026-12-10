@@ -63,6 +63,7 @@ describe('heavyRefusal', () => {
 		const refusal = heavyRefusal(PERFORMANCE);
 		expect(refusal.rolledBack).toBe(true);
 		expect(refusal.refusal).toBeUndefined();
+		expect(refusal.standIn).toBe(true);
 	});
 });
 

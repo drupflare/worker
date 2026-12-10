@@ -31,7 +31,12 @@ export function isHeavyRoute(env: SiteEnv | undefined, method: string, path: str
 
 /** the stand-in for a refusal that never happened: nothing has run, so nothing needs undoing */
 export function heavyRefusal(path: string): GrowthRefused {
-	return new GrowthRefused(undefined, new Error(`route ${path} is a known heavy route`), true);
+	return new GrowthRefused(
+		undefined,
+		new Error(`route ${path} is a known heavy route`),
+		true,
+		true
+	);
 }
 
 /**

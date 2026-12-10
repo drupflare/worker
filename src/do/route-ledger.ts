@@ -142,6 +142,8 @@ export function ledgerRefusal(path: string, entry: LedgerEntry | undefined): Gro
 		undefined,
 		new Error(
 			`route ${path} is in the ledger (${entry?.count ?? 0} refusals) or paged work is live`
-		)
+		),
+		true,
+		true
 	);
 }

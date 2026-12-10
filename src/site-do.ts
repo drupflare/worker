@@ -832,6 +832,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	growthExempt?: number;
 	/** grows the governor refused; the glue retries smaller sizes, so one failed run can add several */
 	growthRefusals?: number;
+	/** refusals answered with nothing run: heavy-route and ledger stand-ins (`GrowthRefused.standIn`) */
+	growthStandIns?: number;
 	/** the last refused grow, which a governed run reads back */
 	lastGrowthRefusal?: GrowthRefusal;
 	/** runs a refused grow ended, which dropped the interpreter; see {@link run} */

@@ -34,6 +34,7 @@ import {
 	renderHeavyPaged
 } from './heavy-routes';
 import { pageTagList, passThroughHeaders, variesByRequest } from './helpers';
+import { keelTrace } from './keel-trace';
 import { httpDrainEnabled } from './levers';
 import { FILL_BINS } from './limits';
 import { renderJobEnabled, renderViaJob, retireRenderJob } from './render-job';
@@ -182,6 +183,7 @@ export async function fillOne(
 	} catch (e) {
 		// a targeted fill is a request, so its effects ledger started with it; an alarm fill's did not
 		if (!(e instanceof GrowthRefused) || targetPath === undefined) throw e;
+		if (e.standIn) keelTrace(site, heavy ? 'heavy-stand-in' : 'ledger-stand-in', { path });
 		// a stand-in refusal is not one the flat run made, so it teaches nothing
 		if (!direct) learnRefusal(site, path, e);
 		if (viaJob && !direct) noteRouteRefused(site, path, e);

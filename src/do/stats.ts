@@ -1,5 +1,6 @@
 import { storedBytes } from '../db/file-store';
 import { deploymentEnv } from '../ops/deployment-env';
+import { kvReadFallbacks } from '../ops/deployment-site';
 import { chunkStack, flatFields, isLengthError, type RangeReport } from '../ops/error-probe';
 import { parseFailureLedger, resolveMailTransport } from '../ops/mail';
 import { attributeSpend } from '../ops/meters/cost-attribution';
@@ -37,7 +38,7 @@ import { DEMAND_WINDOWS_KEY, MAIL_FAILURES_KEY } from './keys';
 import { lazyMountBytes } from './lazy-mount';
 import { alarmShape } from './levers';
 import { LANE_TIMING_RING, RECENT_ERROR_STACK_CHARS, RECENT_ERRORS_MAX } from './limits';
-import { lastRebuild, rebuildJob } from './rebuild';
+import { lastRebuild, rebuildJob, rebuildStreak } from './rebuild';
 import { updbActive } from './reconcile';
 import { renderJobStats } from './render-job';
 import { laneOf, roleName } from './replica/role';
@@ -145,6 +146,7 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		growthCap: site.growthCap ?? null,
 		growthExempt: site.growthExempt ?? 0,
 		growthRefusals: site.growthRefusals ?? 0,
+		growthStandIns: site.growthStandIns ?? 0,
 		governedRuns: site.governedRuns ?? 0,
 		rolledBackRuns: site.rolledBackRuns ?? 0,
 		lastGoverned: site.lastGoverned ?? null,
@@ -153,7 +155,13 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		// the stored rebuild job and how the last one ended; null while there is none
 		rebuild: { job: rebuildJob(site) ?? null, last: lastRebuild(site) ?? null },
 		// the Keel parts' own counters; each field stays at its start value while its part is off
-		keel: { ...keelStats },
+		keel: {
+			...keelStats,
+			rebuild: {
+				streak: rebuildStreak(site),
+				diag: lastRebuild(site)?.['diag'] ?? null
+			}
+		},
 		busyGates: { ...busyGates },
 		renderJob: renderJobStats(),
 		admission: admissionView(),
@@ -300,6 +308,8 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 						: null
 				}
 			: null,
+		// config reads that hung past their bound, by what answered in their place (this isolate)
+		kvReadFallbacks: { ...kvReadFallbacks },
 		// null on a site that never ran an update; a live run holds the alarm chain
 		updb: site.lastUpdb?.value ?? null,
 		updbActive: updbActive(site),

@@ -105,17 +105,19 @@ export async function fetchRequest(
 	} catch (e) {
 		// the interpreter is already dropped; the front worker repeats a safe method on a fresh one
 		if (e instanceof GrowthRefused) {
-			if (e.rolledBack) site.rolledBackRuns = (site.rolledBackRuns ?? 0) + 1;
+			if (e.standIn) site.growthStandIns = (site.growthStandIns ?? 0) + 1;
+			else if (e.rolledBack) site.rolledBackRuns = (site.rolledBackRuns ?? 0) + 1;
 			const writes = !e.rolledBack
 				? 'unknown'
 				: (site.sliceWrites ?? 0) > 0
 					? 'earlier'
 					: 'none';
-			return growthRefusedResponse(
-				request.method,
-				writes,
-				effectsSince(site, site.effectBase)
-			);
+			// no run began in this request, so a stand-in cannot have left an effect
+			const effects =
+				e.standIn && site.effectBase === undefined
+					? 'none'
+					: effectsSince(site, site.effectBase);
+			return growthRefusedResponse(request.method, writes, effects);
 		}
 		// a replica meeting work it may not do is the guard working; send the caller to the
 		// primary

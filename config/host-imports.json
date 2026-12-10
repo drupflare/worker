@@ -197,6 +197,10 @@
 			"note": "outbound HTTP after the outbound guard, at every redirect hop"
 		},
 		"cfwParkImage": { "class": "compute" },
+		"cfwPgExec": {
+			"class": "io",
+			"note": "PostgreSQL text translated to SQL on the object's own SQLite"
+		},
 		"cfwQueueFetch": {
 			"class": "io",
 			"note": "queues an outbound request the guard has checked"

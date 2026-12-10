@@ -40,4 +40,4 @@ Each entry has an `id`, a `method`, a `path`, a `class` and `auth`, which is `ow
 
 ## Release Schema
 
-`package.json` carries `schema: { version, accepts }`. `version` is the data schema a release leaves a site at, and `accepts` is the oldest schema it accepts, which a rollback target must satisfy. Both are whole numbers and `accepts` cannot exceed `version`. `version` must equal the pack version that the reconcile steps end on, and a spec fails when a new step moves one without the other. Both are 7 today, which means a release accepts only sites already at its own schema.
+`package.json` carries `schema: { version, accepts }`. `version` is the data schema a release leaves a site at, and `accepts` is the oldest schema it accepts, which a rollback target must satisfy. Both are whole numbers and `accepts` cannot exceed `version`. `version` must equal the pack version that the reconcile steps end on, and a spec fails when a new step moves one without the other. Today `version` is 8 and `accepts` is 7, so a release accepts sites at schema 7 and reconciles them to 8.

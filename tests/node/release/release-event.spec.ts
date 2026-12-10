@@ -408,7 +408,7 @@ describe('the command line', () => {
 		const manifest = JSON.parse(
 			readFileSync(join(root, 'drupflare-release-manifest-1.1.0.json'), 'utf8')
 		);
-		expect(manifest).toMatchObject({ kind: 'worker', version: '1.1.0', schemaVersion: 7 });
+		expect(manifest).toMatchObject({ kind: 'worker', version: '1.1.0', schemaVersion: 8 });
 		expect(manifest.assets[0].digest).toBe(`sha256:${HASH}`);
 	});
 

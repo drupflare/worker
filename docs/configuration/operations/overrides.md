@@ -27,6 +27,14 @@ overwrite each other. `*` and a weak tag match, a list matches when any entry do
 no `If-Match` is accepted as before. A successful write answers the new tag in its `ETag` header. A
 change made behind the route, such as from the Drupal settings form, changes the tag too.
 
+A `CONFIG_KV` read that outlasts `KV_READ_TIMEOUT_MS` (2 seconds) is handled by what it feeds. A
+pure read, such as the plan, the levers, a host mapping or the lane pointer, answers the last value
+this isolate saw, or the deployed default when it has none. A read whose value is written back
+refuses instead: `PUT /settings`, `PUT /deployment` and a retirement answer 503 with `retry-after: 2`
+and an `x-cfw-kv-refused` header naming the document (`settings`, `deployment`, `retire` or `hosts`),
+and write nothing. A claim that is refused records itself on a later request. The recovery proof read
+still answers 404 `unknown`.
+
 An unlisted name is refused and named in the reply rather than dropped in silence. The allow-list is
 enforced at the writer as well as the reader: a reader-side filter makes an unlisted name inert, and a
 writer-side filter makes it unstorable.

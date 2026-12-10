@@ -240,6 +240,10 @@ created, refuses tampered frames, and matches a frame sealed by native libsodium
 sodium stand-in covers the whole ext-sodium API and the conformance gate holds it to native
 libsodium.
 
+The mysqli stand-in answers over the worker's MySQL bridge, not a copy of the extension. Its classes and procedural functions are in `drupflare/src/Shim/Mysqli/`, and `cfwMysqlExec` answers each statement through the translator the rest of the MySQL path uses. `extension_loaded('mysqli')` is true because the manifest covers the whole php-src 8.5.7 stub: six classes, 106 functions, 110 constants and 124 members. `bun run gen:mysqli` generates the inventory and the global surface into `src/site/generated/mysqli-*.ts`, and `bun run gen:mysqli:check` fails when they drift from the stub.
+
+A connect ignores the host, user, password, port and database, because each Durable Object is one database. The differential runs 25 corpus cases and 18 procedural calls against native mysqli and the pinned MySQL in `docker/compose.yml`, and compares rows, column types, insert id, affected rows, errno and SQLSTATE. Both pass on paisley-park. Each function the bridge does not serve, such as `mysqli_debug()`, `mysqli_poll()` and `mysqli_thread_safe()`, throws a `mysqli_sql_exception` with errno 1235 and SQLSTATE 42000 that names it.
+
 Strata against an S3-compatible store was run on `wrangler dev` with SeaweedFS in a container, the
 same API Cloudflare R2 answers. The requests go through the parked fetch, and a loopback endpoint
 needs `OUTBOUND_GUARD=0`, which exists for rigs. A seal stored its frames in the bucket and a

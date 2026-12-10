@@ -163,6 +163,9 @@ Every variable and binding on the configuration pages, once each.
 | `KEEL_HEAVY_ROUTES`             | on (`0` runs every route flat first)          | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_HEAVY_PATHS`              | none                                          | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_SLICE_WALL_MS`            | 8,000                                         | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_NOPROGRESS_SLICES`        | 2                                             | [Runtime](runtime.md#forward-progress)                   |
+| `KEEL_REBUILD_ROWS`             | 200,000                                       | [Runtime](runtime.md#forward-progress)                   |
+| `KEEL_REBUILD_RESTARTS`         | 3                                             | [Runtime](runtime.md#forward-progress)                   |
 | `KEEL_PAGED_BUDGET`             | off (`1` on)                                  | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_NO_FLAT_RETRY`            | off (`1` on)                                  | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_FRAMES_MODEL`             | unset                                         | [Runtime](runtime.md#the-streaming-cut)                  |
@@ -197,6 +200,7 @@ Every variable and binding on the configuration pages, once each.
 | `VIRTUAL_CLOCK`                 | on                                            | [Runtime](runtime.md#virtual_clock)                      |
 | `VIRTUAL_CLOCK_KAPPA_MS`        | 0.13                                          | [Runtime](runtime.md#virtual_clock)                      |
 | `ARGON2`                        | off                                           | [Runtime](runtime.md#argon2)                             |
+| `MYSQL_LOCK_LEASE_MS`           | 60,000                                        | [Runtime](runtime.md#mysql_lock_lease_ms)                |
 | `SHELL_ASSEMBLY`                | on                                            | [Runtime](runtime.md#shell_assembly)                     |
 | `REPLICA_COUNT`                 | 0                                             | [Replicas](replicas.md#replica_count)                    |
 | `REPLICA_AUTOSCALE`             | on                                            | [Replicas](replicas.md#replica_autoscale)                |

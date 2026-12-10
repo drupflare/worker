@@ -47,6 +47,14 @@ Measured properties of the runtime, listed so they are known before they are hit
   `ZipArchive`), exif, fileinfo (including `finfo`) and xmlwriter. Each is parity-tested against the
   real extension, and what a stand-in does not implement is refused at the call and recorded as a
   degradation, never answered wrongly. The openssl stand-in covers AES and x509.
+- **`mysqli` runs over the bridge, with these differences.** One database per object, so
+  `mysqli_connect()` ignores its host, user, password, port and database. `mysqli_get_warnings()` and
+  the other refused functions named in [Modules](modules.md) answer a named error. With only the
+  error bit set in `mysqli_report()`, native mysqli prints a warning and the shim prints nothing. A
+  DECIMAL with more digits than a double holds loses the extra digits. A REAL with a whole value
+  reads back as an integer, because the bridge carries both as one JavaScript number. `client_version`
+  is 0, `server_version` reports 80017, and `prepare()` does not ask the server to parse the
+  statement.
 - **`curl_*` works without `ext-curl`.** The functions are supplied over the same transport as the
   rest of outbound traffic, so an SDK that bundles its own curl transport runs unmodified.
   `curl_version()` reports `0.0.0-drupflare-shim`, and an option the shim does not understand is

@@ -93,6 +93,10 @@ What it does not cover: the admin form's "Clear all caches" is still an inline s
 
 Measured on stock Drupal in workerd on a Mac (n=1 for the cut counts): the compile cut five times at 1,000,000 polls on the paged interpreter and stored the same row as the native compile, byte for byte. Stock Drupal compiles its container inside the 64 MiB the interpreter boots with, so no cap refuses the compile there, and a cap at the boot size refused the router step of a flush in a direct run but not in a cut chain (65.4 MiB against 64, near the line). The specs inject the refusal at the step that holds the peak on a varbase-sized site. A varbase-sized site refusing the compile itself is a deployed read.
 
+## Forward progress
+
+A cut slice that restores a checkpoint and parks without faulting a page is counted as having run no PHP. That rests on an assumption no run has measured yet (see the faults note in the configuration runtime page). The worker counts those slices per job (`idle` in the job's checkpoint record). Two in a row raise the frames once; the next idle slice ends the job `no-progress`. A row cap (`KEEL_REBUILD_ROWS`) ends a rebuild job that writes too much, also named. Both end the job the same way a lost slice does: the checkpoint rows are pruned, the job is abandoned, and the next request takes the flat or refused path. The rule is in `stallVerdict` (`src/do/slice-budget.ts`). The trigger was a deployed rebuild that restarted about 90 times in 25 minutes with no slice running PHP. The cause is not pinned: a restored pager is clean until PHP dirties a page, and a cut with no new dirty page writes no page bytes (`tests/unit/do/paged-stream.spec.ts`), so the restore path does not explain the commit time on its own.
+
 ## The serve path
 
 With `ELASTIC_TRIGGER=refusal`, a render that serves a request and that the governor refuses is run again on the paged interpreter, from the start. The refused run has rolled back and its interpreter is gone, so the re-run begins from the database as it was before the request. It boots without the boot image, because a native heap restore does not fit the paged layout. If the re-run fails, the request gets the original refusal, and the paged session ends: its interpreter, its seam and its scratch spill table are all dropped.
@@ -116,6 +120,10 @@ A refusal is answered as it was before, with the class in `/serve-stats` under `
 - `effects-unknown`: the ledger cannot tell (no base, or the interpreter booted again).
 
 Only a fill with a path is re-run: the inline serve and the owner's targeted fill. An alarm or queue fill is not, because its effects ledger does not start with a request.
+
+A stand-in refusal is one that never happened. A heavy route (`KEEL_HEAVY_ROUTES=1`) and a route-ledger hit both answer with a `GrowthRefused` that has `standIn` set and `rolledBack` true, since nothing ran. A stand-in is counted in `/serve-stats` as `growthStandIns`, apart from `growthRefusals`, which counts real refusals at the grow. Its response reports `x-cfw-effects: none` when no run began in the request. The `/updb` drain takes the heavy path for each unit, so its paged re-runs appear as `rerun-start` with `standIn: true` in the Keel trace, not as serve-path re-runs; the `rerun-render` line says which keys the paged render returned.
+
+The render job slot (`src/do/render-job.ts`) holds one stepped render at a time, owned by the visitor who started it. A second visitor whose request finds another visitor's render job in the slot gets the pending page (503, `retry-after: 2`, `x-cfw-render-job: pending`) and does not drive or end that job. A slot held by any other stepped job still answers the refusal. A job older than five minutes is abandoned by the next request that finds it.
 
 `run()` rolls back a slice on a wasm trap, a refused grow, and an error that sets `abortsSlice`: the spill budget refusal and a translation miss. Those two leave the interpreter's frames half unwound, so the interpreter is dropped too. Any other error a host import throws commits the slice's writes, as an unwrapped run does.
 
@@ -156,7 +164,7 @@ A deployed varbase run on the same tree (one throwaway worker, torn down) finish
 
 ## Files across a resume
 
-A cut records the working directory, open streams and handles. It also carries the files a slice changed under the writable roots (the site files directory and `/tmp`) and the boot files it deleted, in the same record as the epoch (`src/do/continuation-files.ts`), so a stale set never pairs with newer memory. A restore replays them before it loads memory. The set is capped at 512 KiB; a larger set ends the job with the named refusal `fs-carry` and is never dropped silently. Empty directories a slice creates are not carried.
+A cut records the working directory, open streams and handles. It also carries the files a slice changed under the writable roots (the site files directory and `/tmp`), the boot files and boot directories it deleted, and the directories it created, in the same record as the epoch (`src/do/continuation-files.ts`), so a stale set never pairs with newer memory. A restore replays them before it loads memory: removals first, deepest directory first, then creations and files. Each file is deflated when that is smaller, and the set is capped at 1,000,000 encoded bytes (half of the 2 MB a Durable Object row value may hold), counting 64 bytes per directory. A varbase first render changed 554,700 bytes of files, over the earlier 512 KiB cap on raw bytes, so every cut of it was refused. A larger set ends a chain that is already cut with the named refusal `fs-carry`, and never drops silently. If the first slice of a step is the one over the cap, nothing is cut yet, so the step runs plain to its end, as it does when a handle cannot be named.
 
 ## Varbase
 

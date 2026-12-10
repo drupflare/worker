@@ -130,6 +130,21 @@ export function dropHeapImages(site: SitePhpDurableObject): number {
 	return dropped;
 }
 
+/** a verdict that still owes its step names what the apply threw or its PHP reported, so a failed record says why */
+export function withCause<V extends { state: string; detail?: string }>(
+	verdict: V,
+	applied: Payload
+): V {
+	if (verdict.state === 'satisfied') return verdict;
+	const php = applied.php as { error?: unknown } | undefined;
+	const cause = applied.error ?? (typeof php?.error === 'string' ? php.error : undefined);
+	if (cause === undefined) return verdict;
+	return {
+		...verdict,
+		detail: `${verdict.detail ?? ''} (${String(cause).slice(0, 300)})`.trim()
+	};
+}
+
 /** the expensive half: one step's apply, its end-state check, and the image drop that follows */
 export async function applyReconcileStep(
 	site: SitePhpDurableObject,
@@ -149,7 +164,7 @@ export async function applyReconcileStep(
 		applied.error = errorMessage(e);
 	}
 	// the success condition is the end state, not that the step ran
-	const after = step.verdict(site.sql, host);
+	const after = withCause(step.verdict(site.sql, host), applied);
 	state = recordStep(state, step, after);
 	site.metaSet(RECONCILE_KEY, serialiseReconcileState(state));
 	if (step.freshKernel) site.dropInterpreter();

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { withCause } from '../../../src/do/reconcile';
 import { reconcileRouterPhp } from '../../../src/drupal/php/reconcile';
 import {
 	DRIVER_DIGEST,
@@ -963,5 +964,23 @@ describe('the anachron manifest step', () => {
 		step.sql?.(sql, host);
 		const moved = fakeSql({ cfw_package_autoload: [{ ...row, version: '0.2.0' }] });
 		expect(step.verdict(moved, host).state).toBe('owed');
+	});
+});
+
+describe('the cause a failed step records', () => {
+	it('names what the apply threw or its PHP reported on a step that still owes', () => {
+		const owed = { state: 'owed' as const, detail: '4 of 6 driver routes present' };
+		expect(withCause(owed, { error: 'boom' }).detail).toBe(
+			'4 of 6 driver routes present (boom)'
+		);
+		expect(withCause(owed, { php: { error: 'lock held' } }).detail).toBe(
+			'4 of 6 driver routes present (lock held)'
+		);
+		expect(withCause(owed, { php: { ok: true } })).toEqual(owed);
+	});
+
+	it('leaves a satisfied step alone, whatever the apply said', () => {
+		const done = { state: 'satisfied' as const };
+		expect(withCause(done, { error: 'late' })).toEqual(done);
 	});
 });

@@ -433,7 +433,15 @@ export async function catchUpOnce(
 			await primary.fetch(
 				new Request(`https://do.local/__replica?action=log&since=${applied}&limit=${limit}`)
 			)
-		).json()) as { records: LogRecord[] };
+		).json()) as { records?: LogRecord[] };
+		// a reply without a log is the primary failing, not a stale lane: stay put and ask again
+		if (!Array.isArray(batch.records)) {
+			return {
+				...idle,
+				applied,
+				reason: 'the primary answered the log request without records'
+			};
+		}
 		for (const record of batch.records) {
 			const outcome = applyRecord(host.logStore(), record, {
 				localSchema: host.packGeneration()

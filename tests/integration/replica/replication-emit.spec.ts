@@ -131,6 +131,34 @@ describe('a primary records what a replica would have to replay', () => {
 	);
 
 	it(
+		'marks a record past the row ceiling as overflowed rather than writing it',
+		async () => {
+			const out = await inObject(freshSite(), async (site) => {
+				markProvisioned(site);
+				role(site, 'primary');
+				site.ensureReplicationLog();
+				// three ~900 KB statements: far under the statement count, far over one SQLite row
+				const blob = 'x'.repeat(900_000);
+				for (let i = 0; i < 3; i++) {
+					site.bufferForReplication('INSERT INTO key_value VALUES (?, ?, ?)', [
+						's',
+						`k${i}`,
+						blob
+					]);
+				}
+				site.advanceCommit();
+				await site.sealGeneration();
+				return log(site);
+			});
+
+			const rec = out.records[0];
+			expect(rec?.overflowed).toBe(true);
+			expect(rec?.statements).toEqual([]);
+		},
+		TIMEOUT
+	);
+
+	it(
 		'seals nothing when the generation did not move',
 		async () => {
 			const out = await inObject(freshSite(), async (site) => {

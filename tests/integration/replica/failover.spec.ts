@@ -1,5 +1,6 @@
 import { env, SELF } from 'cloudflare:test';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { kvReadFallbacks } from '../../../src/ops/deployment-site';
 import { drupalSessionRowId, ReplicaRequiresPrimary } from '../../../src/ops/replica/policy';
 import {
 	affinityKey,
@@ -574,6 +575,31 @@ describe('a lane count survives the isolate that learned it', () => {
 		},
 		TIMEOUT
 	);
+
+	it('answers a pointer read that never settles, and caches no absence for it', async () => {
+		const origin = 'https://kv-hung.example';
+		const site = 'hung-pool.example';
+		const hung = { get: () => new Promise<string | null>(() => {}) };
+		const timer = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+			fn();
+			return 0;
+		}) as never);
+		const before = kvReadFallbacks.lanes;
+		try {
+			resetLaneBeliefs();
+			await primeLanes(caches.default, origin, site, hung);
+		} finally {
+			timer.mockRestore();
+		}
+		expect(kvReadFallbacks.lanes).toBe(before + 1);
+		expect(believedLanes(site, Date.now())).toBe(0);
+		// a timed-out read must not cache "no pool" for the colo, so the next read still finds it
+		await env.CONFIG_KV.put(lanesKvKey(site), formatLanesPointer(3, 1));
+		resetLaneBeliefs();
+		await primeLanes(caches.default, origin, site, env.CONFIG_KV);
+		expect(believedLanes(site, Date.now())).toBe(3);
+		await env.CONFIG_KV.delete(lanesKvKey(site));
+	}, 1_500);
 
 	it('never lets an older epoch replace a newer topology it still trusts', () => {
 		resetLaneBeliefs();

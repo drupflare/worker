@@ -88,6 +88,9 @@ export const CATCH_UP_INTERVAL_MS = 2_000;
  */
 export const REPLICATION_RECORD_MAX_STATEMENTS = 500;
 
+/** JSON code units one record may carry; a row past SQLite's 2 MB ceiling fails the seal */
+export const REPLICATION_RECORD_MAX_CHARS = 512 * 1024;
+
 /** the bins `fillOne()` passes to `renderPage()` by default (reassembles from warm bins) */
 export const FILL_BINS = ['page'];
 /** minimum gap, in ms, between catch-ups a lane starts for a session it has not replicated yet */

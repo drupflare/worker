@@ -8,7 +8,7 @@ import type { SitePhpDurableObject } from '../../site-do';
 import { firstRow } from '../../util/sql';
 import type { ReplicationLogHost } from '../host';
 import { COMMIT_SEQ_KEY } from '../keys';
-import { REPLICATION_RECORD_MAX_STATEMENTS } from '../limits';
+import { REPLICATION_RECORD_MAX_CHARS, REPLICATION_RECORD_MAX_STATEMENTS } from '../limits';
 
 /**
  * Collects the statements a replica would have to apply to reach this generation.
@@ -69,6 +69,10 @@ export async function sealGeneration(
 	}
 	if (generation <= buffer.parent) return undefined;
 
+	// past the row ceiling the record is overflowed and empty, as one past the statement cap is
+	const serialized = buffer.overflowed ? '[]' : JSON.stringify(buffer.statements);
+	const overflowed = buffer.overflowed || serialized.length > REPLICATION_RECORD_MAX_CHARS;
+	const payload = overflowed ? '[]' : serialized;
 	const read = readStateRows((sql) => site.sql.exec(sql).toArray());
 	const fingerprint = await fingerprintState(read.rows);
 	site.ensureReplicationLog();
@@ -83,11 +87,11 @@ export async function sealGeneration(
 		buffer.parent,
 		site.packGeneration() ?? '',
 		fingerprint,
-		buffer.overflowed ? 1 : 0,
-		JSON.stringify(buffer.statements),
+		overflowed ? 1 : 0,
+		payload,
 		site.nowMs()
 	);
-	return { generation, statements: buffer.statements.length };
+	return { generation, statements: overflowed ? 0 : buffer.statements.length };
 }
 
 /** the records a replica at `since` needs, oldest first; the shape `applyRecord()` consumes */

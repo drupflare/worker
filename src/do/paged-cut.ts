@@ -6,8 +6,9 @@ import {
 import { createPageCodec, sqlDerivedCheckpointStore } from '@gmitch215/folio/derived';
 import { EpochCheckpointAdapter } from '../elastic/epoch-checkpoint';
 import { epochRootKey, EpochRootStore } from '../elastic/epoch-root';
-import type { EpochPageStore } from '../elastic/epoch-store';
 import type { Pager } from '../elastic/pager';
+import { SPACE_DOMAIN, type SpaceHost } from '../elastic/space-store';
+import type { StreamPages } from '../elastic/stream-pages';
 import type { SqlLike } from '../elastic/tiered-store';
 import type { SiteEnv } from '../env';
 import { FOLIO_CODEC } from '../runtime/folio-codec';
@@ -89,10 +90,16 @@ export function streamCutOn(
 	return String(env?.KEEL_CUT ?? '') === 'stream';
 }
 
+/** whether a chain keeps its pages in a capsule space: an open chain keeps its start, a new one follows KEEL_SPACE */
+export function spaceCutOn(env: SiteEnv | undefined, held?: { paged?: { space?: true } }): boolean {
+	if (held) return held.paged?.space === true;
+	return String(env?.KEEL_SPACE ?? '') === '1';
+}
+
 /** the adapter over the epoch store and the sealed root; builds the key with `epochRootKey` */
 export function streamAdapter(
 	site: SitePhpDurableObject,
-	pages: EpochPageStore
+	pages: StreamPages
 ): EpochCheckpointAdapter {
 	const sql = site.sql as unknown as SqlLike;
 	const sealed = secretStore(site).sealed;
@@ -154,7 +161,8 @@ export function loadStream(
 	const pages = session.epochStore;
 	if (!pages) throw new Error('loadStream needs a session with an epoch store');
 	const latest = streamAdapter(site, pages).latest();
-	if (latest && !epochRowsHeld(site, latest.epoch))
+	// a space root keeps no rows in cfw_pg_epoch; its root is the proof the chain is open
+	if (latest && pages.kind === 'epoch' && !epochRowsHeld(site, latest.epoch))
 		throw new PagedStreamError(
 			'retired',
 			`checkpoint epoch ${latest.epoch} has no rows in the store`
@@ -183,7 +191,11 @@ export function clearStreamRoot(site: SitePhpDurableObject): void {
 	if (!site.hasTable('cfw_pg_root')) return;
 	const sql = site.sql as unknown as SqlLike;
 	const sealed = secretStore(site).sealed;
-	new EpochRootStore(sql, STREAM_OP, epochRootKey(sql, sealed), sealed).clear();
+	const root = new EpochRootStore(sql, STREAM_OP, epochRootKey(sql, sealed), sealed);
+	// the capsule space keeps its pages until overwritten, so a chain that ends retires them
+	if (root.kind() === 'space')
+		(site.fragment as unknown as SpaceHost | undefined)?.space(SPACE_DOMAIN, 65_536).retire();
+	root.clear();
 }
 
 /** removes the root row and its sealed binding, and every page row of the op; a table never created is skipped */

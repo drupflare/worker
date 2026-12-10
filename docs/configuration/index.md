@@ -147,6 +147,8 @@ Every variable and binding on the configuration pages, once each.
 | `ELASTIC_CAP_MIB`               | 384                                           | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_SPILL_ROWS`            | 50000                                         | [Runtime](runtime.md#paged-interpreter)                  |
 | `KEEL_CUT`                      | off (`stream`)                                | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_SPACE`                    | off (`1`)                                     | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_SPACE_DELTA`              | on (`0` stores pages whole)                   | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_WRITE_BUDGET`             | 1,024                                         | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL`                          | on (`0` forces off, `explicit` fills nothing) | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_ATTEMPT_MIB`              | 128                                           | [Runtime](runtime.md#the-streaming-cut)                  |

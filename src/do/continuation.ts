@@ -21,8 +21,8 @@ import {
 	type StreamFS,
 	type StreamRecord
 } from '../db/heap-store';
-import type { EpochPageStore } from '../elastic/epoch-store';
 import type { Pager } from '../elastic/pager';
+import type { StreamPages } from '../elastic/stream-pages';
 import type { SiteEnv } from '../env';
 import { DRIVER_DIGEST } from '../ops/driver-digest';
 import { drivePark, splitControl } from '../ops/park-drive';
@@ -62,6 +62,7 @@ import {
 	pruneStream,
 	savePaged,
 	saveStream,
+	spaceCutOn,
 	STREAM_OP,
 	streamCutOn
 } from './paged-cut';
@@ -141,7 +142,7 @@ export interface ContRecord {
 	/** polls this step has run across its slices */
 	polls: number;
 	/** present when the checkpoint is a paged guest's logical pages, with the frames it ran on */
-	paged?: { frames: number; stream?: true };
+	paged?: { frames: number; stream?: true; space?: true };
 	/** cut slices in a row that ran no PHP; see {@link stallVerdict} */
 	idle?: number;
 	/** the job's frames were raised once after no-progress slices; sticky for the job */
@@ -604,10 +605,18 @@ export async function runContinued(
 			'the checkpoint is paged and this bundle carries no paged interpreter'
 		);
 	const stream = streamCutOn(site.env, step.cont);
+	const space = stream && spaceCutOn(site.env, step.cont);
 	if (stream && !step.cont) clearStream(site);
 	await prewarmPaged(site, step.paged, site.elasticArm);
 	const session = startPaged(site, step.paged, undefined, {
-		...(stream ? { stream: { committedEpoch: step.cont?.epoch ?? 0 } } : {}),
+		...(stream
+			? {
+					stream: {
+						committedEpoch: step.cont?.epoch ?? 0,
+						...(space ? { space: true as const } : {})
+					}
+				}
+			: {}),
 		...(step.escalated ? { escalated: true as const } : {})
 	});
 	try {
@@ -910,7 +919,14 @@ async function runSliceBody(
 					? {
 							paged: {
 								frames: session.config.frames,
-								...(session.epochStore ? { stream: true as const } : {})
+								...(session.epochStore
+									? {
+											stream: true as const,
+											...(session.epochStore.kind === 'space'
+												? { space: true as const }
+												: {})
+										}
+									: {})
 							}
 						}
 					: {})
@@ -1072,7 +1088,7 @@ async function runSliceBody(
 function cutStream(
 	site: SitePhpDurableObject,
 	session: PagedSession,
-	pages: EpochPageStore,
+	pages: StreamPages,
 	blobs: { n: number }
 ): { epoch: number } {
 	// the cut's own writes must not reach a governor

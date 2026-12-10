@@ -50,6 +50,10 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_PAGED_BUDGET?: string;
 	/** `stream` cuts a paged guest into the epoch page store one page at a time; unset keeps the old cut */
 	KEEL_CUT?: string;
+	/** `1` keeps a streaming chain's pages in a durabledb capsule space; needs DURABLEDB_FRAGMENT=1 and DURABLEDB_STORE=capsules */
+	KEEL_SPACE?: string;
+	/** `0` stores the space's pages whole instead of as deltas against their older copy */
+	KEEL_SPACE_DELTA?: string;
 	/** pages an invocation's evictions may write to SQLite before the slice parks; default 512 */
 	KEEL_WRITE_BUDGET?: string | number;
 	/** `1` runs the tier-up triggers in a small paged memory before the real one is built */

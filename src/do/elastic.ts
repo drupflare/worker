@@ -10,6 +10,8 @@ import {
 	type Layout,
 	type PageStore
 } from '../elastic/pager';
+import { SpacePageStore, type SpaceHost } from '../elastic/space-store';
+import type { StreamPages } from '../elastic/stream-pages';
 import { SqlBlockSpill, TieredPageStore, type SqlLike } from '../elastic/tiered-store';
 import type { SiteEnv } from '../env';
 import type { SitePhpDurableObject } from '../site-do';
@@ -175,7 +177,7 @@ export interface PagedSession {
 	/** the tiered store's spill, when there is one */
 	spill?: SqlBlockSpill;
 	/** where a streaming cut's evictions and rows go; absent unless the session streams */
-	epochStore?: EpochPageStore;
+	epochStore?: StreamPages;
 	/** the pager, store and isolate readings as they stand */
 	report(extra?: Record<string, unknown>): Record<string, unknown>;
 	/** drops the interpreter, restores the shipped seam and removes the scratch table */
@@ -193,7 +195,7 @@ export function startPaged(
 	site: SitePhpDurableObject,
 	config: ElasticConfig,
 	arm: ElasticArm | undefined = site.elasticArm,
-	options?: { stream?: { committedEpoch: number }; escalated?: true }
+	options?: { stream?: { committedEpoch: number; space?: true }; escalated?: true }
 ): PagedSession {
 	if (!arm) throw new Error('this bundle carries no paged interpreter');
 	checkWriteTable(WebAssembly.Module.imports(arm.module), arm.layout);
@@ -262,9 +264,22 @@ export function startPaged(
 		keelStats.frames = config.frames;
 		let spill: SqlBlockSpill | undefined;
 		let store: PageStore;
-		let epochStore: EpochPageStore | undefined;
+		let epochStore: StreamPages | undefined;
 		let epochPool = 0;
-		if (options?.stream) {
+		if (options?.stream?.space) {
+			const host = site.fragment as unknown as SpaceHost | undefined;
+			if (!host?.space)
+				throw new Error(
+					'KEEL_SPACE needs DURABLEDB_FRAGMENT=1 and DURABLEDB_STORE=capsules'
+				);
+			epochStore = new SpacePageStore(host, {
+				committedEpoch: options.stream.committedEpoch,
+				rowBudget: config.spillRows,
+				delta: String(site.env.KEEL_SPACE_DELTA ?? '') !== '0'
+			});
+			if (options.stream.committedEpoch === 0) epochStore.retire();
+			store = epochStore;
+		} else if (options?.stream) {
 			epochPool = epochPoolBytes(
 				site.env,
 				config.store.kind === 'derived'

@@ -388,7 +388,14 @@ export default defineConfig({
 								DRUPFLARE_MEASURE: process.env.DRUPFLARE_MEASURE ?? '0',
 								DRUPFLARE_PLAN_ON_DPC: process.env.DRUPFLARE_PLAN_ON_DPC ?? '0',
 								DRUPFLARE_PLAN_ROUTES: process.env.DRUPFLARE_PLAN_ROUTES ?? '0',
-								DRUPFLARE_PLAN_TIMING_N: process.env.DRUPFLARE_PLAN_TIMING_N ?? '15'
+								DRUPFLARE_PLAN_TIMING_N:
+									process.env.DRUPFLARE_PLAN_TIMING_N ?? '15',
+								...(process.env.DURABLEDB_STORE
+									? {
+											DURABLEDB_STORE: process.env.DURABLEDB_STORE,
+											DURABLEDB_FRAGMENT: '1'
+										}
+									: {})
 							},
 							// costs nothing measurable: `false` moved a four-file run 12.08s -> 11.77s,
 							// inside the noise, because the isolate is rebuilt per FILE either way

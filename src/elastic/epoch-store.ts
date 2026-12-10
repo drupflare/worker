@@ -9,6 +9,8 @@ const PAGE = 65_536;
 
 /** Epoch-versioned page rows for one paged operation, with a bounded pool in front of them. */
 export class EpochPageStore implements PageStore {
+	/** tells a root of this store from a space store's */
+	readonly kind = 'epoch' as const;
 	/** Called with the cumulative pages written after each row. */
 	onPagesWritten?: (total: number) => void;
 	/** N2: called once with the rows the first-use delete removed (G1's lazy delete) */

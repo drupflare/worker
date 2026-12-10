@@ -15,13 +15,15 @@ import {
 import { syncGrowthCap } from '../../src/do/growth/cap';
 import { keelStats, resetKeelStats } from '../../src/do/keel-stats';
 import { STEP_JOB_KEY } from '../../src/do/keys';
-import { loadPaged, savePaged } from '../../src/do/paged-cut';
+import { loadPaged, savePaged, STREAM_OP } from '../../src/do/paged-cut';
 import { secretStore } from '../../src/do/secrets';
 import { serveStatsSync } from '../../src/do/stats';
 import { advanceStepJob, clearStepJob, readStepJob, type StepJob } from '../../src/do/stepper';
 import { ENABLE_MODULE } from '../../src/drupal/php/enable';
 import { BOOT_KERNEL } from '../../src/drupal/php/site';
+import { EpochCheckpointAdapter } from '../../src/elastic/epoch-checkpoint';
 import { epochRootKey, EpochRootStore } from '../../src/elastic/epoch-root';
+import { EpochPageStore } from '../../src/elastic/epoch-store';
 import type { SqlLike } from '../../src/elastic/tiered-store';
 import { elasticArm as unifiedArm } from '../../src/runtime/elastic-binary';
 import { elasticArm } from '../../src/runtime/elastic-binary-call';
@@ -244,7 +246,9 @@ const KEYS = [
 	'ELASTIC_TRIGGER',
 	'KEEL_CUT',
 	'KEEL_WRITE_BUDGET',
-	'KEEL_PREWARM'
+	'KEEL_PREWARM',
+	'KEEL_SPACE',
+	'KEEL_SPACE_DELTA'
 ];
 
 /** the settings of one run; the env object is shared across objects, so a run clears what the last set */
@@ -961,6 +965,173 @@ describe('a step cut into the epoch store', () => {
 			expect(keel.frames).toBe(Number(PAGED.ELASTIC_FRAMES));
 			expect(keel.cutPeakBytes).toBeGreaterThan(0);
 			expect(keel.pagesWrittenThisInvocation).toBeGreaterThan(0);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+const SPACE = { ...STREAM, KEEL_SPACE: '1' };
+const CAPSULES = (env as { DURABLEDB_STORE?: string }).DURABLEDB_STORE === 'capsules';
+
+/** the `paged.space` flag each cut job carries, in order */
+const spaceFlagsOf = (outcomes: Outcome[]) =>
+	outcomes.flatMap((o) =>
+		o.state === 'more' && o.slice && o.job.cont ? [o.job.cont.paged?.space] : []
+	);
+
+describe.skipIf(!CAPSULES)('a step cut into a capsule space', () => {
+	it(
+		'equals the flat control across three or more cuts, n=3',
+		async () => {
+			const want = await control(() => LOOP());
+			const runs = [];
+			for (let n = 0; n < 3; n++)
+				runs.push(
+					await inObject(freshSite(), async (site: ServeDo) => {
+						probe(site, SPACE);
+						resetKeelStats();
+						const ran = await drive(site, () => LOOP());
+						return {
+							...ran,
+							digest: digestTables(site),
+							spaceFlags: spaceFlagsOf(ran.outcomes),
+							totals: (site as any).continuation,
+							seam: (site as any).seamOverride,
+							spillTable: hasTable(site, SPILL_TABLE),
+							resident: site.php !== undefined,
+							rootRows: rowCount(site, 'cfw_pg_root'),
+							epochRows: rowCount(site, 'cfw_pg_epoch'),
+							sealed: secretStore(site as never).sealed.list('keel-root:').length,
+							streamCuts: keelStats.streamCuts
+						};
+					})
+				);
+			for (const got of runs) {
+				const slices = cutsOf(got.outcomes);
+				expect(slices.length, 'the loop did not cut three times').toBeGreaterThanOrEqual(3);
+				expect(slices.map((s) => s.epoch)).toEqual(slices.map((_, i) => i + 1));
+				expect(slices[1]!.bytes).toBeLessThan(slices[0]!.bytes);
+				expect(slices[2]!.bytes).toBeLessThan(slices[0]!.bytes);
+				expect(got.spaceFlags).toEqual(slices.map(() => true));
+				expect(got.end.state).toBe('done');
+				expect(got.reply).toEqual(want.reply);
+				expect((got.reply as any).cwd).toBe('/tmp');
+				expect(got.rows).toEqual(want.rows);
+				expect(differing(got.digest, want.digest)).toEqual([]);
+				expect(got.totals.cuts).toBe(slices.length);
+				expect(got.totals.resumes).toBe(slices.length);
+				expect(got.streamCuts).toBe(slices.length);
+				expect(got.rootRows).toBe(0);
+				expect(got.epochRows).toBe(0);
+				expect(got.sealed).toBe(0);
+				expect(got.seam).toBeUndefined();
+				expect(got.spillTable).toBe(false);
+				expect(got.resident).toBe(false);
+			}
+			expect(differing(runs[1]!.digest, runs[0]!.digest)).toEqual([]);
+			expect(differing(runs[2]!.digest, runs[0]!.digest)).toEqual([]);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'a space chain stays a space chain when KEEL_SPACE is deleted after its first cut',
+		async () => {
+			const want = await control(() => LOOP());
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, SPACE);
+				return drive(
+					site,
+					() => LOOP(),
+					['a'],
+					(_, i) => {
+						if (i === 0) delete vars(site)['KEEL_SPACE'];
+					}
+				);
+			});
+			expect(got.end.state).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+			expect(got.rows).toEqual(want.rows);
+			const flags = spaceFlagsOf(got.outcomes);
+			expect(flags.length).toBeGreaterThanOrEqual(2);
+			expect(flags.every((f) => f === true)).toBe(true);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'an epoch chain stays an epoch chain when KEEL_SPACE is set after its first cut',
+		async () => {
+			const want = await control(() => LOOP());
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, STREAM);
+				return drive(
+					site,
+					() => LOOP(),
+					['a'],
+					(_, i) => {
+						if (i === 0) vars(site)['KEEL_SPACE'] = '1';
+					}
+				);
+			});
+			expect(got.end.state).toBe('done');
+			expect(got.reply).toEqual(want.reply);
+			expect(got.rows).toEqual(want.rows);
+			const flags = spaceFlagsOf(got.outcomes);
+			expect(flags.length).toBeGreaterThanOrEqual(2);
+			expect(flags.every((f) => f !== true)).toBe(true);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'a tampered root fails the chain with checkpoint-corrupt, never a wrong answer',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, SPACE);
+				return drive(
+					site,
+					() => LOOP(),
+					['a'],
+					(_, i) => {
+						if (i === 0)
+							site.sql.exec("UPDATE cfw_pg_root SET payload = payload || ' '");
+					}
+				);
+			});
+			expect(got.end.state).toBe('failed');
+			expect(JSON.stringify((got.end as { reply?: unknown }).reply)).toContain(
+				'checkpoint-corrupt'
+			);
+			expect(got.reply).toBeUndefined();
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'refuses a space root read through an epoch store',
+		async () => {
+			await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, SPACE);
+				const first = await advanceStepJob(
+					asSite(site),
+					'op',
+					async () => ['a'],
+					() => LOOP()
+				);
+				expect(first.state).toBe('more');
+				const sql = site.sql as unknown as SqlLike;
+				const sealed = secretStore(site as never).sealed;
+				const roots = new EpochRootStore(sql, STREAM_OP, epochRootKey(sql, sealed), sealed);
+				expect(roots.kind()).toBe('space');
+				const pages = new EpochPageStore(sql, STREAM_OP, {
+					poolBytes: 0,
+					committedEpoch: roots.read()?.epoch ?? 0
+				});
+				expect(() => new EpochCheckpointAdapter(pages, roots).latest()).toThrow(
+					'paged root is a space root and the store is epoch'
+				);
+			});
 		},
 		REQUEST_TIMEOUT
 	);

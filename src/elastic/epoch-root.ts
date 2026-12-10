@@ -39,6 +39,8 @@ export interface EpochRoot {
 	hashes: string;
 	/** P2: base64 u32 per page, the epoch each page was last written at (follow-up 7) */
 	last?: string;
+	/** 'space' when `last` holds one slot-state byte per page; absent for an epoch store's root */
+	kind?: 'space';
 }
 
 const hex = (bytes: Uint8Array) =>
@@ -97,6 +99,19 @@ export class EpochRootStore {
 			mac
 		);
 		this.sealed.put(this.bindingKey(), hex(mac));
+	}
+
+	/** The kind a stored root declares, read without checking its MAC; for choosing how to clean up, never to trust it. */
+	kind(): 'space' | undefined {
+		const row = this.sql
+			.exec('SELECT payload FROM cfw_pg_root WHERE op = ?', this.op)
+			.toArray()[0];
+		if (!row) return undefined;
+		try {
+			return (JSON.parse(String(row['payload'])) as EpochRoot).kind;
+		} catch {
+			return undefined;
+		}
 	}
 
 	/** Removes this operation's root row and its sealed binding. */

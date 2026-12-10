@@ -1,12 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { EpochRoot, EpochRootStore } from './epoch-root';
-import type { EpochPageStore } from './epoch-store';
 import type { PagedStreamRoot, PagedStreamStore } from './epoch-types';
+import type { StreamPages } from './stream-pages';
 
 /** Serves the streaming cut from an epoch page store and its authenticated root. */
 export class EpochCheckpointAdapter implements PagedStreamStore {
 	constructor(
-		private readonly pages: EpochPageStore,
+		private readonly pages: StreamPages,
 		private readonly roots: EpochRootStore
 	) {}
 
@@ -14,6 +14,10 @@ export class EpochCheckpointAdapter implements PagedStreamStore {
 	latest(): PagedStreamRoot | undefined {
 		const root = this.roots.read();
 		if (!root) return undefined;
+		if ((root.kind ?? 'epoch') !== this.pages.kind)
+			throw new Error(
+				`paged root is a ${root.kind ?? 'epoch'} root and the store is ${this.pages.kind}`
+			);
 		this.pages.seedLast(root.last);
 		return {
 			epoch: root.epoch,
@@ -71,7 +75,8 @@ export class EpochCheckpointAdapter implements PagedStreamStore {
 			),
 			cursor: root.state,
 			hashes: Buffer.from(root.hashes).toString('base64'),
-			last: this.pages.encodeLast(root.byteLength / 65536)
+			last: this.pages.encodeLast(root.byteLength / 65536),
+			...(this.pages.kind === 'space' ? { kind: 'space' as const } : {})
 		};
 		this.roots.stage(record);
 	}

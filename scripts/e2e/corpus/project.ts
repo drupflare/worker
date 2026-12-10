@@ -8,7 +8,8 @@
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { satisfies } from '../../../src/ops/composer/constraint';
 import {
@@ -45,9 +46,23 @@ export function upgradeNote(core: string): string | null {
 	return `needs upgrade: core ${core} does not accept Drupal 11; ${route}`;
 }
 
-/** where a native install leaves its database and tree: outside the repository, in the OS temp directory unless `CORPUS_NATIVE_DIR` says otherwise */
+/** the persistent copy beside the repository, kept so a fixture is built once and not on every run */
+const SIBLING_NATIVE = join(
+	dirname(fileURLToPath(import.meta.url)),
+	'..',
+	'..',
+	'..',
+	'..',
+	'corpus-native'
+);
+
+/**
+ * where a native install leaves its database and tree: `CORPUS_NATIVE_DIR` when set, else the
+ * `corpus-native` directory beside the repository when it exists, else the OS temp directory
+ */
 export const nativeRoot = (env: Record<string, string | undefined> = process.env): string =>
-	env['CORPUS_NATIVE_DIR'] ?? join(tmpdir(), 'drupflare-corpus-native');
+	env['CORPUS_NATIVE_DIR'] ??
+	(existsSync(SIBLING_NATIVE) ? SIBLING_NATIVE : join(tmpdir(), 'drupflare-corpus-native'));
 
 /** what a native install did not do or did not honour, which a record of it has to carry */
 export type NativeNotes = {

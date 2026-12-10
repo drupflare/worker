@@ -32,6 +32,7 @@
 
 import { spawnSync } from 'node:child_process';
 import {
+	appendFileSync,
 	copyFileSync,
 	existsSync,
 	mkdirSync,
@@ -44,7 +45,7 @@ import {
 	writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parse } from 'yaml';
 import { repositoryValue, type Repository } from '../../../src/ops/composer/repositories';
@@ -260,7 +261,7 @@ export function deployedOrigin(
 
 /** a deployed worker in the shape of a dev server: nothing to start, stop or read a log from */
 export function remoteServer(origin: string): DevServer {
-	return { origin, stateDir: '', logFile: '', stop() {} };
+	return { origin, stateDir: '', logFile: '', async stop() {} };
 }
 
 const MARK: Record<RowState, string> = {
@@ -443,6 +444,458 @@ export function renderMatrix(file: Compatibility, corpus: Corpus): string {
 
 // #endregion
 
+// #region corpus sensors (CORPUS_SENSORS=1)
+
+/** the sensors only record a run; they change no verdict and are off unless CORPUS_SENSORS is 1 */
+export function sensorsOn(): boolean {
+	return process.env.CORPUS_SENSORS === '1';
+}
+
+/** a line of a dev log the sensors read as a fault in the proxy or the runtime */
+export type DropKind =
+	| 'proxy-recovered'
+	| 'dropped-connection'
+	| 'network-lost'
+	| 'nosentry'
+	| 'workerd-exit'
+	| 'uncaught';
+
+export interface DevLogEvent {
+	log: string;
+	kind: DropKind;
+	/** byte offset of the line's first byte in its log file */
+	offset: number;
+	line: string;
+}
+
+const COLOUR = /\x1b\[[0-9;]*m/g;
+const FAULTS: [DropKind, RegExp][] = [
+	['proxy-recovered', /recovered on attempt \d+ after a dropped connection/],
+	['dropped-connection', /dropped connection/],
+	['network-lost', /Network connection lost/],
+	['nosentry', /NOSENTRY/],
+	['workerd-exit', /workerd\b.*\b(exit|exited|restart|restarted|crash|crashed)\b/i],
+	['uncaught', /Uncaught Error/]
+];
+const DEV_LOG = /^dev(-[0-9a-z]+)?\.log$/;
+
+/** the fault lines of one dev log, colour codes removed, each at the byte offset it starts */
+export function parseDevLog(text: string, log: string): DevLogEvent[] {
+	const events: DevLogEvent[] = [];
+	let offset = 0;
+	for (const raw of text.split('\n')) {
+		const line = raw.replace(COLOUR, '').trim();
+		const fault = FAULTS.find(([, re]) => re.test(line));
+		if (fault) events.push({ log, kind: fault[0], offset, line: line.slice(0, 300) });
+		offset += Buffer.byteLength(raw) + 1;
+	}
+	return events;
+}
+
+/** the log bytes a request covered; logEnd is undefined when a restart moved it to a new log */
+export interface SensedWindow {
+	log: string;
+	logStart: number;
+	logEnd?: number;
+}
+
+/** each event with the request whose log window holds it, or null when none does */
+export function attributeDrops<T extends SensedWindow>(
+	events: DevLogEvent[],
+	windows: T[]
+): (DevLogEvent & { inFlight: T | null })[] {
+	return events.map((event) => ({
+		...event,
+		inFlight:
+			windows.find(
+				(w) =>
+					w.log === event.log &&
+					event.offset >= w.logStart &&
+					(w.logEnd === undefined || event.offset <= w.logEnd)
+			) ?? null
+	}));
+}
+
+export interface AnswerRecord {
+	at: number;
+	step: string;
+	method: string;
+	path: string;
+	status: number;
+	wallMs: number;
+	headers: Record<string, string>;
+	body: string;
+	log?: string;
+	logStart?: number;
+	logEnd?: number;
+	error?: string;
+}
+
+export type AnswerFields = Omit<AnswerRecord, 'headers' | 'body'> & {
+	headers: Pick<Headers, 'forEach'>;
+	body: string;
+};
+
+/** a 4xx, a 5xx or a request that threw (status 0); a 2xx or 3xx is not an error */
+export function isRecordable(status: number): boolean {
+	return status < 200 || status >= 400;
+}
+
+/** one answer as a record: x-cfw-* headers and retry-after, and the body's first `cut` characters */
+export function answerRecord(fields: AnswerFields, cut = 400): AnswerRecord {
+	return { ...fields, headers: cfwHeaders(fields.headers), body: fields.body.slice(0, cut) };
+}
+
+export interface FormField {
+	tag: string;
+	name?: string;
+	id?: string;
+	type?: string;
+	/** kept for a hidden field only, where a form names its form_id */
+	value?: string;
+}
+
+export interface FormSummary {
+	forms: {
+		open: string;
+		id?: string;
+		fields: FormField[];
+		submits: { name?: string; id?: string; value?: string }[];
+	}[];
+}
+
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+const num = (v: unknown) => (typeof v === 'number' ? v : undefined);
+
+/** one attribute of an HTML tag, or undefined when the tag does not carry it */
+function attrOf(tag: string, name: string): string | undefined {
+	return new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+}
+
+/** the forms on a page with their open tags, fields and submit buttons; no page text is kept */
+export function formSummary(html: string): FormSummary {
+	const forms = (html.match(/<form\b[\s\S]*?<\/form>/g) ?? []).map((form) => {
+		const open = /<form\b[^>]*>/.exec(form)?.[0] ?? '';
+		const fields = [...form.matchAll(/<(input|select|textarea)\b[^>]*>/g)].map((m) => {
+			const type = attrOf(m[0], 'type');
+			return {
+				tag: m[1] ?? '',
+				name: attrOf(m[0], 'name'),
+				id: attrOf(m[0], 'id'),
+				type,
+				value: type === 'hidden' ? attrOf(m[0], 'value') : undefined
+			};
+		});
+		const submits = [
+			...form.matchAll(/<input\b[^>]*type="submit"[^>]*>/g),
+			...form.matchAll(/<button\b[^>]*>/g)
+		].map((m) => ({
+			name: attrOf(m[0], 'name'),
+			id: attrOf(m[0], 'id'),
+			value: attrOf(m[0], 'value')
+		}));
+		return { open, id: attrOf(open, 'id'), fields, submits };
+	});
+	return { forms };
+}
+
+export interface PhpError {
+	message: string;
+	exception?: string;
+	trace?: string;
+	channel?: string;
+	requestUri?: string;
+}
+
+/** the error-level PHP lines of a log slice, kept whole; warnings and other lines are skipped */
+export function phpErrors(log: string): PhpError[] {
+	const found: PhpError[] = [];
+	for (const raw of log.split('\n')) {
+		const line = raw.replace(COLOUR, '').trim();
+		if (!line.startsWith('{"cfw":"php"')) continue;
+		let json: Record<string, unknown>;
+		try {
+			json = JSON.parse(line) as Record<string, unknown>;
+		} catch {
+			continue;
+		}
+		if (json['level'] !== 'error') continue;
+		found.push({
+			message: str(json['message']) ?? '',
+			exception: str(json['exception']),
+			trace: str(json['trace']),
+			channel: str(json['channel']),
+			requestUri: str(json['request_uri'])
+		});
+	}
+	return found;
+}
+
+export interface WorkerdRow {
+	pid: number;
+	lstart: string;
+	rssKb: number;
+}
+
+/** the rows of `ps -o pid=,lstart=,rss=`; a line that does not have that shape is dropped */
+export function workerdRows(ps: string): WorkerdRow[] {
+	return ps.split('\n').flatMap((line) => {
+		const m = /^\s*(\d+)\s+(.+?)\s+(\d+)\s*$/.exec(line);
+		return m ? [{ pid: Number(m[1]), lstart: m[2] ?? '', rssKb: Number(m[3]) }] : [];
+	});
+}
+
+export interface SensedStats {
+	isolateId?: string;
+	instance?: string;
+	recycles?: number;
+	lastRecycle?: unknown;
+	alarmFirings?: number;
+}
+
+/** the isolate, instance and recycle counters of a /serve-stats answer; absent fields stay undefined */
+export function sensedStats(json: Record<string, unknown>): SensedStats {
+	const inc = json['incarnation'] as
+		{ isolate?: { id?: unknown }; instance?: unknown } | undefined;
+	return {
+		isolateId: str(inc?.isolate?.id),
+		instance: str(inc?.instance),
+		recycles: num(json['recycles']),
+		lastRecycle: json['lastRecycle'],
+		alarmFirings: num(json['alarmFirings'])
+	};
+}
+
+interface ProcessSnapshot {
+	stats?: SensedStats;
+	pids: WorkerdRow[];
+}
+
+interface SensedRequest extends SensedWindow {
+	step: string;
+	at: number;
+	method: string;
+	path: string;
+	status: number;
+	wallMs: number;
+	before: ProcessSnapshot;
+	after: ProcessSnapshot;
+	/** the first 16 KiB of a 5xx body */
+	body?: string;
+	error?: string;
+	phpErrors?: PhpError[];
+}
+
+interface SensorBucket {
+	requests: SensedRequest[];
+	probe: Record<string, unknown>;
+}
+
+const sensorBuckets = new Map<string, SensorBucket>();
+let sensorStep = 'prepare';
+let sensorDir: string | null = null;
+let sensorLogFile: () => string = () => '';
+
+/** starts the sensors for one repository; `logFile` names the dev server's current log */
+export function beginSensors(dir: string, logFile: () => string): void {
+	mkdirSync(dir, { recursive: true });
+	sensorDir = dir;
+	sensorLogFile = logFile;
+	sensorStep = 'prepare';
+	sensorBuckets.clear();
+}
+
+function setSensorStep(step: string): void {
+	sensorStep = step;
+}
+
+function bucket(): SensorBucket {
+	const found = sensorBuckets.get(sensorStep);
+	if (found) return found;
+	const fresh: SensorBucket = { requests: [], probe: {} };
+	sensorBuckets.set(sensorStep, fresh);
+	return fresh;
+}
+
+/** merges what a probe read into the current step's record */
+function addProbe(data: Record<string, unknown>): void {
+	if (sensorDir === null) return;
+	const b = bucket();
+	b.probe = { ...b.probe, ...data };
+}
+
+function logBytes(file: string): number {
+	return file !== '' && existsSync(file) ? statSync(file).size : 0;
+}
+
+/** the bytes of one dev log between two offsets; a missing log reads as empty */
+function sliceLog(stateDir: string, log: string, from: number, to?: number): string {
+	const file = join(stateDir, log);
+	if (log === '' || !existsSync(file)) return '';
+	return readFileSync(file).subarray(from, to).toString('utf8');
+}
+
+async function readStats(origin: string, owner: string): Promise<SensedStats | undefined> {
+	try {
+		const res = await fetch(new URL('/serve-stats', origin), {
+			headers: owner === '' ? {} : { authorization: `Bearer ${owner}` },
+			signal: AbortSignal.timeout(30_000)
+		});
+		const json: unknown = await res.json();
+		return json !== null && typeof json === 'object'
+			? sensedStats(json as Record<string, unknown>)
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function workerdPids(): WorkerdRow[] {
+	const found = spawnSync('pgrep', ['-f', 'workerd'], { encoding: 'utf8' }).stdout.trim();
+	if (found === '') return [];
+	const ps = spawnSync('ps', ['-o', 'pid=,lstart=,rss=', '-p', found.split('\n').join(',')], {
+		encoding: 'utf8'
+	});
+	return workerdRows(ps.stdout);
+}
+
+async function snapshot(origin: string, owner: string): Promise<ProcessSnapshot> {
+	return { stats: await readStats(origin, owner), pids: workerdPids() };
+}
+
+/** one request recorded under the current step; isolate and workerd are read either side of it */
+async function sensed(
+	origin: string,
+	owner: string,
+	path: string,
+	init: RequestInit,
+	call: () => Promise<Response>
+): Promise<Response> {
+	const dir = sensorDir;
+	if (dir === null || path.startsWith('/serve-stats')) return call();
+	const step = sensorStep;
+	const before = await snapshot(origin, owner);
+	const file = sensorLogFile();
+	const logStart = logBytes(file);
+	const started = Date.now();
+	const method = init.method ?? 'GET';
+	let outcome: { res: Response } | { error: unknown };
+	try {
+		outcome = { res: await call() };
+	} catch (error) {
+		outcome = { error };
+	}
+	const after = await snapshot(origin, owner);
+	const status = 'res' in outcome ? outcome.res.status : 0;
+	const text =
+		'res' in outcome && isRecordable(status)
+			? await outcome.res
+					.clone()
+					.text()
+					.catch(() => '')
+			: '';
+	const req: SensedRequest = {
+		step,
+		at: started,
+		method,
+		path: path.slice(0, 300),
+		status,
+		wallMs: Date.now() - started,
+		log: basename(file),
+		logStart,
+		logEnd: sensorLogFile() === file ? logBytes(file) : undefined,
+		before,
+		after
+	};
+	if ('res' in outcome && status >= 500) req.body = text.slice(0, 16 * 1024);
+	if ('error' in outcome)
+		req.error = outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
+	bucket().requests.push(req);
+	if (isRecordable(status)) {
+		const rec = answerRecord({
+			at: started,
+			step,
+			method,
+			path: req.path,
+			status,
+			wallMs: req.wallMs,
+			headers: 'res' in outcome ? outcome.res.headers : new Headers(),
+			body: text,
+			log: req.log,
+			logStart,
+			logEnd: req.logEnd,
+			error: req.error
+		});
+		appendFileSync(join(dir, 'sensors-responses.ndjson'), `${JSON.stringify(rec)}\n`);
+	}
+	if ('error' in outcome) throw outcome.error;
+	return outcome.res;
+}
+
+/** writes one sensors-<step>.json per step so far, so a dead run keeps the steps it finished */
+function flushSensors(): void {
+	const dir = sensorDir;
+	if (dir === null) return;
+	for (const [step, b] of sensorBuckets)
+		writeFileSync(
+			join(dir, `sensors-${step.replace(/\s+/g, '-')}.json`),
+			JSON.stringify({ step, ...b }, null, 1)
+		);
+}
+
+/** after the dev server stops: PHP errors per 5xx, the drops, then the sensors close */
+function finishSensors(stateDir: string): void {
+	const dir = sensorDir;
+	if (dir === null) return;
+	const requests = [...sensorBuckets.values()].flatMap((b) => b.requests);
+	for (const req of requests)
+		if (req.status >= 500)
+			req.phpErrors = phpErrors(sliceLog(stateDir, req.log, req.logStart, req.logEnd));
+	const logs = existsSync(stateDir) ? readdirSync(stateDir).filter((f) => DEV_LOG.test(f)) : [];
+	const events = logs.flatMap((log) =>
+		parseDevLog(readFileSync(join(stateDir, log), 'utf8'), log)
+	);
+	const drops = attributeDrops(events, requests).map((e) => ({
+		...e,
+		inFlight: e.inFlight && {
+			step: e.inFlight.step,
+			at: e.inFlight.at,
+			method: e.inFlight.method,
+			path: e.inFlight.path,
+			status: e.inFlight.status
+		}
+	}));
+	flushSensors();
+	writeFileSync(join(dir, 'sensors-drops.json'), JSON.stringify(drops, null, 1));
+	sensorBuckets.clear();
+	sensorDir = null;
+}
+
+/** core's default update registry, the one the outbound probe's site fetches from */
+const UPDATE_REGISTRY = 'https://updates.drupal.org/release-history';
+
+/** whether a URL answers from the lane process, which is not the worker's own network path */
+async function reachable(
+	url: string
+): Promise<{ reachable: boolean; status?: number; error?: string }> {
+	try {
+		const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+		await res.body?.cancel();
+		return { reachable: true, status: res.status };
+	} catch (e) {
+		return { reachable: false, error: e instanceof Error ? e.message : String(e) };
+	}
+}
+
+/** the worker's own outbound diagnostics, read through the owner route */
+async function httpStats(site: Local): Promise<Record<string, unknown>> {
+	const json = (await site.owned('/serve-stats')).json;
+	const keys = ['httpQueue', 'lastHttpDrain', 'lastForward'];
+	return Object.fromEntries(keys.filter((k) => k in json).map((k) => [k, json[k]]));
+}
+
+// #endregion
+
 // #region driving one site
 
 /** one 5xx answer a run saw, with what says who produced it */
@@ -541,6 +994,19 @@ async function snapshotStats(site: Local, after: string): Promise<void> {
 	console.log(`[lane-snap] ${JSON.stringify({ after, ...pickSensors(read.json) })}`);
 }
 
+const STATS_CAP = 512 * 1024;
+
+/** the whole /serve-stats body at one verdict step, cut at 512 KiB rather than dropped */
+async function captureStats(site: Local, dir: string, step: string): Promise<void> {
+	const read = await site.owned('/serve-stats');
+	const body = Buffer.from(JSON.stringify(read.json));
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, `stats-${step}.json`), body.subarray(0, STATS_CAP));
+	if (body.length > STATS_CAP)
+		console.log(`[lane-stats] ${step} cut at ${STATS_CAP} of ${body.length} bytes`);
+	flushSensors();
+}
+
 /** the 5xx answers of the repository being driven, so a failing row can say who refused */
 export const serverErrors: ServerError[] = [];
 
@@ -604,7 +1070,13 @@ class Local {
 	 * wrangler 4.127 exits on any request its proxy loses (`Network connection lost.` falls through
 	 * `handleErrorEvent` to a fatal `error`), and that ended a whole fixture as `Unable to connect`.
 	 */
-	private async send(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+	private send(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+		return sensed(this.origin, this.owner, path, init, () =>
+			this.dispatch(path, init, timeoutMs)
+		);
+	}
+
+	private async dispatch(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
 		const once = () =>
 			fetch(new URL(path, this.origin), { ...init, signal: AbortSignal.timeout(timeoutMs) });
 		try {
@@ -638,15 +1110,18 @@ class Local {
 	}
 
 	async page(path: string, auth = false) {
-		const res = await this.send(
-			path,
-			{
-				headers: auth && this.cookie ? { cookie: this.cookie } : {},
-				redirect: 'manual'
-			},
-			300_000
-		);
-		return trace('GET', path, res, await res.text());
+		const get = async () => {
+			const res = await this.send(
+				path,
+				{
+					headers: auth && this.cookie ? { cookie: this.cookie } : {},
+					redirect: 'manual'
+				},
+				300_000
+			);
+			return trace('GET', path, res, await res.text());
+		};
+		return followRenderJob(get);
 	}
 
 	/** a GET that follows same-site redirects to an answer; `via` names each hop, in order */
@@ -1030,9 +1505,12 @@ function firstOption(html: string, name: string): string | null {
 
 /** a value for each field a form flagged as invalid: a select's first option, a URL for links, else text */
 export function filledFlags(html: string): Record<string, string> {
+	// a flagged name that is the array prefix of other fields would make a scalar where PHP wants an array
+	const names = [...html.matchAll(/name="([^"]*\[[^"]*)"/g)].map((m) => m[1] as string);
 	return Object.fromEntries(
 		errorFieldNames(html)
 			.filter((n) => !/\[(fids|target_id)\]|_upload/.test(n))
+			.filter((n) => !names.some((other) => other.startsWith(`${n}[`)))
 			.map((n) => [
 				n,
 				firstOption(html, n) ?? (/link|url/i.test(n) ? 'https://example.com' : 'corpus')
@@ -1077,6 +1555,68 @@ export function lostServer(e: unknown): boolean {
 	return /Unable to connect|socket connection was closed|Network connection lost|ECONNREFUSED|ECONNRESET|ConnectionRefused/i.test(
 		text
 	);
+}
+
+// a 503 hold is normal while a claim replays, so it gets the long budget; a lost server gets a few
+// short retries and then a restart, and the two never spend each other's budget
+export const CLAIM_BUDGET = { holds: 150, lostRetries: 3, restarts: 2 } as const;
+
+export interface ClaimTally {
+	holds: number;
+	lost: number;
+	restarts: number;
+}
+
+export interface ClaimAnswer {
+	status?: number;
+	text?: string;
+	error?: unknown;
+}
+
+export interface ClaimStep {
+	action: 'hold' | 'retry' | 'restart' | 'exhausted' | 'answered' | 'rethrow';
+	tally: ClaimTally;
+	note?: string;
+}
+
+/** what the /firstrun claim loop does with one answer, and which budget that spends */
+export function claimStep(tally: ClaimTally, answer: ClaimAnswer): ClaimStep {
+	const thrown = answer.error !== undefined;
+	const message = thrown
+		? answer.error instanceof Error
+			? answer.error.message
+			: String(answer.error)
+		: (answer.text ?? '');
+	const last = thrown
+		? `thrown: ${message}`
+		: `status ${answer.status}: ${message.slice(0, 300)}`;
+	if (!thrown && answer.status === 503) {
+		if (tally.holds >= CLAIM_BUDGET.holds)
+			return exhausted(
+				tally,
+				`503 hold budget (${CLAIM_BUDGET.holds} holds) spent; last ${last}`
+			);
+		return { action: 'hold', tally: { ...tally, holds: tally.holds + 1, lost: 0 } };
+	}
+	const lost = thrown
+		? lostServer(answer.error) || /UserWorker/.test(message)
+		: answer.status === 500;
+	if (!lost) return { action: thrown ? 'rethrow' : 'answered', tally };
+	if (tally.lost < CLAIM_BUDGET.lostRetries)
+		return { action: 'retry', tally: { ...tally, lost: tally.lost + 1 } };
+	if (tally.restarts < CLAIM_BUDGET.restarts)
+		return {
+			action: 'restart',
+			tally: { holds: tally.holds, lost: 0, restarts: tally.restarts + 1 }
+		};
+	return exhausted(
+		tally,
+		`lost-server budget (${CLAIM_BUDGET.lostRetries} retries, ${CLAIM_BUDGET.restarts} restarts) spent; last ${last}`
+	);
+}
+
+function exhausted(tally: ClaimTally, note: string): ClaimStep {
+	return { action: 'exhausted', tally, note: `/firstrun gave up: ${note}` };
 }
 
 /** one line per form post when CORPUS_TRACE is set: status, redirect target and printed messages */
@@ -1490,25 +2030,37 @@ async function deliverModules(
 			console.error(
 				`[${module}] return types added in ${staged.changed.length} files, ${staged.refusals.length} methods refused`
 			);
-		const upload = spawnSync(
-			'bun',
-			[
-				drangler,
-				'modify',
-				'upload',
-				'--dir',
-				staged.dir,
-				'--site',
-				site.origin,
-				'--token',
-				site.owner,
-				'--yes',
-				'--json',
-				'--timeout',
-				UPLOAD_REQUEST_TIMEOUT_MS
-			],
-			{ encoding: 'utf8', timeout: 600_000 }
-		);
+		const send = () =>
+			spawnSync(
+				'bun',
+				[
+					drangler,
+					'modify',
+					'upload',
+					'--dir',
+					staged.dir,
+					'--site',
+					site.origin,
+					'--token',
+					site.owner,
+					'--yes',
+					'--json',
+					'--timeout',
+					UPLOAD_REQUEST_TIMEOUT_MS
+				],
+				{ encoding: 'utf8', timeout: 600_000 }
+			);
+		await awaitRebuild(site);
+		let upload = send();
+		// a rebuild job started by the last enable answers an upload as busy
+		for (
+			let held = 0;
+			held < 5 && upload.status !== 0 && /busy/.test(upload.stderr + upload.stdout);
+			held++
+		) {
+			await awaitRebuild(site);
+			upload = send();
+		}
 		staged.cleanup();
 		if (upload.status !== 0) {
 			failures.push(
@@ -1618,14 +2170,54 @@ export type EnableStep = {
 /** every `/enable` reply of the run, stepped enables included */
 export const enableSteps: EnableStep[] = [];
 
+/**
+ * Waits while a rebuild job holds every route at 503 with retry-after 2, as a browser would.
+ * Polls the login page until it answers anything but 503, then until /serve-stats reports no open
+ * job, since an open job answers 200 between its slices but still refuses /enable with a 409.
+ * Gives up quietly after `maxMs`.
+ */
+export async function awaitRebuild(
+	site: Pick<Local, 'owned'>,
+	maxMs = 20 * 60_000,
+	sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms))
+): Promise<number> {
+	const until = Date.now() + maxMs;
+	let waited = 0;
+	while (Date.now() < until) {
+		if ((await site.owned('/user/login')).status === 503) {
+			waited++;
+			await sleep(5_000);
+			continue;
+		}
+		const stats = (await site.owned('/serve-stats')).json as { rebuild?: { job?: unknown } };
+		if (stats?.rebuild?.job == null) break;
+		waited++;
+		await sleep(5_000);
+	}
+	if (waited > 0) console.error(`[lane] waited ${waited * 5}s for a rebuild job to finish`);
+	return waited;
+}
+
 /** `/enable` with the restarts the local worker needs, since it never collects the interpreters a drop leaves */
 export function enabler(site: Pick<Local, 'owned'>, revive: () => Promise<void>) {
 	let sinceBoot = 0;
 	const post = async (module: string) => {
 		const started = Date.now();
-		const got = await site.owned(`/enable?module=${encodeURIComponent(module)}`, {
+		let got = await site.owned(`/enable?module=${encodeURIComponent(module)}`, {
 			method: 'POST'
 		});
+		for (
+			let held = 0;
+			held < 5 &&
+			((got.status === 503 && got.json['error'] === 'rebuilding') ||
+				(got.status === 409 && /rebuild job is open/.test(String(got.json['error']))));
+			held++
+		) {
+			await awaitRebuild(site);
+			got = await site.owned(`/enable?module=${encodeURIComponent(module)}`, {
+				method: 'POST'
+			});
+		}
 		if (enableSteps.length < 500)
 			enableSteps.push({
 				module,
@@ -2019,6 +2611,31 @@ export function planFields(result: unknown): Record<string, unknown> | undefined
 	};
 }
 
+/**
+ * Reads the same page again while the site says its render job is still being built.
+ *
+ * The pending page carries a two second meta refresh and a retry-after, so a browser asks again for
+ * the same path; a request for another path meanwhile is refused as foreign to the one job slot.
+ */
+export async function followRenderJob<T extends { res: Pick<Response, 'status' | 'headers'> }>(
+	read: () => Promise<T>,
+	polls = 90,
+	sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms))
+): Promise<T> {
+	let got = await read();
+	for (let i = 0; i < polls && isRenderPending(got.res); i++) {
+		const wait = Number(got.res.headers.get('retry-after'));
+		await sleep((Number.isFinite(wait) && wait > 0 ? wait : 2) * 1000);
+		got = await read();
+	}
+	return got;
+}
+
+/** whether an answer is the site's pending page for a render built in steps */
+function isRenderPending(res: Pick<Response, 'status' | 'headers'>): boolean {
+	return res.status === 503 && res.headers.get('x-cfw-render-job') === 'pending';
+}
+
 /** re-reads after each fill while the answer is a 503, the answer of a queued render */
 export async function readSettled<T extends { res: Pick<Response, 'status'> }>(
 	read: () => Promise<T>,
@@ -2070,6 +2687,7 @@ async function driveCapabilities(
 	set: (row: string, state: RowState, note?: string) => void
 ): Promise<void> {
 	const guarded = async (row: string, run: () => Promise<void>) => {
+		setSensorStep(row);
 		try {
 			await run();
 		} catch (e) {
@@ -2300,6 +2918,9 @@ async function driveCapabilities(
 			await site.owned('/enable?module=config', { method: 'POST' });
 			exported = await site.page(exportPath, true);
 		}
+		addProbe({
+			export: { status: exported.res.status, first300: exported.body.slice(0, 300) }
+		});
 		const yaml = /<textarea[^>]*name="export"[^>]*>([\s\S]*?)<\/textarea>/.exec(
 			exported.body
 		)?.[1];
@@ -2316,17 +2937,38 @@ async function driveCapabilities(
 			"slogan: 'config-import-corpus'"
 		);
 		const form = await site.page('/admin/config/development/configuration/single/import', true);
-		const asked = await site.post('/admin/config/development/configuration/single/import', {
+		addProbe({
+			importForm: {
+				route: '/admin/config/development/configuration/single/import',
+				status: form.res.status,
+				...formSummary(form.body)
+			}
+		});
+		const askFields = {
 			// scoped: a page carrying a second form (varbase) posted that form's build id instead
 			...hiddenFields(formHtml(form.body, 'config_single_import_form') ?? form.body),
 			config_type: 'system.simple',
 			config_name: 'system.site',
 			import: changed,
 			op: 'Import'
+		};
+		const asked = await site.post(
+			'/admin/config/development/configuration/single/import',
+			askFields
+		);
+		addProbe({
+			importPost: {
+				fields: Object.keys(askFields),
+				status: asked.res.status,
+				first300: asked.body.slice(0, 300)
+			}
 		});
 		const confirmed = await site.post('/admin/config/development/configuration/single/import', {
 			...hiddenFields(formHtml(asked.body, 'config_single_import_form') ?? asked.body),
 			op: 'Confirm'
+		});
+		addProbe({
+			importConfirm: { status: confirmed.res.status, first300: confirmed.body.slice(0, 300) }
 		});
 		await site.batch(confirmed.res.headers.get('location'));
 		// the last batch hop can take the dev server down, and the read then lands on a restart
@@ -2352,7 +2994,14 @@ async function driveCapabilities(
 			const failed = /Failed to get available update data|unable to fetch/i.test(report.body);
 			return { report, ok: /Last checked/i.test(report.body) && !failed };
 		};
+		const sensing = sensorDir !== null;
+		if (sensing)
+			addProbe({
+				reachableFromLane: await reachable(UPDATE_REGISTRY),
+				httpBefore: await httpStats(site)
+			});
 		let got = await check();
+		if (sensing) addProbe({ checkOk: got.ok, httpAfterCheck: await httpStats(site) });
 		if (got.ok) {
 			set(
 				'outbound http',
@@ -2648,11 +3297,12 @@ async function driveRepo(
 			? landDatabase(workerRoot, join(migrated.out, 'site.sqlite'), drangler)
 			: () => undefined;
 	let dev: DevServer = remote ? remoteServer(remote) : await boot();
+	if (sensorsOn()) beginSensors(join(workRoot, '..', 'logs', repo.id), () => dev.logFile);
 	const revive = async () => {
 		// a deployed object has no process to restart; the pause lets one the platform reset come back
 		if (remote) return void (await new Promise((r) => setTimeout(r, 2000)));
 		const { stateDir } = dev;
-		dev.stop();
+		await dev.stop();
 		for (let attempt = 0; ; attempt++) {
 			await new Promise((r) => setTimeout(r, 3000));
 			try {
@@ -2714,38 +3364,55 @@ async function driveRepo(
 		const pass = `corpus-${crypto.randomUUID()}`;
 		// a large migrated database is still replaying after the polls above, and the claim answers
 		// 503 until it is done; an empty token was then passed on silently and every upload refused
-		let claim: Response;
+		let claimStatus = 0;
 		let claimText = '';
-		for (let tries = 0; ; tries++) {
+		let tally: ClaimTally = { holds: 0, lost: 0, restarts: 0 };
+		setSensorStep('claim');
+		for (;;) {
 			const claimStart = Date.now();
-			claim = await fetch(new URL('/firstrun', dev.origin), {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({
-					adminName: 'admin',
-					adminPass: pass,
-					siteName: `corpus ${repo.id}`
-				})
-			});
-			claimText = await claim.text();
-			console.log(`  claim answered ${claim.status} in ${Date.now() - claimStart} ms`);
-			// wrangler answers a request its proxy lost as a 500 and exits, so the claim is retried on a restart
-			if (claim.status === 500 && lostServer(new Error(claimText)) && tries < 3) {
+			let answer: ClaimAnswer;
+			try {
+				const claim = await sensed(dev.origin, '', '/firstrun', { method: 'POST' }, () =>
+					fetch(new URL('/firstrun', dev.origin), {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: JSON.stringify({
+							adminName: 'admin',
+							adminPass: pass,
+							siteName: `corpus ${repo.id}`
+						})
+					})
+				);
+				claimStatus = claim.status;
+				claimText = await claim.text();
+				answer = { status: claimStatus, text: claimText };
+				console.log(`  claim answered ${claimStatus} in ${Date.now() - claimStart} ms`);
+			} catch (error) {
+				answer = { error };
+				console.log(`  claim failed in ${Date.now() - claimStart} ms: ${String(error)}`);
+			}
+			const step = claimStep(tally, answer);
+			tally = step.tally;
+			if (step.action === 'rethrow') throw answer.error;
+			if (step.action === 'exhausted') throw new Error(step.note);
+			if (step.action === 'answered') break;
+			if (step.action === 'restart') {
 				await revive();
 				continue;
 			}
-			if (claim.status !== 503 || tries >= 150) break;
-			await new Promise((r) => setTimeout(r, 2000));
+			await new Promise((r) => setTimeout(r, step.action === 'hold' ? 2000 : 1000));
 		}
-		const owner = await claimOwner(dev.origin, claim.status, claimText, pass);
+		const owner = await claimOwner(dev.origin, claimStatus, claimText, pass);
 		if (owner === '') writeFileSync(join(tmpdir(), `cfw-claim-${repo.id}.json`), claimText);
 		if (owner === '')
 			throw new Error(
-				`/firstrun answered ${claim.status} with no owner token: ${claimText.slice(0, 3000)}`
+				`/firstrun answered ${claimStatus} with no owner token: ${claimText.slice(0, 3000)}`
 			);
 		const site = new Local(dev.origin, owner);
 		site.onLost = revive;
+		const statsDir = join(workRoot, '..', 'logs', repo.id);
 
+		setSensorStep('install');
 		const delivered = migratedPlanned
 			? await deliverProject(
 					site,
@@ -2826,6 +3493,7 @@ async function driveRepo(
 			set('install', 'inline');
 		}
 
+		await captureStats(site, statsDir, 'install');
 		let anon = await site.page('/');
 		// a site whose front page is for signed-in users (farmOS) refuses anonymous visitors on
 		// purpose; its login page is the anonymous render then
@@ -2972,8 +3640,11 @@ async function driveRepo(
 						.join('; ')
 		);
 
+		setSensorStep('capabilities');
 		if (modular) await revive();
 		await driveCapabilities(site, set);
+		await captureStats(site, statsDir, 'capabilities');
+		setSensorStep('module-workflow');
 
 		const own = repo.checks ?? [];
 		const derived = own.length === 0 && modular ? derivedChecks(dir, modular.enabled) : [];
@@ -3026,6 +3697,7 @@ async function driveRepo(
 			);
 		}
 
+		await captureStats(site, statsDir, 'module-workflow');
 		// what the finished site enables, so the fixtures page can say which modules a verified
 		// codebase ran; read from the live object rather than inferred from the repository
 		const ext = await site.owned(
@@ -3048,8 +3720,10 @@ async function driveRepo(
 					};
 			}
 		// the run's own meter, which a certification record reads the same way before teardown
+		setSensorStep('end');
 		const meters = (await site.owned('/serve-stats')).json;
 		console.log(`[lane-meters] ${JSON.stringify({ repo: repo.id, ...pickSensors(meters) })}`);
+		await captureStats(site, statsDir, 'end');
 		return rows;
 	} catch (e) {
 		// the dev server's log is deleted with it, and it is the only account of a crash
@@ -3058,13 +3732,14 @@ async function driveRepo(
 			`${e instanceof Error ? e.message : String(e)}${tail ? `; wrangler: ${tail.replace(/\s+/g, ' ')}` : ''}`
 		);
 	} finally {
-		// before stop(), which removes the state directory the log sits in
-		if (process.env.CORPUS_TRACE && existsSync(dev.logFile)) {
+		// after stop(), which resolves once the log sink has flushed
+		await dev.stop();
+		finishSensors(dev.stateDir);
+		if ((process.env.CORPUS_TRACE || sensorsOn()) && existsSync(dev.logFile)) {
 			const logs = join(workRoot, '..', 'logs');
 			mkdirSync(logs, { recursive: true });
 			copyFileSync(dev.logFile, join(logs, `wrangler-${repo.id}.log`));
 		}
-		dev.stop();
 		restoreDb();
 		if (!remote && !process.argv.includes('--keep'))
 			rmSync(dev.stateDir, { recursive: true, force: true });

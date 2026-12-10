@@ -6,7 +6,7 @@
  * try {
  *   await fetch(`${dev.origin}/serve?site=bake&path=/`);
  * } finally {
- *   dev.stop();
+ *   await dev.stop();
  * }
  * ```
  *
@@ -38,8 +38,8 @@ export interface DevServer {
 	stateDir: string;
 	/** wrangler's combined output, kept when a boot fails so the reason survives */
 	logFile: string;
-	/** idempotent: safe to call from a `finally` that also ran on the success path */
-	stop(): void;
+	/** idempotent; resolves once the child has closed and the log is flushed */
+	stop(): Promise<void>;
 }
 
 export interface DevServerOptions {
@@ -144,28 +144,33 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
 	child.stdout?.pipe(sink, { end: false });
 	child.stderr?.pipe(sink, { end: false });
 
-	let stopped = false;
+	let closed: Promise<void> | undefined;
 	const server: DevServer = {
 		origin: '',
 		stateDir,
 		logFile,
 		stop() {
-			if (stopped) return;
-			stopped = true;
-			live.delete(server);
-			if (child.exitCode === null) {
-				child.once('close', () => sink.end());
-				child.kill('SIGTERM');
-			} else sink.end();
-			if (keep) {
-				log?.(`[${label}] --keep: leaving ${stateDir}`);
-				return;
-			}
-			try {
-				rmSync(stateDir, { recursive: true, force: true });
-			} catch {
-				// a locked sqlite file on a killed worker is not worth failing a finished build over
-			}
+			// a child killed by a signal has no exitCode, and its 'close' would be the only way out
+			closed ??= new Promise<void>((resolve) => {
+				live.delete(server);
+				const finish = () => sink.end(() => resolve());
+				if (child.exitCode !== null || child.signalCode !== null) finish();
+				else {
+					child.once('close', finish);
+					child.kill('SIGTERM');
+				}
+			}).then(() => {
+				if (keep) {
+					log?.(`[${label}] --keep: leaving ${stateDir}`);
+					return;
+				}
+				try {
+					rmSync(stateDir, { recursive: true, force: true });
+				} catch {
+					// a locked sqlite file on a killed worker is not worth failing a finished build over
+				}
+			});
+			return closed;
 		}
 	};
 	live.add(server);
@@ -176,7 +181,7 @@ export async function startDevServer(opts: DevServerOptions): Promise<DevServer>
 	} catch (cause) {
 		// the log is the only account of WHY, and stop() would delete it
 		const tail = existsSync(logFile) ? readFileSync(logFile, 'utf8').slice(-2000) : '';
-		server.stop();
+		await server.stop();
 		throw new Error(`${(cause as Error).message}\n--- wrangler output ---\n${tail}`);
 	}
 	log?.(`[${label}] ready on ${server.origin}`);

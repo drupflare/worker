@@ -58,7 +58,7 @@ async function main(): Promise<void> {
 		}
 		console.log(`release-smoke: rendered ${body.length} bytes from ${tier}`);
 	} finally {
-		dev.stop();
+		await dev.stop();
 	}
 }
 

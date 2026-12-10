@@ -72,7 +72,7 @@ export async function bakePrefill(
 		const prefill = await liftPrefill(dev.origin, site, paths, out);
 		return Object.keys(prefill);
 	} finally {
-		dev.stop();
+		await dev.stop();
 	}
 }
 

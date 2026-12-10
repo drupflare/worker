@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -20,8 +21,12 @@ import {
 	agreementFields,
 	agreementForm,
 	anachronDir,
+	answerRecord,
+	attributeDrops,
+	awaitRebuild,
 	cfwHeaders,
 	claimOwner,
+	claimStep,
 	composerReplaces,
 	composerRequires,
 	contentTypeFrom,
@@ -37,12 +42,15 @@ import {
 	filledFlags,
 	fixtureStatus,
 	flushHeaderNote,
+	followRenderJob,
 	formHtml,
+	formSummary,
 	formValues,
 	haltedBeat,
 	infoRequires,
 	inlineRetry,
 	installUrl,
+	isRecordable,
 	linkLibraries,
 	lostServer,
 	mergeResults,
@@ -52,6 +60,8 @@ import {
 	nativeCause,
 	nativeLibraries,
 	parseCorpusVars,
+	parseDevLog,
+	phpErrors,
 	pickSensors,
 	pickStats,
 	planFields,
@@ -68,6 +78,7 @@ import {
 	resultPaths,
 	routePaths,
 	seedSchema,
+	sensedStats,
 	setAside,
 	settleRows,
 	stampRun,
@@ -82,6 +93,7 @@ import {
 	withExemptions,
 	withInstallNote,
 	withServerErrorNote,
+	workerdRows,
 	type AnachronOverride,
 	type Compatibility,
 	type Corpus,
@@ -179,6 +191,202 @@ describe('the lane sensors', () => {
 
 	it('skips a counter the object does not report', () => {
 		expect(pickSensors({})).toEqual({});
+	});
+});
+
+describe('the CORPUS_SENSORS drop parser', () => {
+	// lines copied from results/diag-smoke/diag-b-wrangler.log, colour codes kept
+	const UP = String.fromCharCode(0x25b2);
+	const CROSS = String.fromCharCode(0x2718);
+	const PROXY = `\x1b[33m${UP} \x1b[43;33m[\x1b[43;30mWARNING\x1b[43;33m]\x1b[0m \x1b[1mProxyWorker: GET http://localhost:8862/admin/modules recovered on attempt 2 after a dropped connection to the UserWorker\x1b[0m`;
+	const COMPLETED = '[wrangler:info] GET /admin/modules 200 OK (7015ms)';
+	const UNCAUGHT = `\x1b[31m${CROSS} \x1b[41;31m[\x1b[41;97mERROR\x1b[41;31m]\x1b[0m \x1b[1mUncaught Error: string or blob too big: SQLITE_TOOBIG Error\x1b[0m`;
+	const NOSENTRY = `${UP} [WARNING] NOSENTRY SQLite alarm overdue, running despite AlarmManager mismatch; scheduledTime = 1796843593.055s`;
+
+	it('finds the proxy drops and the uncaught errors, colour codes removed, at byte offsets', () => {
+		const text = [COMPLETED, PROXY, COMPLETED, UNCAUGHT, NOSENTRY].join('\n') + '\n';
+		const events = parseDevLog(text, 'dev.log');
+		expect(events.map((e) => e.kind)).toEqual(['proxy-recovered', 'uncaught', 'nosentry']);
+		expect(events[0]?.line).toContain('recovered on attempt 2');
+		expect(events[0]?.line).not.toContain('\x1b');
+		expect(events[0]?.offset).toBe(Buffer.byteLength(COMPLETED + '\n'));
+		expect(events[1]?.offset).toBe(
+			Buffer.byteLength([COMPLETED, PROXY, COMPLETED, ''].join('\n'))
+		);
+		expect(events[1]?.log).toBe('dev.log');
+	});
+
+	it('reads a lost network connection and a workerd exit, and ignores completed requests', () => {
+		const text = [
+			'Error: Network connection lost.',
+			'workerd exited with code 1',
+			COMPLETED
+		].join('\n');
+		expect(parseDevLog(text, 'dev.log').map((e) => e.kind)).toEqual([
+			'network-lost',
+			'workerd-exit'
+		]);
+	});
+});
+
+describe('attributing a drop to the request in flight', () => {
+	it('matches a drop to the request whose log window holds it, and to none outside', () => {
+		const events = [
+			{ log: 'dev.log', kind: 'proxy-recovered' as const, offset: 150, line: 'x' },
+			{ log: 'dev.log', kind: 'nosentry' as const, offset: 900, line: 'y' }
+		];
+		const windows = [
+			{ log: 'dev.log', logStart: 0, logEnd: 100, path: '/' },
+			{ log: 'dev.log', logStart: 100, logEnd: 200, path: '/admin/modules' }
+		];
+		const out = attributeDrops(events, windows);
+		expect(out[0]?.inFlight?.path).toBe('/admin/modules');
+		expect(out[1]?.inFlight).toBeNull();
+	});
+});
+
+describe('recording an answer the lane did not expect', () => {
+	it('keeps the cfw headers and retry-after, and the first 400 characters of the body', () => {
+		const headers = new Headers({
+			'x-cfw-rolled-back': '1',
+			'x-cfw-object-reset': '1',
+			'retry-after': '2',
+			'content-type': 'text/html'
+		});
+		const rec = answerRecord({
+			at: 1,
+			step: 'install',
+			method: 'POST',
+			path: '/firstrun',
+			status: 503,
+			wallMs: 65,
+			headers,
+			body: 'b'.repeat(1000)
+		});
+		expect(rec.headers).toEqual({
+			'x-cfw-rolled-back': '1',
+			'x-cfw-object-reset': '1',
+			'retry-after': '2'
+		});
+		expect(rec.body).toHaveLength(400);
+		expect(rec.status).toBe(503);
+	});
+
+	it('records a 4xx, a 5xx and a thrown request, and no 2xx or 3xx', () => {
+		expect([200, 204, 301, 303, 399].map(isRecordable)).toEqual([
+			false,
+			false,
+			false,
+			false,
+			false
+		]);
+		expect([0, 404, 500, 503].map(isRecordable)).toEqual([true, true, true, true]);
+	});
+});
+
+describe('the form a config import page serves', () => {
+	const PAGE = [
+		'<p>Paste a configuration file here.</p>',
+		'<form class="config-single-import-form" id="config-single-import-form" action="/admin/config/development/configuration/single/import" method="post" accept-charset="UTF-8">',
+		'<input type="hidden" name="form_id" value="config_single_import_form" />',
+		'<select name="config_type" id="edit-config-type" class="form-select"><option value="system.simple">Simple</option></select>',
+		'<input type="text" name="config_name" id="edit-config-name" />',
+		'<textarea name="import" id="edit-import" rows="20"></textarea>',
+		'<input type="submit" id="edit-submit" name="op" value="Import" class="button" />',
+		'</form>',
+		'<form id="other"><input type="submit" name="op" value="Save" /></form>'
+	].join('\n');
+
+	it('names each form with its open tag, every field and the submit buttons, and no page text', () => {
+		const summary = formSummary(PAGE);
+		expect(summary.forms).toHaveLength(2);
+		const first = summary.forms[0];
+		expect(first?.open.startsWith('<form')).toBe(true);
+		expect(first?.id).toBe('config-single-import-form');
+		expect(first?.fields.map((f) => f.name)).toEqual([
+			'form_id',
+			'config_type',
+			'config_name',
+			'import',
+			'op'
+		]);
+		expect(first?.fields[0]).toMatchObject({
+			tag: 'input',
+			type: 'hidden',
+			value: 'config_single_import_form'
+		});
+		expect(first?.submits).toEqual([{ id: 'edit-submit', name: 'op', value: 'Import' }]);
+		expect(JSON.stringify(summary)).not.toContain('Paste a configuration');
+	});
+});
+
+describe('the PHP errors in a log slice', () => {
+	it('keeps the full message, exception and stack of each error line and skips warnings', () => {
+		const error = JSON.stringify({
+			cfw: 'php',
+			level: 'error',
+			severity: 3,
+			channel: 'php',
+			message:
+				'LogicException: Cannot create key "0" on non-array value. in Drupal\\Component\\Utility\\NestedArray::setValue() (line 154)',
+			request_uri: 'http://localhost:8862/media/add/image',
+			timestamp: '1796843536',
+			exception: 'LogicException: Cannot create key "0" on non-array value.',
+			trace: '#0 /drupal/core/lib/Drupal/Core/Form/FormBuilder.php(1315)\n#11 /drupal/core/lib/Drupal/Core/Form/FormBuilder.php(602)'
+		});
+		const warn = JSON.stringify({
+			cfw: 'php',
+			level: 'warn',
+			channel: 'access denied',
+			message: 'Path: /admin/reports/updates/check.'
+		});
+		const found = phpErrors(
+			[
+				'[wrangler:info] POST /media/add/image 500 Internal Server Error (1203ms)',
+				error,
+				warn
+			].join('\n')
+		);
+		expect(found).toHaveLength(1);
+		expect(found[0]?.exception).toBe(
+			'LogicException: Cannot create key "0" on non-array value.'
+		);
+		expect(found[0]?.trace).toContain('#11 ');
+		expect(found[0]?.message).toContain('NestedArray::setValue()');
+	});
+});
+
+describe('the workerd processes', () => {
+	it('reads pid, start time and resident size from ps', () => {
+		const ps =
+			'  4321 Sun Dec  6 10:02:11 2026 1185612\n  4399 Sun Dec  6 10:03:40 2026   22016\n';
+		expect(workerdRows(ps)).toEqual([
+			{ pid: 4321, lstart: 'Sun Dec  6 10:02:11 2026', rssKb: 1185612 },
+			{ pid: 4399, lstart: 'Sun Dec  6 10:03:40 2026', rssKb: 22016 }
+		]);
+	});
+});
+
+describe('the isolate a serve-stats answer names', () => {
+	it('takes the isolate id and instance from incarnation and leaves an absent field undefined', () => {
+		const got = sensedStats({
+			incarnation: {
+				isolate: { id: 'iso-7', startedAt: 1 },
+				instance: 'inst-2',
+				interpreter: null
+			},
+			recycles: 2,
+			lastRecycle: { at: 9, reason: 'owner' },
+			alarmFirings: 5
+		});
+		expect(got).toEqual({
+			isolateId: 'iso-7',
+			instance: 'inst-2',
+			recycles: 2,
+			lastRecycle: { at: 9, reason: 'owner' },
+			alarmFirings: 5
+		});
+		expect(sensedStats({}).isolateId).toBeUndefined();
 	});
 });
 
@@ -1085,6 +1293,74 @@ describe('telling a gone dev server from a site that answered badly', () => {
 	});
 });
 
+describe('spending the /firstrun claim budgets', () => {
+	type Answer = Parameters<typeof claimStep>[1];
+	const hold: Answer = { status: 503, text: 'replaying' };
+	const lost: Answer = { status: 500, text: 'drangler: Error: Network connection lost.' };
+	const dropped: Answer = { error: new Error('UserWorker: connection reset') };
+
+	function walk(answers: Answer[]) {
+		let tally = { holds: 0, lost: 0, restarts: 0 };
+		const actions: string[] = [];
+		let note: string | undefined;
+		for (const answer of answers) {
+			const step = claimStep(tally, answer);
+			tally = step.tally;
+			actions.push(step.action);
+			note = step.note;
+			if (['exhausted', 'answered', 'rethrow'].includes(step.action)) break;
+		}
+		return { actions, tally, note };
+	}
+
+	it('spends the hold budget on 503s and nothing else', () => {
+		expect(walk([hold, hold, hold])).toMatchObject({
+			actions: ['hold', 'hold', 'hold'],
+			tally: { holds: 3, lost: 0, restarts: 0 }
+		});
+	});
+
+	it('keeps the holds when a dropped connection lands among them', () => {
+		const answers = [...Array.from({ length: 80 }, () => hold), dropped, hold];
+		expect(walk(answers)).toMatchObject({
+			actions: [...Array.from({ length: 80 }, () => 'hold'), 'retry', 'hold'],
+			tally: { holds: 81, lost: 0, restarts: 0 }
+		});
+	});
+
+	it('restarts the server only after three retries of a lost answer', () => {
+		expect(walk([lost, lost, lost, lost])).toMatchObject({
+			actions: ['retry', 'retry', 'retry', 'restart'],
+			tally: { holds: 0, lost: 0, restarts: 1 }
+		});
+	});
+
+	it('gives up on the lost-server budget and names it with the last answer', () => {
+		const result = walk(Array.from({ length: 12 }, () => lost));
+		expect(result.actions.at(-1)).toBe('exhausted');
+		expect(result.actions.filter((a) => a === 'restart')).toHaveLength(2);
+		expect(result.note).toMatch(/lost-server budget/);
+		expect(result.note).toMatch(/500: drangler: Error: Network connection lost/);
+		expect(result.note).not.toMatch(/503 hold budget/);
+	});
+
+	it('gives up on the hold budget and names it', () => {
+		const result = walk(Array.from({ length: 151 }, () => hold));
+		expect(result.actions.at(-1)).toBe('exhausted');
+		expect(result.note).toMatch(/503 hold budget/);
+		expect(result.note).toMatch(/503: replaying/);
+	});
+
+	it('rethrows an error that is not a lost server, and answers any other status untouched', () => {
+		const zero = { holds: 0, lost: 0, restarts: 0 };
+		expect(claimStep(zero, { error: new TypeError('bad json') }).action).toBe('rethrow');
+		expect(claimStep(zero, { status: 409, text: 'already configured' })).toEqual({
+			action: 'answered',
+			tally: zero
+		});
+	});
+});
+
 describe('choosing a content type for the create probe', () => {
 	it('takes page when offered, then article, then the first the site lists', () => {
 		const list = (...t: string[]) => t.map((x) => `<a href="/node/add/${x}">${x}</a>`).join('');
@@ -1467,6 +1743,12 @@ describe('filling what a form flagged', () => {
 			'field_licenses[0][source][source_link]': 'https://example.com',
 			'field_licenses[0][author][author_name]': 'corpus'
 		});
+	});
+
+	it('skips a flagged name that is the array prefix of other fields', () => {
+		const html =
+			'<input class="error" name="field_media_image[0]" /><input name="field_media_image[0][alt]" /><input class="error" name="title[0][value]" />';
+		expect(filledFlags(html)).toEqual({ 'title[0][value]': 'corpus' });
 	});
 });
 
@@ -1869,9 +2151,11 @@ describe('the install profile of a project with no lock', () => {
 });
 
 describe('where a native install leaves its output', () => {
-	it('is the OS temp directory by default, never inside the repository', () => {
+	it('is the corpus-native directory beside the repository when it exists, else the OS temp directory, never inside the repository', () => {
 		const root = nativeRoot({});
-		expect(root.startsWith(tmpdir())).toBe(true);
+		const sibling = resolve(import.meta.dirname, '..', '..', '..', 'corpus-native');
+		if (existsSync(sibling)) expect(root).toBe(sibling);
+		else expect(root.startsWith(tmpdir())).toBe(true);
 		expect(root.startsWith(join(import.meta.dirname, '..', '..'))).toBe(false);
 	});
 
@@ -2195,6 +2479,66 @@ describe('who refused a request that answered 5xx', () => {
 		expect(answers).toEqual([503]);
 	});
 
+	it('asks again for the same page while its render job is pending, and not for other 503s', async () => {
+		const pending = (status: number, job: string | null) => ({
+			res: {
+				status,
+				headers: new Headers(job ? { 'x-cfw-render-job': job, 'retry-after': '2' } : {})
+			}
+		});
+		const waits: number[] = [];
+		const answers = [pending(503, 'pending'), pending(503, 'pending'), pending(200, null)];
+		const got = await followRenderJob(
+			async () => answers.shift()!,
+			5,
+			async (ms) => void waits.push(ms)
+		);
+		expect(got.res.status).toBe(200);
+		expect(waits).toEqual([2000, 2000]);
+		const other = [pending(503, null), pending(200, null)];
+		const stopped = await followRenderJob(
+			async () => other.shift()!,
+			5,
+			async () => {}
+		);
+		expect(stopped.res.status).toBe(503);
+		expect(other.length).toBe(1);
+	});
+
+	it('waits for a rebuild job by polling the login page until it stops answering 503', async () => {
+		const answers = [503, 503, 200];
+		const paths: string[] = [];
+		const waited = await awaitRebuild(
+			{
+				owned: async (path: string) => {
+					paths.push(path);
+					return path === '/serve-stats'
+						? ({ status: 200, json: { rebuild: { job: null } } } as never)
+						: ({ status: answers.shift()! } as never);
+				}
+			},
+			60_000,
+			async () => {}
+		);
+		expect(waited).toBe(2);
+		expect(paths).toEqual(['/user/login', '/user/login', '/user/login', '/serve-stats']);
+	});
+
+	it('keeps waiting while serve-stats reports an open rebuild job on a 200 login page', async () => {
+		const jobs = [{ kind: 'rebuild_container' }, { kind: 'rebuild_container' }, null];
+		const waited = await awaitRebuild(
+			{
+				owned: async (path: string) =>
+					path === '/serve-stats'
+						? ({ status: 200, json: { rebuild: { job: jobs.shift() } } } as never)
+						: ({ status: 200 } as never)
+			},
+			60_000,
+			async () => {}
+		);
+		expect(waited).toBe(2);
+	});
+
 	it('says no header is readable when the answer is the platform reset page', () => {
 		expect(flushHeaderNote(new Response(null).headers, true)).toBe(
 			'the flush POST: a platform reset page carries no x-cfw header'
@@ -2268,6 +2612,29 @@ describe('the memory readings kept around a failing row', () => {
 			replies.map((r) => ['mantle2', r.status, r.json])
 		);
 		expect(enableSteps.every((s) => s.clientMs >= 0)).toBe(true);
+		enableSteps.length = 0;
+	});
+
+	it('retries an enable that met an open rebuild job once the job has closed', async () => {
+		enableSteps.length = 0;
+		const enables = [
+			{
+				status: 409,
+				json: { error: 'a rebuild job is open; finish or abandon it at /__rebuild first' }
+			},
+			{ status: 200, json: { done: true, ok: true } }
+		];
+		const site = {
+			owned: async (path: string) => {
+				if (path === '/user/login') return { status: 200, json: {} };
+				if (path === '/serve-stats')
+					return { status: 200, json: { rebuild: { job: null } } };
+				return enables.shift()!;
+			}
+		};
+		const got = await enabler(site, async () => {})('entityreference');
+		expect(got.json['ok']).toBe(true);
+		expect(enables.length).toBe(0);
 		enableSteps.length = 0;
 	});
 

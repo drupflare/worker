@@ -330,6 +330,38 @@ describe('no PHP fragment derives a deadline from a clock that reads 0', () => {
 	});
 });
 
+describe('every fragment that boots the kernel registers its stream wrappers', () => {
+	// DrupalKernel::boot() builds the container without calling StreamWrapperManager::register();
+	// preHandle() and handle() do it. A fresh interpreter that only boots has no assets:// wrapper.
+	const PHASE_FILES = ['boot/phase/kernel-boot.php'];
+	const phpFiles = readdirSync(join(ROOT, 'src/site/php'), { recursive: true })
+		.map(String)
+		.filter((name) => name.endsWith('.php'));
+
+	it('finds the boot-only fragments it guards', () => {
+		const booting = phpFiles.filter((name) =>
+			readFileSync(join(ROOT, 'src/site/php', name), 'utf8').includes('->boot();')
+		);
+		expect(booting).toContain('updb/preamble.php');
+		expect(booting.length).toBeGreaterThan(10);
+	});
+
+	it('registers the wrappers after each boot that does not handle a request', () => {
+		const unregistered = phpFiles.filter((name) => {
+			const source = readFileSync(join(ROOT, 'src/site/php', name), 'utf8');
+			const boot = source.indexOf('->boot();');
+			if (boot < 0 || /->(preHandle|handle)\(/.test(source) || PHASE_FILES.includes(name)) {
+				return false;
+			}
+			const register = source.indexOf(
+				"Drupal::service('stream_wrapper_manager')->register();"
+			);
+			return register < boot;
+		});
+		expect(unregistered).toEqual([]);
+	});
+});
+
 describe('the Fiber stand-in', () => {
 	// whichever fragment runs first declares PhpWasmSyncFiber, so a fragment with its own copy left
 	// the class without the static that Canvas's rewritten driver reads (varbase, 2026-09-29)

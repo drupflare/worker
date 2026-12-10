@@ -1364,6 +1364,33 @@ describe('preconditions refuse before PHP is entered', () => {
 		expect(out.maint).toBe(true);
 	});
 
+	it('keeps the trace of a failed unit in its row, which is what names the file that failed', async () => {
+		const trace =
+			'#2 /drupal/core/lib/Drupal/Core/Theme/Component/ComponentValidator.php(137): JsonSchema\\Validator->validate()';
+		const out = await withSite(async (site) => {
+			const sql = site.sql;
+			seedSite(sql);
+			const respond = effectfulRespond(
+				sql,
+				{},
+				{
+					update: async () => ({
+						ok: false,
+						kind: 'update',
+						finished: 0,
+						error: 'JsonSchema\\Exception\\ResourceNotFoundException: PHP Request Startup: Failed to open stream',
+						trace
+					})
+				}
+			);
+			const d = driver(site, respond);
+			prepare(d.deps);
+			await chainTo(d.deps, 40);
+			return { unit: statusOf(sql).units.find((u) => u.kind === 'update') };
+		});
+		expect(String(out.unit?.error)).toContain('ComponentValidator.php(137)');
+	});
+
 	it('onAbort "continue" reproduces core and carries the abort list forward', async () => {
 		const later: string[] = [];
 		const out = await withSite(async (site) => {

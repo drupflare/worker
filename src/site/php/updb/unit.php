@@ -96,6 +96,7 @@ try {
 				// hook lands here with the schema version unmoved and whatever the hook
 				// already wrote still written.
 				$escaped = get_class($e) . ': ' . $e->getMessage();
+				$out['trace'] = substr($e->getTraceAsString(), 0, 900);
 			}
 			$out['finished'] =
 				isset($context['finished']) && is_numeric($context['finished'])
@@ -160,6 +161,7 @@ try {
 					update_invoke_post_update($fn, $context);
 				} catch (Throwable $e) {
 					$escaped = get_class($e) . ': ' . $e->getMessage();
+					$out['trace'] = substr($e->getTraceAsString(), 0, 900);
 				}
 				$out['finished'] =
 					isset($context['finished']) && is_numeric($context['finished'])

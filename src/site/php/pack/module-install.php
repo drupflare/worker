@@ -63,6 +63,33 @@ if ($want) {
 			$fixed[] = 'module:' . $module;
 		}
 	} catch (Throwable $e) {
+		// where it threw, and whether the class relationships a type error names read true
+		$fixed[] = 'install-at:' . basename($e->getFile()) . ':' . $e->getLine();
+		$fixed[] = 'install-trace:' . substr($e->getTraceAsString(), 0, 1500);
+		$probe = [];
+		$pairs = [
+			[
+				'Drupal\Core\Config\Entity\ConfigEntityStorage',
+				'Drupal\Core\Entity\EntityHandlerInterface',
+			],
+			[
+				'Drupal\Core\Config\Entity\ConfigEntityStorage',
+				'Drupal\Core\Config\Entity\ConfigEntityStorageInterface',
+			],
+			['Drupal\Core\Entity\EntityStorageBase', 'Drupal\Core\Entity\EntityHandlerInterface'],
+			['Drupal\system\MenuStorage', 'Drupal\Core\Entity\EntityStorageInterface'],
+		];
+		foreach ($pairs as [$class, $interface]) {
+			$implements = class_exists($class, false) ? class_implements($class, false) : false;
+			$probe[] = [
+				$class,
+				$interface,
+				class_exists($class, false),
+				is_subclass_of($class, $interface, false),
+				is_array($implements) && in_array($interface, $implements, true),
+			];
+		}
+		$fixed[] = 'install-probe:' . substr(json_encode($probe), 0, 900);
 		foreach ($want as $kind) {
 			$fixed[] = $kind . '-failed:' . substr($e->getMessage(), 0, 400);
 		}

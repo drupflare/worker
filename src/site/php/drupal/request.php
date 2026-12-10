@@ -64,6 +64,7 @@ try {
 
 		$a = $clock();
 		$kernel->boot();
+		Drupal::service('stream_wrapper_manager')->register();
 		$mark['kernelBootMs'] = round($clock() - $a, 2);
 		$GLOBALS['__pw_kernel'] = $kernel;
 		$GLOBALS['__pw_site_booted'] = true;

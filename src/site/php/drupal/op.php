@@ -36,6 +36,7 @@ try {
 		$kernel->setSitePath($sitePath);
 		Settings::initialize('/drupal', $sitePath, $autoloader);
 		$kernel->boot();
+		Drupal::service('stream_wrapper_manager')->register();
 		// A FRESHLY BOOTED KERNEL HAS AN EMPTY REQUEST STACK, and anything reaching routing then dies
 		// on RequestContext::fromRequest(null). Invisible while every caller ran after a render had
 		// pushed one; the provisioning drops made a cold container the ordinary case.

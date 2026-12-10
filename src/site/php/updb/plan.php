@@ -129,6 +129,13 @@ try {
 		$out['postUpdateError'] = get_class($e) . ': ' . $e->getMessage();
 	}
 	$out['postUpdates'] = $post;
+	// where each pending function lives, so a plan built from a different tree names its file
+	$out['postUpdateFiles'] = [];
+	foreach ($post as $fn) {
+		$out['postUpdateFiles'][$fn] = function_exists($fn)
+			? (new ReflectionFunction($fn))->getFileName()
+			: null;
+	}
 
 	$out['installedVersions'] = $reg->getAllInstalledVersions();
 	$out['counts'] = ['updates' => count($out['updates']), 'postUpdates' => count($post)];

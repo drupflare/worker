@@ -1553,6 +1553,7 @@ export async function updbStep(deps: UpdbDeps, options: UpdbOptions = {}): Promi
 				? String(result!.escaped).slice(0, 400)
 				: null;
 	const sandbox = typeof result?.sandbox === 'string' ? result!.sandbox : null;
+	const trace = typeof result?.trace === 'string' ? ` trace: ${result!.trace}` : '';
 
 	// an aborted unit is recorded, then halted by default (`onAbort: "continue"` matches core,
 	// which skips whatever depended on the failure)
@@ -1565,10 +1566,10 @@ export async function updbStep(deps: UpdbDeps, options: UpdbOptions = {}): Promi
          WHERE run_id = ? AND seq = ?`,
 				finished,
 				message,
-				String(result?.error ?? result?.abortMessage ?? result?.escaped ?? 'aborted').slice(
-					0,
-					900
-				),
+				(
+					String(result?.error ?? result?.abortMessage ?? result?.escaped ?? 'aborted') +
+					trace
+				).slice(0, 900),
 				sandbox,
 				rows,
 				statements,
@@ -1595,7 +1596,7 @@ export async function updbStep(deps: UpdbDeps, options: UpdbOptions = {}): Promi
 				sql,
 				run,
 				'unit-aborted',
-				`${unit.fn} aborted: ${String(result?.abortMessage ?? result?.error ?? result?.escaped ?? 'no message')}`.slice(
+				`${unit.fn} aborted: ${String(result?.abortMessage ?? result?.error ?? result?.escaped ?? 'no message')}${trace}`.slice(
 					0,
 					900
 				),

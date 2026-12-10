@@ -46,6 +46,7 @@ if (!isset($GLOBALS['__pw_kernel'])) {
 	$kernel->setSitePath($sitePath);
 	Settings::initialize('/drupal', $sitePath, $autoloader);
 	$kernel->boot();
+	Drupal::service('stream_wrapper_manager')->register();
 	$GLOBALS['__pw_kernel'] = $kernel;
 	$out['bootedKernel'] = 1;
 }

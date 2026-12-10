@@ -45,6 +45,7 @@ try {
 		Settings::initialize('/drupal', $sitePath, $autoloader);
 		$kernel->invalidateContainer();
 		$kernel->boot();
+		Drupal::service('stream_wrapper_manager')->register();
 		$GLOBALS['__pw_kernel'] = $kernel;
 		$out['path'] = 'boot';
 	}

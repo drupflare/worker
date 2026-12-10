@@ -1,4 +1,5 @@
 import { EXIT_ERROR, EXIT_REPLY_DISARM, endedInExit, parseJsonReply } from '../ops/json-reply';
+import { inRequest, trackRequest } from '../ops/run-scope';
 import { errorMessage } from '../util/errors';
 import { GrowthRefused, isExitOne } from './growth/cap';
 import { recordGrowthRefusal } from './growth/log';
@@ -36,12 +37,17 @@ function isTrap(e: unknown): boolean {
  * `GROWTH_ROLLBACK=0`, or on an exempt phase, the run goes through `_run()` and the statements it
  * had already executed stay, since the bridge runs each on its own.
  */
-export async function run(
+export function run(host: RunHost, code: string, after?: (out: string) => void): Promise<string> {
+	return inRequest(() => runInRequest(host, code, after));
+}
+
+async function runInRequest(
 	host: RunHost,
 	code: string,
 	after?: (out: string) => void
 ): Promise<string> {
 	const inst = await host.ensurePhp();
+	if (inst.mysql !== undefined) trackRequest(inst.mysql);
 	freshViews(inst.binary as unknown as ViewedBinary);
 	// the effects ledger starts once the request's interpreter is up, so boot crossings are not its
 	host.effectBase ??= effectBase(host);

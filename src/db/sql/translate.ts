@@ -75,7 +75,16 @@ export type Plan =
 			/** START TRANSACTION READ ONLY */
 			readOnly?: boolean;
 	  }
-	| { kind: 'lock'; op: 'lock' | 'unlock'; tables: string[] };
+	| { kind: 'lock'; op: 'lock' | 'unlock'; tables: LockedTable[] };
+
+/** one table a LOCK TABLES names, with the alias and the mode it was given */
+export interface LockedTable {
+	name: string;
+	alias?: string;
+	mode: 'READ' | 'WRITE';
+	local: boolean;
+	lowPriority: boolean;
+}
 
 /** the result of translating one MySQL statement */
 export interface Translation {
@@ -93,21 +102,26 @@ export interface DatabaseState {
 	cache: Map<string, { epoch: number; mode: string; translation: Translation }>;
 	/** translations served from the cache and translations made, since the state was created */
 	stats: { hits: number; misses: number };
+	/** the LOCK TABLES each request holds, by owner, with the time it was taken */
+	locks: Map<number, { tables: LockedTable[]; since: number }>;
 }
 
-/** a fresh database state with an empty catalog and an empty cache */
+/** a fresh database state with an empty catalog, an empty cache and no locks */
 export function createDatabaseState(): DatabaseState {
 	return {
 		catalog: new Map(),
 		loaded: false,
 		epoch: 0,
 		cache: new Map(),
-		stats: { hits: 0, misses: 0 }
+		stats: { hits: 0, misses: 0 },
+		locks: new Map()
 	};
 }
 
 /** the writes a session holds while a transaction is open */
 export interface TransactionState {
+	/** the request that opened the transaction */
+	owner: number;
 	/** the SQLite steps of each write the session accepted, in order; COMMIT replays them */
 	writes: Step[][];
 	/** savepoint names with the length of `writes` when each was set, oldest first */
@@ -129,8 +143,6 @@ export interface MysqlState {
 	maxLikeBytes: number;
 	/** the open transaction, or undefined in autocommit */
 	tx: TransactionState | undefined;
-	/** the tables the last LOCK TABLES named, or undefined when none is held */
-	locked: string[] | undefined;
 }
 
 /** the MySQL 8 default session mode, which is what a connection starts with */
@@ -151,7 +163,6 @@ export function createState(options: Partial<MysqlState> = {}): MysqlState {
 		maxParams: 100,
 		maxLikeBytes: 50,
 		tx: undefined,
-		locked: undefined,
 		...options
 	};
 }
@@ -1497,25 +1508,40 @@ class StatementTranslator {
 			this.endsAt(2, 'UNLOCK TABLES');
 			return { kind: 'lock', op: 'unlock', tables: [] };
 		}
-		const tables: string[] = [];
+		const tables: LockedTable[] = [];
 		let n = 2;
 		for (;;) {
 			const { name, next } = this.tableName(n);
-			tables.push(name);
 			n = next;
-			if (this.word(n) === 'AS') n += 2;
-			else if (
+			let alias: string | undefined;
+			if (this.word(n) === 'AS') {
+				const t = this.at(n + 1);
+				if (t === undefined)
+					throw new Refusal('syntax-error', 'LOCK TABLES', 1064, '42000');
+				alias = identName(t);
+				n += 2;
+			} else if (
 				this.at(n) !== undefined &&
 				!['READ', 'WRITE', 'LOW_PRIORITY'].includes(this.word(n))
-			)
+			) {
+				alias = identName(this.at(n) as Token);
 				n++;
-			if (this.word(n) === 'LOW_PRIORITY') n++;
+			}
+			const lowPriority = this.word(n) === 'LOW_PRIORITY';
+			if (lowPriority) n++;
 			const mode = this.word(n);
-			if (mode === 'READ') {
-				n++;
-				if (this.word(n) === 'LOCAL') n++;
-			} else if (mode === 'WRITE') n++;
-			else throw new Refusal('syntax-error', 'LOCK TABLES', 1064, '42000');
+			if (mode !== 'READ' && mode !== 'WRITE')
+				throw new Refusal('syntax-error', 'LOCK TABLES', 1064, '42000');
+			n++;
+			const local = mode === 'READ' && this.word(n) === 'LOCAL';
+			if (local) n++;
+			tables.push({
+				name,
+				...(alias === undefined ? {} : { alias }),
+				mode,
+				local,
+				lowPriority
+			});
 			if (this.at(n)?.text === ',') {
 				n++;
 				continue;

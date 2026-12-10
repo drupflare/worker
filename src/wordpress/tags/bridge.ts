@@ -226,6 +226,7 @@ export function installTagBridge(
 		endRun() {
 			if (wordpress) settleRun(site, run);
 		},
+		release: (owner) => mysql.release(owner),
 		session: () => mysql.session()
 	};
 }

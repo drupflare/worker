@@ -1,8 +1,18 @@
 import { withMask } from '@drupflare/cartridge/mask';
 import { decode, encode } from '@drupflare/durabledb/codec';
 import { bindable } from '@drupflare/durabledb/do-sqlite';
-import { executeMysql, type MysqlReply, type SqlRun } from '../db/sql/exec';
+import type { Bound } from '../db/sql/bind';
+import {
+	executeMysql,
+	heldBy,
+	LOCK_LEASE_MS,
+	type ExecOptions,
+	type MysqlReply,
+	type SqlRun
+} from '../db/sql/exec';
+import { splitStatements } from '../db/sql/lexer';
 import { createDatabaseState, createState, type MysqlState } from '../db/sql/translate';
+import { requestOwner, trackRequest } from '../ops/run-scope';
 import type { SitePhpDurableObject } from '../site-do';
 import type { SiteBinary } from './types';
 
@@ -23,6 +33,8 @@ export const BRIDGE_SQL_MODE = 'NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_EN
 export interface MysqlBridge {
 	/** forgets what one PHP run must not hand to the next; called as each run starts */
 	beginRun(): void;
+	/** drops the locks and the open transaction of a request that has ended; called by the request scope */
+	release(owner: number): void;
 	/** the session the bridge's statements run in, created on first use */
 	session(): MysqlState;
 }
@@ -95,17 +107,59 @@ export function installMysqlBridge(site: SitePhpDurableObject, binary: SiteBinar
 		};
 	};
 	const atomic = <T>(fn: () => T): T => site.ctx.storage.transactionSync(fn);
+	const lockLeaseMs = leaseOf(site.env?.MYSQL_LOCK_LEASE_MS);
+
+	/** runs each statement of a multi-statement text in turn, and stops after the first failure */
+	const runEach = (sql: string, options: ExecOptions): MysqlReply => {
+		const replies: MysqlReply[] = [];
+		for (const statement of splitStatements(sql)) {
+			const reply = executeMysql(statement, run, session(), options);
+			replies.push(reply);
+			if (!reply.ok) break;
+		}
+		if (replies.length === 0) {
+			return { ok: false, errno: 1065, sqlstate: '42000', error: 'Query was empty' };
+		}
+		return { ok: true, kind: 'multi', replies };
+	};
 
 	binary.cfwMysqlExec = (json: string) =>
 		withMask(() => {
+			// registered per call, so the request that takes a lock or opens a transaction is the one that releases it
+			trackRequest(bridge);
 			let reply: MysqlReply;
 			refusedBinding = undefined;
 			try {
-				const request = decode(JSON.parse(json)) as { sql?: unknown } | null;
-				reply =
-					typeof request?.sql === 'string'
-						? executeMysql(request.sql, run, session(), { atomic })
-						: failure('cfwMysqlExec needs a sql string');
+				const request = decode(JSON.parse(json)) as {
+					sql?: unknown;
+					params?: unknown;
+					multi?: unknown;
+				} | null;
+				if (typeof request?.sql !== 'string') {
+					reply = failure('cfwMysqlExec needs a sql string');
+				} else if (request.params !== undefined && !Array.isArray(request.params)) {
+					reply = failure('cfwMysqlExec params must be a list');
+				} else if (request.multi === true) {
+					reply = runEach(request.sql, { atomic, owner: requestOwner(), lockLeaseMs });
+				} else {
+					let params: Bound[] | undefined;
+					try {
+						params = Array.isArray(request.params)
+							? request.params.map(bindingOf)
+							: undefined;
+					} catch (e) {
+						refusedBinding = (e as Error).message;
+					}
+					reply =
+						refusedBinding === undefined
+							? executeMysql(request.sql, run, session(), {
+									atomic,
+									owner: requestOwner(),
+									lockLeaseMs,
+									params
+								})
+							: failure(refusedBinding);
+				}
 				if (!reply.ok && refusedBinding !== undefined) {
 					reply = {
 						ok: false,
@@ -121,10 +175,23 @@ export function installMysqlBridge(site: SitePhpDurableObject, binary: SiteBinar
 			return JSON.stringify(encode(reply));
 		});
 
-	return {
+	const bridge = {
 		beginRun() {
 			if (current !== undefined) current.foundRows = undefined;
 		},
+		release(owner: number) {
+			db.locks.delete(owner);
+			if (current?.tx?.owner === owner) current.tx = undefined;
+		},
+		// a continuation cut refuses while its request holds one of these
+		holds: (owner: number) => heldBy(db, current?.tx, owner),
 		session
 	};
+	return bridge;
+}
+
+/** the lease in milliseconds from `MYSQL_LOCK_LEASE_MS`, or the default when unset or not a positive number */
+function leaseOf(value: string | undefined): number {
+	const ms = Number(value ?? '');
+	return Number.isFinite(ms) && ms > 0 ? ms : LOCK_LEASE_MS;
 }

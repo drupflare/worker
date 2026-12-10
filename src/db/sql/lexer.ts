@@ -11,11 +11,15 @@ export type TokenType =
 	| 'bit'
 	| 'number'
 	| 'variable'
+	| 'parameter'
 	| 'operator'
 	| 'punct'
 	| 'error';
 
-/** one token of a MySQL statement; offset and length count UTF-16 code units of the input */
+/** the SQL dialect a statement is lexed as; the MySQL path is the default and is not changed */
+export type Dialect = 'mysql' | 'pg';
+
+/** one token of a MySQL or PostgreSQL statement; offset and length count UTF-16 code units of the input */
 export interface Token {
 	type: TokenType;
 	offset: number;
@@ -149,6 +153,129 @@ function operatorLength(sql: string, i: number): number {
 	}
 }
 
+const PG_OPERATOR = new Uint8Array(128);
+for (const ch of '+-*/<>=~!@#%^&|?') PG_OPERATOR[ch.charCodeAt(0)] = 1;
+const PG_OPERATOR_SPECIAL = new Set([...'~!@#%^&|?'].map((ch) => ch.charCodeAt(0)));
+
+/** the end of a PostgreSQL operator that starts at `i`, by the rule the server's lexer uses */
+function pgOperatorEnd(sql: string, i: number): number {
+	let end = i + 1;
+	while (end < sql.length) {
+		const c = sql.charCodeAt(end);
+		if (c >= 128 || PG_OPERATOR[c] !== 1) break;
+		// a comment opener ends the operator
+		if (c === MINUS && sql.charCodeAt(end + 1) === MINUS) break;
+		if (c === SLASH && sql.charCodeAt(end + 1) === STAR) break;
+		end++;
+	}
+	// a multi-character operator cannot end in + or - unless it holds one of ~ ! @ # % ^ & | ?
+	if (end - i > 1) {
+		let special = false;
+		for (let k = i; k < end; k++)
+			if (PG_OPERATOR_SPECIAL.has(sql.charCodeAt(k))) special = true;
+		if (!special) {
+			while (end - i > 1) {
+				const last = sql.charCodeAt(end - 1);
+				if (last !== PLUS && last !== MINUS) break;
+				end--;
+			}
+		}
+	}
+	return end;
+}
+
+/** the end of a nested block comment opened at `start`, or the end of the input when it never closes */
+function pgBlockCommentEnd(sql: string, start: number): number {
+	let depth = 0;
+	let i = start;
+	while (i < sql.length - 1) {
+		if (sql.charCodeAt(i) === SLASH && sql.charCodeAt(i + 1) === STAR) {
+			depth++;
+			i += 2;
+		} else if (sql.charCodeAt(i) === STAR && sql.charCodeAt(i + 1) === SLASH) {
+			depth--;
+			i += 2;
+			if (depth === 0) return i;
+		} else i++;
+	}
+	return sql.length;
+}
+
+/**
+ * The tokens only PostgreSQL has, or lexes differently: standard strings (no backslash escape),
+ * E'' strings, double-quoted names, $n parameters, $tag$ strings, nested block comments, `--`
+ * comments without a trailing space, and operators as a maximal run (`::`, `<->`, `<=>`, `<#>`).
+ * Answers undefined for every byte the two dialects lex alike.
+ */
+function scanPg(sql: string, i: number): [TokenType, number] | undefined {
+	const length = sql.length;
+	const c = sql.charCodeAt(i);
+	switch (c) {
+		case SQUOTE: {
+			const close = scanQuoted(sql, i, SQUOTE, false);
+			return close < 0 ? ['error', length] : ['string', close];
+		}
+		case DQUOTE: {
+			const close = scanQuoted(sql, i, DQUOTE, false);
+			return close < 0 ? ['error', length] : ['quoted_identifier', close];
+		}
+		case BACKTICK:
+			return ['error', i + 1];
+		case DOLLAR: {
+			const digits = span(sql, i + 1, isDigit);
+			if (digits > i + 1 && !isIdent(sql.charCodeAt(digits))) return ['parameter', digits];
+			let tag = i + 1;
+			while (tag < length) {
+				const t = sql.charCodeAt(tag);
+				if (t === DOLLAR || !isIdent(t) || (tag === i + 1 && isDigit(t))) break;
+				tag++;
+			}
+			if (tag < length && sql.charCodeAt(tag) === DOLLAR) {
+				const open = sql.slice(i, tag + 1);
+				const close = sql.indexOf(open, tag + 1);
+				return close < 0 ? ['error', length] : ['string', close + open.length];
+			}
+			return ['error', i + 1];
+		}
+		case COLON:
+			return [
+				'operator',
+				sql.charCodeAt(i + 1) === COLON || sql.charCodeAt(i + 1) === EQ ? i + 2 : i + 1
+			];
+		case SLASH:
+			if (sql.charCodeAt(i + 1) === STAR) return ['comment', pgBlockCommentEnd(sql, i)];
+			return ['operator', pgOperatorEnd(sql, i)];
+		case MINUS:
+			if (sql.charCodeAt(i + 1) === MINUS) return ['comment', lineEnd(sql, i)];
+			return ['operator', pgOperatorEnd(sql, i)];
+		case 69:
+		case 101:
+			if (sql.charCodeAt(i + 1) === SQUOTE) {
+				const close = scanQuoted(sql, i + 1, SQUOTE, true);
+				return close < 0 ? ['error', length] : ['string', close];
+			}
+			return undefined;
+		case 78:
+		case 110:
+			if (sql.charCodeAt(i + 1) === SQUOTE) {
+				const close = scanQuoted(sql, i + 1, SQUOTE, false);
+				return close < 0 ? ['error', length] : ['string', close];
+			}
+			return undefined;
+		case 66:
+		case 98:
+			if (sql.charCodeAt(i + 1) === SQUOTE) return scanPrefixed(sql, i, 'bit');
+			return undefined;
+		case 88:
+		case 120:
+			if (sql.charCodeAt(i + 1) === SQUOTE) return scanPrefixed(sql, i, 'hex');
+			return undefined;
+		default:
+			if (c < 128 && PG_OPERATOR[c] === 1) return ['operator', pgOperatorEnd(sql, i)];
+			return undefined;
+	}
+}
+
 /**
  * Splits SQL into tokens, every byte of the input in exactly one token.
  *
@@ -156,8 +283,11 @@ function operatorLength(sql: string, i: number): number {
  * the translator does not understand is refused by name later instead of vanishing here. Code
  * units from 0x80 up are identifier characters, which is how MySQL treats multibyte names.
  * Placeholders are not special; wpdb finishes the SQL before it reaches this function.
+ *
+ * `dialect: 'pg'` lexes PostgreSQL instead (see `scanPg`); `$n` becomes a `parameter` token.
  */
-export function tokenize(sql: string): Token[] {
+export function tokenize(sql: string, dialect: Dialect = 'mysql'): Token[] {
+	const pg = dialect === 'pg';
 	const length = sql.length;
 	const tokens: Token[] = [];
 	let previous: TokenType = 'whitespace';
@@ -166,199 +296,208 @@ export function tokenize(sql: string): Token[] {
 		const c = sql.charCodeAt(i);
 		let type: TokenType = 'error';
 		let end = i + 1;
-		switch (c) {
-			case SPACE:
-			case LF:
-			case TAB:
-			case CR:
-			case FF:
-			case VT:
-				type = 'whitespace';
-				end = span(sql, i, isWhitespace);
-				break;
+		const special = pg ? scanPg(sql, i) : undefined;
+		if (special !== undefined) {
+			[type, end] = special;
+		} else
+			switch (c) {
+				case SPACE:
+				case LF:
+				case TAB:
+				case CR:
+				case FF:
+				case VT:
+					type = 'whitespace';
+					end = span(sql, i, isWhitespace);
+					break;
 
-			case SQUOTE:
-			case DQUOTE: {
-				const close = scanQuoted(sql, i, c, true);
-				type = close < 0 ? 'error' : 'string';
-				end = close < 0 ? length : close;
-				break;
-			}
-
-			case BACKTICK: {
-				const close = scanQuoted(sql, i, BACKTICK, false);
-				type = close < 0 ? 'error' : 'quoted_identifier';
-				end = close < 0 ? length : close;
-				break;
-			}
-
-			case 48:
-			case 49:
-			case 50:
-			case 51:
-			case 52:
-			case 53:
-			case 54:
-			case 55:
-			case 56:
-			case 57: {
-				type = 'number';
-				end = i;
-				if (c === 48 && i + 1 < length) {
-					const marker = sql.charCodeAt(i + 1) | 0x20;
-					if (marker === 120) {
-						const run = span(sql, i + 2, isHexDigit) - (i + 2);
-						type = 'hex';
-						end = run > 0 ? i + 2 + run : i;
-					} else if (marker === 98) {
-						const run = span(sql, i + 2, isBitDigit) - (i + 2);
-						type = 'bit';
-						end = run > 0 ? i + 2 + run : i;
-					}
-				}
-				let hasPoint = false;
-				if (end === i) {
-					type = 'number';
-					end = span(sql, i, isDigit);
-					if (end < length && sql.charCodeAt(end) === DOT) {
-						hasPoint = true;
-						end++;
-						end = span(sql, end, isDigit);
-					}
-					end = scanExponent(sql, end);
-				}
-				// digits that run into letters are an identifier, as in MySQL
-				if (!hasPoint && end < length && isIdent(sql.charCodeAt(end))) {
-					type = 'identifier';
-					end = span(sql, end, isIdent);
-				}
-				break;
-			}
-
-			case DOT:
-				if (
-					i + 1 < length &&
-					isDigit(sql.charCodeAt(i + 1)) &&
-					previous !== 'identifier' &&
-					previous !== 'quoted_identifier'
-				) {
-					type = 'number';
-					end = scanExponent(sql, span(sql, i + 1, isDigit));
-				} else {
-					type = 'punct';
-				}
-				break;
-
-			case LPAREN:
-			case RPAREN:
-			case COMMA:
-			case SEMI:
-			case LBRACE:
-			case RBRACE:
-				type = 'punct';
-				break;
-
-			case HASH:
-				type = 'comment';
-				end = lineEnd(sql, i);
-				break;
-
-			case SLASH:
-				if (i + 1 < length && sql.charCodeAt(i + 1) === STAR) {
-					const close = sql.indexOf('*/', i + 2);
-					if (close < 0) {
-						end = length;
-					} else {
-						end = close + 2;
-						const executable =
-							(i + 2 < length && sql.charCodeAt(i + 2) === BANG) ||
-							sql.startsWith('M!', i + 2);
-						type = executable ? 'executable_comment' : 'comment';
-					}
-				} else {
-					type = 'operator';
-				}
-				break;
-
-			case MINUS: {
-				const after = i + 2 < length ? sql.charCodeAt(i + 2) : 0;
-				if (
-					i + 1 < length &&
-					sql.charCodeAt(i + 1) === MINUS &&
-					(after <= SPACE || after === DEL)
-				) {
-					// a dash comment needs whitespace or a control byte after the two dashes
-					type = 'comment';
-					end = lineEnd(sql, i);
-				} else {
-					type = 'operator';
-					end = i + operatorLength(sql, i);
-				}
-				break;
-			}
-
-			case PLUS:
-			case STAR:
-			case PERCENT:
-			case EQ:
-			case LT:
-			case GT:
-			case BANG:
-			case AMP:
-			case PIPE:
-			case CARET:
-			case TILDE:
-			case COLON:
-			case QMARK:
-				type = 'operator';
-				end = i + operatorLength(sql, i);
-				break;
-
-			case AT: {
-				let name = i + 1;
-				if (name < length && sql.charCodeAt(name) === AT) name++;
-				const quote = name < length ? sql.charCodeAt(name) : -1;
-				if (quote === SQUOTE || quote === DQUOTE || quote === BACKTICK) {
-					const close = scanQuoted(sql, name, quote, quote !== BACKTICK);
-					type = close < 0 ? 'error' : 'variable';
+				case SQUOTE:
+				case DQUOTE: {
+					const close = scanQuoted(sql, i, c, true);
+					type = close < 0 ? 'error' : 'string';
 					end = close < 0 ? length : close;
-				} else {
-					let run = name;
-					while (run < length) {
-						const v = sql.charCodeAt(run);
-						if (!isIdent(v) && v !== DOT) break;
-						run++;
-					}
-					type = run > name ? 'variable' : 'error';
-					end = run;
-				}
-				break;
-			}
-
-			default: {
-				const lower = c | 0x20;
-				if (c < 0x80 && c !== UNDERSCORE && c !== DOLLAR && (lower < 97 || lower > 122)) {
-					// a stray byte MySQL has no token for
 					break;
 				}
-				type = 'identifier';
-				end = span(sql, i, isIdent);
-				if (i + 1 < length && sql.charCodeAt(i + 1) === SQUOTE) {
-					const prefixed: TokenType | undefined =
-						lower === 120
-							? 'hex'
-							: lower === 98
-								? 'bit'
-								: lower === 110
-									? 'national_string'
-									: undefined;
-					if (prefixed !== undefined && c < 0x80) {
-						[type, end] = scanPrefixed(sql, i, prefixed);
-					}
+
+				case BACKTICK: {
+					const close = scanQuoted(sql, i, BACKTICK, false);
+					type = close < 0 ? 'error' : 'quoted_identifier';
+					end = close < 0 ? length : close;
+					break;
 				}
-				break;
+
+				case 48:
+				case 49:
+				case 50:
+				case 51:
+				case 52:
+				case 53:
+				case 54:
+				case 55:
+				case 56:
+				case 57: {
+					type = 'number';
+					end = i;
+					if (c === 48 && i + 1 < length) {
+						const marker = sql.charCodeAt(i + 1) | 0x20;
+						if (marker === 120) {
+							const run = span(sql, i + 2, isHexDigit) - (i + 2);
+							type = 'hex';
+							end = run > 0 ? i + 2 + run : i;
+						} else if (marker === 98) {
+							const run = span(sql, i + 2, isBitDigit) - (i + 2);
+							type = 'bit';
+							end = run > 0 ? i + 2 + run : i;
+						}
+					}
+					let hasPoint = false;
+					if (end === i) {
+						type = 'number';
+						end = span(sql, i, isDigit);
+						if (end < length && sql.charCodeAt(end) === DOT) {
+							hasPoint = true;
+							end++;
+							end = span(sql, end, isDigit);
+						}
+						end = scanExponent(sql, end);
+					}
+					// digits that run into letters are an identifier, as in MySQL
+					if (!hasPoint && end < length && isIdent(sql.charCodeAt(end))) {
+						type = 'identifier';
+						end = span(sql, end, isIdent);
+					}
+					break;
+				}
+
+				case DOT:
+					if (
+						i + 1 < length &&
+						isDigit(sql.charCodeAt(i + 1)) &&
+						previous !== 'identifier' &&
+						previous !== 'quoted_identifier'
+					) {
+						type = 'number';
+						end = scanExponent(sql, span(sql, i + 1, isDigit));
+					} else {
+						type = 'punct';
+					}
+					break;
+
+				case LPAREN:
+				case RPAREN:
+				case COMMA:
+				case SEMI:
+				case LBRACE:
+				case RBRACE:
+					type = 'punct';
+					break;
+
+				case HASH:
+					type = 'comment';
+					end = lineEnd(sql, i);
+					break;
+
+				case SLASH:
+					if (i + 1 < length && sql.charCodeAt(i + 1) === STAR) {
+						const close = sql.indexOf('*/', i + 2);
+						if (close < 0) {
+							end = length;
+						} else {
+							end = close + 2;
+							const executable =
+								(i + 2 < length && sql.charCodeAt(i + 2) === BANG) ||
+								sql.startsWith('M!', i + 2);
+							type = executable ? 'executable_comment' : 'comment';
+						}
+					} else {
+						type = 'operator';
+					}
+					break;
+
+				case MINUS: {
+					const after = i + 2 < length ? sql.charCodeAt(i + 2) : 0;
+					if (
+						i + 1 < length &&
+						sql.charCodeAt(i + 1) === MINUS &&
+						(after <= SPACE || after === DEL)
+					) {
+						// a dash comment needs whitespace or a control byte after the two dashes
+						type = 'comment';
+						end = lineEnd(sql, i);
+					} else {
+						type = 'operator';
+						end = i + operatorLength(sql, i);
+					}
+					break;
+				}
+
+				case PLUS:
+				case STAR:
+				case PERCENT:
+				case EQ:
+				case LT:
+				case GT:
+				case BANG:
+				case AMP:
+				case PIPE:
+				case CARET:
+				case TILDE:
+				case COLON:
+				case QMARK:
+					type = 'operator';
+					end = i + operatorLength(sql, i);
+					break;
+
+				case AT: {
+					let name = i + 1;
+					if (name < length && sql.charCodeAt(name) === AT) name++;
+					const quote = name < length ? sql.charCodeAt(name) : -1;
+					if (quote === SQUOTE || quote === DQUOTE || quote === BACKTICK) {
+						const close = scanQuoted(sql, name, quote, quote !== BACKTICK);
+						type = close < 0 ? 'error' : 'variable';
+						end = close < 0 ? length : close;
+					} else {
+						let run = name;
+						while (run < length) {
+							const v = sql.charCodeAt(run);
+							if (!isIdent(v) && v !== DOT) break;
+							run++;
+						}
+						type = run > name ? 'variable' : 'error';
+						end = run;
+					}
+					break;
+				}
+
+				default: {
+					const lower = c | 0x20;
+					if (
+						c < 0x80 &&
+						c !== UNDERSCORE &&
+						c !== DOLLAR &&
+						(lower < 97 || lower > 122)
+					) {
+						// a stray byte MySQL has no token for
+						break;
+					}
+					type = 'identifier';
+					end = span(sql, i, isIdent);
+					if (i + 1 < length && sql.charCodeAt(i + 1) === SQUOTE) {
+						const prefixed: TokenType | undefined =
+							lower === 120
+								? 'hex'
+								: lower === 98
+									? 'bit'
+									: lower === 110
+										? 'national_string'
+										: undefined;
+						if (prefixed !== undefined && c < 0x80) {
+							[type, end] = scanPrefixed(sql, i, prefixed);
+						}
+					}
+					break;
+				}
 			}
-		}
 		tokens.push({ type, offset: i, length: end - i, text: sql.slice(i, end) });
 		if (type !== 'whitespace' && type !== 'comment' && type !== 'executable_comment') {
 			previous = type;
@@ -396,10 +535,10 @@ const EDGE_WHITESPACE = /^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g;
  * and leave one space behind so the words on either side do not fuse; executable comments stay,
  * because MySQL runs their contents. Statements come back trimmed, without their semicolons.
  */
-export function splitStatements(sql: string): string[] {
+export function splitStatements(sql: string, dialect: Dialect = 'mysql'): string[] {
 	const statements: string[] = [];
 	let current = '';
-	for (const token of tokenize(sql)) {
+	for (const token of tokenize(sql, dialect)) {
 		if (token.type === 'comment') {
 			current += ' ';
 		} else if (token.type === 'punct' && token.text === ';') {

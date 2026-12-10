@@ -1,5 +1,16 @@
+import { BindRefusal, bindParams, type Bound } from './bind';
 import { parseCreateTable } from './ddl';
-import { translate, type MysqlState, type Plan, type Step, type Translation } from './translate';
+import {
+	translate,
+	type DatabaseState,
+	type LockedTable,
+	type MysqlState,
+	type Plan,
+	type Step,
+	type TransactionState,
+	type Translation
+} from './translate';
+import { columnTypes } from './types';
 
 /**
  * What one statement returns, in the shape of `ctx.storage.sql.exec`'s cursor.
@@ -24,6 +35,8 @@ export type MysqlReply =
 			kind: 'rows';
 			columns: string[];
 			rows: unknown[][];
+			/** the MySQL field type of each column, as `columnTypes` names it */
+			types?: string[];
 			rowsRead?: number;
 			rowsWritten?: number;
 	  }
@@ -36,12 +49,25 @@ export type MysqlReply =
 			rowsWritten?: number;
 	  }
 	| { ok: true; kind: 'none'; rowsRead?: number; rowsWritten?: number }
+	/** the replies of a multi-statement text, in order; the last one is the first failure, if any */
+	| { ok: true; kind: 'multi'; replies: MysqlReply[]; rowsRead?: number; rowsWritten?: number }
 	| { ok: false; errno: number; sqlstate: string; error: string; refused?: string };
 
 /** how a host runs several statements as one unit; a Durable Object passes `transactionSync` */
 export interface ExecOptions {
 	atomic?: <T>(fn: () => T) => T;
+	/** the request the statement runs for; 0 when the host opens none */
+	owner?: number;
+	/** how long a LOCK TABLES may be held before the next statement on the database ends it */
+	lockLeaseMs?: number;
+	/** the clock, in milliseconds, that lock leases are read against */
+	now?: number;
+	/** the values for the statement's `?` placeholders, in order; absent when the statement binds none */
+	params?: readonly Bound[];
 }
+
+/** the lease a LOCK TABLES held across a park gets when the host names none */
+export const LOCK_LEASE_MS = 60_000;
 
 /**
  * The most writes one transaction holds. Each write after the first is answered by replaying the
@@ -305,7 +331,7 @@ function speculate(atomic: NonNullable<ExecOptions['atomic']>, fn: () => MysqlRe
 
 /** adds the rows a replay spent to the reply of the statement that needed it */
 function addMeters(reply: MysqlReply, extra: Meters): MysqlReply {
-	if (!reply.ok) return reply;
+	if (!reply.ok || reply.kind === 'multi') return reply;
 	return {
 		...reply,
 		rowsRead: (reply.rowsRead ?? 0) + extra.read,
@@ -346,9 +372,10 @@ function transaction(
 					'this host cannot run a transaction: it passes no atomic runner'
 				);
 			}
+			const owner = options.owner ?? 0;
 			const done = commit(run, state, options);
-			state.locked = undefined;
-			state.tx = { writes: [], savepoints: [], readOnly: plan.readOnly === true };
+			state.db.locks.delete(owner);
+			state.tx = { owner, writes: [], savepoints: [], readOnly: plan.readOnly === true };
 			return done;
 		}
 		case 'commit':
@@ -392,14 +419,71 @@ function lock(
 	state: MysqlState,
 	options: ExecOptions
 ): MysqlReply {
+	const owner = options.owner ?? 0;
 	if (plan.op === 'lock') {
+		const clash = conflictingLock(state.db, owner, plan.tables);
+		if (clash !== undefined) return busy(`table ${clash} is locked by another request`);
 		const done = commit(run, state, options);
-		state.locked = plan.tables;
+		state.db.locks.set(owner, { tables: plan.tables, since: options.now ?? Date.now() });
 		return done;
 	}
-	if (state.locked === undefined) return { ok: true, kind: 'none' };
-	state.locked = undefined;
+	if (!state.db.locks.delete(owner)) return { ok: true, kind: 'none' };
 	return commit(run, state, options);
+}
+
+/** the MySQL lock-wait error, which a refused statement answers with */
+const busy = (error: string): ErrorReply => ({
+	ok: false,
+	errno: 1205,
+	sqlstate: 'HY000',
+	error: `Lock wait timeout exceeded; ${error}`
+});
+
+/** the first table another request holds a lock on that this request's LOCK TABLES would conflict with */
+function conflictingLock(
+	db: DatabaseState,
+	owner: number,
+	wanted: LockedTable[]
+): string | undefined {
+	for (const [holder, held] of db.locks) {
+		if (holder === owner) continue;
+		for (const want of wanted)
+			for (const have of held.tables)
+				if (have.name === want.name && (want.mode === 'WRITE' || have.mode === 'WRITE'))
+					return want.name;
+	}
+	return undefined;
+}
+
+/**
+ * The coarse rule: while another request holds a WRITE lock, or has a transaction open, a statement
+ * from this request is refused. Names the table or the transaction, for the error text.
+ */
+function foreignHold(state: MysqlState, owner: number): string | undefined {
+	for (const [holder, held] of state.db.locks) {
+		if (holder === owner) continue;
+		const write = held.tables.find((t) => t.mode === 'WRITE');
+		if (write !== undefined) return `table ${write.name} is write-locked by another request`;
+	}
+	if (state.tx !== undefined && state.tx.owner !== owner)
+		return 'a transaction is open on another request';
+	return undefined;
+}
+
+/** what `owner` holds on this database that a continuation cut cannot carry; a cut refuses while it is held */
+export function heldBy(
+	db: DatabaseState,
+	tx: TransactionState | undefined,
+	owner: number
+): 'lock-held' | 'tx-held' | undefined {
+	if (db.locks.has(owner)) return 'lock-held';
+	if (tx?.owner === owner) return 'tx-held';
+	return undefined;
+}
+
+/** drops the locks whose lease ran out, so a request that parked and never came back frees its tables */
+function sweepLocks(db: DatabaseState, now: number, leaseMs: number): void {
+	for (const [holder, held] of db.locks) if (now - held.since > leaseMs) db.locks.delete(holder);
 }
 
 function perform(plan: Plan, run: SqlRun, state: MysqlState, options: ExecOptions): MysqlReply {
@@ -458,10 +542,19 @@ export function executeMysql(
 	options: ExecOptions = {}
 ): MysqlReply {
 	try {
+		const owner = options.owner ?? 0;
+		const now = options.now ?? Date.now();
+		sweepLocks(state.db, now, options.lockLeaseMs ?? LOCK_LEASE_MS);
+		const held = foreignHold(state, owner);
+		if (held !== undefined) return busy(held);
 		ensureCatalog(run, state);
-		const { plan } = lookup(mysqlSql, state);
-		return perform(plan, run, state, options);
+		const text = options.params === undefined ? mysqlSql : bindParams(mysqlSql, options.params);
+		const { plan } = lookup(text, state);
+		const reply = perform(plan, run, state, { ...options, owner, now });
+		if (!reply.ok || reply.kind !== 'rows') return reply;
+		return { ...reply, types: columnTypes(text, reply.columns, reply.rows, state) };
 	} catch (e) {
+		if (e instanceof BindRefusal) return refusal(e.refused, e.message);
 		return mapSqliteError(String((e as Error)?.message ?? e), state, mysqlSql);
 	}
 }

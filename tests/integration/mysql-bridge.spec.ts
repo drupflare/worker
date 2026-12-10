@@ -168,6 +168,53 @@ describe('cfwMysqlExec, driven from PHP', () => {
 	}, 900_000);
 });
 
+describe('a run that throws after it opened a transaction', () => {
+	const SETUP = [
+		RELAXED,
+		'CREATE TABLE t_ns (id int NOT NULL, lft int NOT NULL, PRIMARY KEY (id))',
+		'INSERT INTO t_ns (id, lft) VALUES (1, 1)'
+	];
+
+	const openThenThrow = `${loadBridge()}
+$bridge->exec('START TRANSACTION');
+$bridge->exec('INSERT INTO t_ns (id, lft) VALUES (2, 2)');
+throw new RuntimeException('thrown after START TRANSACTION');`;
+
+	const insertNext = `${loadBridge()}
+$bridge->exec("INSERT INTO t_ns (id, lft) VALUES (3, 3)");
+echo json_encode(['v' => true]);`;
+
+	const autocommitThenThrow = `${loadBridge()}
+$bridge->exec('INSERT INTO t_ns (id, lft) VALUES (2, 2)');
+throw new RuntimeException('thrown after an autocommit write');`;
+
+	const storedIds = (s: ServeDo) =>
+		s.sql
+			.exec('SELECT id FROM t_ns ORDER BY id')
+			.toArray()
+			.map((r) => r.id);
+
+	it('does not hold the writes of a later run in the transaction the thrown run left open', async () => {
+		const out = await inObject(freshSite(), async (site) => {
+			await run(SETUP, site);
+			await site.run(openThenThrow).catch(() => undefined);
+			await site.run(insertNext);
+			return storedIds(site);
+		});
+		expect(out).toEqual([1, 3]);
+	}, 900_000);
+
+	it('control: the same throw after an autocommit write leaves the next run autocommitting', async () => {
+		const out = await inObject(freshSite(), async (site) => {
+			await run(SETUP, site);
+			await site.run(autocommitThenThrow).catch(() => undefined);
+			await site.run(insertNext);
+			return storedIds(site);
+		});
+		expect(out).toEqual([1, 2, 3]);
+	}, 900_000);
+});
+
 describe('LOCK TABLES and transactions across concurrent runs', () => {
 	const SETUP = [
 		RELAXED,

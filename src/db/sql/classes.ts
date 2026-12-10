@@ -770,8 +770,8 @@ row(
 	'semantics-changed',
 	'LOCK TABLES and UNLOCK TABLES',
 	'LOCK TABLES t WRITE',
-	'no SQL: the lock is a no-op',
-	'one PHP run is one synchronous call into the object, so no other request can run between LOCK TABLES and UNLOCK TABLES inside it; the lock does not hold across a park (outbound HTTP), does not exclude a second connection to a real MySQL, and an access to a table that was not locked is not refused with 1100'
+	'no SQL: the lock is recorded for the request that took it, and a conflicting lock is refused',
+	"a request is one PHP run, or one chain of runs across a park, so its lock survives the park. While another request holds a WRITE lock or has a transaction open, a statement from this request is refused with 1205, and a LOCK that conflicts with another request's lock is refused with 1205. The lock ends at UNLOCK TABLES, at START TRANSACTION, when its request ends, and when it is older than MYSQL_LOCK_LEASE_MS (60000 by default), checked at the next statement. LOCK commits this request's open transaction. Not enforced: error 1100 and 1099, because the translator does not return the tables a statement touches"
 );
 row(
 	'routines-triggers-views',

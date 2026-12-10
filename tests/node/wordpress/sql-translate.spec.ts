@@ -1205,11 +1205,19 @@ const CASES: Record<string, () => void> = {
 		expect(refusedBy('RELEASE a')).toBe('syntax-error');
 	},
 	'lock-tables': () => {
-		expect(plan('LOCK TABLES t WRITE')).toEqual({ kind: 'lock', op: 'lock', tables: ['t'] });
+		expect(plan('LOCK TABLES t WRITE')).toEqual({
+			kind: 'lock',
+			op: 'lock',
+			tables: [{ name: 't', mode: 'WRITE', local: false, lowPriority: false }]
+		});
 		expect(plan('LOCK TABLES `a` READ LOCAL, b AS c LOW_PRIORITY WRITE, d e WRITE')).toEqual({
 			kind: 'lock',
 			op: 'lock',
-			tables: ['a', 'b', 'd']
+			tables: [
+				{ name: 'a', mode: 'READ', local: true, lowPriority: false },
+				{ name: 'b', alias: 'c', mode: 'WRITE', local: false, lowPriority: true },
+				{ name: 'd', alias: 'e', mode: 'WRITE', local: false, lowPriority: false }
+			]
 		});
 		expect(plan('UNLOCK TABLES')).toEqual({ kind: 'lock', op: 'unlock', tables: [] });
 		expect(refusedBy('LOCK TABLES t')).toBe('syntax-error');
@@ -1825,50 +1833,90 @@ describe('transactions, savepoints and table locks', () => {
 		expect(state.tx).toBeUndefined();
 	});
 
-	it('takes LOCK TABLES and UNLOCK TABLES as no-ops that name what was locked', () => {
+	it('takes LOCK TABLES and UNLOCK TABLES for one request and names what it locked', () => {
 		const r = txRig();
 		expect(r.q('LOCK TABLES t_tx WRITE, t_ns READ')).toEqual({ ok: true, kind: 'none' });
-		expect(r.state.locked).toEqual(['t_tx', 't_ns']);
+		expect(r.state.db.locks.get(0)?.tables.map((t) => t.name)).toEqual(['t_tx', 't_ns']);
 		r.ok('INSERT INTO t_tx (n) VALUES (1)');
 		expect(r.count()).toBe(1);
 		expect(r.q('UNLOCK TABLES')).toEqual({ ok: true, kind: 'none' });
-		expect(r.state.locked).toBeUndefined();
+		expect(r.state.db.locks.has(0)).toBe(false);
 		expect(r.q('UNLOCK TABLES')).toEqual({ ok: true, kind: 'none' });
 	});
 
-	it('serialises a LOCK TABLES run only because the run has no await in it', async () => {
-		// two requests share one database and each takes the next left value of a nested set
-		const { db, run, atomic } = memoryDatabase();
-		const a = createState({ database: 'wp' });
-		const b = createState({ database: 'wp' });
-		const send = (state: MysqlState, sql: string) => {
-			const reply = executeMysql(sql, run, state, { atomic });
-			if (!reply.ok) throw new Error(`${sql}\n=> ${JSON.stringify(reply)}`);
-			return reply;
+	describe('LOCK TABLES across requests on one session', () => {
+		const setup = () => {
+			const { db, run, atomic } = memoryDatabase();
+			const s = createState({ database: 'wp' });
+			const send = (owner: number, sql: string, now?: number) =>
+				executeMysql(sql, run, s, { atomic, owner, now, lockLeaseMs: 100 });
+			const must = (sql: string) => {
+				const reply = send(0, sql);
+				if (!reply.ok) throw new Error(`${sql}\n=> ${JSON.stringify(reply)}`);
+				return reply;
+			};
+			must('CREATE TABLE t_ns (id int NOT NULL, lft int NOT NULL, PRIMARY KEY (id))');
+			must('INSERT INTO t_ns (id, lft) VALUES (1, 1)');
+			const lefts = () =>
+				(db.prepare('SELECT lft FROM t_ns ORDER BY id').all() as { lft: number }[]).map(
+					(r) => r.lft
+				);
+			return { s, send, lefts };
 		};
-		send(a, 'CREATE TABLE t_ns (id int NOT NULL, lft int NOT NULL, PRIMARY KEY (id))');
-		send(a, 'INSERT INTO t_ns (id, lft) VALUES (1, 1)');
-		const append = async (state: MysqlState, id: number, yieldBetween: boolean) => {
-			send(state, 'LOCK TABLES t_ns WRITE');
-			const read = send(state, 'SELECT max(lft) FROM t_ns');
-			const next = Number((read.ok && read.kind === 'rows' ? read.rows[0]?.[0] : 0) ?? 0) + 1;
-			if (yieldBetween) await new Promise((done) => setTimeout(done, 1));
-			send(state, `INSERT INTO t_ns (id, lft) VALUES (${id}, ${next})`);
-			send(state, 'UNLOCK TABLES');
-		};
-		const lefts = () =>
-			(db.prepare('SELECT lft FROM t_ns ORDER BY id').all() as { lft: number }[]).map(
-				(r) => r.lft
-			);
 
-		// no await between the read and the write: each async body runs to its end, one after the other
-		await Promise.all([append(a, 2, false), append(b, 3, false)]);
-		expect(lefts()).toEqual([1, 2, 3]);
+		it('serialises requests that take LOCK TABLES one after another', () => {
+			const { send, lefts } = setup();
+			for (const owner of [1, 2]) {
+				expect(send(owner, 'LOCK TABLES t_ns WRITE').ok).toBe(true);
+				const read = send(owner, 'SELECT max(lft) FROM t_ns');
+				const next = read.ok && read.kind === 'rows' ? Number(read.rows[0]?.[0]) + 1 : 0;
+				expect(
+					send(owner, `INSERT INTO t_ns (id, lft) VALUES (${owner + 1}, ${next})`).ok
+				).toBe(true);
+				expect(send(owner, 'UNLOCK TABLES').ok).toBe(true);
+			}
+			expect(lefts()).toEqual([1, 2, 3]);
+		});
 
-		// an await between them is a park: the second request reads before the first writes, and
-		// the no-op lock does not stop it
-		await Promise.all([append(a, 4, true), append(b, 5, true)]);
-		expect(lefts()).toEqual([1, 2, 3, 4, 4]);
+		it('refuses a second request while a park holds its WRITE lock, and frees the table at UNLOCK', () => {
+			const { send } = setup();
+			expect(send(1, 'LOCK TABLES t_ns WRITE').ok).toBe(true);
+			// a statement from the other request is refused by name, not read against the table
+			expect(send(2, 'SELECT max(lft) FROM t_ns')).toMatchObject({ ok: false, errno: 1205 });
+			expect(send(2, 'LOCK TABLES t_ns WRITE')).toMatchObject({ ok: false, errno: 1205 });
+			expect(send(1, 'UNLOCK TABLES').ok).toBe(true);
+			expect(send(2, 'SELECT max(lft) FROM t_ns').ok).toBe(true);
+		});
+
+		it('lets a READ lock be shared, and refuses a WRITE lock over it', () => {
+			const { send } = setup();
+			expect(send(1, 'LOCK TABLES t_ns READ').ok).toBe(true);
+			expect(send(2, 'LOCK TABLES t_ns READ').ok).toBe(true);
+			expect(send(2, 'UNLOCK TABLES').ok).toBe(true);
+			expect(send(1, 'UNLOCK TABLES').ok).toBe(true);
+			expect(send(1, 'LOCK TABLES t_ns READ').ok).toBe(true);
+			expect(send(2, 'LOCK TABLES t_ns WRITE')).toMatchObject({ ok: false, errno: 1205 });
+		});
+
+		it('ends a lock whose lease ran out, so the next request is not refused', () => {
+			const { send } = setup();
+			expect(send(1, 'LOCK TABLES t_ns WRITE', 0).ok).toBe(true);
+			expect(send(2, 'SELECT max(lft) FROM t_ns', 50)).toMatchObject({
+				ok: false,
+				errno: 1205
+			});
+			expect(send(2, 'SELECT max(lft) FROM t_ns', 101).ok).toBe(true);
+		});
+
+		it('refuses a transaction a second request would have to join', () => {
+			const { send } = setup();
+			expect(send(1, 'START TRANSACTION').ok).toBe(true);
+			expect(send(2, 'INSERT INTO t_ns (id, lft) VALUES (2, 2)')).toMatchObject({
+				ok: false,
+				errno: 1205
+			});
+			expect(send(1, 'ROLLBACK').ok).toBe(true);
+		});
 	});
 });
 

@@ -21,6 +21,7 @@ import { binaryToBytes } from '../util/base64';
 import { errorMessage } from '../util/errors';
 import { runParkImage, type ParkImageRequest } from './image/runtime';
 import { fetchGuarded, outboundGuardEnabled, refuseOutbound } from './outbound-guard';
+import { inRequest } from './run-scope';
 import { resolveTcpEndpoint, type TcpEndpoint, type TcpEnv } from './tcp';
 
 /** what the loop needs of the environment: the socket endpoint plus the SSRF lever fetches read */
@@ -458,10 +459,18 @@ export const sleep = (ms: number): Promise<void> =>
 	new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
+ * Runs a park chain as one request, so the locks and transaction its runs open survive each park
+ * and are released when the chain ends.
+ */
+export function drivePark(...args: Parameters<typeof driveChain>): Promise<ParkRun> {
+	return inRequest(() => driveChain(...args));
+}
+
+/**
  * Runs `code` with the traps armed, answering every park until the chain finishes. A refusal
  * ends the run, and a chain left parked is unwound (`cfw_park_run` would throw on later renders).
  */
-export async function drivePark(
+async function driveChain(
 	binary: ParkBinary,
 	sockets: ParkSockets,
 	env: ParkEnv,

@@ -10,6 +10,7 @@ import {
 } from '../../../src/do/mysql-bridge';
 import { emptyCrossings, wrapCrossings } from '../../../src/ops/crossings';
 import { enforceReadOnly } from '../../../src/ops/replica/policy';
+import { inRequest, requestHeld, trackRequest } from '../../../src/ops/run-scope';
 import { refusedStatements } from '../../helpers/refused-statements';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
@@ -303,6 +304,113 @@ describe('the session', () => {
 	});
 });
 
+describe('params and column types on the bridge', () => {
+	const exec = (binary: Binary, request: unknown) =>
+		JSON.parse((binary.cfwMysqlExec as (json: string) => string)(JSON.stringify(request)));
+
+	it('binds ? placeholders in order as escaped literals', async () => {
+		await withBridge((call, _site, binary) => {
+			call(OPTIONS);
+			const insert = exec(binary, {
+				sql: 'INSERT INTO wp_options (option_name, option_value) VALUES (?, ?)',
+				params: ["o'brien\\x", 'line\nnext']
+			});
+			expect(insert).toMatchObject({ ok: true, kind: 'write', affected: 1 });
+			expect(
+				call(
+					"SELECT option_name, option_value FROM wp_options WHERE option_name = 'o''brien\\\\x'"
+				).rows
+			).toEqual([["o'brien\\x", 'line\nnext']]);
+		});
+	});
+
+	it('binds numbers and null as numbers and NULL, a negative one without opening a comment', async () => {
+		await withBridge((_call, _site, binary) => {
+			expect(
+				exec(binary, {
+					sql: 'SELECT ? + 1 AS a, ? IS NULL AS b, 3 - ? AS c',
+					params: [41, null, -5]
+				})
+			).toMatchObject({
+				ok: true,
+				kind: 'rows',
+				columns: ['a', 'b', 'c'],
+				rows: [[42, 1, 8]]
+			});
+		});
+	});
+
+	it('refuses a count that does not match the placeholders', async () => {
+		await withBridge((_call, _site, binary) => {
+			expect(exec(binary, { sql: 'SELECT ?', params: [] })).toMatchObject({
+				ok: false,
+				errno: 1235,
+				refused: 'param-count'
+			});
+			expect(exec(binary, { sql: 'SELECT 1', params: [1] })).toMatchObject({
+				ok: false,
+				refused: 'param-count'
+			});
+		});
+	});
+
+	it('answers each statement of a multi-statement request in order, stopping at the first failure', async () => {
+		await withBridge((_call, _site, binary) => {
+			const multi = exec(binary, {
+				sql: 'SELECT 1 AS a; SELECT * FROM wp_missing; SELECT 3 AS c',
+				multi: true
+			});
+			expect(multi).toMatchObject({ ok: true, kind: 'multi' });
+			expect(multi.replies).toHaveLength(2);
+			expect(multi.replies[0]).toMatchObject({ ok: true, kind: 'rows', rows: [[1]] });
+			expect(multi.replies[1]).toMatchObject({ ok: false, errno: 1146 });
+		});
+	});
+
+	it('keeps a placeholder with no params a syntax error', async () => {
+		await withBridge((_call, _site, binary) => {
+			expect(exec(binary, { sql: 'SELECT ?' })).toMatchObject({ ok: false, errno: 1064 });
+		});
+	});
+
+	it('refuses a bound object on the params path', async () => {
+		await withBridge((_call, _site, binary) => {
+			expect(exec(binary, { sql: 'SELECT ?', params: [{ x: 1 }] })).toMatchObject({
+				ok: false,
+				errno: 1235,
+				refused: 'binding-type'
+			});
+		});
+	});
+
+	it('answers a MySQL type per column, from the catalog for a bare single-table select', async () => {
+		await withBridge((call) => {
+			call(OPTIONS);
+			call('CREATE TABLE t_dec (d decimal(10,2), n bigint, f double)');
+			call('INSERT INTO t_dec (d, n, f) VALUES (1.5, 7, 2.5)');
+			expect(
+				call('SELECT option_id, option_name, option_value FROM wp_options').types
+			).toEqual(['LONGLONG', 'VAR_STRING', 'BLOB']);
+			expect(call('SELECT d, n, f FROM t_dec').types).toEqual([
+				'NEWDECIMAL:2',
+				'LONGLONG',
+				'DOUBLE'
+			]);
+		});
+	});
+
+	it('answers a type per expression column from the first non-null SQLite value', async () => {
+		await withBridge((call) => {
+			expect(call("SELECT 1 AS a, 1.5 AS b, 'x' AS c, NULL AS d").types).toEqual([
+				'LONGLONG',
+				'DOUBLE',
+				'VAR_STRING',
+				'VAR_STRING'
+			]);
+		});
+	});
+});
+
 describe('bound values', () => {
 	it('passes primitives and an ArrayBuffer, and maps booleans and safe bigints', () => {
 		const buf = new ArrayBuffer(2);
@@ -376,6 +484,100 @@ describe('every refused class reaches the caller by name', () => {
 				expect(typeof reply.sqlstate, id).toBe('string');
 				expect(String(reply.error).length, id).toBeGreaterThan(0);
 			}
+		});
+	});
+});
+
+describe('a lock a request holds', () => {
+	/** runs `fn` as one request on the bridge, the way `run()` opens one */
+	const asRequest = <T>(bridge: ReturnType<typeof installMysqlBridge>, fn: () => T) =>
+		inRequest(async () => {
+			trackRequest(bridge);
+			return fn();
+		});
+
+	it('control: the lock is recorded while its request runs', async () => {
+		await withBridge((call, _site, _binary, bridge) =>
+			asRequest(bridge, () => {
+				call(OPTIONS);
+				call('LOCK TABLES wp_options WRITE');
+				expect(bridge.session().db.locks.size).toBe(1);
+			})
+		);
+	});
+
+	it('is released when its request ends, even when the request throws', async () => {
+		await withBridge(async (call, _site, _binary, bridge) => {
+			await asRequest(bridge, () => call(OPTIONS)).catch(() => undefined);
+			await asRequest(bridge, () => {
+				call('LOCK TABLES wp_options WRITE');
+				throw new Error('thrown while locked');
+			}).catch(() => undefined);
+			expect(bridge.session().db.locks.size).toBe(0);
+		});
+	});
+
+	it('reports a held lock to a cut from its own request, and nothing to another', async () => {
+		await withBridge(async (call, _site, _binary, bridge) => {
+			await asRequest(bridge, () => {
+				call(OPTIONS);
+				call('LOCK TABLES wp_options WRITE');
+				expect(requestHeld()).toBe('lock-held');
+			});
+			expect(requestHeld()).toBeUndefined();
+			await asRequest(bridge, () => {
+				call(RELAXED);
+				expect(requestHeld()).toBeUndefined();
+			});
+		});
+	});
+
+	it('reports an open transaction to a cut until it commits', async () => {
+		await withBridge(async (call, _site, _binary, bridge) => {
+			await asRequest(bridge, () => {
+				call(OPTIONS);
+				call(RELAXED);
+				call('START TRANSACTION');
+				expect(requestHeld()).toBe('tx-held');
+				call('COMMIT');
+				expect(requestHeld()).toBeUndefined();
+			});
+		});
+	});
+
+	it('drops an open transaction with its request, so the next request starts clean', async () => {
+		await withBridge(async (call, _site, _binary, bridge) => {
+			await asRequest(bridge, () => {
+				call(OPTIONS);
+				call(RELAXED);
+				call('START TRANSACTION');
+			});
+			expect(bridge.session().tx).toBeUndefined();
+			expect(requestHeld()).toBeUndefined();
+		});
+	});
+
+	it('refuses another request while a park holds it, and lets it through once released', async () => {
+		await withBridge(async (call, _site, _binary, bridge) => {
+			await asRequest(bridge, () => {
+				call(OPTIONS);
+				call(RELAXED);
+			});
+			const parked = asRequest(bridge, async () => {
+				call('LOCK TABLES wp_options WRITE');
+				await new Promise((done) => setTimeout(done, 5));
+				return call("INSERT INTO wp_options (option_name, option_value) VALUES ('p', '1')");
+			});
+			await new Promise((done) => setTimeout(done, 1));
+			const during = await asRequest(bridge, () =>
+				call("INSERT INTO wp_options (option_name, option_value) VALUES ('q', '1')")
+			);
+			expect(during).toMatchObject({ ok: false, errno: 1205 });
+			expect(await parked).toMatchObject({ ok: true, kind: 'write' });
+			const after = await asRequest(bridge, () =>
+				call("INSERT INTO wp_options (option_name, option_value) VALUES ('r', '1')")
+			);
+			expect(after).toMatchObject({ ok: true, kind: 'write' });
 		});
 	});
 });

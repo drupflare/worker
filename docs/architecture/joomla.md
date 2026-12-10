@@ -12,6 +12,8 @@ Joomla's `mysqli` class is replaced, with no change to Joomla's files, by `Jooml
 
 Nested-set writes send `LOCK TABLES`, two `UPDATE` statements, an `INSERT` and `UNLOCK TABLES`. The only `START TRANSACTION` and `COMMIT` in these flows come from the workflow graph. `ROLLBACK` and `SAVEPOINT` never appeared.
 
+Decision: `LOCK TABLES` is not a no-op. Each request holds the locks it takes, and a conflicting request is refused with error 1205 rather than allowed to interleave. Joomla's nested-set writes take `WRITE` locks inside one request, so they are not affected unless a request parks inside one. The rules are in [wordpress.md](wordpress.md).
+
 The traffic found five translator gaps, now fixed:
 
 | class              | what broke                                                                                                                         |
@@ -55,4 +57,4 @@ The bake runs Joomla's CLI installer through the translator after the five insta
 - Form posts with multipart bodies, redirects and the administrator login are not exercised from the object.
 - The owner credential: the baked administrator cannot sign in.
 - A fresh container per authenticated request, the memory census on a deployed artifact and the registry pins.
-- An interpreter that dies mid-transaction leaves the session open. Interpreters here are one-shot, so a retained one would need `beginRun()` to discard it.
+- A request that throws mid-transaction: its open transaction and locks are released when the request ends, which is tested in `tests/integration/mysql-bridge.spec.ts`. A Joomla request has not been driven through a throw from the object.

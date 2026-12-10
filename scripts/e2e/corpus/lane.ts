@@ -2171,10 +2171,10 @@ export type EnableStep = {
 export const enableSteps: EnableStep[] = [];
 
 /**
- * Waits while a rebuild job holds every route at 503 with retry-after 2, as a browser would.
- * Polls the login page until it answers anything but 503, then until /serve-stats reports no open
- * job, since an open job answers 200 between its slices but still refuses /enable with a 409.
- * Gives up quietly after `maxMs`.
+ * Waits while a rebuild job is open, which refuses /enable with a 409 and holds routes at 503.
+ * Reads /serve-stats only: an owner page such as /user/login also answers 503 while an enable's
+ * own continuation is open, and only the lane's next /enable poll closes that, so waiting on it
+ * would never end. A rebuild job clears itself through alarms. Gives up quietly after `maxMs`.
  */
 export async function awaitRebuild(
 	site: Pick<Local, 'owned'>,
@@ -2184,11 +2184,6 @@ export async function awaitRebuild(
 	const until = Date.now() + maxMs;
 	let waited = 0;
 	while (Date.now() < until) {
-		if ((await site.owned('/user/login')).status === 503) {
-			waited++;
-			await sleep(5_000);
-			continue;
-		}
 		const stats = (await site.owned('/serve-stats')).json as { rebuild?: { job?: unknown } };
 		if (stats?.rebuild?.job == null) break;
 		waited++;
@@ -2379,13 +2374,107 @@ export function enabledExtensions(db: string): Set<string> {
 	}
 }
 
-/** sends the plan's profile and custom code with drangler modify upload */
+/**
+ * The library directories a repository ships: each directory directly under `libraries/` at the root
+ * and under `profiles/<name>/libraries/`. Each one is its own package, which is how drangler
+ * detects it; a dot-directory is not a library.
+ */
+export function libraryDirs(root: string): string[] {
+	const bases = [join(root, 'libraries')];
+	const profiles = join(root, 'profiles');
+	if (existsSync(profiles))
+		for (const name of readdirSync(profiles).sort())
+			bases.push(join(profiles, name, 'libraries'));
+	const out: string[] = [];
+	for (const base of bases) {
+		if (!existsSync(base)) continue;
+		for (const name of readdirSync(base).sort()) {
+			const at = join(base, name);
+			if (!name.startsWith('.') && statSync(at).isDirectory()) out.push(at);
+		}
+	}
+	return out;
+}
+
+/** what the install row says about the libraries a run delivered; empty when it delivered none */
+export function libraryNote(count: number, bytes: number, refused: string[]): string {
+	if (count === 0 && refused.length === 0) return '';
+	const named = refused.length > 0 ? `; ${refused.length} refused: ${refused.join(', ')}` : '';
+	return `${count} libraries delivered (${bytes} bytes)${named}`;
+}
+
+/** the reply `drangler modify upload --json` gives, read for what a library row needs */
+function uploadReply(stdout: string): {
+	error: string | null;
+	bytes: number;
+	refused: { path: string; why: string }[];
+} {
+	try {
+		const json = JSON.parse(stdout) as {
+			error?: string | null;
+			bytes?: number;
+			refused?: { path: string; why: string }[];
+		};
+		return { error: json.error ?? null, bytes: json.bytes ?? 0, refused: json.refused ?? [] };
+	} catch {
+		return { error: 'drangler printed no reply', bytes: 0, refused: [] };
+	}
+}
+
+/** uploads each library as its own package; a refused file is named, since the row has to show it */
+async function uploadLibraries(
+	site: Local,
+	dirs: string[],
+	drangler: string
+): Promise<{ failures: string[]; note: string }> {
+	const failures: string[] = [];
+	let count = 0;
+	let bytes = 0;
+	const refused: string[] = [];
+	for (const dir of dirs) {
+		const name = basename(dir);
+		await awaitRebuild(site);
+		const sent = spawnSync(
+			'bun',
+			[
+				drangler,
+				'modify',
+				'upload',
+				'--dir',
+				dir,
+				'--site',
+				site.origin,
+				'--token',
+				site.owner || 'pw-diagnostics',
+				'--yes',
+				'--json',
+				'--timeout',
+				UPLOAD_REQUEST_TIMEOUT_MS
+			],
+			{ encoding: 'utf8', timeout: 600_000 }
+		);
+		const reply = uploadReply(sent.stdout);
+		if (sent.status !== 0 || reply.error !== null) {
+			const said = reply.error ?? (sent.stderr || sent.stdout);
+			failures.push(
+				`library ${name}: upload failed: ${said.replace(/\s+/g, ' ').slice(-240)}`
+			);
+			continue;
+		}
+		count++;
+		bytes += reply.bytes;
+		for (const r of reply.refused) refused.push(`${name}/${r.path} (${r.why})`);
+	}
+	return { failures, note: libraryNote(count, bytes, refused) };
+}
+
+/** sends the plan's profile and custom code with drangler modify upload, then its libraries */
 async function uploadCustom(
 	site: Local,
 	plan: ProjectPlan,
 	drangler: string,
 	revive?: () => Promise<void>
-): Promise<{ uploaded: number; failures: string[] }> {
+): Promise<{ uploaded: number; failures: string[]; libraries?: string }> {
 	const failures: string[] = [];
 	let uploaded = 0;
 	for (const code of plan.custom) {
@@ -2421,7 +2510,9 @@ async function uploadCustom(
 				`${code.name}: upload failed: ${(up.stderr || up.stdout).replace(/\s+/g, ' ').slice(-420)}`
 			);
 	}
-	return { uploaded, failures };
+	const libs = await uploadLibraries(site, plan.libraries ?? [], drangler);
+	failures.push(...libs.failures);
+	return { uploaded, failures, libraries: libs.note };
 }
 
 /**
@@ -2435,7 +2526,7 @@ async function deliverProject(
 	drangler: string,
 	revive: () => Promise<void>,
 	installed?: { packages: number; failures: string[] },
-	uploadedBefore?: { uploaded: number; failures: string[] },
+	uploadedBefore?: { uploaded: number; failures: string[]; libraries?: string },
 	siteModules?: Set<string>
 ): Promise<{ state: RowState; note: string; enabled: number; wanted: number }> {
 	const done = installed ?? (await installPackages(site, plan));
@@ -2528,6 +2619,7 @@ async function deliverProject(
 		failures.length > 0 ? `${failures.length} failed: ${failures.slice(0, 4).join(' | ')}` : '',
 		`${packages}/${Object.keys(plan.packages).length} registry packages`,
 		`${uploaded}/${plan.custom.length} custom uploaded`,
+		sent.libraries ?? '',
 		`${enabled.size}/${plan.modules.length} modules enabled`,
 		plan.patches > 0 ? `${plan.patches} composer patches not applied` : '',
 		unused.length > 0
@@ -2606,6 +2698,9 @@ export function planFields(result: unknown): Record<string, unknown> | undefined
 		updates: updates.map((u) => u.fn),
 		disallowed: plan['disallowed'],
 		postUpdates: plan['postUpdates'],
+		postUpdateFiles: plan['postUpdateFiles'],
+		codeId: plan['codeId'],
+		codeFunctionCount: plan['codeFunctionCount'],
 		counts: plan['counts'],
 		warnings: plan['warnings']
 	};
@@ -3142,7 +3237,12 @@ export function seedSchema(db: string, module: string, schema: number): void {
 }
 
 /** what a migrated site needs delivered: its locked contrib, the profile, and any custom code */
-function migratedPlan(cloneDir: string, out: string, repo: RepoEntry): ProjectPlan {
+function migratedPlan(
+	cloneDir: string,
+	out: string,
+	repo: RepoEntry,
+	anachron: boolean
+): ProjectPlan {
 	const site = join(out, 'site');
 	const own = projectPlan(cloneDir);
 	const native = projectPlan(site);
@@ -3156,7 +3256,8 @@ function migratedPlan(cloneDir: string, out: string, repo: RepoEntry): ProjectPl
 			...native.custom.filter((c) => c.name !== profile)
 		],
 		modules: [],
-		patches: Math.max(own.patches, native.patches)
+		patches: Math.max(own.patches, native.patches),
+		libraries: anachron ? libraryDirs(cloneDir) : []
 	};
 }
 
@@ -3345,8 +3446,13 @@ async function driveRepo(
 		// with PW_DIAGNOSTICS
 		const migratedPlanned = migrated
 			? migrated.base
-				? migratedPlan(join(workRoot, migrated.base.id), migrated.out, migrated.base)
-				: migratedPlan(dir, migrated.out, repo)
+				? migratedPlan(
+						join(workRoot, migrated.base.id),
+						migrated.out,
+						migrated.base,
+						anachron !== undefined
+					)
+				: migratedPlan(dir, migrated.out, repo, anachron !== undefined)
 			: null;
 		const preinstalled = migratedPlanned
 			? await installPackages(

@@ -184,6 +184,8 @@ export type ProjectPlan = {
 	repositories?: Repository[];
 	/** whether the project carries a `composer.lock`, which is where a package's type is read */
 	locked?: boolean;
+	/** library directories, each delivered as its own package; empty unless the run carries anachron */
+	libraries?: string[];
 	/** what the lock records for each required package, for one no registry serves */
 	inline?: Record<string, InlinePackage>;
 };

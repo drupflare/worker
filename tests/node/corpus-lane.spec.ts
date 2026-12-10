@@ -51,6 +51,8 @@ import {
 	inlineRetry,
 	installUrl,
 	isRecordable,
+	libraryDirs,
+	libraryNote,
 	linkLibraries,
 	lostServer,
 	mergeResults,
@@ -2449,16 +2451,26 @@ describe('who refused a request that answered 5xx', () => {
 			startingUpdates: { thunder: 8328 },
 			updates: [{ fn: 'thunder_update_8328', module: 'thunder', number: 8328 }],
 			disallowed: { thunder_update_8329: ['system_update_11101'] },
-			postUpdates: [],
-			counts: { updates: 1, postUpdates: 0 },
+			postUpdates: ['ctools_post_update_x'],
+			postUpdateFiles: {
+				ctools_post_update_x: '/drupal/modules/ctools/ctools.post_update.php'
+			},
+			codeId: 'abc123',
+			codeFunctionCount: 4,
+			counts: { updates: 1, postUpdates: 1 },
 			warnings: {}
 		};
 		expect(planFields(result)).toEqual({
 			startingUpdates: { thunder: 8328 },
 			updates: ['thunder_update_8328'],
 			disallowed: { thunder_update_8329: ['system_update_11101'] },
-			postUpdates: [],
-			counts: { updates: 1, postUpdates: 0 },
+			postUpdates: ['ctools_post_update_x'],
+			postUpdateFiles: {
+				ctools_post_update_x: '/drupal/modules/ctools/ctools.post_update.php'
+			},
+			codeId: 'abc123',
+			codeFunctionCount: 4,
+			counts: { updates: 1, postUpdates: 1 },
 			warnings: {}
 		});
 		expect(planFields(undefined)).toBeUndefined();
@@ -2505,8 +2517,7 @@ describe('who refused a request that answered 5xx', () => {
 		expect(other.length).toBe(1);
 	});
 
-	it('waits for a rebuild job by polling the login page until it stops answering 503', async () => {
-		const answers = [503, 503, 200];
+	it('does not wait on an owner login page that answers 503 while no rebuild job is open', async () => {
 		const paths: string[] = [];
 		const waited = await awaitRebuild(
 			{
@@ -2514,14 +2525,14 @@ describe('who refused a request that answered 5xx', () => {
 					paths.push(path);
 					return path === '/serve-stats'
 						? ({ status: 200, json: { rebuild: { job: null } } } as never)
-						: ({ status: answers.shift()! } as never);
+						: ({ status: 503 } as never);
 				}
 			},
 			60_000,
 			async () => {}
 		);
-		expect(waited).toBe(2);
-		expect(paths).toEqual(['/user/login', '/user/login', '/user/login', '/serve-stats']);
+		expect(waited).toBe(0);
+		expect(paths).toEqual(['/serve-stats']);
 	});
 
 	it('keeps waiting while serve-stats reports an open rebuild job on a 200 login page', async () => {
@@ -2709,5 +2720,37 @@ describe('seedSchema lowers one installed schema row', () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe('the libraries a repository ships', () => {
+	it('lists each directory under the root libraries and under each profile, and no dot-directory', () => {
+		const root = mkdtempSync(join(tmpdir(), 'cfw-libraries-'));
+		try {
+			for (const dir of [
+				'libraries/jquery.imagesloaded',
+				'libraries/.cache',
+				'profiles/panopoly/libraries/backbone',
+				'profiles/panopoly/libraries/tinymce',
+				'profiles/panopoly/modules/x'
+			])
+				mkdirSync(join(root, dir), { recursive: true });
+			writeFileSync(join(root, 'libraries', 'README.txt'), 'x');
+			expect(libraryDirs(root)).toEqual([
+				join(root, 'libraries', 'jquery.imagesloaded'),
+				join(root, 'profiles', 'panopoly', 'libraries', 'backbone'),
+				join(root, 'profiles', 'panopoly', 'libraries', 'tinymce')
+			]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it('names the count, the bytes and each refused file in the row note', () => {
+		expect(libraryNote(0, 0, [])).toBe('');
+		expect(libraryNote(2, 40, [])).toBe('2 libraries delivered (40 bytes)');
+		expect(libraryNote(1, 9, ['tinymce/big.png (too big)'])).toBe(
+			'1 libraries delivered (9 bytes); 1 refused: tinymce/big.png (too big)'
+		);
 	});
 });

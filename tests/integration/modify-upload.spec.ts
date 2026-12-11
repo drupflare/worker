@@ -119,7 +119,8 @@ function toBase64(bytes: Uint8Array): string {
 async function upload(
 	call: ReturnType<typeof modify>,
 	sources: Record<string, string>,
-	label: string
+	label: string,
+	commitParams: Record<string, string> = {}
 ) {
 	const files = await Promise.all(
 		Object.entries(sources).map(async ([path, source]) => ({
@@ -142,7 +143,7 @@ async function upload(
 	);
 	const commit = await call(
 		'commit',
-		{ package: PACKAGE, label, origin: '/local' },
+		{ package: PACKAGE, label, origin: '/local', ...commitParams },
 		{ files: files.map((file) => ({ path: file.path, hash: file.hash })) }
 	);
 	return { plan, blobs, commit, files };
@@ -290,6 +291,23 @@ describe('an uploaded revision lands the way a git pull does', () => {
 		// the refused revision is stored, but the active one is still the revision that serves;
 		// a rollback steps back from the active revision, so a wrong pointer skips a good one
 		expect(seen.revisions.body['active']).toBe(seen.good.commit.body['rev']);
+	}, 900_000);
+
+	it('defers the boot check when the commit says verify=0 and reports that it did not run', async () => {
+		const seen = await inObject(freshSite(), async (site: ServeDo) => {
+			const token = await ownerToken(site);
+			const call = modify(site, token);
+			const good = await upload(call, moduleTree('<?php\n// good\n'), 'good');
+			await site.fetch(
+				new Request(`${ORIGIN}/__enable?module=${PACKAGE}`, { method: 'POST' })
+			);
+			const bad = await upload(call, moduleTree(BROKEN_MODULE), 'bad', { verify: '0' });
+			return { good, bad };
+		});
+		expect(seen.good.commit.body).toMatchObject({ ok: true, verified: true });
+		// a broken revision that is not verified lands; the caller owes the one boot check after the batch
+		expect(seen.bad.commit.status).toBe(200);
+		expect(seen.bad.commit.body).toMatchObject({ ok: true, applied: true, verified: false });
 	}, 900_000);
 
 	it('activates a stored revision with no bytes on the wire, and refuses one it does not have', async () => {
@@ -1101,10 +1119,40 @@ describe('enabling modules together', () => {
 				drupalOp(`$m = \\Drupal::config('core.extension')->get('module') ?: [];
 					$out['both'] = isset($m['${PACKAGE}'], $m['cfw_probe_two']);`)
 			)) as Record<string, unknown>;
-			return { ok: enabled['ok'], both: probe['both'] };
+			return {
+				ok: enabled['ok'],
+				both: probe['both'],
+				added: enabled['added'],
+				missing: enabled['withMissing']
+			};
 		});
 		expect(seen.ok).toBe(true);
 		expect(seen.both).toBe(true);
+		expect(seen.added).toEqual(expect.arrayContaining([PACKAGE, 'cfw_probe_two']));
+		expect(seen.missing).toEqual([]);
+	}, 900_000);
+
+	it('reports ok false and names the module when a listed name is not enabled', async () => {
+		const seen = await inObject(freshSite(), async (site: ServeDo) => {
+			const token = await ownerToken(site);
+			await upload(
+				modify(site, token),
+				{
+					[`modules/custom/${PACKAGE}/${PACKAGE}.info.yml`]:
+						'name: Probe\ntype: module\ncore_version_requirement: ^11\n',
+					[`modules/custom/${PACKAGE}/${PACKAGE}.module`]: '<?php\n'
+				},
+				'single'
+			);
+			const res = await site.fetch(
+				new Request(`${ORIGIN}/__enable?module=${PACKAGE}&with=cfw_probe_absent`, {
+					method: 'POST'
+				})
+			);
+			return (await res.json()) as Record<string, unknown>;
+		});
+		expect(seen['ok']).toBe(false);
+		expect(JSON.stringify(seen)).toContain('cfw_probe_absent');
 	}, 900_000);
 });
 

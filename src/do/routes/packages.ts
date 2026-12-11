@@ -574,7 +574,16 @@ export async function enable(
 	const mode = stepMode(site.env);
 	let steps: string[] | undefined;
 	// a job already stored is finished first; otherwise the planner decides from the module count
-	if (mode !== 'off' && !dry && stopAt === '' && !readStepJob(site, name)) {
+	if (
+		mode !== 'off' &&
+		!dry &&
+		stopAt === '' &&
+		!readStepJob(site, name) &&
+		withModules.length > 0
+	) {
+		// one install() takes the whole list as one step, and the installer resolves the dependencies
+		steps = [name];
+	} else if (mode !== 'off' && !dry && stopAt === '' && !readStepJob(site, name)) {
 		const planned = await site.runJson(
 			`${preamble}\n${ENABLE_PLAN_PHP.replace(/^<\?php\n/, '')}`
 		);
@@ -599,7 +608,7 @@ export async function enable(
 			name,
 			async () => steps ?? [name],
 			(m) =>
-				`<?php $GLOBALS['__cfw_enable_module'] = ${phpSingle(m)}; $GLOBALS['__cfw_enable_with'] = []; $GLOBALS['__cfw_enable_dry'] = false; $GLOBALS['__cfw_enable_stop'] = '';\n${body}`,
+				`<?php $GLOBALS['__cfw_enable_module'] = ${phpSingle(m)}; $GLOBALS['__cfw_enable_with'] = ${m === name ? phpSingleList(withModules) : '[]'}; $GLOBALS['__cfw_enable_dry'] = false; $GLOBALS['__cfw_enable_stop'] = '';\n${body}`,
 			BOOT_KERNEL,
 			{ startPaged: heavyRoutesOn(site.env) && elasticTrigger(site.env) !== 'off' }
 		);

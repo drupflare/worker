@@ -346,6 +346,15 @@ try {
 	$out['moduleCountAfter'] = count($listAfter);
 	$out['nowEnabled'] = in_array($name, $listAfter, true);
 	$out['added'] = array_values(array_diff($listAfter, $listBefore));
+	// a list install is ok only when every name in it is enabled
+	$missing = array_values(
+		array_diff(array_merge([$name], (array) ($GLOBALS['__cfw_enable_with'] ?? [])), $listAfter),
+	);
+	$out['withMissing'] = $missing;
+	if ($out['ok'] === true && !empty($missing) && !($GLOBALS['__cfw_enable_dry'] ?? false)) {
+		$out['ok'] = false;
+		$out['throwMessage'] = 'not enabled after the install: ' . implode(', ', $missing);
+	}
 } catch (Throwable $e) {
 	$out['readbackError'] = $e->getMessage();
 }

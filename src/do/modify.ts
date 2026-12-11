@@ -210,7 +210,9 @@ export async function handleModify(
 			// vendor autoload can carry a service provider that only a rebuilt container holds
 			if (commitStalesContainer(Object.keys(manifest), autoloads))
 				site.dropCompiledContainer();
-			const applied = await applyRevision(site, pkg, manifest, rev);
+			// `verify=0` defers the boot check to the caller, who verifies once after a batch of uploads
+			const verify = url.searchParams.get('verify') !== '0';
+			const applied = await applyRevision(site, pkg, manifest, rev, { verify });
 			if (!applied.ok) {
 				// the refused revision stays stored, and the one it replaced is still what serves
 				setActive(site.sql, pkg, prior?.id ?? null, (fn) =>
@@ -367,11 +369,13 @@ export async function applyRevision(
 	site: SitePhpDurableObject,
 	pkg: string,
 	manifest: Record<string, string>,
-	rev: string
+	rev: string,
+	options: { verify?: boolean } = {}
 ): Promise<Record<string, unknown>> {
 	const prepared = prepareRevision(site, pkg, manifest, rev);
 	if (!prepared.ok) return prepared;
-	const verdict = await gitVerifyBoot(site);
+	const verified = options.verify !== false;
+	const verdict = verified ? await gitVerifyBoot(site) : { ok: true };
 	if (!verdict.ok) {
 		gitRestore(site, pkg, prepared.before, rev);
 		return {
@@ -387,6 +391,7 @@ export async function applyRevision(
 		ok: true,
 		applied: true,
 		rolledBack: false,
+		verified,
 		counts: prepared.counts,
 		rowsWritten: prepared.rowsWritten,
 		returnTypes: receiptOf(prepared.returnTypes)

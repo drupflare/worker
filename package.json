@@ -129,7 +129,7 @@
 	"dependencies": {
 		"@drupflare/burrow": "^1.1.1",
 		"@drupflare/cartridge": "^1.0.0",
-		"@drupflare/durabledb": "^1.0.1",
+		"@drupflare/durabledb": "^1.1.0",
 		"@drupflare/spool": "^1.0.0",
 		"@drupflare/untarl": "^0.1.1",
 		"@gmitch215/folio": "^1.3.1",

@@ -7,7 +7,7 @@
       "dependencies": {
         "@drupflare/burrow": "^1.1.1",
         "@drupflare/cartridge": "^1.0.0",
-        "@drupflare/durabledb": "^1.0.1",
+        "@drupflare/durabledb": "^1.1.0",
         "@drupflare/spool": "^1.0.0",
         "@drupflare/untarl": "^0.1.1",
         "@gmitch215/folio": "^1.3.1",
@@ -112,7 +112,7 @@
 
     "@drupflare/cartridge": ["@drupflare/cartridge@1.0.0", "", { "dependencies": { "fflate": "^0.8.3", "fzstd": "^0.1.1" } }, "sha512-U+gr/797QkoG1rx9j1hJbH+xwvoPV0mx0Z89UMUB/9cDZ76iks+FUbFFK73exYqpcOMC69FNL7iXMfn5/WKcRA=="],
 
-    "@drupflare/durabledb": ["@drupflare/durabledb@1.0.1", "", { "dependencies": { "@drupflare/cartridge": "^1.0.0" } }, "sha512-pLpQTknlnQcBIxPdbsjWRpowOQCFDVfVTvjo7ai2dpD1Zx9k6b2rSCGcQE9yPY7+O7vOzITQuZr5ObsYuQQwUw=="],
+    "@drupflare/durabledb": ["@drupflare/durabledb@1.1.0", "", { "dependencies": { "@drupflare/cartridge": "^1.0.0" } }, "sha512-APvk/51YaeuNfu+PS9wCs3fLsQC1WHh7IW5XbfBVN6ghGsIHls3lgO0r5NSwvpxs5WVWTMdyja0kA3kxD+YSOg=="],
 
     "@drupflare/spool": ["@drupflare/spool@1.0.0", "", { "peerDependencies": { "@nuxt/kit": "^4.6.0", "nuxt": "^4.6.0", "vite": "^7.0.0 || ^8.0.0" }, "optionalPeers": ["@nuxt/kit", "nuxt", "vite"] }, "sha512-xDaeePkTCoZD/cp8ep9fQe7BsisI61r4rpz/6EaRrysT/mbpD1hbVenSYtYghpsXPhK49SICgEeP7r5gXmiQKQ=="],
 

@@ -20,7 +20,7 @@ A row a codebase cannot verify leaves its count and shows as `-`; the reason is 
 | [open_social](https://github.com/goalgorilla/open_social) | `dc52b9ad` | needs upgrade | 2026-09-29 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | [yusaopeny](https://github.com/YCloudYUSA/yusaopeny) | `745e8798` | verified | 2026-09-29 | degraded | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
 | [thunder](https://github.com/thunder/thunder-distribution) | `50686db3` | deployed | 2026-09-29 | degraded | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
-| [varbase](https://github.com/Vardot/varbase) | `4431d589` | 11 of 13 | 2026-09-29 | degraded | inline | inline | inline | inline | inline | inline | inline | parked | unsupported | inline | unsupported | inline |
+| [varbase](https://github.com/Vardot/varbase) | `4431d589` | 11 of 13 | 2026-12-11 | degraded | inline | inline | inline | inline | inline | inline | degraded | unsupported | inline | inline | unsupported | inline |
 | [govcms](https://github.com/govCMS/GovCMS) | `b68803ff` | pending | never | degraded | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
 | [herbie](https://github.com/unlcms/project-herbie) | `06881419` | verified | 2026-09-29 | degraded | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
 | [openculturas](https://github.com/openculturas/openculturas-distribution) | `ce2b54b4` | 12 of 13 | 2026-09-29 | degraded | inline | inline | inline | inline | inline | unsupported | inline | parked | inline | inline | inline | inline |
@@ -91,13 +91,14 @@ A row a codebase cannot verify leaves its count and shows as `-`; the reason is 
   - config import: system.site was imported from YAML and read back
   - module workflow: /admin/reports/status, /admin/config
 - **varbase**
-  - install: 195/196 registry packages; 1/1 custom uploaded; 0/0 modules enabled; 65 composer patches not applied; 1 not enabled on the site, skipped: drupal/ai_provider_amazeeio; 0 rows written by the delivery (free allows 100,000 a day); run with PLAN=paid; migrated: native install, database landed through migrate install, profile and custom code uploaded
+  - install: 212/213 registry packages; 1/1 custom uploaded; 0/0 modules enabled; 71 composer patches not applied; 1 not enabled on the site, skipped: drupal/mcp_server_oauth; 8 rows written by the delivery (free allows 100,000 a day); run with PLAN=paid; migrated: native install, database landed through migrate install, profile and custom code uploaded; built with relaxed constraints (drupal/core-composer-...
   - container build: the container was built on the first boot over the migrated database
   - file rw: a multipart image upload through the media form was stored and read back byte for byte
-  - queue cron: cron ran from the administration form and the log records Cron run completed
-  - outbound http: the update check fetched from the registry through the parked fetch
-  - update: the run halted: unit-aborted: flush:final:rebuild_hooks aborted: JsonSchema\Exception\ResourceNotFoundException: PHP Request Startup: Failed to open stream: No such file or directory
-  - config import: import answered 200, confirm 200, read 200; class="messages-list"> Error message | class="messages__content"> 1 error has been found: Paste your configuration here | class="messages-list"> Error message | class="messages__content"> 2 errors have been found: Configuration type Paste your configuration here; posted 352 characters into a form with fields op, config_type, config_name, import, custo...
+  - queue cron: cron ran and the log records it, but the Run cron post answered 500: no message on the page
+  - outbound http: Try Again Try Again in a Moment The site restarted while answering this request.; 37 5xx answers in the run: 0 with the growth-refused header, 2 with the object-reset page, 35 neither; 2 with the object-reset header, 0 with the rolled-back header
+  - update: prepared run rmxijsi1a; drained to phase complete
+  - cache rebuild: the flush POST: x-cfw-rolled-back none, x-cfw-retried none
+  - config import: import answered 200, confirm 200, read 200; class="messages-list"> Error message | class="messages__content"> 1 error has been found: Paste your configuration here | class="messages-list"> Error message | class="messages__content"> 2 errors have been found: Configuration type Paste your configuration here; reasons: The configuration cannot be imported because it failed validation for the follow...
   - module workflow: /admin/reports/status, /admin/config
 - **govcms**
   - install: migrated: native install, database landed through migrate install, profile and custom code uploaded; 103/103 registry packages; 1/1 custom uploaded; 0/0 modules enabled; 9 composer patches not applied; 0 rows written by the delivery (free allows 100,000 a day); run with PLAN=paid

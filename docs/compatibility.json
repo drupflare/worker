@@ -2119,12 +2119,12 @@
 		"varbase": {
 			"sha": "4431d589aabac63f2bacd30b128dcd3bc1002faa",
 			"lane": "fixture",
-			"run": "local:2026-09-29T21:38:33.355Z",
-			"date": "2026-09-29",
+			"run": "local:2026-12-11T05:23:00.090Z",
+			"date": "2026-12-11",
 			"rows": {
 				"install": {
 					"state": "degraded",
-					"note": "195/196 registry packages; 1/1 custom uploaded; 0/0 modules enabled; 65 composer patches not applied; 1 not enabled on the site, skipped: drupal/ai_provider_amazeeio; 0 rows written by the delivery (free allows 100,000 a day); run with PLAN=paid; migrated: native install, database landed through migrate install, profile and custom code uploaded"
+					"note": "212/213 registry packages; 1/1 custom uploaded; 0/0 modules enabled; 71 composer patches not applied; 1 not enabled on the site, skipped: drupal/mcp_server_oauth; 8 rows written by the delivery (free allows 100,000 a day); run with PLAN=paid; migrated: native install, database landed through migrate install, profile and custom code uploaded; built with relaxed constraints (drupal/core-composer-scaffold: ~11.4.0 -> *; drupal/core-project-message: ~11.4.0 -> *; drupal/core-recommended: ~11.4.0 -> *)"
 				},
 				"container build": {
 					"state": "inline",
@@ -2147,23 +2147,24 @@
 					"note": "a multipart image upload through the media form was stored and read back byte for byte"
 				},
 				"queue cron": {
-					"state": "inline",
-					"note": "cron ran from the administration form and the log records Cron run completed"
+					"state": "degraded",
+					"note": "cron ran and the log records it, but the Run cron post answered 500: no message on the page"
 				},
 				"outbound http": {
-					"state": "parked",
-					"note": "the update check fetched from the registry through the parked fetch"
+					"state": "unsupported",
+					"note": "Try Again Try Again in a Moment The site restarted while answering this request.; 37 5xx answers in the run: 0 with the growth-refused header, 2 with the object-reset page, 35 neither; 2 with the object-reset header, 0 with the rolled-back header"
 				},
 				"update": {
-					"state": "unsupported",
-					"note": "the run halted: unit-aborted: flush:final:rebuild_hooks aborted: JsonSchema\\Exception\\ResourceNotFoundException: PHP Request Startup: Failed to open stream: No such file or directory"
+					"state": "inline",
+					"note": "prepared run rmxijsi1a; drained to phase complete"
 				},
 				"cache rebuild": {
-					"state": "inline"
+					"state": "inline",
+					"note": "the flush POST: x-cfw-rolled-back none, x-cfw-retried none"
 				},
 				"config import": {
 					"state": "unsupported",
-					"note": "import answered 200, confirm 200, read 200; class=\"messages-list\"> Error message | class=\"messages__content\"> 1 error has been found: Paste your configuration here | class=\"messages-list\"> Error message | class=\"messages__content\"> 2 errors have been found: Configuration type Paste your configuration here; posted 352 characters into a form with fields op, config_type, config_name, import, custom_entity_id, form_build_id, form_token, form_id, op"
+					"note": "import answered 200, confirm 200, read 200; class=\"messages-list\"> Error message | class=\"messages__content\"> 1 error has been found: Paste your configuration here | class=\"messages-list\"> Error message | class=\"messages__content\"> 2 errors have been found: Configuration type Paste your configuration here; reasons: The configuration cannot be imported because it failed validation for the following reasons: Configuration core.entity_form_display.node.blog.default depends on the Advanced Text Formatter module that will not be installed after import. Configuration language.content_settings.redirect.redirect depends on the Language module that will not be installed after import. Configuration rabbit_hole.settings depends on the Rabbit Hole module that will not be installed after import. Configuration tour.tour.honeypot depends on the tour extension that will not be installed after import. Configuration tour.; posted 352 characters into a form with fields op, config_type, config_name, import, custom_entity_id, form_build_id, form_token, form_id, op; 37 5xx answers in the run: 0 with the growth-refused header, 2 with the object-reset page, 35 neither; 2 with the object-reset header, 0 with the rolled-back header"
 				},
 				"module workflow": {
 					"state": "inline",
@@ -2218,7 +2219,6 @@
 				"config",
 				"config_perms",
 				"content_lock",
-				"content_lock_timeout",
 				"content_moderation",
 				"contextual",
 				"crop",
@@ -2274,6 +2274,7 @@
 				"entityqueue",
 				"entityqueue_form_widget",
 				"extlink",
+				"facets",
 				"fast404",
 				"field",
 				"field_group",
@@ -2297,7 +2298,6 @@
 				"inline_entity_form",
 				"inline_form_errors",
 				"jquery_ui",
-				"jquery_ui_resizable",
 				"klaro",
 				"layout_builder",
 				"layout_discovery",
@@ -2426,6 +2426,8 @@
 				"drupal/ai",
 				"drupal/ai_agent_modes",
 				"drupal/ai_agents",
+				"drupal/ai_answers",
+				"drupal/ai_content_review",
 				"drupal/ai_content_suggestions",
 				"drupal/ai_context",
 				"drupal/ai_dashboard",
@@ -2433,11 +2435,16 @@
 				"drupal/ai_image_alt_text",
 				"drupal/ai_integration_eca",
 				"drupal/ai_logging",
+				"drupal/ai_media",
+				"drupal/ai_provider_amazeeio",
 				"drupal/ai_provider_anthropic",
 				"drupal/ai_provider_openai",
+				"drupal/ai_search",
 				"drupal/ai_tmgmt",
 				"drupal/ai_translate",
 				"drupal/ai_validations",
+				"drupal/ai_vdb_provider_mariadb",
+				"drupal/ai_vdb_provider_milvus",
 				"drupal/altcha",
 				"drupal/anchor_link",
 				"drupal/antibot",
@@ -2457,7 +2464,6 @@
 				"drupal/ckeditor_bidi",
 				"drupal/ckeditor_emoji",
 				"drupal/ckeditor_media_embed",
-				"drupal/ckeditor_media_resize",
 				"drupal/coffee",
 				"drupal/config_ignore",
 				"drupal/config_language_lock",
@@ -2488,6 +2494,7 @@
 				"drupal/edit_media_modal",
 				"drupal/editor_advanced_link",
 				"drupal/editoria11y",
+				"drupal/elevenlabs",
 				"drupal/embed",
 				"drupal/entity",
 				"drupal/entity_browser",
@@ -2497,6 +2504,7 @@
 				"drupal/entityqueue",
 				"drupal/entityqueue_form_widget",
 				"drupal/extlink",
+				"drupal/facets",
 				"drupal/fast_404",
 				"drupal/field_group",
 				"drupal/field_validation",
@@ -2505,6 +2513,7 @@
 				"drupal/flood_control",
 				"drupal/focal_point",
 				"drupal/friendlycaptcha",
+				"drupal/gemini_provider",
 				"drupal/gin",
 				"drupal/gin_everywhere",
 				"drupal/gin_login",
@@ -2516,16 +2525,20 @@
 				"drupal/imagemagick",
 				"drupal/inline_entity_form",
 				"drupal/jquery_ui",
-				"drupal/jquery_ui_resizable",
 				"drupal/jsonapi_extras",
 				"drupal/key",
 				"drupal/klaro",
 				"drupal/length_indicator",
 				"drupal/linkit",
+				"drupal/llms_txt",
 				"drupal/login_emailusername",
 				"drupal/mailsystem",
+				"drupal/markdownify",
 				"drupal/masquerade",
 				"drupal/maxlength",
+				"drupal/mcp_server",
+				"drupal/mcp_server_oauth",
+				"drupal/mcp_server_tool_bridge",
 				"drupal/media_bulk_upload",
 				"drupal/media_file_delete",
 				"drupal/media_library_bulk_upload",
@@ -2590,6 +2603,8 @@
 				"drupal/tmgmt",
 				"drupal/token_filter",
 				"drupal/token_or",
+				"drupal/tool",
+				"drupal/tool_belt",
 				"drupal/trash",
 				"drupal/type_tray",
 				"drupal/ui_icons",
@@ -2598,6 +2613,7 @@
 				"drupal/userprotect",
 				"drupal/varbase_ai_figma",
 				"drupal/varbase_auth",
+				"drupal/varbase_canvas_ai",
 				"drupal/varbase_components",
 				"drupal/varbase_media",
 				"drupal/varbase_recipes",
@@ -2610,12 +2626,24 @@
 				"drupal/webform",
 				"drupal/webform_views",
 				"drupal/webshare",
-				"drupal/yoast_seo"
+				"drupal/yoast_seo",
+				"e0ipso/simple_oauth_21",
+				"vardot/ckeditor_media_resize"
 			],
 			"custom": [
 				"varbase",
 				"varbase_installer_theme"
-			]
+			],
+			"partial": {
+				"rows": [
+					"auth render",
+					"outbound http",
+					"config import"
+				],
+				"at": "2026-12-11T06:13:44.593Z",
+				"run": "local:2026-12-11T05:59:25.472Z",
+				"from": "4431d589aabac63f2bacd30b128dcd3bc1002faa"
+			}
 		},
 		"govcms": {
 			"sha": "8fbe9c748e7a441abab5488b7d40dc01fad5d697",

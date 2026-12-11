@@ -55,6 +55,17 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parse } from 'yaml';
+import { DEFAULT_MAX_BODY_BYTES } from '../../../src/ops/body-limit';
+import {
+	LOCK_PACKAGE_CAP,
+	LOCK_PATCH_CAP,
+	PACKAGE_PATCH_CAP,
+	skipReason,
+	type LockEntry,
+	type LockPatch,
+	type ShippedPack
+} from '../../../src/ops/composer/lock-install';
+import { shippedLock } from '../../../src/ops/composer/lock-map';
 import { repositoryValue, type Repository } from '../../../src/ops/composer/repositories';
 import { startDevServer, type DevServer } from '../../dev-server';
 import { deliverAnachron, gitShortSha, stageModule, type StagedModule } from '../anachron-deliver';
@@ -2464,6 +2475,8 @@ export type ChunkRecord = {
 	notNamed: string[];
 	/** calls repeated on the same chunk because the site restarted before it ran a slice */
 	coldRetries?: number;
+	/** modules of a failed chunk the site already had enabled when the failure was read */
+	committed?: string[];
 };
 
 type ChunkPoint = { counters: Record<string, number>; cutPeakBytes: number; frames: number };
@@ -2766,6 +2779,7 @@ export async function enableInChunks(input: {
 			got = await timed(() => input.enable(first, chunk.slice(1), polled));
 		}
 		const ok = got.json['ok'] === true;
+		const memoryError = isMemoryFailure(got.status, got.json);
 		const after = chunkPoint(await input.readStats());
 		const deltas: Record<string, number> = {};
 		for (const k of PRESSURE) deltas[k] = (after.counters[k] ?? 0) - (before.counters[k] ?? 0);
@@ -2773,7 +2787,7 @@ export async function enableInChunks(input: {
 			size,
 			{
 				ok,
-				memoryError: isMemoryFailure(got.status, got.json),
+				memoryError,
 				deltas,
 				slices: acc.slices,
 				rssMiB: acc.rss
@@ -2781,6 +2795,18 @@ export async function enableInChunks(input: {
 			bounds
 		);
 		size = decision.size;
+		// a reset can land after the commit and take only the reply, so the site is read before a chunk is split
+		let committed: string[] = [];
+		if (!ok && memoryError && input.readModules) {
+			const present = new Set(await input.readModules());
+			committed = chunk.filter((m) => present.has(m));
+			for (const m of committed) {
+				done.add(m);
+				enabled.push(m);
+			}
+		}
+		const rest = chunk.filter((m) => !committed.includes(m));
+		const resetAfterCommit = !ok && committed.length > 0 && rest.length === 0;
 		let verify: string[] = [];
 		let splitInto: [string[], string[]] | null = null;
 		if (ok) {
@@ -2791,16 +2817,18 @@ export async function enableInChunks(input: {
 			}
 			// a module the reply does not name was enabled earlier; the single path confirms it
 			verify = chunk.filter((m) => !named.includes(m));
-		} else if (chunk.length === 1) {
-			verify = chunk;
+		} else if (resetAfterCommit) {
+			await input.abandon?.(first);
+		} else if (rest.length === 1) {
+			verify = rest;
 		} else {
-			const mid = Math.ceil(chunk.length / 2);
-			splitInto = [chunk.slice(0, mid), chunk.slice(mid)];
+			const mid = Math.ceil(rest.length / 2);
+			splitInto = [rest.slice(0, mid), rest.slice(mid)];
 			front.unshift(...splitInto);
 			// the worker keeps one stored job per first name, so a failed chunk's job is dropped before the next
 			await input.abandon?.(first);
 		}
-		failedRow = ok ? 0 : failedRow + 1;
+		failedRow = ok || resetAfterCommit ? 0 : failedRow + 1;
 		for (const m of verify) {
 			const on = await timed(() => input.single(m));
 			if (on.ok) {
@@ -2840,11 +2868,12 @@ export async function enableInChunks(input: {
 						240
 					),
 			nextSize: size,
-			decision: decision.reason,
+			decision: resetAfterCommit ? 'reset after commit' : decision.reason,
 			splitInto,
 			extensions,
 			notNamed: ok ? verify : [],
-			...(coldRetries > 0 ? { coldRetries } : {})
+			...(coldRetries > 0 ? { coldRetries } : {}),
+			...(committed.length > 0 ? { committed } : {})
 		};
 		chunkTrace.push(record);
 		console.error(`[lane-chunk] ${JSON.stringify(record)}`);
@@ -3383,8 +3412,199 @@ export function inlineRetry(
 	return [...(plan.repositories ?? []), { type: 'package', name: pkg, definition }];
 }
 
+/** how a `/install-lock` answer reported a project's composer patches */
+export type PatchReport = {
+	applied: number;
+	failed: { package: string; description: string; reason: string }[];
+	skipped: { package: string; description: string; reason: string }[];
+};
+
+/** what installing a plan's packages came to */
+export type InstallOutcome = {
+	packages: number;
+	failures: string[];
+	patches?: PatchReport;
+	/** lock packages the body leaves out: the route skips them, or the plan does not need them */
+	dropped?: number;
+	/** why a project with a lock and patches went through `/install?deps=1` instead */
+	lockRefused?: string;
+};
+
+/** the `/install-lock` body a plan sends, with the packages it names kept within the route's cap */
+export type LockBody = {
+	packages: Record<string, unknown>[];
+	'packages-dev': never[];
+	patches: Record<string, LockPatch[]>;
+};
+
+const lockEntry = (raw: Record<string, unknown>): LockEntry => ({
+	name: String(raw['name']),
+	version: String(raw['version']),
+	type: String(raw['type'] ?? 'library'),
+	digest: '',
+	raw
+});
+
+/**
+ * The lock a plan sends and the packages it leaves out, or why the lock route cannot take it.
+ *
+ * A lock within the cap goes whole. A larger one keeps the plan's roots and the packages they
+ * require through the lock, minus those the route skips anyway (`skipReason`), and drupal/core.
+ * Patches for a package left out are not sent, and the caller counts them.
+ */
+export function lockBody(
+	plan: ProjectPlan,
+	shipped: ShippedPack
+): { body: LockBody; dropped: number } | { refused: string } {
+	const lock = plan.lockInstall;
+	if (lock === undefined) return { refused: 'no patches.lock.json beside the composer.lock' };
+	const byName = new Map(lock.packages.map((p) => [String(p['name']), p]));
+	if (!byName.has('drupal/core')) return { refused: 'the lock names no drupal/core' };
+	let kept = lock.packages;
+	if (lock.packages.length > LOCK_PACKAGE_CAP) {
+		const reached = new Set<string>();
+		const visit = (name: string) => {
+			const raw = byName.get(name);
+			if (reached.has(name) || raw === undefined) return;
+			reached.add(name);
+			for (const dep of Object.keys((raw['require'] ?? {}) as Record<string, string>))
+				visit(dep);
+		};
+		Object.keys(plan.packages).forEach(visit);
+		visit('drupal/core');
+		kept = lock.packages.filter((raw) => {
+			const name = String(raw['name']);
+			return (
+				reached.has(name) &&
+				(name === 'drupal/core' || skipReason(lockEntry(raw), shipped) === undefined)
+			);
+		});
+		if (kept.length > LOCK_PACKAGE_CAP) {
+			return {
+				refused: `the plan needs ${kept.length} lock packages and one install takes ${LOCK_PACKAGE_CAP}`
+			};
+		}
+	}
+	const names = new Set(kept.map((p) => String(p['name'])));
+	const patches = Object.fromEntries(
+		Object.entries(lock.patches).filter(([name]) => names.has(name))
+	);
+	const listed = Object.values(patches);
+	const total = listed.reduce((n, l) => n + l.length, 0);
+	if (total > LOCK_PATCH_CAP || listed.some((l) => l.length > PACKAGE_PATCH_CAP)) {
+		return { refused: `the lock names more patches than one install takes` };
+	}
+	const body: LockBody = { packages: kept, 'packages-dev': [], patches };
+	const bytes = Buffer.byteLength(JSON.stringify(body));
+	if (bytes > DEFAULT_MAX_BODY_BYTES) {
+		return {
+			refused: `the lock body is ${bytes} bytes and one request takes ${DEFAULT_MAX_BODY_BYTES}`
+		};
+	}
+	return { body, dropped: lock.packages.length - kept.length };
+}
+
+/** true when the last three windows answered the same cursor, so a retry is not moving the install on */
+export function lockStalled(cursors: readonly number[]): boolean {
+	const last = cursors.slice(-3);
+	return last.length === 3 && last.every((c) => c === last[0]);
+}
+
+/** a `/install-lock` answer's patch report, or undefined when the route answered without one */
+function patchReportOf(raw: unknown): PatchReport | undefined {
+	if (raw === null || typeof raw !== 'object') return undefined;
+	const report = raw as Partial<PatchReport>;
+	if (typeof report.applied !== 'number' || !Array.isArray(report.failed)) return undefined;
+	if (!Array.isArray(report.skipped)) return undefined;
+	return report as PatchReport;
+}
+
+/**
+ * The install row's note for a lock install's patches, and whether they leave the row degraded.
+ *
+ * A failed patch does not fail the row: the package installed without it, and the note says so.
+ * `planned` is the project's own count; patches the answer never reached count as not sent.
+ */
+export function patchNote(
+	report: PatchReport,
+	planned: number
+): { note: string; degraded: boolean } {
+	const core = report.skipped.filter((s) => s.package === 'drupal/core').length;
+	const unaccounted = Math.max(
+		0,
+		planned - report.applied - report.failed.length - report.skipped.length
+	);
+	const more = report.failed.length - 4;
+	const parts = [
+		`patches: ${report.applied} applied, ${report.failed.length} failed, ${report.skipped.length} skipped (core ships in the pack: ${core})`
+	];
+	if (report.failed.length > 0) {
+		const named = report.failed.slice(0, 4).map((f) => `${f.package} (${f.reason})`);
+		parts.push(`failed: ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}`);
+	}
+	if (unaccounted > 0) parts.push(`${unaccounted} not sent or not reached`);
+	return {
+		note: parts.join('; '),
+		degraded: report.failed.length + report.skipped.length + unaccounted > 0
+	};
+}
+
+/** the lock in windows through `/install-lock`, until the route answers done or stops moving */
+async function installFromLock(site: Local, body: LockBody): Promise<InstallOutcome> {
+	const cursors: number[] = [];
+	let cursor = 0;
+	let answer: Record<string, unknown> = {};
+	let stopped = '';
+	// a window answers the packages it reached; one that fails holds the cursor, so the walk ends here
+	for (let window = 0; window < body.packages.length + 3; window++) {
+		const got = await site.owned('/install-lock', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ ...body, cursor })
+		});
+		if (got.status !== 200 && got.status !== 502) {
+			stopped = `answered ${got.status}: ${String(got.json['error'] ?? '').slice(0, 200)}`;
+			break;
+		}
+		answer = got.json;
+		if (answer['done'] === true) break;
+		cursor = Number(answer['cursor']);
+		cursors.push(cursor);
+		if (lockStalled(cursors)) {
+			stopped = `no progress past package ${cursor} of ${body.packages.length}`;
+			break;
+		}
+	}
+	const failed = Array.isArray(answer['failed']) ? answer['failed'] : [];
+	const failures = (failed as { name: string; version: string; error: string }[]).map(
+		(f) => `${f.name} ${f.version}: ${f.error}`
+	);
+	if (stopped !== '') failures.push(`lock install ${stopped}`);
+	const installed = Array.isArray(answer['installed']) ? answer['installed'].length : 0;
+	return { packages: installed, failures, patches: patchReportOf(answer['patches']) };
+}
+
+/** the lock's own package metadata the worker reads, from the pack's root composer.lock */
+function shippedFromRoot(): ShippedPack {
+	const text = readFileSync(join(import.meta.dirname, '..', '..', '..', 'composer.lock'), 'utf8');
+	return shippedLock(JSON.parse(text));
+}
+
+/**
+ * The registry packages of a plan: one `/install-lock` for a project with a lock and a
+ * patches.lock.json, otherwise each package through `/install?deps=1`.
+ */
+async function installPackages(site: Local, plan: ProjectPlan): Promise<InstallOutcome> {
+	const planned = lockBody(plan, shippedFromRoot());
+	if ('body' in planned) {
+		return { ...(await installFromLock(site, planned.body)), dropped: planned.dropped };
+	}
+	const outcome = await installEachPackage(site, plan);
+	return plan.lockInstall === undefined ? outcome : { ...outcome, lockRefused: planned.refused };
+}
+
 /** each locked package through `/install?deps=1`, in the order the plan lists them */
-async function installPackages(
+async function installEachPackage(
 	site: Local,
 	plan: ProjectPlan
 ): Promise<{ packages: number; failures: string[] }> {
@@ -3669,7 +3889,7 @@ async function deliverProject(
 	plan: ProjectPlan,
 	drangler: string,
 	revive: () => Promise<void>,
-	installed?: { packages: number; failures: string[] },
+	installed?: InstallOutcome,
 	uploadedBefore?: { uploaded: number; failures: string[]; libraries?: string },
 	siteModules?: Set<string>
 ): Promise<{ state: RowState; note: string; enabled: number; wanted: number }> {
@@ -3759,13 +3979,20 @@ async function deliverProject(
 	for (const module of pending) failures.push(`enable ${module}: ${why.get(module)}`);
 	const stats = await site.owned('/serve-stats');
 	const rows = /"rowsToday":\s*(\d+)/.exec(JSON.stringify(stats.json))?.[1];
+	const patchSummary =
+		done.patches === undefined ? undefined : patchNote(done.patches, plan.patches);
 	const note = [
 		failures.length > 0 ? `${failures.length} failed: ${failures.slice(0, 4).join(' | ')}` : '',
 		`${packages}/${Object.keys(plan.packages).length} registry packages`,
+		done.lockRefused ? `lock install refused (${done.lockRefused}), installed per package` : '',
+		done.dropped
+			? `${done.dropped} lock packages not sent (skipped by the route or not needed)`
+			: '',
 		`${uploaded}/${plan.custom.length} custom uploaded`,
 		sent.libraries ?? '',
 		`${enabled.size}/${plan.modules.length} modules enabled`,
-		plan.patches > 0 ? `${plan.patches} composer patches not applied` : '',
+		patchSummary?.note ??
+			(plan.patches > 0 ? `${plan.patches} composer patches not applied` : ''),
 		unused.length > 0
 			? `${unused.length} not enabled on the site, skipped: ${unused.map((f) => f.split(' ')[0]).join(', ')}`
 			: '',
@@ -3777,8 +4004,9 @@ async function deliverProject(
 		.filter(Boolean)
 		.join('; ')
 		.slice(0, 1500);
+	const patchesDegraded = patchSummary?.degraded ?? plan.patches > 0;
 	const state: RowState =
-		failures.length > 0 ? 'unsupported' : plan.patches > 0 ? 'degraded' : 'inline';
+		failures.length > 0 ? 'unsupported' : patchesDegraded ? 'degraded' : 'inline';
 	return { state, note, enabled: enabled.size, wanted: plan.modules.length };
 }
 
@@ -3820,7 +4048,7 @@ function messagesOf(body: string): string {
 
 /** the text under a form field's error marker, which carries the reasons the page summary leaves out */
 export function inlineErrors(body: string, limit: number): string {
-	return [...body.matchAll(/form-item__error-message[^>]*>([\s\S]{0,1500}?)<\/div>/g)]
+	return [...body.matchAll(/form-item__error-message[^>]*>([\s\S]{0,20000}?)<\/div>/g)]
 		.map((m) =>
 			m[1]!
 				.replace(/<[^>]+>/g, ' ')
@@ -4277,6 +4505,39 @@ async function driveCapabilities(
 				reachableFromLane: await reachable(UPDATE_REGISTRY),
 				httpBefore: await httpStats(site)
 			});
+		// the status page offers Check manually only while no update data is stored, and the report
+		// page below stores some, so the link is read first
+		const status = (await site.page('/admin/reports/status', true)).body;
+		const link = /href="([^"]*\/admin\/reports\/updates\/check\?[^"]*)"/.exec(status)?.[1];
+		if (sensing)
+			addProbe({
+				statusLink: link !== undefined,
+				statusUpdateRow: excerpt(status, /Drupal core update status/i)
+			});
+		if (link) {
+			// the link carries the route's token and drains five projects per Batch step, so each request
+			// makes a handful of fetches; the report page drains every project in one render
+			const start = await site.page(unescapeHtml(link), true);
+			await site.batch(start.res.headers.get('location'));
+			const report = await site.page('/admin/reports/updates', true);
+			const batchOk =
+				/Last checked/i.test(report.body) &&
+				!/Failed to get available update data|unable to fetch/i.test(report.body);
+			if (sensing)
+				addProbe({
+					batchCheckOk: batchOk,
+					batchStart: start.res.status,
+					httpAfterBatch: await httpStats(site)
+				});
+			if (batchOk) {
+				set(
+					'outbound http',
+					'parked',
+					'the update check run from its Check manually link in Batch steps fetched from the registry through the parked fetch'
+				);
+				return;
+			}
+		}
 		let got = await check();
 		if (sensing) addProbe({ checkOk: got.ok, httpAfterCheck: await httpStats(site) });
 		if (got.ok) {
@@ -4286,36 +4547,6 @@ async function driveCapabilities(
 				'the update check fetched from the registry through the parked fetch'
 			);
 			return;
-		}
-		// the button on the status page carries the route's token and drains five projects per Batch step, so
-		// each request makes a handful of fetches; the report page above drains every project in one render
-		const link = /href="([^"]*\/admin\/reports\/updates\/check\?[^"]*)"/.exec(
-			(await site.page('/admin/reports/status', true)).body
-		)?.[1];
-		if (link) {
-			const start = await site.page(unescapeHtml(link), true);
-			await site.batch(start.res.headers.get('location'));
-			const report = await site.page('/admin/reports/updates', true);
-			got = {
-				report,
-				ok:
-					/Last checked/i.test(report.body) &&
-					!/Failed to get available update data|unable to fetch/i.test(report.body)
-			};
-			if (sensing)
-				addProbe({
-					batchCheckOk: got.ok,
-					batchStart: start.res.status,
-					httpAfterBatch: await httpStats(site)
-				});
-			if (got.ok) {
-				set(
-					'outbound http',
-					'parked',
-					'the update check run from its Check manually link in Batch steps fetched from the registry through the parked fetch; the report page alone, which drains every project in one render, did not'
-				);
-				return;
-			}
 		}
 		// a refused park falls back to the deferred queue, which the next drain answers
 		for (let i = 0; i < 6; i++) {
@@ -5292,11 +5523,11 @@ async function main(): Promise<void> {
 				const dir = join(work, repo.id);
 				clone(repo, dir);
 				const plan = await withRegistryProfile(projectPlan(join(dir, repo.root ?? '.')));
-				if (installPath(repo.install, plan) === 'migration') {
-					if (resumeStateDir !== undefined)
-						throw new Error(
-							`${repo.id} installs through a migration, which --resume cannot restore`
-						);
+				// a resumed run drives the kept site, which already holds the landed database
+				if (
+					installPath(repo.install, plan) === 'migration' &&
+					resumeStateDir === undefined
+				) {
 					const native = nativeInstall(
 						repo,
 						join(dir, repo.root ?? '.'),

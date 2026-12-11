@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { satisfies } from '../../../src/ops/composer/constraint';
+import type { LockPatch } from '../../../src/ops/composer/lock-install';
 import {
 	type InlinePackage,
 	type RemoteRepository as Repository
@@ -188,6 +189,8 @@ export type ProjectPlan = {
 	libraries?: string[];
 	/** what the lock records for each required package, for one no registry serves */
 	inline?: Record<string, InlinePackage>;
+	/** the lock packages and the root patches.lock.json a `/install-lock` call sends, when the project carries both */
+	lockInstall?: { packages: Record<string, unknown>[]; patches: Record<string, LockPatch[]> };
 };
 
 /** install profiles the pack's own site already runs on */
@@ -299,6 +302,15 @@ function patchCount(root: string, composer: Composer): number {
 			count += Array.isArray(one) ? one.length : Object.keys(one).length;
 	}
 	return count;
+}
+
+/** the root patches.lock.json, when every package in it lists its patches as a list */
+function lockPatches(root: string): Record<string, LockPatch[]> | undefined {
+	const map = readJson<{ patches?: unknown }>(join(root, 'patches.lock.json'))?.patches;
+	if (map === null || typeof map !== 'object' || Array.isArray(map)) return undefined;
+	const entries = Object.entries(map);
+	if (!entries.every(([, list]) => Array.isArray(list))) return undefined;
+	return Object.fromEntries(entries) as Record<string, LockPatch[]>;
 }
 
 /** the machine name of the install profile a repository carries, breadth-first and shallow */
@@ -447,6 +459,7 @@ export function projectPlan(root: string): ProjectPlan {
 		if (REMOVED_CORE_MODULES.includes(name) && !(`drupal/${name}` in packages))
 			packages[`drupal/${name}`] = '*';
 	}
+	const patchesLock = lockPatches(root);
 	return {
 		profile,
 		packages,
@@ -456,6 +469,9 @@ export function projectPlan(root: string): ProjectPlan {
 		repositories: projectRepositories(composer.repositories),
 		locked: lock !== null,
 		...(Object.keys(inline).length > 0 ? { inline } : {}),
+		...(lock && Array.isArray(lock.packages) && patchesLock
+			? { lockInstall: { packages: lock.packages, patches: patchesLock } }
+			: {}),
 		...(composer['minimum-stability'] ? { stability: composer['minimum-stability'] } : {})
 	};
 }

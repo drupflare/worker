@@ -71,6 +71,8 @@ import {
 	libraryDirsFrom,
 	libraryNote,
 	linkLibraries,
+	lockBody,
+	lockStalled,
 	lostServer,
 	maskUuids,
 	mergeDeployed,
@@ -88,6 +90,7 @@ import {
 	parseCorpusVars,
 	parseDevLog,
 	parseRows,
+	patchNote,
 	phaseMarks,
 	phpErrors,
 	pickSensors,
@@ -165,9 +168,11 @@ import {
 	REMOVED_CORE_MODULES,
 	skippedPatches,
 	upgradeNote,
-	withRegistryProfile
+	withRegistryProfile,
+	type ProjectPlan
 } from '../../scripts/e2e/corpus/project';
 import { hiddenFields } from '../../scripts/e2e/live-deploy';
+import { PACKAGE_PATCH_CAP, readLock, type ShippedPack } from '../../src/ops/composer/lock-install';
 
 /**
  * The compatibility matrix is generated, so what the generator does with a missing or stale result
@@ -3198,6 +3203,65 @@ describe('enabling modules in chunks', () => {
 		});
 	});
 
+	describe('a chunk that failed after the site committed it', () => {
+		const abandoned: string[] = [];
+		const extra = (present: string[]): Partial<Parameters<typeof enableInChunks>[0]> => ({
+			readModules: async () => present,
+			abandon: async (module) => {
+				abandoned.push(module);
+			}
+		});
+
+		beforeEach(() => {
+			abandoned.length = 0;
+		});
+
+		it('is done, and not split, when every module is already enabled', async () => {
+			const { calls, enable } = fakeEnable(() => 'memory');
+			const out = await run(names(4), enable, extra(names(4)));
+			expect(calls).toEqual([names(4)]);
+			expect(out).toEqual({ enabled: names(4), failures: [] });
+			expect(abandoned).toEqual(['m1']);
+			expect(chunkTrace[0]).toMatchObject({
+				ok: false,
+				decision: 'reset after commit',
+				splitInto: null,
+				committed: names(4),
+				nextSize: 2
+			});
+		});
+
+		it('confirms the one module the site lacks and keeps the rest', async () => {
+			const { calls, enable } = fakeEnable((chunk) => (chunk.length > 1 ? 'memory' : 'ok'));
+			const out = await run(names(4), enable, extra(['m1', 'm2', 'm3']));
+			expect(calls).toEqual([names(4)]);
+			expect(out.enabled.sort()).toEqual(names(4));
+			expect(chunkTrace[0]).toMatchObject({
+				decision: 'memory error',
+				splitInto: null,
+				committed: ['m1', 'm2', 'm3']
+			});
+		});
+
+		it('halves only the modules the site lacks', async () => {
+			const { calls, enable } = fakeEnable((chunk) => (chunk.length > 1 ? 'memory' : 'ok'));
+			const out = await run(names(4), enable, extra(['m1', 'm2']));
+			expect(calls.slice(0, 3)).toEqual([names(4), ['m3'], ['m4']]);
+			expect(out.enabled.sort()).toEqual(names(4));
+			expect(chunkTrace[0]).toMatchObject({
+				splitInto: [['m3'], ['m4']],
+				committed: ['m1', 'm2']
+			});
+		});
+
+		it('splits the whole chunk when the site has none of it', async () => {
+			const { calls, enable } = fakeEnable((chunk) => (chunk.length > 2 ? 'memory' : 'ok'));
+			await run(names(4), enable, extra([]));
+			expect(calls.slice(0, 3)).toEqual([names(4), ['m1', 'm2'], ['m3', 'm4']]);
+			expect(chunkTrace[0]).not.toHaveProperty('committed');
+		});
+	});
+
 	it('sends the with list on every poll of a stepped enable and revives once', async () => {
 		enableSteps.length = 0;
 		const paths: string[] = [];
@@ -3441,6 +3505,18 @@ describe('enabling modules in chunks', () => {
 		);
 		expect(inlineErrors(page, 20)).toHaveLength(20);
 		expect(inlineErrors('<p>no errors</p>', 100)).toBe('');
+	});
+
+	it('reads a reasons list longer than 1500 characters inside a nested item list', () => {
+		const items = Array.from(
+			{ length: 12 },
+			(_, i) =>
+				`<li>tour.tour.item_${i} depends on the disabled extension ${'x'.repeat(150)}</li>`
+		).join('');
+		const page = `<div class="form-item__error-message"><div class="item-list"><h3>failed validation:</h3><ul>${items}</ul></div></div>`;
+		const text = inlineErrors(page, 5000);
+		expect(text).toContain('tour.tour.item_11');
+		expect(text.length).toBeGreaterThan(1500);
 	});
 
 	it('reads the modules a list left out from the reply text', () => {
@@ -3902,6 +3978,163 @@ describe('partial runs of the corpus lane', () => {
 		expect(lanePlan(['--repo=alpha'], { CORPUS_ROWS: 'update' })).toEqual({
 			repos: ['alpha'],
 			rows: 'update'
+		});
+	});
+});
+
+describe('the lock install route in the corpus lane', () => {
+	const shipped: ShippedPack = { versions: {}, provides: {}, core: '11.4.5' };
+	const dist = { type: 'zip', url: 'https://dist.test/x.zip' };
+	const core = { name: 'drupal/core', version: '11.4.5', type: 'drupal-core', dist };
+	const one = { name: 'a/one', version: '1.0.0', type: 'drupal-module', dist };
+	const lib = (name: string, require: Record<string, string> = {}) => ({
+		name,
+		version: '1.0.0',
+		type: 'library',
+		dist,
+		require
+	});
+	const patch = (n: number) => ({
+		description: `patch ${n}`,
+		url: `https://raw.githubusercontent.com/example/p${n}.patch`,
+		sha256: 'a'.repeat(64),
+		depth: 1
+	});
+	const planWith = (
+		lockInstall: ProjectPlan['lockInstall'],
+		packages: Record<string, string> = {}
+	): ProjectPlan => ({
+		profile: null,
+		packages,
+		custom: [],
+		modules: [],
+		patches: 0,
+		lockInstall
+	});
+
+	it('sends a lock within the cap whole, with its patches, and the route reads it', () => {
+		const packages = [core, one];
+		const patches = { 'drupal/core': [patch(1)], 'a/one': [patch(2)] };
+		const planned = lockBody(planWith({ packages, patches }, { 'a/one': '1.0.0' }), shipped);
+		expect(planned).toEqual({ body: { packages, 'packages-dev': [], patches }, dropped: 0 });
+		if (!('body' in planned)) throw new Error(planned.refused);
+		const read = readLock(planned.body, shipped);
+		expect(read.ok).toBe(true);
+		if (read.ok) {
+			expect(read.packages.map((p) => p.name)).toEqual(['drupal/core', 'a/one']);
+			expect(read.patches).toEqual(patches);
+		}
+	});
+
+	it('keeps the plan closure when the lock is past the cap, and counts what it leaves out', () => {
+		const packages = [
+			core,
+			{
+				...lib('r/root', { 'l/dep': '^1', 'p/plugin': '*', 'shipped/pkg': '*' }),
+				type: 'drupal-module'
+			},
+			lib('l/dep', { 'l/deeper': '*' }),
+			lib('l/deeper'),
+			{ name: 'p/plugin', version: '1.0.0', type: 'composer-plugin', dist },
+			lib('shipped/pkg'),
+			...Array.from({ length: 400 }, (_, i) => lib(`x/pkg-${i}`))
+		];
+		const plan = planWith(
+			{ packages, patches: { 'r/root': [patch(1)], 'x/pkg-0': [patch(2)] } },
+			{ 'r/root': '1.0.0' }
+		);
+		const planned = lockBody(plan, { ...shipped, versions: { 'shipped/pkg': '1.0.0' } });
+		if (!('body' in planned)) throw new Error(planned.refused);
+		expect(planned.body.packages.map((p) => p['name'])).toEqual([
+			'drupal/core',
+			'r/root',
+			'l/dep',
+			'l/deeper'
+		]);
+		expect(planned.body.patches).toEqual({ 'r/root': [patch(1)] });
+		expect(planned.dropped).toBe(402);
+		expect(readLock(planned.body, shipped).ok).toBe(true);
+	});
+
+	it('refuses a plan whose closure is still past the cap', () => {
+		const deps = Array.from({ length: 400 }, (_, i) => `x/pkg-${i}`);
+		const root = {
+			name: 'r/root',
+			version: '1.0.0',
+			type: 'drupal-module',
+			dist,
+			require: Object.fromEntries(deps.map((d) => [d, '*']))
+		};
+		const plan = planWith(
+			{ packages: [core, root, ...deps.map((d) => lib(d))], patches: {} },
+			{
+				'r/root': '1.0.0'
+			}
+		);
+		expect(lockBody(plan, shipped)).toEqual({
+			refused: expect.stringContaining('the plan needs 402 lock packages')
+		});
+	});
+
+	it('refuses a package with more patches than the route takes, and a project with no patches.lock.json', () => {
+		const many = Array.from({ length: PACKAGE_PATCH_CAP + 1 }, (_, i) => patch(i));
+		expect(
+			lockBody(planWith({ packages: [core, one], patches: { 'a/one': many } }), shipped)
+		).toEqual({ refused: expect.stringContaining('more patches') });
+		expect(lockBody(planWith(undefined), shipped)).toEqual({
+			refused: 'no patches.lock.json beside the composer.lock'
+		});
+	});
+
+	it('reads a lock install from the root files, and only when patches.lock.json is there', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'lane-lock-'));
+		try {
+			writeFileSync(join(dir, 'composer.json'), JSON.stringify({ require: {} }));
+			writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: [core] }));
+			expect(projectPlan(dir).lockInstall).toBeUndefined();
+			writeFileSync(
+				join(dir, 'patches.lock.json'),
+				JSON.stringify({ patches: { 'drupal/core': [patch(1)] } })
+			);
+			expect(projectPlan(dir).lockInstall).toEqual({
+				packages: [core],
+				patches: { 'drupal/core': [patch(1)] }
+			});
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('calls three windows on one cursor a stall, and nothing less', () => {
+		expect(lockStalled([40, 40, 40])).toBe(true);
+		expect(lockStalled([0, 40, 40, 40])).toBe(true);
+		expect(lockStalled([40, 40])).toBe(false);
+		expect(lockStalled([40, 41, 40, 40])).toBe(false);
+		expect(lockStalled([])).toBe(false);
+	});
+
+	it('degrades the row only for patches that did not apply, and names the first failures', () => {
+		expect(patchNote({ applied: 5, failed: [], skipped: [] }, 5)).toEqual({
+			note: 'patches: 5 applied, 0 failed, 0 skipped (core ships in the pack: 0)',
+			degraded: false
+		});
+		expect(patchNote({ applied: 5, failed: [], skipped: [] }, 7)).toEqual({
+			note: 'patches: 5 applied, 0 failed, 0 skipped (core ships in the pack: 0); 2 not sent or not reached',
+			degraded: true
+		});
+		const core23 = Array.from({ length: 23 }, (_, i) => ({
+			package: 'drupal/core',
+			description: `core ${i}`,
+			reason: 'drupal/core ships in the pack'
+		}));
+		const failed = Array.from({ length: 6 }, (_, i) => ({
+			package: `a/p${i}`,
+			description: 'x',
+			reason: 'sha256 mismatch'
+		}));
+		expect(patchNote({ applied: 42, failed, skipped: core23 }, 71)).toEqual({
+			note: 'patches: 42 applied, 6 failed, 23 skipped (core ships in the pack: 23); failed: a/p0 (sha256 mismatch), a/p1 (sha256 mismatch), a/p2 (sha256 mismatch), a/p3 (sha256 mismatch) and 2 more',
+			degraded: true
 		});
 	});
 });

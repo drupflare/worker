@@ -434,7 +434,7 @@ describe('the SQL capabilities are classified per call', () => {
 /**
  * The expiry sweep, which is one table carrying two effects.
  *
- * `tests/integration/session-gc.spec.ts` is where the mechanism is measured on the real interpreter:
+ * `tests/integration/forms/session-gc.spec.ts` is where the mechanism is measured on the real interpreter:
  * `session.gc_probability` is 1 in 100, so PHP sweeps `sessions` on ~1% of `session_start()` calls,
  * and that is what `replica/invariant.spec.ts` had been reporting as an unattributed flake. Here is
  * the classification on its own, with no interpreter in the way.

@@ -5,7 +5,7 @@ import { transportFor } from './helpers/lifecycle';
 /**
  * Drupal mail, delivered to a real SMTP server.
  *
- * Every other mail test in this repo stops at the queue. `mail-transport.spec.ts` proves a message
+ * Every other mail test in this repo stops at the queue. `mail/transport.spec.ts` proves a message
  * is committed to `cfw_mail_queue` and that Drupal's own `/user/password` flow reaches it, which is
  * the half that used to be missing -- but nothing has ever asserted that a message LEAVES. The
  * transport speaks SMTP over `cloudflare:sockets`, and a socket dialled against a mock is not

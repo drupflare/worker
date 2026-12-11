@@ -83,7 +83,7 @@ describe('the generated module config', () => {
 
 	it('reaches the installer, which is what closes the loop to the gate', () => {
 		// a declared module has to reach `drupal-src`, or the contrib lane has no fixture for it and
-		// `contrib-verify.spec.ts` answers with a skip. `census/install.ts` reads the same table.
+		// `module/contrib-verify.spec.ts` answers with a skip. `census/install.ts` reads the same table.
 		//
 		// no version enters that chain: the installer names packages without constraints, so
 		// composer.lock decides what each resolves to

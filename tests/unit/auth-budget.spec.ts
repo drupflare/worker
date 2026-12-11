@@ -55,7 +55,7 @@ describe('the constants are pinned to the envelope script, not restated', () => 
 	it('is the 8 the audit measured, not the retired flat 17', () => {
 		// 13 until the serve tables became WITHOUT ROWID and a fill stopped paying an index row, 9
 		// until the audit harness stopped charging its own DELETE to the class;
-		// `tests/integration/rows-per-fill-audit.spec.ts` is what re-measures it
+		// `tests/integration/rows/per-fill-audit.spec.ts` is what re-measures it
 		expect(ROWS_PER_AUTH_RENDER).toBe(8);
 	});
 });
@@ -526,7 +526,7 @@ describe('the wiring in the front worker', () => {
 	 * **THE REFUSALS THEMSELVES ARE DRIVEN NOW.** This block used to say driving `site.ts` was
 	 * blocked outright, and on that reasoning both rungs that keep a site from going dark were
 	 * asserted by regex and executed by nothing. `SELF` reaches the whole front worker in the
-	 * workers lane; `tests/integration/auth-budget-serve.spec.ts` drives a spent GET and a spent
+	 * workers lane; `tests/integration/rows/auth-budget-serve.spec.ts` drives a spent GET and a spent
 	 * POST and reads the answer.
 	 *
 	 * What these pin is ORDERING and STRUCTURE, which are the two things that break silently. Every

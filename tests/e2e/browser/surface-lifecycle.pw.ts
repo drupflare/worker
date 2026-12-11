@@ -14,7 +14,7 @@ import {
  * EVERY OTHER BROWSER SPEC HERE DRIVES A STOCK DRUPAL PAGE. Twelve files, and not one of them opened
  * a page this project adds -- so the surface that installs modules, connects git remotes and
  * configures single sign-on had no browser coverage at all, while the pages Drupal ships had twelve
- * files of it. `admin-surface.spec.ts` closed the route level; this closes the level where a form
+ * files of it. `ops/admin-surface.spec.ts` closed the route level; this closes the level where a form
  * posts, a button fires and an inline script either runs or throws.
  *
  * What the route level structurally cannot see, and what each of these asserts:

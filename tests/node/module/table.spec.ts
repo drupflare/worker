@@ -211,7 +211,7 @@ describe('moduleTable', () => {
  * The pack boundary, read from the artifact rather than from a comment.
  *
  * Measured 2026-08-20: twelve of the fourteen `verified` rows name modules the shipping pack does
- * not carry, and `contrib-verify.spec.ts` answers that with `not in the mounted pack, skipped` and
+ * not carry, and `module/contrib-verify.spec.ts` answers that with `not in the mounted pack, skipped` and
  * a PASS -- eleven of twelve cases asserting nothing, green. The claims are real, established
  * against a `PACK_CONTRIB=1` fixture build; what was missing is anything that could notice the
  * difference. The workers lane cannot, because it is the lane that skips.
@@ -273,7 +273,7 @@ describe('the shipping pack and what the table claims about it', () => {
  * module.
  *
  * Two specs are legitimate sources, and the split is the pack boundary rather than a convenience:
- * `contrib-verify.spec.ts` drives a `PACK_CONTRIB=1` fixture build, and `module/behaviour.spec.ts`
+ * `module/contrib-verify.spec.ts` drives a `PACK_CONTRIB=1` fixture build, and `module/behaviour.spec.ts`
  * drives the four modules the shipping pack actually carries in the default gate.
  */
 describe('every verified module has a run behind it, not just a sentence', () => {
@@ -281,7 +281,7 @@ describe('every verified module has a run behind it, not just a sentence', () =>
 
 	/** the machine names each spec exercises */
 	function exercised(): Set<string> {
-		const fixture = readSpec('integration/contrib-verify.spec.ts');
+		const fixture = readSpec('integration/module/contrib-verify.spec.ts');
 		const shipping = readSpec('integration/module/behaviour.spec.ts');
 		const generated = /const GENERATED_MODULES = \[([^\]]*)\]/.exec(
 			readSpec('helpers/contrib-pack.ts')

@@ -43,7 +43,7 @@ describe('cron, fired for real', () => {
 	/**
 	 * Cron is DRIVEN from the alarm rather than from a request, so nothing on the request path
 	 * writes its clock and, until this landed, nothing outside the object could see whether it had
-	 * ever run. `cron-wire.spec.ts` proves the wire in the gate; what this adds is that a DEPLOYED
+	 * ever run. `health/cron-wire.spec.ts` proves the wire in the gate; what this adds is that a DEPLOYED
 	 * worker actually fires.
 	 */
 	it('reports a real cron clock rather than a placeholder', async () => {

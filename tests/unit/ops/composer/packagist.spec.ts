@@ -272,7 +272,7 @@ describe('the refusal names the conflict', () => {
 	});
 
 	// `ext-mbstring` used to sit in the platform map and answer `installable`. It is not in the
-	// build -- `tests/integration/loaded-extensions.spec.ts` measures that -- and the polyfill
+	// build -- `tests/integration/shims/loaded-extensions.spec.ts` measures that -- and the polyfill
 	// behind it has 86 measured divergences from the real extension, so "yes" was a claim nobody
 	// had checked
 	/**

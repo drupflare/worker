@@ -614,7 +614,7 @@ describe('the contrib job', () => {
 			'steps.key.outputs.week',
 			'steps.key.outputs.siblings',
 			'config/modules.yml',
-			'tests/integration/contrib-*.spec.ts'
+			'tests/integration/module/contrib-*.spec.ts'
 		]) {
 			expect(key, part).toContain(part);
 		}

@@ -201,7 +201,7 @@ export type ServeDo = {
 	txnSpeculativeWithRead?: number;
 	txnSpeculativeNoRead?: number;
 	alarm: (info?: AlarmInvocationInfo) => Promise<unknown>;
-	/** the fleet inventory write the alarm performs; see `tests/integration/fleet-wire.spec.ts` */
+	/** the fleet inventory write the alarm performs; see `tests/integration/deployment/fleet-wire.spec.ts` */
 	reportToFleet: () => Promise<void>;
 	/** outbound calls the render in flight has deferred; see the re-drive in `fillOne()` */
 	deferredInRender?: number;

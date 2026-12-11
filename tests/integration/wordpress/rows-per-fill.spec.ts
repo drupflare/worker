@@ -7,7 +7,7 @@ import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
  * What a WordPress fill, a scoped purge and a floor purge cost on the row meter, against the
  * constants the WordPress ceiling is computed from.
  *
- * Same harness and meter as `rows-per-fill-audit.spec.ts`: one object per arm group, every arm
+ * Same harness and meter as `rows/per-fill-audit.spec.ts`: one object per arm group, every arm
  * driven consecutively, the reset kept outside the tracked window. WordPress has no cache bins, so a
  * fill of a stored path is both its real render and its reassemble; it keeps no separate class.
  *

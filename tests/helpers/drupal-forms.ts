@@ -4,7 +4,7 @@ import type { ServeDo } from './serve-do';
 /**
  * Driving a real Drupal form through the real serve path: provision, log in, read the token back.
  *
- * Lifted out of `csrf.spec.ts` and `submission-wall.spec.ts`, which had grown their own copies of
+ * Lifted out of `forms/csrf.spec.ts` and `forms/submission-wall.spec.ts`, which had grown their own copies of
  * the same five functions. A third copy for the static-state sweep is what forced the issue: the
  * hidden-field reader and the cookie-jar reader are the two places a silent behaviour change would
  * make every form spec agree with each other and with nothing else.

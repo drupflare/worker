@@ -28,11 +28,11 @@ const ALLOWED_OFF_EDGE = new Map<string, string>([
 	['src/ops/dormancy.ts', 'artifact auditor; tests/node/dormancy.spec.ts drives it'],
 	[
 		'src/ops/module/table.ts',
-		'the record of what each contrib run asserted; module/table.spec.ts and contrib-verify.spec.ts read it'
+		'the record of what each contrib run asserted; module/table.spec.ts and module/contrib-verify.spec.ts read it'
 	],
 	// the discovery half of the replica work, and it must NEVER reach the edge: it RECORDS effects
 	// where `src/ops/replica/policy.ts` refuses them, so a replica running this would learn what a request
-	// does by letting it happen. effect-census.spec.ts drives it
+	// does by letting it happen. replica/effect-census.spec.ts drives it
 	[
 		'src/ops/mutation-oracle.ts',
 		'effect census; records rather than refuses, so it is a measurement instrument and not edge code'

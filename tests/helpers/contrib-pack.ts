@@ -60,7 +60,7 @@ export const PHASE_OWNERS = Object.entries(GENERATED_COLLISIONS)
 	.filter(([, c]) => !c.require)
 	.map(([name]) => name.replace('drupal/', ''));
 
-/** the modules `contrib-generic.spec.ts` covers; the other spec counts them */
+/** the modules `module/contrib-generic.spec.ts` covers; the other spec counts them */
 export const GENERATED_MODULES = [
 	'gin_toolbar',
 	'embed',

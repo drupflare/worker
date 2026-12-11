@@ -14,7 +14,7 @@ import {
  * The address and the verdict, which are the two decisions the index makes.
  *
  * The statements themselves are driven against a real Durable Object in
- * `tests/integration/fragment-index.spec.ts`; a fake here would be a test of the fake. What a fake
+ * `tests/integration/shell/fragment-index.spec.ts`; a fake here would be a test of the fake. What a fake
  * IS good for is the filter on top of a full scan, which is where a tag belonging to one fragment
  * and not its sibling is decided.
  *

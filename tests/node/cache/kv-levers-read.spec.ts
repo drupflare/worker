@@ -6,7 +6,7 @@ import { KV_OVERRIDABLE, SETTINGS_KV_KEY } from '../../../src/ops/plan';
 /**
  * Every lever on the allow-list reaches a reader.
  *
- * `plan-kv.spec.ts` proves each name is read OUT of KV and `lever-behaviour.spec.ts` proves each
+ * `plan-kv.spec.ts` proves each name is read OUT of KV and `kv/lever-behaviour.spec.ts` proves each
  * one changes an observable. Neither could catch the third failure: a name that is on the list,
  * resolved per plan, copied onto the object's env and asserted through the plumbing, and then read
  * by nothing in `src/`. `FILL_BATCH_WALL_MS` was exactly that -- it could not have worked, because

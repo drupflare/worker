@@ -7,7 +7,7 @@ import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
  * What a WRITE costs on the meter that binds the free-tier regeneration ceiling.
  *
  * The original question asked whether dropping `AUTOINCREMENT` reduces rows per page
- * FILL; `autoincrement.spec.ts` measured no and the item was closed on it. That answer is correct
+ * FILL; `rows/autoincrement.spec.ts` measured no and the item was closed on it. That answer is correct
  * and it settles one workload out of a dozen. Rows written is charged on every write a site makes,
  * and 14 of the shipped schema's 17 `AUTOINCREMENT` tables are content-entity tables that only a
  * CONTENT write touches -- `node`, `node_revision`, `path_alias`, `file_managed`, `users` among
@@ -25,7 +25,7 @@ import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
  *   1. **index maintenance** -- one charged row per non-partial index per stored row.
  *      `chargeFactorsFromSchema()` reads it off THIS object's schema with `PRAGMA index_list`.
  *   2. **the `sqlite_sequence` rewrite** -- one more charged row on every AUTOINCREMENT insert,
- *      measured in `autoincrement.spec.ts` and folded into the factor above.
+ *      measured in `rows/autoincrement.spec.ts` and folded into the factor above.
  *   3. **speculative replay** -- the one nobody had counted. An entity save inside a transaction
  *      replays the buffer through the host to learn an id it cannot predict, and every buffered
  *      write is charged AGAIN. The replay covers the buffer as it stood, so an early statement is
@@ -458,7 +458,7 @@ describe('the A/B: what AUTOINCREMENT costs a buffered insert whose id is read b
  *
  * SQLite gives an ordinary rowid table `max(rowid) + 1`, so dropping the keyword does NOT make ids
  * generally reusable -- it makes them reusable only when the row holding the MAXIMUM id is deleted,
- * or when the table is emptied. `autoincrement.spec.ts` measures the first case on a one-row table,
+ * or when the table is emptied. `rows/autoincrement.spec.ts` measures the first case on a one-row table,
  * where every row is also the maximum. The second case here is the one the audit needs and nothing
  * measured: deleting from the middle frees nothing.
  */

@@ -4,7 +4,7 @@ import { afterEach } from 'vitest';
  * Replaces `globalThis.fetch` and records what was asked for.
  *
  * Shared by the two mail specs, which had to split because one of them needs the pack and the other
- * eleven tests do not -- see the header of `mail-drupal.spec.ts`. Duplicating eight lines across the
+ * eleven tests do not -- see the header of `mail/drupal.spec.ts`. Duplicating eight lines across the
  * split would have been two copies of a stub that must behave identically for the comparison between
  * them to mean anything.
  *
@@ -13,7 +13,7 @@ import { afterEach } from 'vitest';
  *
  * Replaces outbound fetch for this test; the object shares the isolate, so it sees this.
  *
- * Filtered by account for the reason `http-queue.spec.ts` gives: an object queued in an earlier test
+ * Filtered by account for the reason `fill/http-queue.spec.ts` gives: an object queued in an earlier test
  * arms an alarm at +1 ms and the runtime fires it whenever it likes, so a global spy really does see
  * another object's drain.
  */

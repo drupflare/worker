@@ -14,7 +14,7 @@ import {
 /**
  * The deterministic half of the census, driven without an interpreter.
  *
- * `tests/integration/statement-census.spec.ts` produces the real reading and needs the pack, so it is
+ * `tests/integration/render/statement-census.spec.ts` produces the real reading and needs the pack, so it is
  * excluded on a clean checkout and every line of the classifier would go uncovered with it. These
  * cases are the gate lane's copy: same functions, fabricated logs, no PHP.
  *

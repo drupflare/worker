@@ -5,7 +5,7 @@ import { freshSite, inObject, queuePath, tick, type ServeDo } from '../helpers/s
 /**
  * Rows per production fill under the arm named by `DDB_ARM`, and per production batch.
  *
- * The object is set up as the native audit sets it up (`rows-per-fill-audit.spec.ts`), with
+ * The object is set up as the native audit sets it up (`rows/per-fill-audit.spec.ts`), with
  * `BOOT_IMAGE=0`, so the classes are comparable with `ROWS_PER_FILL_MEMORY_BINS`. The driver
  * joins the two; this spec prints and asserts nothing about the constants.
  *

@@ -80,7 +80,7 @@ describe('the route gate lets a visitor in and keeps a shell out', () => {
 
 	it('does not let the diagnostic flag open the admin surface', () => {
 		// the surface installs code, so it is the one owner set the flag must not reach. Behavioural
-		// coverage is `tests/integration/admin-surface.spec.ts`; this pins the shape the gate needs,
+		// coverage is `tests/integration/ops/admin-surface.spec.ts`; this pins the shape the gate needs,
 		// because an `||` that fell out of the condition reads as a harmless simplification
 		const entry = sourceOf('src/site/entry.ts');
 		const at = entry.indexOf('const surface = SURFACE_ROUTES.has(');

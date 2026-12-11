@@ -7,7 +7,7 @@ import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 /**
  * The END STATE of a module install, not the mechanism that produces it.
  *
- * Two closed items were closed on the wrong observable. `cron-wire.spec.ts` asserts that cron units
+ * Two closed items were closed on the wrong observable. `health/cron-wire.spec.ts` asserts that cron units
  * RAN; `contrib-verify.spec.ts` asserts that ONE module reaches its observable on a site of its own.
  * Neither says the site an operator is left with is healthy, and both pass against a site whose
  * status report cannot be built.

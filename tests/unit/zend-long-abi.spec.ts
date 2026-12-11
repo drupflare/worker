@@ -39,7 +39,7 @@ import { describe, expect, it } from 'vitest';
  * "buy the integer width without the pointer width" has nothing to buy on the structure that
  * decides the cost.
  *
- * AND THERE IS NO ROOM FOR IT. `tests/integration/linear-memory.spec.ts` measures the render peak
+ * AND THERE IS NO ROOM FOR IT. `tests/integration/heap/linear-memory.spec.ts` measures the render peak
  * at 115.25 MiB against a 128 MiB isolate -- **12.75 MiB** -- with the JS side still to pay for out
  * of the same budget. A third more per hash bucket across a Drupal render does not fit in that.
  *
@@ -129,7 +129,7 @@ describe('forcing ZEND_ENABLE_ZVAL_LONG64 on a wasm32 build', () => {
 
 	it('does not fit the measured render peak, which is what decides it', () => {
 		const MIB = 1_048_576;
-		// from tests/integration/linear-memory.spec.ts, measured on the shipping build
+		// from tests/integration/heap/linear-memory.spec.ts, measured on the shipping build
 		const renderPeak = 120_848_384;
 		const isolateLimit = 128 * MIB;
 		const headroom = isolateLimit - renderPeak;

@@ -104,7 +104,7 @@ describeIfPhp('the Unicode corpus artifact', () => {
 	 * shipping wasm interpreter: `preg_match('/\pL/u', ...)` answers 0 for BOTH, so the deployed
 	 * product still needs them and the regeneration would have broken titlecasing for them.
 	 *
-	 * Every other table is mbstring alone and is compared. `unicode-runtime.spec.ts` is where
+	 * Every other table is mbstring alone and is compared. `interpreter/unicode-runtime.spec.ts` is where
 	 * `titleExtra` is asserted, against the engine that uses it.
 	 */
 	it.runIf(oracle.same)(

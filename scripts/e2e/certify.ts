@@ -108,6 +108,31 @@ const digestOf = (path: string): string =>
 export const triggerOf = (env: Record<string, string | undefined>): string =>
 	env['GITHUB_EVENT_NAME'] === 'schedule' ? 'schedule' : 'dispatch';
 
+/** the lane arguments a certification deployed run passes; a partial run's flags are refused here */
+export function certifyLaneArgs(fixture: string, plan: string, flags: readonly string[]): string[] {
+	const partial = flags.some((f) => f.startsWith('--rows') || f.startsWith('--resume'));
+	if (partial)
+		throw new Error('certification runs the full lane only; --rows and --resume are refused');
+	return [
+		'scripts/e2e/corpus/lane.ts',
+		'--deployed',
+		`--plan=${plan}`,
+		`--repo=${fixture}`,
+		...flags
+	];
+}
+
+/**
+ * Whether a deployed block proves the pinned sha was reached in full. A block a partial run wrote carries
+ * `partial`, and only a full run can satisfy certification.
+ */
+export function reachedDeployed(
+	block: { sha: string; partial?: unknown } | undefined,
+	sha: string
+): boolean {
+	return block !== undefined && block.sha === sha && block.partial === undefined;
+}
+
 /** every row unknown with one reason, for a run that never reached the rows */
 export function unreached(rows: readonly string[], why: string): Record<string, CertRow> {
 	return Object.fromEntries(rows.map((r) => [r, { state: 'unknown', note: why }]));
@@ -285,17 +310,10 @@ async function certify(args: string[]): Promise<number> {
 			console.error(limitProblem);
 		} else {
 			statsFile = join(mkdtempSync(join(tmpdir(), 'certify-stats-')), 'stats.json');
-			const lane = run(
-				'bun',
-				[
-					'scripts/e2e/corpus/lane.ts',
-					'--deployed',
-					`--plan=${plan}`,
-					`--repo=${fixture}`,
-					...laneFlags
-				],
-				{ CORPUS_ORIGIN: origin, CORPUS_STATS_OUT: statsFile }
-			);
+			const lane = run('bun', certifyLaneArgs(fixture, plan, laneFlags), {
+				CORPUS_ORIGIN: origin,
+				CORPUS_STATS_OUT: statsFile
+			});
 			meters = await readMeters(origin);
 			const file = join(
 				ROOT,
@@ -305,7 +323,7 @@ async function certify(args: string[]): Promise<number> {
 			const got = existsSync(file)
 				? (JSON.parse(readFileSync(file, 'utf8')) as Compatibility).repos[fixture]?.deployed
 				: undefined;
-			reached = got !== undefined && got.sha === sha;
+			reached = reachedDeployed(got, sha);
 			if (existsSync(nativeDb))
 				skipped = nativeNotes(
 					join(nativeRoot(), nativeFixtureOf(repo)),

@@ -6,6 +6,7 @@ import {
 	readFileSync,
 	readlinkSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync
 } from 'node:fs';
@@ -24,12 +25,15 @@ import {
 	answerRecord,
 	attributeDrops,
 	awaitRebuild,
+	blastRadius,
 	busyBackoffMs,
 	cfwHeaders,
+	changedPaths,
 	chunkBounds,
 	chunkTrace,
 	claimOwner,
 	claimStep,
+	COLD_RETRIES,
 	composerReplaces,
 	composerRequires,
 	contentTypeFrom,
@@ -37,6 +41,8 @@ import {
 	deferVerify,
 	deliveredPackages,
 	deployedOrigin,
+	deployedPartialRefusal,
+	deployedResumeSession,
 	describeServerErrors,
 	diffDigests,
 	emptyNumbers,
@@ -54,10 +60,12 @@ import {
 	formValues,
 	haltedBeat,
 	infoRequires,
+	inlineErrors,
 	inlineRetry,
 	installUrl,
 	isMemoryFailure,
 	isRecordable,
+	lanePlan,
 	LIBRARY_PATHS_SQL,
 	libraryDirs,
 	libraryDirsFrom,
@@ -65,6 +73,10 @@ import {
 	linkLibraries,
 	lostServer,
 	maskUuids,
+	mergeDeployed,
+	mergeDeployedRuns,
+	mergePartial,
+	mergePartialRuns,
 	mergeResults,
 	missingClassModule,
 	missingDependency,
@@ -75,13 +87,16 @@ import {
 	nextChunkSize,
 	parseCorpusVars,
 	parseDevLog,
+	parseRows,
 	phaseMarks,
 	phpErrors,
 	pickSensors,
 	pickStats,
 	planFields,
+	planRows,
 	projectEnv,
 	readableNote,
+	readLaneSession,
 	readSettled,
 	readSiteDigest,
 	recordDeployed,
@@ -92,11 +107,13 @@ import {
 	repeatedAnswer,
 	replyText,
 	requiredText,
+	restartedCold,
 	resultPaths,
 	RETRYABLE_UPLOAD,
 	routePaths,
 	seedSchema,
 	sensedStats,
+	sessionCommand,
 	setAside,
 	settleRows,
 	sha1,
@@ -115,14 +132,17 @@ import {
 	withConfigMismatch,
 	withExemptions,
 	withInstallNote,
+	withPrerequisites,
 	withServerErrorNote,
 	workerdRows,
+	writeLaneSession,
 	type AnachronOverride,
 	type Answer,
 	type ChunkBounds,
 	type ChunkSignals,
 	type Compatibility,
 	type Corpus,
+	type DeployedRun,
 	type RepoResult,
 	type RowState,
 	type ServerError,
@@ -3102,6 +3122,82 @@ describe('enabling modules in chunks', () => {
 		).toBe(false);
 	});
 
+	describe('a site that restarted before running a slice', () => {
+		const restartPage: Answer = {
+			status: 503,
+			json: {
+				ok: false,
+				raw: '<!doctype html><title>Try Again</title><p>The site restarted while answering this request.</p>'
+			}
+		};
+		const served = (chunk: string[]): Answer => ({
+			status: 200,
+			json: { ok: true, done: true, added: chunk }
+		});
+
+		it('is told apart from a restart in the middle of work', () => {
+			const memory: Answer = {
+				status: 503,
+				json: { ok: false, error: 'the step needs more memory than the site is allowed' }
+			};
+			expect(restartedCold(restartPage, 0)).toBe(true);
+			expect(restartedCold(restartPage, 3)).toBe(false);
+			expect(restartedCold(served(['m1']), 0)).toBe(false);
+			expect(restartedCold(memory, 0)).toBe(false);
+		});
+
+		it('waits and repeats the same chunk before it halves', async () => {
+			const calls: string[][] = [];
+			let warmed = 0;
+			const enable: FakeEnable = async (module, withModules = [], polled) => {
+				const chunk = [module, ...withModules];
+				calls.push(chunk);
+				const got = calls.length <= 2 ? restartPage : served(chunk);
+				await polled?.(got);
+				return got;
+			};
+			const out = await run(names(4), enable, {
+				warm: async () => {
+					warmed++;
+				}
+			});
+			expect(calls).toEqual([names(4), names(4), names(4)]);
+			expect(warmed).toBe(2);
+			expect(out.enabled).toEqual(names(4));
+			expect(chunkTrace[0]).toMatchObject({ size: 4, ok: true, coldRetries: 2 });
+		});
+
+		it('halves once the retries are spent', async () => {
+			const calls: string[][] = [];
+			let warmed = 0;
+			const enable: FakeEnable = async (module, withModules = [], polled) => {
+				const chunk = [module, ...withModules];
+				calls.push(chunk);
+				const got = chunk.length > 2 ? restartPage : served(chunk);
+				await polled?.(got);
+				return got;
+			};
+			await run(names(4), enable, {
+				warm: async () => {
+					warmed++;
+				}
+			});
+			expect(calls.slice(0, 5)).toEqual([
+				names(4),
+				names(4),
+				names(4),
+				names(4),
+				['m1', 'm2']
+			]);
+			expect(warmed).toBe(COLD_RETRIES);
+			expect(chunkTrace[0]).toMatchObject({
+				ok: false,
+				coldRetries: COLD_RETRIES,
+				decision: 'memory error'
+			});
+		});
+	});
+
 	it('sends the with list on every poll of a stepped enable and revives once', async () => {
 		enableSteps.length = 0;
 		const paths: string[] = [];
@@ -3335,6 +3431,18 @@ describe('enabling modules in chunks', () => {
 		);
 	});
 
+	it('reads the reasons under a form field, which the error summary leaves out', () => {
+		const page =
+			'<div class="messages__content">1 error has been found: Paste your configuration here</div>' +
+			'<div class="form-item__error-message">The configuration cannot be imported because it ' +
+			'failed validation: <ul><li>rabbit_hole.settings depends on <em>rabbit_hole</em></li></ul></div>';
+		expect(inlineErrors(page, 1000)).toBe(
+			'The configuration cannot be imported because it failed validation: rabbit_hole.settings depends on rabbit_hole'
+		);
+		expect(inlineErrors(page, 20)).toHaveLength(20);
+		expect(inlineErrors('<p>no errors</p>', 100)).toBe('');
+	});
+
 	it('reads the modules a list left out from the reply text', () => {
 		expect(replyText({ ok: false, withMissing: ['views', 'ctools'] })).toBe(
 			'not enabled: views, ctools'
@@ -3467,5 +3575,333 @@ describe('the libraries a repository ships', () => {
 		expect(libraryNote(1, 9, ['tinymce/big.png (too big)'])).toBe(
 			'1 libraries delivered (9 bytes); 1 refused: tinymce/big.png (too big)'
 		);
+	});
+});
+
+describe('partial deployed runs of the corpus lane', () => {
+	const rows = (
+		parse(readFileSync(resolve(process.cwd(), 'config/corpus.yml'), 'utf8')) as Corpus
+	).rows;
+	const pin = 'a'.repeat(40);
+	const next = 'b'.repeat(40);
+	const origin = 'https://fixture.example.workers.dev';
+	const cells = (state: RowState) => Object.fromEntries(rows.map((r) => [r, { state }]));
+	const block = (sha: string, plan = 'free', run = 'github:1'): DeployedRun => ({
+		sha,
+		run,
+		date: '2026-12-01',
+		plan,
+		rows: cells('inline')
+	});
+	const local = (deployed?: DeployedRun): RepoResult => ({
+		sha: pin,
+		lane: 'fixture',
+		run: 'local:1',
+		date: '2026-12-01',
+		rows: cells('inline'),
+		...(deployed ? { deployed } : {})
+	});
+
+	it('writes the selected deployed rows and keeps every other cell as recorded', () => {
+		const previous: DeployedRun = {
+			...block(pin),
+			rows: { ...cells('inline'), update: { state: 'unsupported', note: 'old reason' } }
+		};
+		const at = '2026-12-10T00:00:00.000Z';
+		const merged = mergeDeployed(previous, block(pin, 'free', 'github:2'), ['update'], at);
+		for (const row of rows)
+			if (row !== 'update')
+				expect(JSON.stringify(merged.rows[row])).toBe(JSON.stringify(previous.rows[row]));
+		expect(merged.rows['update']).toEqual({ state: 'inline' });
+		expect(merged.partial).toEqual({ rows: ['update'], at, run: 'github:2', from: pin });
+		expect(merged.sha).toBe(pin);
+		expect(merged.run).toBe('github:1');
+	});
+
+	it('refuses a merge with no earlier block, another sha, or another plan', () => {
+		const fresh = block(pin, 'free', 'github:2');
+		expect(() => mergeDeployed(undefined, fresh, ['update'], '')).toThrow(
+			'run the full deployed lane once first'
+		);
+		expect(() => mergeDeployed(block(pin), block(next), ['update'], '')).toThrow(
+			'run the full deployed lane at the pin first'
+		);
+		expect(() => mergeDeployed(block(pin, 'paid'), fresh, ['update'], '')).toThrow(
+			'ran on paid, not free'
+		);
+	});
+
+	it('refuses a deployed partial with no local record, no block, another sha or another plan', () => {
+		const pathJson = '/repo/docs/compatibility.json';
+		expect(deployedPartialRefusal(undefined, 'alpha', pin, 'free', pathJson)).toContain(
+			`no local record of alpha in ${pathJson}`
+		);
+		expect(deployedPartialRefusal(local(), 'alpha', pin, 'free', pathJson)).toContain(
+			'no earlier deployed block for alpha'
+		);
+		expect(
+			deployedPartialRefusal(local(block(next)), 'alpha', pin, 'free', pathJson)
+		).toContain('not the pin');
+		expect(
+			deployedPartialRefusal(local(block(pin, 'paid')), 'alpha', pin, 'free', pathJson)
+		).toContain('ran on paid, not free');
+		expect(
+			deployedPartialRefusal(local(block(pin)), 'alpha', pin, 'free', pathJson)
+		).toBeUndefined();
+	});
+
+	it('claims deployed only when the partial block is at the pin and every row passes', () => {
+		const merged = mergeDeployed(block(pin), block(pin, 'free', 'github:2'), ['update'], '');
+		expect(fixtureStatus(local(merged), pin, rows)).toBe('deployed');
+		const mixed = { ...merged, partial: { ...merged.partial!, from: next } };
+		expect(fixtureStatus(local(mixed), pin, rows)).toBe('verified');
+		const failing = {
+			...merged,
+			rows: { ...merged.rows, update: { state: 'unsupported' as const } }
+		};
+		expect(fixtureStatus(local(failing), pin, rows)).toBe('verified');
+	});
+
+	it('writes the deployed session at mode 0600 with its origin, and refuses another origin or version', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'lane-deployed-session-'));
+		try {
+			const file = writeLaneSession(join(dir, 'nested'), {
+				owner: 'o',
+				pass: 'p',
+				cookie: 'c',
+				origin
+			});
+			expect(statSync(file).mode & 0o777).toBe(0o600);
+			expect(readLaneSession(dir + '/nested', 'alpha', origin)).toEqual({
+				version: 1,
+				owner: 'o',
+				pass: 'p',
+				cookie: 'c',
+				origin
+			});
+			expect(() =>
+				readLaneSession(file, 'alpha', 'https://other.example.workers.dev')
+			).toThrow(
+				`lane session in ${file} is for ${origin}, not https://other.example.workers.dev`
+			);
+			writeFileSync(file, JSON.stringify({ version: 2, origin }));
+			expect(() => readLaneSession(file, 'alpha', origin)).toThrow(
+				`is version 2, not 1; ${sessionCommand('alpha', origin)}`
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('takes the owner token and admin password from the environment for an origin, and names what is missing', () => {
+		const session = deployedResumeSession(origin, origin, 'alpha', {
+			CORPUS_OWNER_TOKEN: 'token-value',
+			CORPUS_ADMIN_PASS: 'pass-value'
+		});
+		expect(session).toEqual({
+			version: 1,
+			origin,
+			owner: 'token-value',
+			pass: 'pass-value',
+			cookie: ''
+		});
+		let message = '';
+		try {
+			deployedResumeSession(origin, origin, 'alpha', {});
+		} catch (e) {
+			message = (e as Error).message;
+		}
+		expect(message).toContain('CORPUS_OWNER_TOKEN and CORPUS_ADMIN_PASS');
+		expect(message).toContain(sessionCommand('alpha', origin));
+		expect(() =>
+			deployedResumeSession('https://other.example.workers.dev', origin, 'alpha', {})
+		).toThrow('names an origin other than CORPUS_ORIGIN');
+	});
+
+	it('merges a deployed run into a block and leaves the local record alone for the other repositories', () => {
+		const file = { rows, repos: { alpha: local(block(pin)), beta: local(block(pin)) } };
+		const runs = { alpha: block(pin, 'free', 'github:2') };
+		const out = mergeDeployedRuns(file, runs, { alpha: ['update'] }, '');
+		expect(out['alpha']?.partial?.rows).toEqual(['update']);
+		expect(out['alpha']?.rows['update']).toEqual({ state: 'inline' });
+	});
+
+	it('keeps a local partial run exactly as it was, deployed block included', () => {
+		const before = local(block(pin));
+		const merged = mergePartial(before, { ...local(), run: 'local:2' }, ['update'], '');
+		expect(merged.deployed).toEqual(before.deployed);
+	});
+});
+
+describe('partial runs of the corpus lane', () => {
+	const rows = (
+		parse(readFileSync(resolve(process.cwd(), 'config/corpus.yml'), 'utf8')) as Corpus
+	).rows;
+	const sha = 'a'.repeat(40);
+	const next = 'b'.repeat(40);
+	const cells = (state: RowState) => Object.fromEntries(rows.map((r) => [r, { state }]));
+	const record = (at: string, run: string): RepoResult => ({
+		sha: at,
+		lane: 'fixture',
+		run,
+		date: '2026-12-01',
+		rows: cells('inline')
+	});
+
+	it('parses the row names and lists the valid ones when a name is unknown', () => {
+		expect(parseRows(undefined, rows)).toBeUndefined();
+		expect(parseRows('', rows)).toBeUndefined();
+		expect(parseRows('update,install', rows)).toEqual(['install', 'update']);
+		expect(() => parseRows('update,bogus', rows)).toThrow(
+			`unknown row "bogus"; valid rows: ${rows.join(', ')}`
+		);
+	});
+
+	it('adds the rows a named row needs, in corpus order, and reports what it added', () => {
+		expect(withPrerequisites(['update'], rows)).toEqual({
+			rows: ['install', 'auth render', 'update'],
+			added: ['install', 'auth render']
+		});
+		expect(withPrerequisites(['anon render'], rows)).toEqual({
+			rows: ['anon render'],
+			added: []
+		});
+	});
+
+	it('leaves a row the fixture does not verify out of the plan', () => {
+		expect(
+			planRows(['update', 'queue cron'], ['install', 'auth render', 'update'], false)
+		).toEqual({
+			rows: ['install', 'auth render', 'update'],
+			added: ['install', 'auth render'],
+			held: []
+		});
+	});
+
+	it('keeps install and container build from a resumed plan, and refuses them when named', () => {
+		expect(planRows(['update'], rows, true)).toEqual({
+			rows: ['auth render', 'update'],
+			added: ['auth render'],
+			held: ['install']
+		});
+		expect(() => planRows(['install'], rows, true)).toThrow('run without --resume');
+	});
+
+	it('writes only the selected rows, leaves the others as recorded, and stamps the partial run', () => {
+		const previous: RepoResult = {
+			...record(sha, 'local:old'),
+			rows: { ...cells('inline'), update: { state: 'unsupported', note: 'old reason' } }
+		};
+		const fresh: RepoResult = { ...record(next, 'local:new') };
+		const at = '2026-12-10T00:00:00.000Z';
+		const merged = mergePartial(previous, fresh, ['update'], at);
+		for (const row of rows)
+			if (row !== 'update')
+				expect(JSON.stringify(merged.rows[row])).toBe(JSON.stringify(previous.rows[row]));
+		expect(merged.rows['update']).toEqual({ state: 'inline' });
+		expect(merged.partial).toEqual({ rows: ['update'], at, run: 'local:new', from: sha });
+	});
+
+	it('never reads verified while the untouched rows were run at another sha', () => {
+		const merged = mergePartial(
+			record(sha, 'local:old'),
+			record(next, 'local:new'),
+			['update'],
+			''
+		);
+		expect(fixtureStatus(merged, next, rows)).toBe('pending');
+		const same = mergePartial(
+			record(next, 'local:old'),
+			record(next, 'local:new'),
+			['update'],
+			''
+		);
+		expect(fixtureStatus(same, next, rows)).toBe('verified');
+	});
+
+	it('refuses a partial run with no earlier record, and one over a record that already mixes shas', () => {
+		const fresh = record(next, 'local:new');
+		expect(() => mergePartial(undefined, fresh, ['update'], '')).toThrow(
+			'run the full lane once first'
+		);
+		const mixed = mergePartial(record(sha, 'local:old'), fresh, ['update'], '');
+		expect(() =>
+			mergePartial(mixed, record('c'.repeat(40), 'local:c'), ['install'], '')
+		).toThrow('mixes two shas');
+	});
+
+	it('leaves the repositories a partial run did not drive as they ran', () => {
+		const ran = { alpha: record(next, 'local:new'), beta: record(next, 'local:new') };
+		const out = mergePartialRuns(
+			{ rows, repos: { alpha: record(sha, 'local:old') } },
+			ran,
+			{ alpha: ['update'] },
+			''
+		);
+		expect(out['beta']).toBe(ran.beta);
+		expect(out['alpha']?.partial?.rows).toEqual(['update']);
+	});
+
+	it('writes the session file at mode 0600 and names the full run when it cannot load one', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'lane-session-'));
+		try {
+			const file = writeLaneSession(dir, { owner: 'o', pass: 'p', cookie: 'c' });
+			expect(statSync(file).mode & 0o777).toBe(0o600);
+			expect(readLaneSession(dir, 'alpha')).toEqual({
+				version: 1,
+				owner: 'o',
+				pass: 'p',
+				cookie: 'c'
+			});
+			const command = `create one with a full run: bun scripts/e2e/corpus/lane.ts --repo=alpha --keep`;
+			writeFileSync(file, JSON.stringify({ version: 2 }));
+			expect(() => readLaneSession(dir, 'alpha')).toThrow(
+				`lane session in ${dir} is version 2, not 1; ${command}`
+			);
+			rmSync(file);
+			expect(() => readLaneSession(dir, 'alpha')).toThrow(
+				`no lane session in ${dir}; ${command}`
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('finds the rows a change can affect, and none for documentation or tests', () => {
+		expect(
+			blastRadius(
+				[
+					'docs/architecture/database.md',
+					'notes/x.md',
+					'CLAUDE.md',
+					'tests/node/x.spec.ts'
+				],
+				rows
+			).size
+		).toBe(0);
+		expect([...blastRadius(['src/do/heavy-routes.ts'], rows).keys()].sort()).toEqual([
+			'cache rebuild',
+			'queue cron',
+			'update'
+		]);
+		expect(blastRadius(['src/site/php/render/page.php'], rows).has('install')).toBe(false);
+	});
+
+	it('maps a path nothing lists, and the lane itself, to every row', () => {
+		expect(blastRadius(['src/never/listed.ts'], rows).size).toBe(rows.length);
+		expect(blastRadius(['scripts/e2e/corpus/lane.ts'], rows).size).toBe(rows.length);
+	});
+
+	it('reads a comma list of paths, and a git range as the diff of its paths', () => {
+		expect(changedPaths('a.md, src/x.ts ,', process.cwd())).toEqual(['a.md', 'src/x.ts']);
+		expect(changedPaths('HEAD..HEAD', process.cwd())).toEqual([]);
+	});
+
+	it('reads the same plan when no new flag is given', () => {
+		expect(lanePlan(['--repo=alpha,beta', '--keep'], {})).toEqual({ repos: ['alpha', 'beta'] });
+		expect(lanePlan(['--repo=alpha'], { CORPUS_ROWS: 'update' })).toEqual({
+			repos: ['alpha'],
+			rows: 'update'
+		});
 	});
 });

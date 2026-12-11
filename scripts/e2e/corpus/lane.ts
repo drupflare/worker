@@ -5,6 +5,11 @@
  *   bun scripts/e2e/corpus/lane.ts [--repo=<id>[,<id>]] [--render-only] [--keep]
  *   bun scripts/e2e/corpus/lane.ts --repo=<id> --anachron=<anachron checkout>
  *   CORPUS_ORIGIN=https://<worker>.workers.dev bun scripts/e2e/corpus/lane.ts --deployed --plan=free --repo=<id>
+ *   bun scripts/e2e/corpus/lane.ts --repo=<id> --rows=<row>[,<row>] [--keep]   (a partial run; needs an earlier record)
+ *   bun scripts/e2e/corpus/lane.ts --repo=<id> --rows=<row>[,<row>] [--resume=<stateDir>]   (a partial run; resume needs a kept site)
+ *   CORPUS_ORIGIN=<origin> bun scripts/e2e/corpus/lane.ts --deployed --plan=<free|paid> --repo=<id> --rows=<row>[,<row>] [--resume=<origin|session.json>]
+ *   a resumed deployed run reads CORPUS_OWNER_TOKEN and CORPUS_ADMIN_PASS from the environment, or the session a --keep run wrote
+ *   bun scripts/e2e/corpus/lane.ts --rows-for=<HEAD~3..HEAD | path,path>   (the rows a change can affect; no run)
  *
  * Every repository is cloned at the commit `config/corpus.yml` pins. A module-shaped one has each
  * of its modules uploaded with `drangler modify upload` and enabled with `/enable`; the site is then
@@ -34,6 +39,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
 	appendFileSync,
+	chmodSync,
 	copyFileSync,
 	existsSync,
 	mkdirSync,
@@ -141,6 +147,8 @@ export type RepoResult = {
 	deployed?: DeployedRun;
 	/** the fixture's `not_verifiable` from `config/corpus.yml`, so a reader sees why a row is missing */
 	not_verifiable?: Record<string, string>;
+	/** the rows the latest partial run refreshed; `from` is the sha every other row was run at */
+	partial?: { rows: string[]; at: string; run: string; from: string };
 };
 
 /** what a deployed run records; the site page shows Deployed only when every listed row passed at the pinned sha */
@@ -151,6 +159,8 @@ export type DeployedRun = {
 	/** the Cloudflare plan of the account the throwaway ran on: `free`, or `paid` */
 	plan: string;
 	rows: RepoResult['rows'];
+	/** the rows the latest partial deployed run refreshed; `from` is the sha every other row was run at */
+	partial?: { rows: string[]; at: string; run: string; from: string };
 };
 
 export type Compatibility = {
@@ -248,6 +258,424 @@ export function withExemptions(file: Compatibility, repos: readonly RepoEntry[])
 	return { ...file, repos: out };
 }
 
+// #region partial runs
+
+/**
+ * Rows a row's probe reads state from. Derived from the probes in `driveCapabilities` and `driveRepo`: a
+ * probe that reaches an admin page needs the login that `auth render` proves, and one that reads the
+ * enabled modules needs `install`. `cache rebuild` needs only the booted site, as its probe is written.
+ */
+export const ROW_NEEDS: Readonly<Record<string, readonly string[]>> = {
+	'auth render': ['install'],
+	'container build': ['install'],
+	'module workflow': ['install'],
+	update: ['install', 'auth render'],
+	'config import': ['auth render'],
+	'entity crud': ['auth render'],
+	'form submit': ['auth render'],
+	'file rw': ['auth render'],
+	'queue cron': ['auth render'],
+	'outbound http': ['auth render']
+};
+
+/** rows that install the site; a resumed run keeps their recorded cells because the install is not repeated */
+const RESUME_HELD = ['install', 'container build'];
+
+/**
+ * Source paths and the rows a change to them can affect, first match wins. Patterns are an exact path,
+ * a `dir/` prefix or a `*.ext` suffix; a path that matches none maps to every row.
+ *
+ * Derived: the owner route each probe calls (`src/site/routes.ts`) and the handler that route names
+ * (`src/do/routes/*.ts`), and the PHP fragment a probe's page runs (`src/site/php/*`, `src/drupal/php/*`).
+ * Judgement: a shared file (`lifecycle.ts`, `serve.ts`, the elastic runner) is listed as every row it can
+ * reach rather than the one route it serves; `render/` is every row except `install`, because each page
+ * a probe loads goes through it; `driver.json` is the packed PHP, so a sibling change arrives here as all rows.
+ */
+const PAGE_ROWS = [
+	'anon render',
+	'auth render',
+	'entity crud',
+	'form submit',
+	'file rw',
+	'queue cron',
+	'outbound http',
+	'update',
+	'cache rebuild',
+	'config import',
+	'module workflow',
+	'container build'
+];
+const OUTBOUND_ROWS = ['outbound http', 'queue cron', 'update'];
+const ENABLE_ROWS = ['install', 'container build', 'config import', 'module workflow'];
+const ROW_PATHS: readonly (readonly [string, readonly string[] | 'all'])[] = [
+	['docs/', []],
+	['notes/', []],
+	['tests/', []],
+	['*.md', []],
+	['scripts/e2e/corpus/', 'all'],
+	['config/corpus.yml', 'all'],
+	['config/corpus-anachron.yml', 'all'],
+	['assets/driver.json', 'all'],
+	['scripts/gen/driver-assets.ts', 'all'],
+	['src/do/routes/lifecycle.ts', 'all'],
+	['src/do/routes/serve.ts', 'all'],
+	['src/do/serve.ts', 'all'],
+	['src/do/elastic.ts', 'all'],
+	['src/do/continuation.ts', 'all'],
+	['src/do/slice-budget.ts', 'all'],
+	['src/elastic/', 'all'],
+	['src/do/heavy-routes.ts', ['cache rebuild', 'queue cron', 'update']],
+	['src/do/outbound.ts', OUTBOUND_ROWS],
+	['src/ops/park-drive.ts', OUTBOUND_ROWS],
+	['src/site/php/curl/', ['outbound http']],
+	['src/site/php/cron-hook-list.php', ['queue cron']],
+	['src/site/php/collect-cron-listeners.php', ['queue cron']],
+	['src/ops/updb.ts', ['update']],
+	['src/drupal/php/updb.ts', ['update']],
+	['src/do/alarm/stepped.ts', ['update']],
+	['src/do/stepped-jobs.ts', ['update']],
+	['src/do/reconcile.ts', ['update', 'container build']],
+	['src/do/fill.ts', ['cache rebuild']],
+	['src/do/routes/fill.ts', ['cache rebuild']],
+	['src/do/fill-queue.ts', ['cache rebuild']],
+	['src/do/rebuild.ts', ['container build']],
+	['src/do/routes/rebuild.ts', ['container build']],
+	['src/site/php/rebuild/', ['install', 'container build']],
+	['src/do/modify.ts', ['install', 'container build', 'module workflow']],
+	[
+		'src/do/routes/packages.ts',
+		['install', 'container build', 'file rw', 'config import', 'module workflow']
+	],
+	['src/site/php/enable/', ENABLE_ROWS],
+	['src/drupal/php/enable.ts', ENABLE_ROWS],
+	['src/drupal/php/files.ts', ['file rw']],
+	['src/site/php/files-probe.php', ['file rw']],
+	['src/do/file-offload.ts', ['file rw']],
+	['src/site/php/render/', PAGE_ROWS]
+];
+
+/** the rows named, with the prerequisites each one needs, in corpus order; `added` lists what was not asked for */
+export function withPrerequisites(
+	rows: readonly string[],
+	corpusRows: readonly string[]
+): { rows: string[]; added: string[] } {
+	const want = new Set(rows);
+	const added: string[] = [];
+	const visit = (row: string) => {
+		for (const need of ROW_NEEDS[row] ?? []) {
+			if (want.has(need)) continue;
+			want.add(need);
+			added.push(need);
+			visit(need);
+		}
+	};
+	for (const row of rows) visit(row);
+	return {
+		rows: corpusRows.filter((r) => want.has(r)),
+		added: corpusRows.filter((r) => added.includes(r))
+	};
+}
+
+/**
+ * The rows one repository's run drives. A resumed run cannot install, so asking for `install` or
+ * `container build` there is refused, and a prerequisite of that kind is dropped rather than recorded.
+ */
+export function planRows(
+	requested: readonly string[],
+	fixtureRows: readonly string[],
+	resumed: boolean
+): { rows: string[]; added: string[]; held: string[] } {
+	const inFixture = requested.filter((r) => fixtureRows.includes(r));
+	if (resumed) {
+		const asked = inFixture.filter((r) => RESUME_HELD.includes(r));
+		if (asked.length > 0)
+			throw new Error(
+				`${asked.join(', ')} install the site, so a resumed run cannot record them; run without --resume`
+			);
+	}
+	const closed = withPrerequisites(inFixture, fixtureRows);
+	const held = closed.rows.filter((r) => resumed && RESUME_HELD.includes(r));
+	return {
+		rows: closed.rows.filter((r) => !held.includes(r)),
+		added: closed.added.filter((r) => !held.includes(r)),
+		held
+	};
+}
+
+/** the named rows in corpus order, or undefined when none were named; an unknown name lists the valid ones */
+export function parseRows(
+	raw: string | undefined,
+	corpusRows: readonly string[]
+): string[] | undefined {
+	if (raw === undefined || raw.trim() === '') return undefined;
+	const names = raw
+		.split(',')
+		.map((s) => s.trim())
+		.filter((s) => s !== '');
+	const unknown = names.filter((n) => !corpusRows.includes(n));
+	if (unknown.length > 0)
+		throw new Error(
+			`unknown row ${unknown.map((n) => `"${n}"`).join(', ')}; valid rows: ${corpusRows.join(', ')}`
+		);
+	if (names.length === 0)
+		throw new Error(`--rows named no row; valid rows: ${corpusRows.join(', ')}`);
+	return corpusRows.filter((r) => names.includes(r));
+}
+
+/**
+ * One repository's record after a partial run: the selected rows take the fresh cells, every other cell
+ * keeps its recorded state, and `from` is the sha those untouched cells were run at.
+ */
+export function mergePartial(
+	previous: RepoResult | undefined,
+	fresh: RepoResult,
+	selected: readonly string[],
+	at: string
+): RepoResult {
+	if (previous === undefined)
+		throw new Error(
+			'no earlier record to merge a partial run into; run the full lane once first'
+		);
+	const from = previous.partial?.from ?? previous.sha;
+	if (from !== previous.sha)
+		throw new Error(
+			'the record mixes two shas from an earlier partial run; run the full lane once at this pin to clear it'
+		);
+	const rows = { ...previous.rows };
+	for (const row of selected) rows[row] = fresh.rows[row] ?? { state: 'unknown' };
+	return {
+		...previous,
+		sha: fresh.sha,
+		rows,
+		enabled: fresh.enabled ?? previous.enabled,
+		packages: fresh.packages ?? previous.packages,
+		custom: fresh.custom ?? previous.custom,
+		partial: { rows: [...selected], at, run: fresh.run, from }
+	};
+}
+
+/** `mergePartial` for every repository a partial run drove; the others keep their fresh result */
+export function mergePartialRuns(
+	file: Compatibility,
+	ran: Record<string, RepoResult>,
+	selected: Record<string, readonly string[]>,
+	at: string
+): Record<string, RepoResult> {
+	return Object.fromEntries(
+		Object.entries(ran).map(([id, result]) => [
+			id,
+			selected[id] === undefined
+				? result
+				: mergePartial(file.repos[id], result, selected[id], at)
+		])
+	);
+}
+
+/** why a partial deployed run cannot merge into this record, or undefined when it can */
+export function deployedPartialRefusal(
+	local: RepoResult | undefined,
+	id: string,
+	pin: string,
+	plan: string | undefined,
+	jsonPath: string
+): string | undefined {
+	if (local === undefined)
+		return `no local record of ${id} in ${jsonPath}; run the full lane once first`;
+	const d = local.deployed;
+	if (d === undefined)
+		return `no earlier deployed block for ${id} in ${jsonPath}; run the full deployed lane once first`;
+	if (d.sha !== pin)
+		return `the deployed block of ${id} is at ${d.sha}, not the pin ${pin}; run the full deployed lane at the pin first`;
+	if (d.plan !== plan)
+		return `the deployed block of ${id} ran on ${d.plan}, not ${String(plan)}; a partial run stays on one plan`;
+	if ((d.partial?.from ?? d.sha) !== d.sha)
+		return `the deployed block of ${id} mixes two shas from an earlier partial run; run the full deployed lane once to clear it`;
+	return undefined;
+}
+
+/**
+ * One repository's deployed block after a partial deployed run: selected rows take the fresh cells and
+ * every other cell keeps its recorded state. The run must be at the recorded sha and on the recorded plan.
+ */
+export function mergeDeployed(
+	previous: DeployedRun | undefined,
+	fresh: DeployedRun,
+	selected: readonly string[],
+	at: string
+): DeployedRun {
+	if (previous === undefined)
+		throw new Error(
+			'no earlier deployed block to merge into; run the full deployed lane once first'
+		);
+	if (previous.sha !== fresh.sha)
+		throw new Error(
+			`the deployed block is at ${previous.sha}, not ${fresh.sha}; run the full deployed lane at the pin first`
+		);
+	if (previous.plan !== fresh.plan)
+		throw new Error(
+			`the deployed block ran on ${previous.plan}, not ${fresh.plan}; a partial run stays on one plan`
+		);
+	const from = previous.partial?.from ?? previous.sha;
+	if (from !== previous.sha)
+		throw new Error(
+			'the deployed block mixes two shas from an earlier partial run; run the full deployed lane once to clear it'
+		);
+	const rows = { ...previous.rows };
+	for (const row of selected) rows[row] = fresh.rows[row] ?? { state: 'unknown' };
+	return { ...previous, rows, partial: { rows: [...selected], at, run: fresh.run, from } };
+}
+
+/** `mergeDeployed` for every repository a partial deployed run drove; the others keep their fresh block */
+export function mergeDeployedRuns(
+	file: Compatibility,
+	runs: Record<string, DeployedRun>,
+	selected: Record<string, readonly string[]>,
+	at: string
+): Record<string, DeployedRun> {
+	return Object.fromEntries(
+		Object.entries(runs).map(([id, run]) => [
+			id,
+			selected[id] === undefined
+				? run
+				: mergeDeployed(file.repos[id]?.deployed, run, selected[id], at)
+		])
+	);
+}
+
+export const LANE_SESSION_FILE = 'lane-session.json';
+
+export type LaneSession = {
+	version: 1;
+	owner: string;
+	pass: string;
+	cookie: string;
+	/** set by a deployed run; a local session has none */
+	origin?: string;
+};
+
+/** the owner token, admin password and session cookie a later run needs; mode 0600, never printed */
+export function writeLaneSession(dir: string, session: Omit<LaneSession, 'version'>): string {
+	mkdirSync(dir, { recursive: true });
+	const file = join(dir, LANE_SESSION_FILE);
+	writeFileSync(file, `${JSON.stringify({ version: 1, ...session })}\n`, { mode: 0o600 });
+	chmodSync(file, 0o600);
+	return file;
+}
+
+/** the command that makes a session: a full local run, or a full deployed run, with `--keep` */
+export function sessionCommand(repoId: string, origin?: string): string {
+	return origin === undefined
+		? `create one with a full run: bun scripts/e2e/corpus/lane.ts --repo=${repoId} --keep`
+		: `create one with a full deployed run: CORPUS_ORIGIN=<origin> bun scripts/e2e/corpus/lane.ts --deployed --plan=<free|paid> --repo=${repoId} --keep`;
+}
+
+/**
+ * Reads a session from a directory (its `lane-session.json`) or a file path. A missing, other-version,
+ * incomplete or other-origin session names the command that makes one.
+ */
+export function readLaneSession(path: string, repoId: string, origin?: string): LaneSession {
+	const next = sessionCommand(repoId, origin);
+	const file =
+		existsSync(path) && statSync(path).isDirectory() ? join(path, LANE_SESSION_FILE) : path;
+	if (!existsSync(file)) throw new Error(`no lane session in ${path}; ${next}`);
+	const data = JSON.parse(readFileSync(file, 'utf8')) as Partial<LaneSession>;
+	if (data.version !== 1)
+		throw new Error(
+			`lane session in ${path} is version ${String(data.version)}, not 1; ${next}`
+		);
+	if (
+		typeof data.owner !== 'string' ||
+		typeof data.pass !== 'string' ||
+		typeof data.cookie !== 'string'
+	)
+		throw new Error(`lane session in ${path} is incomplete; ${next}`);
+	if (origin !== undefined && data.origin !== origin)
+		throw new Error(
+			`lane session in ${path} is for ${data.origin ?? 'no origin'}, not ${origin}; ${next}`
+		);
+	return data as LaneSession;
+}
+
+/**
+ * The session a deployed `--resume` reads: a session file or directory, or the owner token and admin
+ * password from the environment when the value is the origin. The values are never printed.
+ */
+export function deployedResumeSession(
+	value: string,
+	origin: string,
+	repoId: string,
+	env: Record<string, string | undefined>
+): LaneSession {
+	if (!/^https:\/\//.test(value)) return readLaneSession(value, repoId, origin);
+	if (value.replace(/\/$/, '') !== origin)
+		throw new Error(
+			`--resume names an origin other than CORPUS_ORIGIN; ${sessionCommand(repoId, origin)}`
+		);
+	const owner = env['CORPUS_OWNER_TOKEN'];
+	const pass = env['CORPUS_ADMIN_PASS'];
+	if (!owner || !pass)
+		throw new Error(
+			`--resume=<origin> needs CORPUS_OWNER_TOKEN and CORPUS_ADMIN_PASS set, or a session file; ${sessionCommand(repoId, origin)}`
+		);
+	return { version: 1, origin, owner, pass, cookie: '' };
+}
+
+/** the paths a `--rows-for` value names: a git range is diffed, anything else is a comma list */
+export function changedPaths(arg: string, root: string): string[] {
+	if (!arg.includes('..'))
+		return arg
+			.split(',')
+			.map((s) => s.trim())
+			.filter((s) => s !== '');
+	const out = spawnSync('git', ['diff', '--name-only', arg], { cwd: root, encoding: 'utf8' });
+	if (out.status !== 0) throw new Error(`git diff ${arg} failed: ${out.stderr.trim()}`);
+	return out.stdout.split('\n').filter((s) => s !== '');
+}
+
+/** the first ROW_PATHS entry a path matches, expanded to rows; no entry means every row */
+export function rowsForPath(path: string, corpusRows: readonly string[]): string[] {
+	const hit = ROW_PATHS.find(([pattern]) =>
+		pattern.startsWith('*.')
+			? path.endsWith(pattern.slice(1))
+			: pattern.endsWith('/')
+				? path.startsWith(pattern)
+				: path === pattern
+	);
+	const rows = hit?.[1] ?? 'all';
+	return rows === 'all' ? [...corpusRows] : rows.filter((r) => corpusRows.includes(r));
+}
+
+/** which changed paths reach each row, in corpus order; a row no path reaches is absent */
+export function blastRadius(
+	paths: readonly string[],
+	corpusRows: readonly string[]
+): Map<string, string[]> {
+	const hits = new Map<string, string[]>();
+	for (const path of paths)
+		for (const row of rowsForPath(path, corpusRows))
+			hits.set(row, [...(hits.get(row) ?? []), path]);
+	return new Map(corpusRows.filter((r) => hits.has(r)).map((r) => [r, hits.get(r)!]));
+}
+
+/** the arguments the partial-run flags read; the rest of the lane still parses its own */
+export function lanePlan(
+	args: readonly string[],
+	env: Record<string, string | undefined> = {}
+): { repos?: string[]; rows?: string; resume?: string; rowsFor?: string; plan?: string } {
+	const value = (name: string) =>
+		args.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1);
+	const repos = value('--repo');
+	return {
+		repos: repos === undefined ? undefined : repos.split(','),
+		rows: value('--rows') ?? env['CORPUS_ROWS'],
+		resume: value('--resume'),
+		rowsFor: value('--rows-for'),
+		plan: value('--plan')
+	};
+}
+
+// #endregion
+
 /** the origin a deployed run drives, or undefined for a local one; `--deployed` needs `CORPUS_ORIGIN` */
 export function deployedOrigin(
 	argv: readonly string[],
@@ -282,6 +710,7 @@ export function fixtureStatus(
 	rows: readonly string[]
 ): string {
 	if (!result || result.sha !== sha) return 'pending';
+	if (result.partial !== undefined && result.partial.from !== sha) return 'pending';
 	if (Object.keys(result.rows).length === 0) return 'pending';
 	const cells = rows.map((row) => result.rows[row]);
 	if (cells.every((r) => r?.note?.startsWith('needs upgrade:'))) return 'needs upgrade';
@@ -289,7 +718,10 @@ export function fixtureStatus(
 	if (passed === rows.length) {
 		const d = result.deployed;
 		const deployed =
-			d !== undefined && d.sha === sha && rows.every((row) => passing(d.rows[row]));
+			d !== undefined &&
+			d.sha === sha &&
+			(d.partial === undefined || d.partial.from === sha) &&
+			rows.every((row) => passing(d.rows[row]));
 		return deployed ? 'deployed' : 'verified';
 	}
 	return passed === 0 ? 'unsupported' : `${passed} of ${rows.length}`;
@@ -2030,6 +2462,8 @@ export type ChunkRecord = {
 	extensions: string[] | null;
 	/** modules of an ok chunk the reply did not name as added, which a dropped list would also leave */
 	notNamed: string[];
+	/** calls repeated on the same chunk because the site restarted before it ran a slice */
+	coldRetries?: number;
 };
 
 type ChunkPoint = { counters: Record<string, number>; cutPeakBytes: number; frames: number };
@@ -2124,6 +2558,19 @@ export function isMemoryFailure(status: number, body: Record<string, unknown>): 
 	if (status === 0 || body['exited'] === true) return true;
 	const text = replyText(body);
 	return MEMORY_CLASSES.some((re) => re.test(text));
+}
+
+/** repeats of one chunk after the site restarted before running a slice, before it is halved */
+export const COLD_RETRIES = 3;
+const COLD_WAIT_MS = 20_000;
+
+/** a restart page on a call that ran no slice: a cold site, which says nothing about the chunk's size */
+export function restartedCold(got: Answer, slices: number): boolean {
+	return (
+		slices === 0 &&
+		got.json['ok'] !== true &&
+		/The site restarted while answering this request/.test(replyText(got.json))
+	);
 }
 
 /** halves on memory pressure, doubles when clean, holds at a soft limit or a plain failure */
@@ -2254,6 +2701,8 @@ export async function enableInChunks(input: {
 	readRss: () => number | null;
 	readModules?: () => Promise<string[]>;
 	abandon?: (module: string) => Promise<void>;
+	/** waits for a restarted site to serve again; the default waits 20 s, the measured cold start */
+	warm?: () => Promise<void>;
 	bounds: ChunkBounds;
 	now?: () => number;
 }): Promise<{ enabled: string[]; failures: { module: string; error: string }[] }> {
@@ -2309,7 +2758,13 @@ export async function enableInChunks(input: {
 			acc.frames = Math.max(acc.frames, stats.frames);
 		};
 		const first = chunk[0] as string;
-		const got = await timed(() => input.enable(first, chunk.slice(1), polled));
+		let got = await timed(() => input.enable(first, chunk.slice(1), polled));
+		let coldRetries = 0;
+		while (coldRetries < COLD_RETRIES && restartedCold(got, acc.slices)) {
+			coldRetries++;
+			await (input.warm ?? (() => new Promise<void>((r) => setTimeout(r, COLD_WAIT_MS))))();
+			got = await timed(() => input.enable(first, chunk.slice(1), polled));
+		}
 		const ok = got.json['ok'] === true;
 		const after = chunkPoint(await input.readStats());
 		const deltas: Record<string, number> = {};
@@ -2388,7 +2843,8 @@ export async function enableInChunks(input: {
 			decision: decision.reason,
 			splitInto,
 			extensions,
-			notNamed: ok ? verify : []
+			notNamed: ok ? verify : [],
+			...(coldRetries > 0 ? { coldRetries } : {})
 		};
 		chunkTrace.push(record);
 		console.error(`[lane-chunk] ${JSON.stringify(record)}`);
@@ -2907,6 +3363,15 @@ export function enabler(site: Pick<Local, 'owned'>, revive: () => Promise<void>)
 /** set by an anachron run, whose packages conflict with the shipped core by design */
 let forceInstalls = false;
 
+/** the rows a partial run drives for the repository in hand; undefined drives every row */
+let rowSelection: ReadonlySet<string> | undefined;
+
+/** the kept state directory a `--resume` run boots on, which skips the install and the claim */
+let resumeStateDir: string | undefined;
+
+/** whether a row is driven and recorded by this run */
+const wants = (row: string): boolean => rowSelection === undefined || rowSelection.has(row);
+
 /** the repositories to retry a package with when no registry had it and the lock defines it */
 export function inlineRetry(
 	plan: ProjectPlan,
@@ -3353,6 +3818,19 @@ function messagesOf(body: string): string {
 	return found.length > 0 ? found.join(' | ').slice(0, 400) : 'no message on the page';
 }
 
+/** the text under a form field's error marker, which carries the reasons the page summary leaves out */
+export function inlineErrors(body: string, limit: number): string {
+	return [...body.matchAll(/form-item__error-message[^>]*>([\s\S]{0,1500}?)<\/div>/g)]
+		.map((m) =>
+			m[1]!
+				.replace(/<[^>]+>/g, ' ')
+				.replace(/\s+/g, ' ')
+				.trim()
+		)
+		.join(' | ')
+		.slice(0, limit);
+}
+
 /** the halt a drain ended on, which answers 200 with no `error`; null when the last beat ran clean */
 export function haltedBeat(json: Record<string, unknown>): string | null {
 	const beats = ((json['ran'] as { beats?: Record<string, unknown>[] } | undefined)?.beats ??
@@ -3461,6 +3939,7 @@ async function driveCapabilities(
 	set: (row: string, state: RowState, note?: string) => void
 ): Promise<void> {
 	const guarded = async (row: string, run: () => Promise<void>) => {
+		if (!wants(row)) return;
 		setSensorStep(row);
 		try {
 			await run();
@@ -3558,14 +4037,18 @@ async function driveCapabilities(
 			(await site.page('/admin/reports/dblog', true)).body
 		);
 		const ok = /Cron ran successfully/.test(after.body) || logged;
+		// the work finished but the answer was an error page, which a person clicking Run cron would see
+		const errored = ok && ran.res.status >= 500;
 		set(
 			'queue cron',
-			ok ? 'inline' : 'unsupported',
-			ok
-				? logged
-					? 'cron ran from the administration form and the log records Cron run completed'
-					: undefined
-				: `the run answered ${ran.res.status}; ${messagesOf(redirected ? after.body : ran.body)}; the log has no Cron run completed entry`
+			errored ? 'degraded' : ok ? 'inline' : 'unsupported',
+			errored
+				? `cron ran and the log records it, but the Run cron post answered ${ran.res.status}: ${messagesOf(ran.body)}`
+				: ok
+					? logged
+						? 'cron ran from the administration form and the log records Cron run completed'
+						: undefined
+					: `the run answered ${ran.res.status}; ${messagesOf(redirected ? after.body : ran.body)}; the log has no Cron run completed entry`
 		);
 	});
 
@@ -3761,21 +4244,10 @@ async function driveCapabilities(
 				...askFields,
 				import: 'a: 1'
 			});
-			// the inline text under the field names the validation reasons; the page summary only names the field
-			const inline = (body: string) =>
-				[...body.matchAll(/form-item__error-message[^>]*>([\s\S]{0,1500}?)<\/div>/g)]
-					.map((m) =>
-						m[1]!
-							.replace(/<[^>]+>/g, ' ')
-							.replace(/\s+/g, ' ')
-							.trim()
-					)
-					.join(' | ')
-					.slice(0, 1500);
 			addProbe({
 				importEcho: {
-					longReasons: inline(asked.body),
-					shortReasons: inline(short.body),
+					longReasons: inlineErrors(asked.body, 1500),
+					shortReasons: inlineErrors(short.body, 1500),
 					long: echo(asked.body),
 					short: echo(short.body),
 					shortStatus: short.res.status,
@@ -3788,7 +4260,7 @@ async function driveCapabilities(
 			ok ? 'inline' : 'unsupported',
 			ok
 				? 'system.site was imported from YAML and read back'
-				: `import answered ${asked.res.status}, confirm ${confirmed.res.status}, read ${info.res.status}; ${messagesOf(asked.body)} | ${messagesOf(confirmed.body)}; posted ${changed.length} characters into a form with fields ${[...form.body.matchAll(/<(?:input|textarea|select)[^>]*name="([^"]+)"/g)].map((m) => m[1]).join(', ')}`
+				: `import answered ${asked.res.status}, confirm ${confirmed.res.status}, read ${info.res.status}; ${messagesOf(asked.body)} | ${messagesOf(confirmed.body)}; reasons: ${inlineErrors(asked.body, 600)}; posted ${changed.length} characters into a form with fields ${[...form.body.matchAll(/<(?:input|textarea|select)[^>]*name="([^"]+)"/g)].map((m) => m[1]).join(', ')}`
 		);
 	});
 
@@ -3814,6 +4286,36 @@ async function driveCapabilities(
 				'the update check fetched from the registry through the parked fetch'
 			);
 			return;
+		}
+		// the button on the status page carries the route's token and drains five projects per Batch step, so
+		// each request makes a handful of fetches; the report page above drains every project in one render
+		const link = /href="([^"]*\/admin\/reports\/updates\/check\?[^"]*)"/.exec(
+			(await site.page('/admin/reports/status', true)).body
+		)?.[1];
+		if (link) {
+			const start = await site.page(unescapeHtml(link), true);
+			await site.batch(start.res.headers.get('location'));
+			const report = await site.page('/admin/reports/updates', true);
+			got = {
+				report,
+				ok:
+					/Last checked/i.test(report.body) &&
+					!/Failed to get available update data|unable to fetch/i.test(report.body)
+			};
+			if (sensing)
+				addProbe({
+					batchCheckOk: got.ok,
+					batchStart: start.res.status,
+					httpAfterBatch: await httpStats(site)
+				});
+			if (got.ok) {
+				set(
+					'outbound http',
+					'parked',
+					'the update check run from its Check manually link in Batch steps fetched from the registry through the parked fetch; the report page alone, which drains every project in one render, did not'
+				);
+				return;
+			}
 		}
 		// a refused park falls back to the deferred queue, which the next drain answers
 		for (let i = 0; i < 6; i++) {
@@ -4070,7 +4572,7 @@ async function driveRepo(
 	const fixtureRows = rowsFor(corpus.rows, repo);
 	const rows = unknownRows(fixtureRows);
 	const set = (row: string, state: RowState, note?: string) => {
-		if (!fixtureRows.includes(row)) return;
+		if (!fixtureRows.includes(row) || !wants(row)) return;
 		const known = repo.notes?.[row];
 		const cause =
 			state === 'unsupported' && /answered 5\d\d/.test(note ?? '')
@@ -4107,7 +4609,7 @@ async function driveRepo(
 		migrated && !remote
 			? landDatabase(workerRoot, join(migrated.out, 'site.sqlite'), drangler)
 			: () => undefined;
-	let dev: DevServer = remote ? remoteServer(remote) : await boot();
+	let dev: DevServer = remote ? remoteServer(remote) : await boot(resumeStateDir);
 	if (sensorsOn()) beginSensors(join(workRoot, '..', 'logs', repo.id), () => dev.logFile);
 	const revive = async () => {
 		// a deployed object has no process to restart; the pause lets one the platform reset come back
@@ -4125,203 +4627,239 @@ async function driveRepo(
 		}
 	};
 	try {
-		if (anachron !== undefined) {
-			const sent = await deliverAnachron(dev.origin, 'pw-diagnostics', anachron);
-			console.log(`  anachron ${sent.ok ? `delivered rev ${sent.rev ?? '?'}` : 'failed'}`);
-			if (!sent.ok) return unsettled(fixtureRows, `anachron delivery failed: ${sent.error}`);
-		}
-		let migrationDone = false;
-		let lastMigrate = '';
-		for (let i = 0; i < 100 && !migrationDone; i++) {
-			const m = await fetch(new URL('/migrate?all=1', dev.origin));
-			const text = await m.text();
-			lastMigrate = `${m.status} ${text.slice(0, 300)}`;
-			migrationDone = (() => {
-				try {
-					return (JSON.parse(text) as { done?: boolean }).done === true;
-				} catch {
-					return false;
-				}
-			})();
-		}
-		// a database that is still replaying has no router yet, and the claim then fails far from the cause
-		if (!migrationDone && remote)
-			return unsettled(
-				fixtureRows,
-				`the database replay did not finish in 100 calls; the last answer was ${lastMigrate}`
-			);
-		// a migrated database names modules whose code is not delivered yet, and the claim boots a
-		// kernel over it (varbase: Class "ctools_views_config_..." does not exist), so the registry
-		// packages go in first; `/install` is reachable before the claim here because the lane runs
-		// with PW_DIAGNOSTICS
-		const migratedPlanned = migrated
-			? migrated.base
-				? migratedPlan(
-						join(workRoot, migrated.base.id),
-						migrated.out,
-						migrated.base,
-						anachron !== undefined
-					)
-				: migratedPlan(dir, migrated.out, repo, anachron !== undefined)
-			: null;
-		const preinstalled = migratedPlanned
-			? await installPackages(
-					Object.assign(new Local(dev.origin, ''), { onLost: revive }),
-					migratedPlanned
-				)
-			: undefined;
-		// the profile and custom code go in before the claim too: the claim boots Drupal, and a
-		// database naming profiles/herbie fails to parse a profile that is not there yet
-		const preuploaded = migratedPlanned
-			? await uploadCustom(new Local(dev.origin, ''), migratedPlanned, drangler, revive)
-			: undefined;
-		if (preuploaded) await revive();
-		if (preinstalled) await revive();
-		const pass = `corpus-${crypto.randomUUID()}`;
-		// a large migrated database is still replaying after the polls above, and the claim answers
-		// 503 until it is done; an empty token was then passed on silently and every upload refused
-		let claimStatus = 0;
-		let claimText = '';
-		let tally: ClaimTally = { holds: 0, lost: 0, restarts: 0 };
-		setSensorStep('claim');
-		for (;;) {
-			const claimStart = Date.now();
-			let answer: ClaimAnswer;
-			try {
-				const claim = await sensed(dev.origin, '', '/firstrun', { method: 'POST' }, () =>
-					fetch(new URL('/firstrun', dev.origin), {
-						method: 'POST',
-						headers: { 'content-type': 'application/json' },
-						body: JSON.stringify({
-							adminName: 'admin',
-							adminPass: pass,
-							siteName: `corpus ${repo.id}`
-						})
-					})
-				);
-				claimStatus = claim.status;
-				claimText = await claim.text();
-				answer = { status: claimStatus, text: claimText };
-				console.log(`  claim answered ${claimStatus} in ${Date.now() - claimStart} ms`);
-			} catch (error) {
-				answer = { error };
-				console.log(`  claim failed in ${Date.now() - claimStart} ms: ${String(error)}`);
-			}
-			const step = claimStep(tally, answer);
-			tally = step.tally;
-			if (step.action === 'rethrow') throw answer.error;
-			if (step.action === 'exhausted') throw new Error(step.note);
-			if (step.action === 'answered') break;
-			if (step.action === 'restart') {
-				await revive();
-				continue;
-			}
-			await new Promise((r) => setTimeout(r, step.action === 'hold' ? 2000 : 1000));
-		}
-		const owner = await claimOwner(dev.origin, claimStatus, claimText, pass);
-		if (owner === '') writeFileSync(join(tmpdir(), `cfw-claim-${repo.id}.json`), claimText);
-		if (owner === '')
-			throw new Error(
-				`/firstrun answered ${claimStatus} with no owner token: ${claimText.slice(0, 3000)}`
-			);
-		const site = new Local(dev.origin, owner);
-		site.onLost = revive;
 		const statsDir = join(workRoot, '..', 'logs', repo.id);
-
-		setSensorStep('install');
-		const delivered = migratedPlanned
-			? await deliverProject(
-					site,
-					migratedPlanned,
-					drangler,
-					revive,
-					preinstalled,
-					preuploaded,
-					migrated ? enabledExtensions(join(migrated.out, 'site.sqlite')) : undefined
-				)
-			: repo.install === 'project'
-				? await deliverProject(
-						site,
-						projectPlan(join(dir, repo.root ?? '.')),
-						drangler,
-						revive
-					)
-				: null;
 		const modules = repo.modules ?? [];
-		const modular =
-			repo.install === 'modify' && (!delivered || migrated?.base !== undefined)
-				? await deliverModules(
-						site,
-						dir,
-						modules,
-						drangler,
-						revive,
-						repo.requires,
-						repo.stability,
-						repo.force,
-						anachron
-					)
+		let site: Local;
+		let pass = '';
+		let owner = '';
+		let delivered: Awaited<ReturnType<typeof deliverProject>> | null = null;
+		let modular: Awaited<ReturnType<typeof deliverModules>> | null = null;
+		let loginNeeded = true;
+		if (resumeStateDir === undefined) {
+			if (anachron !== undefined) {
+				const sent = await deliverAnachron(dev.origin, 'pw-diagnostics', anachron);
+				console.log(
+					`  anachron ${sent.ok ? `delivered rev ${sent.rev ?? '?'}` : 'failed'}`
+				);
+				if (!sent.ok)
+					return unsettled(fixtureRows, `anachron delivery failed: ${sent.error}`);
+			}
+			let migrationDone = false;
+			let lastMigrate = '';
+			for (let i = 0; i < 100 && !migrationDone; i++) {
+				const m = await fetch(new URL('/migrate?all=1', dev.origin));
+				const text = await m.text();
+				lastMigrate = `${m.status} ${text.slice(0, 300)}`;
+				migrationDone = (() => {
+					try {
+						return (JSON.parse(text) as { done?: boolean }).done === true;
+					} catch {
+						return false;
+					}
+				})();
+			}
+			// a database that is still replaying has no router yet, and the claim then fails far from the cause
+			if (!migrationDone && remote)
+				return unsettled(
+					fixtureRows,
+					`the database replay did not finish in 100 calls; the last answer was ${lastMigrate}`
+				);
+			// a migrated database names modules whose code is not delivered yet, and the claim boots a
+			// kernel over it (varbase: Class "ctools_views_config_..." does not exist), so the registry
+			// packages go in first; `/install` is reachable before the claim here because the lane runs
+			// with PW_DIAGNOSTICS
+			const migratedPlanned = migrated
+				? migrated.base
+					? migratedPlan(
+							join(workRoot, migrated.base.id),
+							migrated.out,
+							migrated.base,
+							anachron !== undefined
+						)
+					: migratedPlan(dir, migrated.out, repo, anachron !== undefined)
 				: null;
-		// a Drupal 7 profile keeps its front-end libraries beside it, and the converted tree carries none
-		const d7Libraries =
-			modular && d7Tree !== undefined
-				? await uploadLibraries(
-						site,
-						libraryDirsFrom([d7Tree, join(nativeRoot(), repo.id, 'site')]),
-						drangler
+			const preinstalled = migratedPlanned
+				? await installPackages(
+						Object.assign(new Local(dev.origin, ''), { onLost: revive }),
+						migratedPlanned
 					)
 				: undefined;
-		if (modular && d7Libraries) modular.failures.push(...d7Libraries.failures);
-		const libraryText = d7Libraries?.note ? `; ${d7Libraries.note}` : '';
-		if (modular && modules.length > 0 && modular.enabled.length === 0) {
-			const why = modular.failures.join('; ');
-			for (const row of fixtureRows)
-				set(
-					row,
-					'unsupported',
-					row === 'install' ? why : `blocked by install: ${why.slice(0, 300)}`
+			// the profile and custom code go in before the claim too: the claim boots Drupal, and a
+			// database naming profiles/herbie fails to parse a profile that is not there yet
+			const preuploaded = migratedPlanned
+				? await uploadCustom(new Local(dev.origin, ''), migratedPlanned, drangler, revive)
+				: undefined;
+			if (preuploaded) await revive();
+			if (preinstalled) await revive();
+			pass = `corpus-${crypto.randomUUID()}`;
+			// a large migrated database is still replaying after the polls above, and the claim answers
+			// 503 until it is done; an empty token was then passed on silently and every upload refused
+			let claimStatus = 0;
+			let claimText = '';
+			let tally: ClaimTally = { holds: 0, lost: 0, restarts: 0 };
+			setSensorStep('claim');
+			for (;;) {
+				const claimStart = Date.now();
+				let answer: ClaimAnswer;
+				try {
+					const claim = await sensed(
+						dev.origin,
+						'',
+						'/firstrun',
+						{ method: 'POST' },
+						() =>
+							fetch(new URL('/firstrun', dev.origin), {
+								method: 'POST',
+								headers: { 'content-type': 'application/json' },
+								body: JSON.stringify({
+									adminName: 'admin',
+									adminPass: pass,
+									siteName: `corpus ${repo.id}`
+								})
+							})
+					);
+					claimStatus = claim.status;
+					claimText = await claim.text();
+					answer = { status: claimStatus, text: claimText };
+					console.log(`  claim answered ${claimStatus} in ${Date.now() - claimStart} ms`);
+				} catch (error) {
+					answer = { error };
+					console.log(
+						`  claim failed in ${Date.now() - claimStart} ms: ${String(error)}`
+					);
+				}
+				const step = claimStep(tally, answer);
+				tally = step.tally;
+				if (step.action === 'rethrow') throw answer.error;
+				if (step.action === 'exhausted') throw new Error(step.note);
+				if (step.action === 'answered') break;
+				if (step.action === 'restart') {
+					await revive();
+					continue;
+				}
+				await new Promise((r) => setTimeout(r, step.action === 'hold' ? 2000 : 1000));
+			}
+			owner = await claimOwner(dev.origin, claimStatus, claimText, pass);
+			if (owner === '') writeFileSync(join(tmpdir(), `cfw-claim-${repo.id}.json`), claimText);
+			if (owner === '')
+				throw new Error(
+					`/firstrun answered ${claimStatus} with no owner token: ${claimText.slice(0, 3000)}`
 				);
-			return rows;
-		}
-		if (delivered && migrated) {
-			set(
-				'install',
-				delivered.state,
-				`${delivered.note}; migrated: native install, database landed through migrate install, profile and custom code uploaded`
-			);
-		} else if (delivered) {
-			set('install', delivered.state, delivered.note);
-			// a project that enables nothing still boots a container; the renders below score it
-			if (delivered.wanted > 0)
-				set(
-					'container build',
-					delivered.enabled > 0 ? 'inline' : 'unsupported',
-					delivered.enabled > 0
-						? 'the container was rebuilt by the enables'
-						: 'no module enabled'
-				);
-		} else if (modular) {
-			const { failures, enabled } = modular;
-			if (failures.length === 0)
-				set('install', 'inline', libraryText ? libraryText.slice(2) : undefined);
-			else if (enabled.length === modules.length)
-				set(
-					'install',
-					'inline',
-					`all ${modules.length} modules enabled; the registry reported ${failures.join('; ')}${libraryText}`
-				);
-			else
-				set(
-					'install',
-					'unsupported',
-					`${failures.join('; ')}; ${enabled.length} of ${modules.length} modules enabled${libraryText}`
-				);
-			set('container build', 'inline', 'the container was rebuilt by the enable');
-		} else {
-			set('install', 'inline');
-		}
+			site = new Local(dev.origin, owner);
+			site.onLost = revive;
 
-		await captureStats(site, statsDir, 'install');
+			setSensorStep('install');
+			delivered = migratedPlanned
+				? await deliverProject(
+						site,
+						migratedPlanned,
+						drangler,
+						revive,
+						preinstalled,
+						preuploaded,
+						migrated ? enabledExtensions(join(migrated.out, 'site.sqlite')) : undefined
+					)
+				: repo.install === 'project'
+					? await deliverProject(
+							site,
+							projectPlan(join(dir, repo.root ?? '.')),
+							drangler,
+							revive
+						)
+					: null;
+			modular =
+				repo.install === 'modify' && (!delivered || migrated?.base !== undefined)
+					? await deliverModules(
+							site,
+							dir,
+							modules,
+							drangler,
+							revive,
+							repo.requires,
+							repo.stability,
+							repo.force,
+							anachron
+						)
+					: null;
+			// a Drupal 7 profile keeps its front-end libraries beside it, and the converted tree carries none
+			const d7Libraries =
+				modular && d7Tree !== undefined
+					? await uploadLibraries(
+							site,
+							libraryDirsFrom([d7Tree, join(nativeRoot(), repo.id, 'site')]),
+							drangler
+						)
+					: undefined;
+			if (modular && d7Libraries) modular.failures.push(...d7Libraries.failures);
+			const libraryText = d7Libraries?.note ? `; ${d7Libraries.note}` : '';
+			if (modular && modules.length > 0 && modular.enabled.length === 0) {
+				const why = modular.failures.join('; ');
+				for (const row of fixtureRows)
+					set(
+						row,
+						'unsupported',
+						row === 'install' ? why : `blocked by install: ${why.slice(0, 300)}`
+					);
+				return rows;
+			}
+			if (delivered && migrated) {
+				set(
+					'install',
+					delivered.state,
+					`${delivered.note}; migrated: native install, database landed through migrate install, profile and custom code uploaded`
+				);
+			} else if (delivered) {
+				set('install', delivered.state, delivered.note);
+				// a project that enables nothing still boots a container; the renders below score it
+				if (delivered.wanted > 0)
+					set(
+						'container build',
+						delivered.enabled > 0 ? 'inline' : 'unsupported',
+						delivered.enabled > 0
+							? 'the container was rebuilt by the enables'
+							: 'no module enabled'
+					);
+			} else if (modular) {
+				const { failures, enabled } = modular;
+				if (failures.length === 0)
+					set('install', 'inline', libraryText ? libraryText.slice(2) : undefined);
+				else if (enabled.length === modules.length)
+					set(
+						'install',
+						'inline',
+						`all ${modules.length} modules enabled; the registry reported ${failures.join('; ')}${libraryText}`
+					);
+				else
+					set(
+						'install',
+						'unsupported',
+						`${failures.join('; ')}; ${enabled.length} of ${modules.length} modules enabled${libraryText}`
+					);
+				set('container build', 'inline', 'the container was rebuilt by the enable');
+			} else {
+				set('install', 'inline');
+			}
+
+			await captureStats(site, statsDir, 'install');
+		} else {
+			const session = remote
+				? deployedResumeSession(resumeStateDir, remote, repo.id, process.env)
+				: readLaneSession(resumeStateDir, repo.id);
+			owner = session.owner;
+			pass = session.pass;
+			site = new Local(dev.origin, owner);
+			site.onLost = revive;
+			site.cookie = session.cookie;
+			loginNeeded = session.cookie === '';
+			const probe = await site.owned('/serve-stats');
+			if (probe.status !== 200)
+				throw new Error(
+					`the resumed site rejected its owner token (answered ${probe.status}); ${sessionCommand(repo.id, remote)}`
+				);
+		}
+		const enabledModules = modular?.enabled ?? modules;
+		const moduleShaped =
+			modular !== null || (resumeStateDir !== undefined && modules.length > 0);
 		let anon = await site.page('/');
 		// a site whose front page is for signed-in users (farmOS) refuses anonymous visitors on
 		// purpose; its login page is the anonymous render then
@@ -4361,27 +4899,39 @@ async function driveRepo(
 			set('container build', cell.state, cell.note);
 		}
 
-		const form = await site.page('/user/login');
-		const login = await site.post('/user/login', {
-			// scoped to the login form: a page that also carries another form's build id breaks the post
-			...hiddenFields(formHtml(form.body, 'user_login_form') ?? form.body),
-			name: 'admin',
-			pass,
-			op: 'Log in'
-		});
-		site.cookie = sessionFrom(login.res.headers.getSetCookie()) ?? '';
-		// rigs still pass the older CODEX_ACCESS_FILE name
-		const accessFile = process.env.ACCESS_FILE ?? process.env.CODEX_ACCESS_FILE;
-		if (accessFile)
-			writeFileSync(accessFile, accessFileBody(owner, pass, site.cookie), { mode: 0o600 });
-		// every authenticated row fails after a login that set no session, so say why once
-		const noSession =
-			site.cookie === ''
-				? `the login answered ${login.res.status} with no session cookie; ${messagesOf(login.body)}`
-				: undefined;
+		let noSession: string | undefined;
+		if (loginNeeded) {
+			const form = await site.page('/user/login');
+			const login = await site.post('/user/login', {
+				// scoped to the login form: a page that also carries another form's build id breaks the post
+				...hiddenFields(formHtml(form.body, 'user_login_form') ?? form.body),
+				name: 'admin',
+				pass,
+				op: 'Log in'
+			});
+			site.cookie = sessionFrom(login.res.headers.getSetCookie()) ?? '';
+			if (process.argv.includes('--keep'))
+				console.log(
+					`  lane session written to ${writeLaneSession(
+						remote ? join(workRoot, 'sessions', repo.id) : dev.stateDir,
+						{ owner, pass, cookie: site.cookie, ...(remote ? { origin: remote } : {}) }
+					)}`
+				);
+			// rigs still pass the older CODEX_ACCESS_FILE name
+			const accessFile = process.env.ACCESS_FILE ?? process.env.CODEX_ACCESS_FILE;
+			if (accessFile)
+				writeFileSync(accessFile, accessFileBody(owner, pass, site.cookie), {
+					mode: 0o600
+				});
+			// every authenticated row fails after a login that set no session, so say why once
+			noSession =
+				site.cookie === ''
+					? `the login answered ${login.res.status} with no session cookie; ${messagesOf(login.body)}`
+					: undefined;
+		}
 		const gate = await acceptInterstitial(site);
 		const admin = await site.reach('/admin/modules', true);
-		const listed = (modular ? modular.enabled : modules).every((m) =>
+		const listed = enabledModules.every((m) =>
 			admin.body.includes(`edit-modules-${m.replace(/_/g, '-')}-enable`)
 		);
 		const reached = admin.res.status === 200 && listed;
@@ -4403,70 +4953,74 @@ async function driveRepo(
 		);
 
 		if (modular) await revive();
-		const listing = await site.page('/node/add', true);
-		const type =
-			contentTypeFrom(listing.body) ??
-			/\/node\/add\/([a-z0-9_]+)/.exec(listing.res.headers.get('location') ?? '')?.[1] ??
-			'page';
-		const add = await site.page(`/node/add/${type}`, true);
-		const nodeForm = formHtml(add.body, `node_${type}_form`) ?? add.body;
-		const created = await site.post(`/node/add/${type}`, {
-			...formValues(nodeForm),
-			...hiddenFields(add.body),
-			...requiredText(add.body),
-			'title[0][value]': 'corpus',
-			'body[0][value]': 'corpus',
-			op: 'Save'
-		});
-		// a save redirects wherever the site sends it (Open Y's activity goes to its listing), so a
-		// redirect that names no node is followed up by finding the node the form just created
-		const nid =
-			/\/node\/(\d+)/.exec(created.res.headers.get('location') ?? '')?.[1] ??
-			([302, 303].includes(created.res.status)
-				? await newestNode(site, type, 'corpus')
-				: undefined);
-		if (nid) {
-			const del = await site.page(`/node/${nid}/delete`, true);
-			const gone = await site.post(`/node/${nid}/delete`, {
-				...hiddenFields(del.body),
-				op: 'Delete'
+		if (wants('entity crud')) {
+			const listing = await site.page('/node/add', true);
+			const type =
+				contentTypeFrom(listing.body) ??
+				/\/node\/add\/([a-z0-9_]+)/.exec(listing.res.headers.get('location') ?? '')?.[1] ??
+				'page';
+			const add = await site.page(`/node/add/${type}`, true);
+			const nodeForm = formHtml(add.body, `node_${type}_form`) ?? add.body;
+			const created = await site.post(`/node/add/${type}`, {
+				...formValues(nodeForm),
+				...hiddenFields(add.body),
+				...requiredText(add.body),
+				'title[0][value]': 'corpus',
+				'body[0][value]': 'corpus',
+				op: 'Save'
 			});
+			// a save redirects wherever the site sends it (Open Y's activity goes to its listing), so a
+			// redirect that names no node is followed up by finding the node the form just created
+			const nid =
+				/\/node\/(\d+)/.exec(created.res.headers.get('location') ?? '')?.[1] ??
+				([302, 303].includes(created.res.status)
+					? await newestNode(site, type, 'corpus')
+					: undefined);
+			if (nid) {
+				const del = await site.page(`/node/${nid}/delete`, true);
+				const gone = await site.post(`/node/${nid}/delete`, {
+					...hiddenFields(del.body),
+					op: 'Delete'
+				});
+				set(
+					'entity crud',
+					[302, 303].includes(gone.res.status) ? 'inline' : 'unsupported',
+					gone.res.status === 303 || gone.res.status === 302
+						? undefined
+						: `delete answered ${gone.res.status}`
+				);
+			} else if (contentTypeFrom(listing.body) === null && created.res.status === 404) {
+				// a site with no content type at all (open intranet) is scored on a taxonomy term
+				const term = await termCrud(site);
+				set('entity crud', term.ok ? 'inline' : 'unsupported', term.note);
+			} else {
+				set(
+					'entity crud',
+					'unsupported',
+					`node create (${type}) answered ${created.res.status}${created.res.status === 200 ? `: ${messagesOf(created.body)}` : ''}`
+				);
+			}
+		}
+		if (wants('form submit')) {
+			const settings = await site.page('/admin/config/system/site-information', true);
+			const saved = await site.post('/admin/config/system/site-information', {
+				...textFields(settings.body),
+				...hiddenFields(settings.body),
+				site_slogan: 'corpus',
+				op: 'Save configuration'
+			});
+			const submitted =
+				[200, 302, 303].includes(saved.res.status) && !ERROR_PAGE.test(saved.body);
 			set(
-				'entity crud',
-				[302, 303].includes(gone.res.status) ? 'inline' : 'unsupported',
-				gone.res.status === 303 || gone.res.status === 302
+				'form submit',
+				submitted ? 'inline' : 'unsupported',
+				submitted
 					? undefined
-					: `delete answered ${gone.res.status}`
-			);
-		} else if (contentTypeFrom(listing.body) === null && created.res.status === 404) {
-			// a site with no content type at all (open intranet) is scored on a taxonomy term
-			const term = await termCrud(site);
-			set('entity crud', term.ok ? 'inline' : 'unsupported', term.note);
-		} else {
-			set(
-				'entity crud',
-				'unsupported',
-				`node create (${type}) answered ${created.res.status}${created.res.status === 200 ? `: ${messagesOf(created.body)}` : ''}`
+					: [`the site information save answered ${saved.res.status}`, noSession]
+							.filter(Boolean)
+							.join('; ')
 			);
 		}
-		const settings = await site.page('/admin/config/system/site-information', true);
-		const saved = await site.post('/admin/config/system/site-information', {
-			...textFields(settings.body),
-			...hiddenFields(settings.body),
-			site_slogan: 'corpus',
-			op: 'Save configuration'
-		});
-		const submitted =
-			[200, 302, 303].includes(saved.res.status) && !ERROR_PAGE.test(saved.body);
-		set(
-			'form submit',
-			submitted ? 'inline' : 'unsupported',
-			submitted
-				? undefined
-				: [`the site information save answered ${saved.res.status}`, noSession]
-						.filter(Boolean)
-						.join('; ')
-		);
 
 		setSensorStep('capabilities');
 		if (modular) await revive();
@@ -4474,55 +5028,58 @@ async function driveRepo(
 		await captureStats(site, statsDir, 'capabilities');
 		setSensorStep('module-workflow');
 
-		const own = repo.checks ?? [];
-		const derived = own.length === 0 && modular ? derivedChecks(dir, modular.enabled) : [];
-		const checks =
-			own.length > 0
-				? own
-				: derived.length > 0
-					? derived
-					: ['/admin/reports/status', '/admin/config'];
-		if (modular && own.length === 0 && derived.length === 0) {
-			const cell = rowAfterEnables(
-				anonOk,
-				anon.res.status,
-				`${modular.enabled.join(', ')} enabled and listed; the modules declare no static routes`,
-				`${modular.enabled.join(', ')} enabled, but the site`
-			);
-			set('module workflow', cell.state, cell.note);
-		} else {
-			const failed: string[] = [];
-			const blocked: string[] = [];
-			for (const path of checks) {
-				const got = await site.reach(path, true);
-				const appAnswer =
-					derived.length > 0 &&
-					got.res.status === 404 &&
-					/json/.test(got.res.headers.get('content-type') ?? '');
-				const accepted =
-					derived.length > 0
-						? [200, 302, 303, 403].includes(got.res.status)
-						: got.res.status === 200;
-				if ((!accepted && !appAnswer) || ERROR_PAGE.test(got.body)) {
-					const line = `${path} answered ${got.res.status}${ERROR_PAGE.test(got.body) ? `: ${excerpt(got.body, ERROR_PAGE)}` : ''}`;
-					failed.push(
-						got.via.length > 0
-							? `${line} after redirects to ${got.via.join(' then ')}`
-							: line
-					);
-				} else if (walled !== null && got.via[got.via.length - 1] === walled) {
-					blocked.push(`${path} was redirected to ${got.via.join(' then ')}`);
+		if (wants('module workflow')) {
+			const own = repo.checks ?? [];
+			const derived =
+				own.length === 0 && moduleShaped ? derivedChecks(dir, enabledModules) : [];
+			const checks =
+				own.length > 0
+					? own
+					: derived.length > 0
+						? derived
+						: ['/admin/reports/status', '/admin/config'];
+			if (moduleShaped && own.length === 0 && derived.length === 0) {
+				const cell = rowAfterEnables(
+					anonOk,
+					anon.res.status,
+					`${enabledModules.join(', ')} enabled and listed; the modules declare no static routes`,
+					`${enabledModules.join(', ')} enabled, but the site`
+				);
+				set('module workflow', cell.state, cell.note);
+			} else {
+				const failed: string[] = [];
+				const blocked: string[] = [];
+				for (const path of checks) {
+					const got = await site.reach(path, true);
+					const appAnswer =
+						derived.length > 0 &&
+						got.res.status === 404 &&
+						/json/.test(got.res.headers.get('content-type') ?? '');
+					const accepted =
+						derived.length > 0
+							? [200, 302, 303, 403].includes(got.res.status)
+							: got.res.status === 200;
+					if ((!accepted && !appAnswer) || ERROR_PAGE.test(got.body)) {
+						const line = `${path} answered ${got.res.status}${ERROR_PAGE.test(got.body) ? `: ${excerpt(got.body, ERROR_PAGE)}` : ''}`;
+						failed.push(
+							got.via.length > 0
+								? `${line} after redirects to ${got.via.join(' then ')}`
+								: line
+						);
+					} else if (walled !== null && got.via[got.via.length - 1] === walled) {
+						blocked.push(`${path} was redirected to ${got.via.join(' then ')}`);
+					}
 				}
+				set(
+					'module workflow',
+					failed.length > 0 ? 'unsupported' : blocked.length > 0 ? 'unknown' : 'inline',
+					failed.length > 0
+						? failed.join('; ')
+						: blocked.length > 0
+							? `${blocked.join('; ')}; the probe never reached the page`
+							: `${derived.length > 0 ? 'routes from its routing file: ' : ''}${checks.join(', ')}`
+				);
 			}
-			set(
-				'module workflow',
-				failed.length > 0 ? 'unsupported' : blocked.length > 0 ? 'unknown' : 'inline',
-				failed.length > 0
-					? failed.join('; ')
-					: blocked.length > 0
-						? `${blocked.join('; ')}; the probe never reached the page`
-						: `${derived.length > 0 ? 'routes from its routing file: ' : ''}${checks.join(', ')}`
-			);
 		}
 
 		await captureStats(site, statsDir, 'module-workflow');
@@ -4576,7 +5133,7 @@ async function driveRepo(
 			copyFileSync(dev.logFile, join(logs, `wrangler-${repo.id}.log`));
 		}
 		restoreDb();
-		if (!remote && !process.argv.includes('--keep'))
+		if (!remote && resumeStateDir === undefined && !process.argv.includes('--keep'))
 			rmSync(dev.stateDir, { recursive: true, force: true });
 	}
 }
@@ -4600,6 +5157,26 @@ async function main(): Promise<void> {
 	checkNotVerifiable(corpus);
 	const anachron = anachronDir(args, process.env, root);
 	forceInstalls = anachron !== undefined;
+	const lane = lanePlan(args, process.env);
+	if (lane.rowsFor !== undefined) {
+		const radius = blastRadius(changedPaths(lane.rowsFor, root), corpus.rows);
+		if (radius.size === 0) console.log('no corpus row is affected by these paths');
+		for (const [row, hit] of radius) console.log(`${row}: ${hit.join(', ')}`);
+		if (radius.size > 0)
+			console.log(
+				`--rows='${withPrerequisites([...radius.keys()], corpus.rows).rows.join(',')}'`
+			);
+		return;
+	}
+	const rowsRequested = parseRows(lane.rows, corpus.rows);
+	const partial = rowsRequested !== undefined && rowsRequested.length < corpus.rows.length;
+	resumeStateDir = lane.resume;
+	if (resumeStateDir !== undefined) {
+		if (lane.repos?.length !== 1)
+			throw new Error('--resume restores one site, so it needs exactly one --repo=<id>');
+		if (rowsRequested === undefined)
+			throw new Error('--resume needs --rows; a full run installs the site again');
+	}
 	const overrides =
 		anachron === undefined
 			? {}
@@ -4611,6 +5188,30 @@ async function main(): Promise<void> {
 			? (JSON.parse(readFileSync(jsonPath, 'utf8')) as Compatibility)
 			: { rows: corpus.rows, repos: {} };
 
+	const partialRows: Record<string, readonly string[]> = {};
+	if (partial)
+		for (const entry of corpus.repos) {
+			if (only && !only.includes(entry.id)) continue;
+			const refusal = args.includes('--deployed')
+				? deployedPartialRefusal(
+						current().repos[entry.id],
+						entry.id,
+						entry.sha,
+						lane.plan,
+						jsonPath
+					)
+				: current().repos[entry.id] === undefined
+					? `no earlier record of ${entry.id} in ${jsonPath}; run the full lane once first`
+					: undefined;
+			if (refusal !== undefined) throw new Error(refusal);
+		}
+	if (resumeStateDir !== undefined && args.includes('--deployed'))
+		deployedResumeSession(
+			resumeStateDir,
+			deployedOrigin(args, process.env) ?? '',
+			lane.repos?.[0] ?? '',
+			process.env
+		);
 	const ran: Record<string, RepoResult> = {};
 	if (!args.includes('--render-only')) {
 		const work = process.env.CORPUS_DIR ?? join(root, '.corpus');
@@ -4631,6 +5232,21 @@ async function main(): Promise<void> {
 				date: new Date().toISOString().slice(0, 10)
 			};
 			waitForTimingLock();
+			if (rowsRequested !== undefined) {
+				const picked = planRows(
+					rowsRequested,
+					rowsFor(corpus.rows, repo),
+					resumeStateDir !== undefined
+				);
+				rowSelection = new Set(picked.rows);
+				partialRows[repo.id] = picked.rows;
+				if (picked.added.length > 0)
+					console.log(
+						`${repo.id}: also driving ${picked.added.join(', ')}, which the rows need`
+					);
+				if (picked.held.length > 0)
+					console.log(`${repo.id}: keeping ${picked.held.join(', ')} from the kept site`);
+			}
 			const upgrade = refusalFor(repo, { anachron: anachron !== undefined });
 			if (upgrade !== null) {
 				ran[repo.id] = { ...base, rows: unsettled(rowsFor(corpus.rows, repo), upgrade) };
@@ -4646,6 +5262,13 @@ async function main(): Promise<void> {
 				};
 				continue;
 			}
+			if (
+				resumeStateDir !== undefined &&
+				(repo.base !== undefined || repo.install === D7_INSTALL)
+			)
+				throw new Error(
+					`${repo.id} installs through a distribution, which --resume cannot restore`
+				);
 			let migrated: { out: string; base?: RepoEntry } | undefined;
 			let nativeNote: string | undefined;
 			let drive = repo;
@@ -4670,6 +5293,10 @@ async function main(): Promise<void> {
 				clone(repo, dir);
 				const plan = await withRegistryProfile(projectPlan(join(dir, repo.root ?? '.')));
 				if (installPath(repo.install, plan) === 'migration') {
+					if (resumeStateDir !== undefined)
+						throw new Error(
+							`${repo.id} installs through a migration, which --resume cannot restore`
+						);
 					const native = nativeInstall(
 						repo,
 						join(dir, repo.root ?? '.'),
@@ -4794,8 +5421,25 @@ async function main(): Promise<void> {
 	}
 	const merged = withExemptions(
 		args.includes('--deployed')
-			? recordDeployed(current(), corpus.rows, deployedRuns)
-			: mergeResults(current(), corpus.rows, ran),
+			? recordDeployed(
+					current(),
+					corpus.rows,
+					partial
+						? mergeDeployedRuns(
+								current(),
+								deployedRuns,
+								partialRows,
+								new Date().toISOString()
+							)
+						: deployedRuns
+				)
+			: mergeResults(
+					current(),
+					corpus.rows,
+					partial
+						? mergePartialRuns(current(), ran, partialRows, new Date().toISOString())
+						: ran
+				),
 		corpus.repos
 	);
 	writeFileSync(jsonPath, `${JSON.stringify(merged, null, '\t')}\n`);

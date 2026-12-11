@@ -17,12 +17,14 @@ import {
 	type Standing
 } from '../../scripts/e2e/certification';
 import {
+	certifyLaneArgs,
 	certName,
 	cpuLimitProblem,
 	isRecord,
 	meterReading,
 	nativeFixtureOf,
 	ownedBy,
+	reachedDeployed,
 	selectDay,
 	triggerOf,
 	unreached
@@ -1138,5 +1140,38 @@ describe('the failure comment', () => {
 		expect(failuresOf([limited, diagnostic, plain], corpus)).toEqual([
 			{ fixture: 'alpha', plan: 'free', rows: ['file rw'] }
 		]);
+	});
+});
+
+describe('certification takes only a full deployed block', () => {
+	const sha = 'a'.repeat(40);
+
+	it('counts a deployed block as reached only when it is at the pin and was not a partial run', () => {
+		expect(reachedDeployed({ sha }, sha)).toBe(true);
+		expect(reachedDeployed({ sha, partial: { from: sha } }, sha)).toBe(false);
+		expect(reachedDeployed({ sha: 'b'.repeat(40) }, sha)).toBe(false);
+		expect(reachedDeployed(undefined, sha)).toBe(false);
+	});
+
+	it('runs the deployed lane with the full-run arguments only, and refuses --rows or --resume', () => {
+		expect(certifyLaneArgs('alpha', 'free', [])).toEqual([
+			'scripts/e2e/corpus/lane.ts',
+			'--deployed',
+			'--plan=free',
+			'--repo=alpha'
+		]);
+		expect(certifyLaneArgs('alpha', 'paid', ['--anachron'])).toEqual([
+			'scripts/e2e/corpus/lane.ts',
+			'--deployed',
+			'--plan=paid',
+			'--repo=alpha',
+			'--anachron'
+		]);
+		expect(() => certifyLaneArgs('alpha', 'free', ['--rows=update'])).toThrow(
+			'certification runs the full lane only'
+		);
+		expect(() => certifyLaneArgs('alpha', 'free', ['--resume=/x'])).toThrow(
+			'certification runs the full lane only'
+		);
 	});
 });

@@ -44,6 +44,11 @@ describe('isHeavyRoute', () => {
 		expect(isHeavyRoute(ON, 'post', `${PERFORMANCE}?destination=/admin`)).toBe(true);
 	});
 
+	it('takes the cron run post on the cron page', () => {
+		expect(isHeavyRoute(ON, 'POST', '/admin/config/system/cron')).toBe(true);
+		expect(isHeavyRoute(ON, 'GET', '/admin/config/system/cron')).toBe(false);
+	});
+
 	it('leaves a read of that page and every other route alone', () => {
 		expect(isHeavyRoute(ON, 'GET', PERFORMANCE)).toBe(false);
 		expect(isHeavyRoute(ON, 'POST', '/user/login')).toBe(false);

@@ -206,19 +206,31 @@ export function worstParkedCommitBytes(budget: number): number {
 	return budget + CUT_ALLOWANCE_BYTES;
 }
 
+/** how many times the raw ceiling the pages a slice WRITES (a page evicted again counts again) may reach; an assumed backstop for a thrash that no commit carries */
+export const THRASH_WRITES_FACTOR = 16;
+
 /**
  * N4 with N15: an attempt overruns when its stored bytes pass twice the per-commit budget, or, as a
- * backstop for incompressible pages, when its raw pages pass the raw ceiling (four times it while the
- * codec is shrinking pages). A raw-only ceiling would stop a compressing slice before its byte budget.
+ * backstop for incompressible pages, when the distinct raw pages it holds pass the raw ceiling (four
+ * times it while the codec is shrinking pages). A raw-only ceiling would stop a compressing slice before
+ * its byte budget. A commit carries each page once, so the page backstop counts distinct pages; a
+ * slice that thrashes its frames (varbase's update report evicted 8,195 pages for 2,100 distinct ones)
+ * is stopped only past {@link THRASH_WRITES_FACTOR} times the ceiling in page writes.
  */
 export function overrunReached(
 	storedBytes: number,
-	rawPages: number,
+	distinctPages: number,
 	commitBudget: number,
 	rawCeilingPages: number,
-	compressing: boolean
+	compressing: boolean,
+	pageWrites: number = distinctPages
 ): boolean {
-	return storedBytes > 2 * commitBudget || rawPages > rawCeilingPages * (compressing ? 4 : 1);
+	const ceiling = rawCeilingPages * (compressing ? 4 : 1);
+	return (
+		storedBytes > 2 * commitBudget ||
+		distinctPages > ceiling ||
+		pageWrites > ceiling * THRASH_WRITES_FACTOR
+	);
 }
 
 /**

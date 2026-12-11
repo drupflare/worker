@@ -605,7 +605,13 @@ export async function runContinued(
 			'the checkpoint is paged and this bundle carries no paged interpreter'
 		);
 	const stream = streamCutOn(site.env, step.cont);
-	const space = stream && spaceCutOn(site.env, step.cont);
+	const space =
+		stream &&
+		spaceCutOn(
+			site.env,
+			step.cont,
+			Boolean((site.fragment as unknown as { space?: unknown } | undefined)?.space)
+		);
 	if (stream && !step.cont) clearStream(site);
 	await prewarmPaged(site, step.paged, site.elasticArm);
 	const session = startPaged(site, step.paged, undefined, {
@@ -805,10 +811,11 @@ async function runSliceBody(
 			if (
 				overrunReached(
 					epochStore.bytesStored,
-					n,
+					epochStore.distinctWritten,
 					commitBudget,
 					ceiling,
-					epochStore.bytesRaw > epochStore.bytesStored
+					epochStore.bytesRaw > epochStore.bytesStored,
+					n
 				)
 			) {
 				// N3: what was running, so the next attempt can say; written before the throw, kept by its commit

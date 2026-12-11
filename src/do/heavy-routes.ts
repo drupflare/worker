@@ -5,8 +5,14 @@ import { GrowthRefused } from './growth/cap';
 import { loadedWeightsOf, plannerOn, routeClassOf } from './growth/weights';
 import { elasticTrigger } from './stepper';
 
-/** form posts that rebuild the whole site in one request; the cache clear on the performance page */
-const HEAVY_POSTS: readonly string[] = ['/admin/config/development/performance'];
+/**
+ * form posts that outgrow the flat run in one request: the cache clear on the performance page and
+ * the cron run on the cron page, which a refused flat POST cannot repeat (varbase: 503 out of memory)
+ */
+const HEAVY_POSTS: readonly string[] = [
+	'/admin/config/development/performance',
+	'/admin/config/system/cron'
+];
 
 /** whether `KEEL_HEAVY_ROUTES=1` sends known heavy routes to the paged interpreter first */
 export function heavyRoutesOn(env: SiteEnv | undefined): boolean {

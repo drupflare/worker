@@ -53,6 +53,12 @@ describe('the overrun with the codec on', () => {
 		expect(overrunReached(64 * 1_048_576, 2_560, budget, 2_048, true)).toBe(false);
 		expect(overrunReached(129 * 1_048_576, 2_560, budget, 2_048, true)).toBe(true);
 		expect(overrunReached(10 * 1_048_576, 2_049, budget, 2_048, false)).toBe(true);
+		// a thrash: 8,195 page writes for 2,112 distinct pages is not an overrun while compressing, and 16x the ceiling in writes is
+		expect(overrunReached(20 * 1_048_576, 2_112, budget, 2_048, true, 8_195)).toBe(false);
+		expect(overrunReached(20 * 1_048_576, 2_112, budget, 2_048, true, 2_048 * 4 * 16 + 1)).toBe(
+			true
+		);
+		expect(overrunReached(20 * 1_048_576, 8_193, budget, 2_048, true, 8_193)).toBe(true);
 	});
 });
 

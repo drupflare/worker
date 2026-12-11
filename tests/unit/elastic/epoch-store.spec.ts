@@ -138,6 +138,35 @@ describe('EpochPageStore', () => {
 			expect(out).toEqual(zero());
 		}));
 
+	it('counts a page flushed again in the same epoch once, at its latest stored size', () =>
+		withSql((sql) => {
+			const codec = deflatePageCodec();
+			const text = Uint8Array.from({ length: PAGE }, (_, i) => (i % 97 === 0 ? i : 65) & 255);
+			let x = 2463534242;
+			const noise = Uint8Array.from(
+				{ length: PAGE },
+				() => ((x ^= x << 13), (x ^= x >>> 17), (x ^= x << 5), x) & 255
+			);
+			const store = new EpochPageStore(sql, 'rewrite', {
+				poolBytes: 0,
+				committedEpoch: 0,
+				codec
+			});
+			store.write(0, noise);
+			store.flush();
+			const first = store.bytesStored;
+			expect(first).toBeGreaterThan(PAGE / 2);
+			store.write(0, text);
+			store.flush();
+			expect(store.pagesWritten).toBe(2);
+			expect(store.bytesRaw).toBe(PAGE);
+			expect(store.bytesStored).toBeLessThan(first);
+			expect(store.bytesStored).toBeLessThan(4_000);
+			store.write(0, noise);
+			store.flush();
+			expect(store.bytesStored).toBe(first);
+		}));
+
 	it('round-trips deflated pages through a real row, counts stored bytes, and reads raw rows back', () =>
 		withSql((sql) => {
 			const codec = deflatePageCodec();
@@ -308,6 +337,47 @@ describe('EpochRootStore', () => {
 				"UPDATE cfw_pg_root SET payload = replace(payload, 'cursor-1', 'cursor-2') WHERE op = 'op'"
 			);
 			expect(() => roots.read()).toThrow('paged root MAC mismatch');
+		}));
+
+	it('refuses a root too large for one row with a named error, and stores nothing', () =>
+		withSql((sql) => {
+			const sealed = memorySealed();
+			const roots = new EpochRootStore(sql, 'op', epochRootKey(sql, sealed), sealed);
+			const big = { ...root(1), hashes: 'A'.repeat(2_200_000) };
+			expect(() => roots.stage(big)).toThrow('over the 2199995-byte record limit');
+			expect(roots.read()).toBeUndefined();
+		}));
+
+	it('stores a root for a 3072 MiB heap at 49,152 pages, and reads it back', () =>
+		withSql((sql) => {
+			const sealed = memorySealed();
+			const roots = new EpochRootStore(sql, 'op', epochRootKey(sql, sealed), sealed);
+			const pages = 49_152;
+			const big: EpochRoot = {
+				...root(1),
+				logicalBytes: pages * PAGE,
+				kind: 'space',
+				hashes: Buffer.alloc(pages * 32, 7).toString('base64'),
+				last: Buffer.alloc(pages, 1).toString('base64')
+			};
+			roots.stage(big);
+			expect(roots.read()).toEqual(big);
+		}));
+
+	it('refuses a root for 50,000 pages with the named error, and stores nothing', () =>
+		withSql((sql) => {
+			const sealed = memorySealed();
+			const roots = new EpochRootStore(sql, 'op', epochRootKey(sql, sealed), sealed);
+			const pages = 50_000;
+			const big: EpochRoot = {
+				...root(1),
+				logicalBytes: pages * PAGE,
+				kind: 'space',
+				hashes: Buffer.alloc(pages * 32, 7).toString('base64'),
+				last: Buffer.alloc(pages, 1).toString('base64')
+			};
+			expect(() => roots.stage(big)).toThrow('over the 2199995-byte record limit');
+			expect(roots.read()).toBeUndefined();
 		}));
 
 	it('refuses an older valid root row copied back over the current one', () =>

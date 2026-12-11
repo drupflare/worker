@@ -130,10 +130,16 @@ export class EpochPageStore implements PageStore {
 		return this.written.size;
 	}
 
-	/** N15: bytes the rows hold after the codec, for the per-commit budget */
+	/**
+	 * N15: bytes the rows hold after the codec, for the per-commit budget. A page flushed again in the
+	 * same epoch replaces its earlier copy in the row, so the commit holds the latest copy only and
+	 * that is what counts (a slice that thrashes its frames was counted up to 3.7x its commit).
+	 */
 	bytesStored = 0;
-	/** N15: the raw page bytes those rows stand for */
+	/** N15: the raw page bytes those rows stand for, one page once however often it was flushed */
 	bytesRaw = 0;
+	/** the stored size of each page's latest flushed copy in this epoch */
+	private storedOf = new Map<number, number>();
 	/** N18: row reads by the restore and by faults, one per `readRow` */
 	rowsRead = 0;
 	/** pages handed to `write`, the evictions the pool absorbed or spilled */
@@ -344,8 +350,12 @@ export class EpochPageStore implements PageStore {
 			// with a codec the pool entry is already the stored form, empty for a zero page
 			const stored = (this.pooled ? bytes.length === 0 : isZeroPage(bytes)) ? null : bytes;
 			values.push(stored);
-			this.bytesStored += stored?.byteLength ?? 0;
-			this.bytesRaw += PAGE;
+			const page = grp * GROUP + k;
+			const before = this.storedOf.get(page);
+			const size = stored?.byteLength ?? 0;
+			this.bytesStored += size - (before ?? 0);
+			if (before === undefined) this.bytesRaw += PAGE;
+			this.storedOf.set(page, size);
 		}
 		const marks = cols.map(() => '?').join(', ');
 		const update = cols.map((c) => `, ${c} = excluded.${c}`).join('');

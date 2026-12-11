@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { DO_SQLITE_MAX_RECORD_BYTES } from '../db/heap-store';
 import type { SqlLike } from './tiered-store';
 
 /** Sealed key-value storage that holds the root key and the root bindings. */
@@ -90,6 +91,11 @@ export class EpochRootStore {
 		if (root.epoch !== (previous?.epoch ?? 0) + 1)
 			throw new RangeError('root epoch must advance by one');
 		const payload = JSON.stringify(root);
+		// the root holds a 32-byte hash per page, so a large enough heap cannot be published in one row
+		if (payload.length > DO_SQLITE_MAX_RECORD_BYTES - 4096)
+			throw new RangeError(
+				`paged root is ${payload.length} bytes, over the ${DO_SQLITE_MAX_RECORD_BYTES}-byte record limit; a checkpoint of ${root.logicalBytes / 65_536} pages cannot be published`
+			);
 		const mac = this.mac(payload);
 		this.sql.exec(
 			'INSERT OR REPLACE INTO cfw_pg_root (op, epoch, payload, mac) VALUES (?, ?, ?, ?)',

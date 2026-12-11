@@ -1202,12 +1202,13 @@
 			},
 			"deployed": {
 				"sha": "02a0b59aed9f468da653d9067be88c37f221c019",
-				"date": "2026-12-08",
+				"run": "local:2026-12-11T05:54:37.343Z+anachron:unversioned",
+				"date": "2026-12-11",
 				"plan": "paid",
 				"rows": {
 					"install": {
 						"state": "inline",
-						"note": "native control: the installed site was not read; not stock: 1 make downloads failed and were skipped (tinymce); 71 of 97 enabled modules delivered through anachron, 21 core modules left to Drupal 11; not delivered, a Drupal 11 core module has the name: link, media, views, views_ui; 19 delivered modules call the Drupal 7 API of those (views_bulk_operations, admin_views, date_views, fieldable_panels_panes, media_internet, media_vimeo, media_wysiwyg, media_youtube, ...); pages built on it are refused, not mapped; the info conversion dropped 24 entries; legacy risk scan of 1984 files, for review and not findings: 18 eval, 4 extract, 15 query string built by concatenation or interpolation, 388 request input read directly, 3 shell command, 95 unserialize"
+						"note": "12 libraries delivered (9832602 bytes); native control: the installed site was not read; not stock: 1 make downloads failed and were skipped (tinymce); 71 of 97 enabled modules delivered through anachron, 21 core modules left to Drupal 11; not delivered, a Drupal 11 core module has the name: link, media, views, views_ui; 19 delivered modules call the Drupal 7 API of those (views_bulk_operations, admin_views, date_views, fieldable_panels_panes, media_internet, media_vimeo, media_wysiwyg, media_youtube, ...); pages built on it are refused, not mapped; the info conversion dropped 24 entries; legacy risk scan of 1984 files, for review and not findings: 18 eval, 4 extract, 15 query string built by concatenation or interpolation, 388 request input read directly, 3 shell command, 95 unserialize"
 					},
 					"container build": {
 						"state": "inline",
@@ -1239,11 +1240,11 @@
 					},
 					"update": {
 						"state": "inline",
-						"note": "prepared run rmxeffy95; drained to phase complete"
+						"note": "prepared run rmxil9y21; drained to phase complete"
 					},
 					"cache rebuild": {
-						"state": "unsupported",
-						"note": "the clear answered 503 without the Caches cleared message; class=\"messages-list\"> Error message | class=\"messages-list\"> Status message | class=\"messages__content\">; the flush POST: a platform reset page carries no x-cfw header; 1 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 0 neither; 1 with the object-reset header, 0 with the rolled-back header"
+						"state": "inline",
+						"note": "the flush POST: a platform reset page carries no x-cfw header"
 					},
 					"config import": {
 						"state": "inline",
@@ -1253,8 +1254,7 @@
 						"state": "inline",
 						"note": "entity, views_bulk_operations, admin_views, apps, backports, ctools, breakpoints, caption_filter, date_api, date, date_popup, date_popup_authored, date_views, features, defaultconfig, devel, distro_update, entityreference, facetapi, fape, field_group, panels, fieldable_panels_panes, file_entity, image_resize_filter, jquery_update, libraries, linkit, manualcrop, media_internet, media_vimeo, media_wysiwyg, media_youtube, menu_block, module_filter, navbar, page_manager, panelizer, panels_breadcrumbs, panels_ipe, radix_layouts, strongarm, panopoly_admin, token, pathauto, pm_existing_pages, transliteration, views_autocomplete_filters, views_content, panopoly_core, panopoly_images, panopoly_magic, panopoly_pages, search_api, search_api_db, search_api_facetapi, search_api_solr, search_api_views, panopoly_search, panopoly_theme, user_picture_field, panopoly_users, simple_gmap, tablefield, panopoly_widgets, wysiwyg, wysiwyg_filter, panopoly_wysiwyg, save_draft, simplified_menu_admin, uuid enabled and listed; the modules declare no static routes"
 					}
-				},
-				"note": "Two passes on one throwaway Worker: the anachron library was fixed and redelivered to the same site between them. Worker revision de062de1f4, n=1."
+				}
 			}
 		},
 		"dkan7": {

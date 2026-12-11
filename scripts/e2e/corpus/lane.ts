@@ -4507,6 +4507,12 @@ async function driveCapabilities(
 			});
 		// the status page offers Check manually only while no update data is stored, and the report
 		// page below stores some, so the link is read first
+		// stored data from an earlier check (a kept site holds it) hides the link, so it is cleared the way
+		// update_storage_clear() does
+		const cleared = await site.owned(
+			`/sql?q=${encodeURIComponent("DELETE FROM key_value_expire WHERE collection IN ('update','update_available_release','update_available_releases')")}`
+		);
+		if (sensing) addProbe({ updateDataCleared: cleared.json['rowsWritten'] ?? cleared.status });
 		const status = (await site.page('/admin/reports/status', true)).body;
 		const link = /href="([^"]*\/admin\/reports\/updates\/check\?[^"]*)"/.exec(status)?.[1];
 		if (sensing)

@@ -1,10 +1,13 @@
 import { gzipSync, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
+import { installLockRollback } from '../../../src/do/install-lock';
 import { changeModuleFiles } from '../../../src/do/module-files';
 import { installLock, install as installRoute } from '../../../src/do/routes/packages';
+import { readLock } from '../../../src/ops/composer/lock-install';
 import {
 	SHIPPED_CORE_VERSION,
-	SHIPPED_LOCK_VERSIONS
+	SHIPPED_LOCK_VERSIONS,
+	SHIPPED_PROVIDES
 } from '../../../src/ops/composer/shipped-lock';
 import { sourceBytes } from '../../../src/ops/module/bytes';
 import { randomKeyBase64, rotateOwnerToken } from '../../../src/ops/site/secrets';
@@ -625,5 +628,233 @@ describe('POST /install with a named conflict', () => {
 		]);
 		expect(out.status).toBe(409);
 		expect(out.body['conflicts']).toHaveLength(2);
+	});
+});
+
+describe('readLock patches', () => {
+	const shipped = {
+		versions: SHIPPED_LOCK_VERSIONS,
+		provides: SHIPPED_PROVIDES,
+		core: SHIPPED_CORE_VERSION
+	};
+	const good = {
+		description: 'Issue #1: a change',
+		url: 'https://patches.test/one.patch',
+		sha256: 'A'.repeat(64),
+		depth: 1
+	};
+	const body = (patches: unknown) => ({ packages: [core()], patches });
+
+	it('reads a lock with no patches key as it always did', () => {
+		const got = readLock(body(undefined), shipped);
+		expect(got.ok && got.patches).toBeUndefined();
+	});
+
+	it('returns the patches with the sha256 lowercased', () => {
+		const got = readLock(body({ 'acme/mod': [good] }), shipped);
+		expect(got.ok && got.patches).toEqual({
+			'acme/mod': [{ ...good, sha256: 'a'.repeat(64) }]
+		});
+	});
+
+	it('refuses what it cannot apply, and says which', () => {
+		const refused = (patches: unknown) => {
+			const got = readLock(body(patches), shipped);
+			return got.ok ? '' : got.error;
+		};
+		expect(refused([good])).toContain('must be an object');
+		expect(refused({ 'Not A Package': [good] })).toContain('not a package name');
+		expect(refused({ 'acme/mod': [{ ...good, url: 'http://x.test/p' }] })).toContain(
+			'https url'
+		);
+		expect(refused({ 'acme/mod': [{ ...good, sha256: 'abc' }] })).toContain('sha256');
+		expect(refused({ 'acme/mod': [{ ...good, depth: 6 }] })).toContain('depth');
+		expect(refused({ 'acme/mod': [{ ...good, depth: 1.5 }] })).toContain('depth');
+		expect(refused({ 'acme/mod': Array(33).fill(good) })).toContain('at most 32');
+		const many = Object.fromEntries(
+			Array.from({ length: 26 }, (_, i) => [`acme/p${i}`, Array(8).fill(good)])
+		);
+		expect(refused(many)).toContain('more than 200');
+	});
+});
+
+/** a patch to mod.info.yml, which the archive `modZip` holds as `name: Mod` */
+const RENAME =
+	'--- a/mod.info.yml\n+++ b/mod.info.yml\n@@ -1,2 +1,2 @@\n-name: Mod\n+name: Patched Mod\n type: module\n';
+const MISSING =
+	'--- a/mod.info.yml\n+++ b/mod.info.yml\n@@ -1,2 +1,2 @@\n-name: Nope\n+name: X\n type: module\n';
+
+async function sha256(text: string): Promise<string> {
+	return hex(await crypto.subtle.digest('SHA-256', bytes(text) as Uint8Array<ArrayBuffer>));
+}
+
+/** a patch entry for the lock, served at `url` with `text` */
+const patchEntry = async (url: string, text: string, description = url) => ({
+	description,
+	url,
+	sha256: await sha256(text),
+	depth: 1
+});
+
+describe('POST /install-lock with patches', () => {
+	it('applies a patch, reports it, and stores the patched file', async () => {
+		const served = {
+			...archives,
+			'https://patch.test/rename.patch': bytes(RENAME),
+			'https://patch.test/missing.patch': bytes(MISSING)
+		};
+		await withArchives(served, async () => {
+			await inObject(freshSite(), async (site) => {
+				const c = await claimed(site);
+				const lock = {
+					packages: await goodPackages(),
+					patches: {
+						'acme/mod': [
+							await patchEntry('https://patch.test/rename.patch', RENAME, 'rename'),
+							await patchEntry('https://patch.test/missing.patch', MISSING, 'miss')
+						],
+						'acme/ghost': [
+							await patchEntry('https://patch.test/rename.patch', RENAME, 'ghost')
+						],
+						'drupal/core': [
+							await patchEntry('https://patch.test/rename.patch', RENAME, 'core')
+						]
+					}
+				};
+				const out = await c.call('POST', '', lock);
+				expect(out.status).toBe(200);
+				expect(out.body['patches']['applied']).toBe(1);
+				expect(out.body['patches']['failed']).toEqual([
+					expect.objectContaining({ package: 'acme/mod', description: 'miss' })
+				]);
+				expect(out.body['patches']['failed'][0]['reason']).toContain('does not match');
+				expect(out.body['patches']['skipped']).toEqual(
+					expect.arrayContaining([
+						expect.objectContaining({
+							package: 'drupal/core',
+							reason: 'drupal/core ships in the pack'
+						}),
+						expect.objectContaining({
+							package: 'acme/ghost',
+							reason: 'the lock does not name this package'
+						})
+					])
+				);
+				expect(out.body['installed'].map((i: Json) => i['name'])).toEqual([
+					'acme/mod',
+					'acme/lib'
+				]);
+				const stored = site.sql
+					.exec(
+						"SELECT source FROM cfw_module_file WHERE package = 'acme/mod' AND path LIKE '%mod.info.yml'"
+					)
+					.toArray();
+				expect(stored[0]?.source).toContain('name: Patched Mod');
+			});
+		});
+	});
+
+	it('refuses a patch whose bytes do not match the lock digest, and applies nothing', async () => {
+		const served = { ...archives, 'https://patch.test/rename.patch': bytes(RENAME) };
+		await withArchives(served, async () => {
+			await inObject(freshSite(), async (site) => {
+				const c = await claimed(site);
+				const wrong = {
+					...(await patchEntry('https://patch.test/rename.patch', RENAME)),
+					sha256: 'f'.repeat(64)
+				};
+				const out = await c.call('POST', '', {
+					packages: await goodPackages(),
+					patches: { 'acme/mod': [wrong] }
+				});
+				expect(out.status).toBe(200);
+				expect(out.body['patches']['applied']).toBe(0);
+				expect(out.body['patches']['failed'][0]['reason']).toBe('sha256 mismatch');
+				const stored = site.sql
+					.exec(
+						"SELECT source FROM cfw_module_file WHERE package = 'acme/mod' AND path LIKE '%mod.info.yml'"
+					)
+					.toArray();
+				expect(stored[0]?.source).toContain('name: Mod');
+			});
+		});
+	});
+
+	it('reinstalls a package when the same lock now names patches for it, and rollback restores the original', async () => {
+		const served = { ...archives, 'https://patch.test/rename.patch': bytes(RENAME) };
+		await withArchives(served, async (fetched) => {
+			await inObject(freshSite(), async (site) => {
+				const c = await claimed(site);
+				const plain = { packages: await goodPackages() };
+				const first = await c.call('POST', '', plain);
+				expect(first.body['patches']).toBe('not applied');
+				const sessionA = first.body['session'];
+				const patched = {
+					packages: await goodPackages(),
+					patches: {
+						'acme/mod': [await patchEntry('https://patch.test/rename.patch', RENAME)]
+					}
+				};
+				const second = await c.call('POST', '', patched);
+				expect(second.body['session']).not.toBe(sessionA);
+				expect(fetched.filter((u) => u === 'https://dist.test/mod.zip')).toHaveLength(2);
+				expect(second.body['patches']['applied']).toBe(1);
+				expect(
+					second.body['installed'].find((i: Json) => i['name'] === 'acme/mod')['verified']
+				).toContain('patched 1');
+
+				const undone = installLockRollback(c.real, second.body['session']);
+				expect(undone.status).toBe(200);
+				const stored = site.sql
+					.exec(
+						"SELECT source FROM cfw_module_file WHERE package = 'acme/mod' AND path LIKE '%mod.info.yml'"
+					)
+					.toArray();
+				expect(stored[0]?.source).toContain('name: Mod');
+			});
+		});
+	});
+
+	it('answers a lock with an empty patches key with an empty summary', async () => {
+		await withArchives(archives, async () => {
+			await inObject(freshSite(), async (site) => {
+				const c = await claimed(site);
+				const out = await c.call('POST', '', { packages: [core()], patches: {} });
+				expect(out.body['patches']).toEqual({ applied: 0, failed: [], skipped: [] });
+			});
+		});
+	});
+
+	it('stops a window before the fetch cap, counting each patch as a fetch', async () => {
+		const digest = await sha1(modZip);
+		const packages = Array.from({ length: 10 }, (_, i) =>
+			pkg(`acme/w${i}`, {
+				type: 'drupal-module',
+				dist: { type: 'zip', url: `https://dist.test/w${i}.zip`, shasum: digest }
+			})
+		);
+		const served: Record<string, Uint8Array> = { ...archives };
+		const patches: Record<string, Awaited<ReturnType<typeof patchEntry>>[]> = {};
+		for (let i = 0; i < 10; i++) {
+			served[`https://dist.test/w${i}.zip`] = modZip;
+			patches[`acme/w${i}`] = [];
+			for (let k = 0; k < 8; k++) {
+				const url = `https://patch.test/w${i}-${k}.patch`;
+				served[url] = bytes(MISSING);
+				patches[`acme/w${i}`]!.push(await patchEntry(url, MISSING));
+			}
+		}
+		await withArchives(served, async (fetched) => {
+			await inObject(freshSite(), async (site) => {
+				const c = await claimed(site);
+				const lock = { packages: [core(), ...packages], patches };
+				const first = await c.call('POST', '', lock);
+				expect(first.body).toMatchObject({ done: false, cursor: 6 });
+				expect(fetched).toHaveLength(45);
+				const second = await c.call('POST', '', { ...lock, cursor: 6 });
+				expect(second.body).toMatchObject({ done: true, cursor: 11 });
+				expect(fetched).toHaveLength(90);
+			});
+		});
 	});
 });

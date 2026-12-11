@@ -21,10 +21,70 @@ export type LockEntry = {
 	raw: Record<string, unknown>;
 };
 
+/** one composer patch as patches.lock.json records it; the sha256 is lowercase */
+export type LockPatch = { description: string; url: string; sha256: string; depth: number };
+
 /** a lock read and checked, or the refusal to answer with */
 export type LockRead =
-	| { ok: true; core: string; packages: LockEntry[]; profile: string | null; cursor: number }
+	| {
+			ok: true;
+			core: string;
+			packages: LockEntry[];
+			profile: string | null;
+			cursor: number;
+			patches: Record<string, LockPatch[]> | undefined;
+	  }
 	| { ok: false; status: number; error: string; extra?: Record<string, unknown> };
+
+/** the most patches one lock may name, and the most one package may take */
+export const LOCK_PATCH_CAP = 200;
+export const PACKAGE_PATCH_CAP = 32;
+
+function readPatches(
+	raw: unknown
+): { ok: true; patches: Record<string, LockPatch[]> | undefined } | { ok: false; error: string } {
+	if (raw === undefined) return { ok: true, patches: undefined };
+	if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+		return { ok: false, error: 'patches must be an object keyed by package name' };
+	}
+	const out: Record<string, LockPatch[]> = {};
+	let total = 0;
+	for (const [name, list] of Object.entries(raw)) {
+		if (!isValidPackageName(name))
+			return { ok: false, error: `patches names ${name}, which is not a package name` };
+		if (!Array.isArray(list)) return { ok: false, error: `patches for ${name} must be a list` };
+		if (list.length > PACKAGE_PATCH_CAP) {
+			return {
+				ok: false,
+				error: `${name} names ${list.length} patches and one package takes at most ${PACKAGE_PATCH_CAP}`
+			};
+		}
+		total += list.length;
+		if (total > LOCK_PATCH_CAP)
+			return { ok: false, error: `the lock names more than ${LOCK_PATCH_CAP} patches` };
+		const items: LockPatch[] = [];
+		for (const item of list) {
+			const p = (item ?? {}) as Record<string, unknown>;
+			const url = typeof p['url'] === 'string' ? p['url'] : '';
+			const sha256 = typeof p['sha256'] === 'string' ? p['sha256'].toLowerCase() : '';
+			const depth = p['depth'];
+			const description = p['description'] ?? '';
+			if (!/^https:\/\//.test(url) || !URL.canParse(url)) {
+				return { ok: false, error: `a patch for ${name} has no https url` };
+			}
+			if (!/^[0-9a-f]{64}$/.test(sha256))
+				return { ok: false, error: `a patch for ${name} has no sha256` };
+			if (!Number.isInteger(depth) || (depth as number) < 0 || (depth as number) > 5) {
+				return { ok: false, error: `a patch for ${name} has a depth outside 0 to 5` };
+			}
+			if (typeof description !== 'string')
+				return { ok: false, error: `a patch for ${name} has no description text` };
+			items.push({ description, url, sha256, depth: depth as number });
+		}
+		out[name] = items;
+	}
+	return { ok: true, patches: out };
+}
 
 /** why a package is not fetched, or undefined when it is */
 export function skipReason(entry: LockEntry, shipped: ShippedPack): string | undefined {
@@ -149,12 +209,31 @@ export function readLock(body: unknown, shipped: ShippedPack): LockRead {
 	if (!Number.isInteger(cursor) || cursor < 0) {
 		return { ok: false, status: 400, error: 'cursor must be a whole number from 0' };
 	}
-	return { ok: true, core, packages, profile: (profile as string | undefined) ?? null, cursor };
+	const patches = readPatches(lock['patches']);
+	if (!patches.ok) return { ok: false, status: 400, error: patches.error };
+	return {
+		ok: true,
+		core,
+		packages,
+		profile: (profile as string | undefined) ?? null,
+		cursor,
+		patches: patches.patches
+	};
 }
 
-/** the session a lock maps to: the same packages and digests always give the same id */
-export async function sessionId(packages: readonly LockEntry[]): Promise<string> {
-	const text = packages.map((p) => `${p.name}@${p.version}#${p.digest}`).join('\n');
+/**
+ * The session a lock maps to: the same packages and digests always give the same id. A lock that
+ * names patches adds them, so the same packages with different patches are a different session.
+ */
+export async function sessionId(
+	packages: readonly LockEntry[],
+	patches?: Record<string, LockPatch[]>
+): Promise<string> {
+	let text = packages.map((p) => `${p.name}@${p.version}#${p.digest}`).join('\n');
+	const named = Object.keys(patches ?? {})
+		.sort()
+		.flatMap((name) => (patches?.[name] ?? []).map((p) => `${name}:${p.sha256}:${p.depth}`));
+	if (named.length > 0) text += `\npatches\n${named.join('\n')}`;
 	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
 	return [...new Uint8Array(digest)]
 		.slice(0, 8)
@@ -207,6 +286,7 @@ export const LOCK_TABLE_SQL = [
        files INTEGER NOT NULL DEFAULT 0,
        owned INTEGER NOT NULL DEFAULT 0,
        prior_autoload TEXT,
+       patches TEXT NOT NULL DEFAULT '',
        PRIMARY KEY (session, seq)
      ) WITHOUT ROWID`,
 	`CREATE TABLE IF NOT EXISTS cfw_lock_undo (

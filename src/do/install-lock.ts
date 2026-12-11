@@ -1,6 +1,7 @@
 import {
 	LOCK_TABLE_SQL,
 	type LockEntry,
+	type LockPatch,
 	readLock,
 	sessionId,
 	SKIPPED_FILES_PER_PACKAGE,
@@ -15,6 +16,7 @@ import {
 	unpackArchive,
 	type UnpackResult
 } from '../ops/composer/package-install';
+import { applyPatch } from '../ops/composer/patch';
 import {
 	SHIPPED_CORE_VERSION,
 	SHIPPED_LOCK_VERSIONS,
@@ -23,10 +25,25 @@ import {
 import type { SitePhpDurableObject } from '../site-do';
 import { BodyLimitExceeded, bodyLimitFor, readBounded } from '../site/guards';
 import { errorMessage } from '../util/errors';
+import { bytesToHex } from '../util/hex';
 import { jsonError } from '../util/reply';
 import { firstRow } from '../util/sql';
 import { changeModuleFiles, trustedEntries } from './module-files';
 import { storePackageFiles } from './packages';
+
+/** subrequests one window may make: the platform allows 50 per invocation, and a window stops short of it */
+const WINDOW_FETCH_CAP = 45;
+
+/** the largest patch the worker will hold, and how long one patch fetch may take */
+const PATCH_BYTE_CAP = 1024 * 1024;
+const PATCH_TIMEOUT_MS = 15_000;
+
+/** what became of a package's patches: the sha256 of each applied one, and the rest with why */
+type PatchOutcome = {
+	applied: string[];
+	failed: { description: string; reason: string }[];
+	skipped: { description: string; reason: string }[];
+};
 
 type Session = {
 	id: string;
@@ -47,7 +64,18 @@ type Ledger = {
 	files: number;
 	owned: number;
 	prior_autoload: string | null;
+	patches: string;
 };
+
+/** the patch outcome a ledger row holds, or undefined when the lock named none for it */
+function outcomeOf(text: string): PatchOutcome | undefined {
+	return text === '' ? undefined : (JSON.parse(text) as PatchOutcome);
+}
+
+/** the sha256 list a ledger row's applied patches came to, as the lock would name them */
+function appliedDigest(text: string): string {
+	return outcomeOf(text)?.applied.join(',') ?? '';
+}
 
 const SHIPPED = {
 	versions: SHIPPED_LOCK_VERSIONS,
@@ -57,6 +85,12 @@ const SHIPPED = {
 
 function ensureTables(site: SitePhpDurableObject): void {
 	for (const statement of LOCK_TABLE_SQL) site.sql.exec(statement);
+	const columns = site.sql
+		.exec<{ name: string }>("SELECT name FROM pragma_table_info('cfw_lock_package')")
+		.toArray();
+	if (!columns.some((c) => c.name === 'patches')) {
+		site.sql.exec("ALTER TABLE cfw_lock_package ADD COLUMN patches TEXT NOT NULL DEFAULT ''");
+	}
 }
 
 function readSession(site: SitePhpDurableObject, id: string): Session | undefined {
@@ -71,15 +105,50 @@ function readSession(site: SitePhpDurableObject, id: string): Session | undefine
 function ledgerRows(site: SitePhpDurableObject, id: string): Ledger[] {
 	return site.sql
 		.exec<Ledger>(
-			`SELECT seq, package, version, state, detail, files, owned, prior_autoload
+			`SELECT seq, package, version, state, detail, files, owned, prior_autoload, patches
          FROM cfw_lock_package WHERE session = ? ORDER BY seq`,
 			id
 		)
 		.toArray();
 }
 
+/** the lock's own names and the patches it sent, when it sent any */
+type LockView = { names: Set<string>; patches: Record<string, LockPatch[]> };
+
+/** every patch the session's rows report, plus the ones naming a package the lock does not hold */
+function patchesView(rows: Ledger[], lock: LockView) {
+	const view = {
+		applied: 0,
+		failed: [] as { package: string; description: string; reason: string }[],
+		skipped: [] as { package: string; description: string; reason: string }[]
+	};
+	for (const row of rows) {
+		const outcome = outcomeOf(row.patches);
+		if (outcome === undefined) continue;
+		view.applied += outcome.applied.length;
+		for (const f of outcome.failed) view.failed.push({ package: row.package, ...f });
+		for (const s of outcome.skipped) view.skipped.push({ package: row.package, ...s });
+	}
+	for (const [name, list] of Object.entries(lock.patches)) {
+		if (lock.names.has(name)) continue;
+		for (const p of list) {
+			view.skipped.push({
+				package: name,
+				description: p.description,
+				reason: 'the lock does not name this package'
+			});
+		}
+	}
+	return view;
+}
+
 /** the answer a caller loops on: everything the session holds, so a repeat reads the same */
-function report(site: SitePhpDurableObject, id: string, reached: number): Response {
+function report(
+	site: SitePhpDurableObject,
+	id: string,
+	reached: number,
+	lock?: LockView
+): Response {
 	const session = readSession(site, id) as Session;
 	const rows = ledgerRows(site, id);
 	const installed = rows
@@ -118,11 +187,97 @@ function report(site: SitePhpDurableObject, id: string, reached: number): Respon
 			skipped,
 			skippedFiles,
 			failed,
-			patches: 'not applied',
+			patches: lock === undefined ? 'not applied' : patchesView(rows, lock),
 			cache: session.cache
 		},
 		{ status: failed.length === 0 ? 200 : 502 }
 	);
+}
+
+/** fetches one patch and checks its sha256; the bytes are held in memory and never stored */
+async function fetchPatch(
+	patch: LockPatch
+): Promise<{ ok: true; text: string } | { ok: false; reason: string }> {
+	try {
+		const res = await fetch(patch.url, {
+			headers: { 'user-agent': 'drupflare' },
+			signal: AbortSignal.timeout(PATCH_TIMEOUT_MS)
+		});
+		if (!res.ok) return { ok: false, reason: `patch fetch answered ${res.status}` };
+		const big = 'patch is larger than 1 MiB';
+		if (Number(res.headers.get('content-length') ?? 0) > PATCH_BYTE_CAP)
+			return { ok: false, reason: big };
+		const bytes = new Uint8Array(await res.arrayBuffer());
+		if (bytes.length > PATCH_BYTE_CAP) return { ok: false, reason: big };
+		const digest = bytesToHex(
+			await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>)
+		);
+		if (digest !== patch.sha256) return { ok: false, reason: 'sha256 mismatch' };
+		return { ok: true, text: new TextDecoder().decode(bytes) };
+	} catch (e) {
+		return { ok: false, reason: `patch fetch failed: ${errorMessage(e)}` };
+	}
+}
+
+/**
+ * Applies a package's patches in listed order to its unpacked files. A patch that fails changes
+ * nothing, and the package installs with the ones that applied.
+ */
+async function applyPatches(
+	unpacked: UnpackResult,
+	mount: string,
+	patches: readonly LockPatch[]
+): Promise<PatchOutcome> {
+	const outcome: PatchOutcome = { applied: [], failed: [], skipped: [] };
+	const prefix = `${mount}/`;
+	const original = new Map<string, string>();
+	for (const file of unpacked.files) {
+		try {
+			original.set(
+				file.path.slice(prefix.length),
+				new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes)
+			);
+		} catch {
+			// binary, so no text patch can target it
+		}
+	}
+	let working = original;
+	for (const patch of patches) {
+		const fetched = await fetchPatch(patch);
+		if (!fetched.ok) {
+			outcome.failed.push({ description: patch.description, reason: fetched.reason });
+			continue;
+		}
+		const got = applyPatch(working, fetched.text, patch.depth);
+		if (!got.ok) {
+			let reason = got.reason;
+			if (got.file !== undefined && reason.endsWith('is not in the package')) {
+				const dropped = unpacked.skipped.find((s) => s.path === got.file);
+				const held = unpacked.files.some((f) => f.path === `${prefix}${got.file}`);
+				const why = dropped
+					? `is not kept in the mount: ${dropped.why}`
+					: held
+						? 'is not UTF-8 text'
+						: 'is not in the package';
+				reason = `${got.file} ${why}`;
+			}
+			outcome.failed.push({ description: patch.description, reason });
+			continue;
+		}
+		working = got.files;
+		outcome.applied.push(patch.sha256);
+	}
+	const byPath = new Map(unpacked.files.map((f) => [f.path, f] as const));
+	for (const rel of new Set([...original.keys(), ...working.keys()])) {
+		const text = working.get(rel);
+		if (text === original.get(rel)) continue;
+		const path = `${prefix}${rel}`;
+		if (text === undefined) byPath.delete(path);
+		else byPath.set(path, { path, bytes: new TextEncoder().encode(text) });
+	}
+	unpacked.files = [...byPath.values()];
+	unpacked.totalBytes = unpacked.files.reduce((n, f) => n + f.bytes.length, 0);
+	return outcome;
 }
 
 /** fetches, verifies and stores one package; the session row and ledger move with the files */
@@ -130,7 +285,8 @@ async function fetchOne(
 	site: SitePhpDurableObject,
 	id: string,
 	seq: number,
-	entry: LockEntry
+	entry: LockEntry,
+	requested: readonly LockPatch[]
 ): Promise<{ ok: true } | { ok: false; error: string }> {
 	const dist = distOf(entry.raw, entry.name);
 	if (dist === undefined)
@@ -161,6 +317,11 @@ async function fetchOne(
 		unpacked = unpackArchive(dist.type, bytes, dist.mount);
 	} catch (e) {
 		return { ok: false, error: `${entry.name} ${errorMessage(e)}` };
+	}
+	const patched =
+		requested.length > 0 ? await applyPatches(unpacked, dist.mount, requested) : undefined;
+	if (patched !== undefined && patched.applied.length > 0) {
+		label = `${label}; patched ${patched.applied.length}`;
 	}
 	const autoload = (entry.raw['autoload'] ?? {}) as PackageAutoload['autoload'];
 	const extension = /^(modules|themes|profiles)\//.test(dist.mount);
@@ -230,8 +391,8 @@ async function fetchOne(
 		}
 		site.sql.exec(
 			`INSERT OR REPLACE INTO cfw_lock_package
-           (session, seq, package, version, digest, state, detail, files, owned, prior_autoload)
-         VALUES (?, ?, ?, ?, ?, 'installed', ?, ?, 1, ?)`,
+           (session, seq, package, version, digest, state, detail, files, owned, prior_autoload, patches)
+         VALUES (?, ?, ?, ?, ?, 'installed', ?, ?, 1, ?, ?)`,
 			id,
 			seq,
 			entry.name,
@@ -239,7 +400,8 @@ async function fetchOne(
 			entry.digest,
 			label,
 			unpacked.files.length,
-			priorAutoload === undefined ? null : JSON.stringify(priorAutoload)
+			priorAutoload === undefined ? null : JSON.stringify(priorAutoload),
+			patched === undefined ? '' : JSON.stringify(patched)
 		);
 		if (extension) {
 			site.sql.exec('UPDATE cfw_lock_session SET extensions = 1 WHERE id = ?', id);
@@ -256,12 +418,13 @@ function note(
 	entry: LockEntry,
 	state: 'skipped' | 'reused' | 'failed',
 	detail: string,
-	files = 0
+	files = 0,
+	patches = ''
 ): void {
 	site.sql.exec(
 		`INSERT OR REPLACE INTO cfw_lock_package
-         (session, seq, package, version, digest, state, detail, files, owned)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+         (session, seq, package, version, digest, state, detail, files, owned, patches)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
 		id,
 		seq,
 		entry.name,
@@ -269,26 +432,41 @@ function note(
 		entry.digest,
 		state,
 		detail,
-		files
+		files,
+		patches
 	);
 	site.rowsSinceFlush = (site.rowsSinceFlush ?? 0) + 1;
 }
 
-/** a package this site already holds at the locked version and digest, by an earlier ledger row */
-function alreadyHeld(site: SitePhpDurableObject, entry: LockEntry): number | undefined {
-	const hit = firstRow(
-		site.sql.exec<{ files: number }>(
-			`SELECT files FROM cfw_lock_package
-         WHERE package = ? AND version = ? AND digest = ? AND state = 'installed' AND owned = 1
-         LIMIT 1`,
+/** the patch outcome a package's skipped or failed row carries, when the lock named patches for it */
+function unattempted(requested: readonly LockPatch[], reason: string): string {
+	if (requested.length === 0) return '';
+	const skipped = requested.map((p) => ({ description: p.description, reason }));
+	return JSON.stringify({ applied: [], failed: [], skipped } satisfies PatchOutcome);
+}
+
+/**
+ * A package this site already holds at the locked version and digest, by an earlier ledger row;
+ * `digest` is the sha256 list the lock names for it, which the row's applied patches must match.
+ */
+function alreadyHeld(
+	site: SitePhpDurableObject,
+	entry: LockEntry,
+	digest: string
+): { files: number; patches: string } | undefined {
+	const hits = site.sql
+		.exec<{ files: number; patches: string }>(
+			`SELECT files, patches FROM cfw_lock_package
+         WHERE package = ? AND version = ? AND digest = ? AND state = 'installed' AND owned = 1`,
 			entry.name,
 			entry.version,
 			entry.digest
 		)
-	);
+		.toArray();
+	const hit = hits.find((h) => appliedDigest(String(h.patches)) === digest);
 	if (hit === undefined) return undefined;
 	const files = Number(hit.files);
-	if (files === 0) return 0;
+	if (files === 0) return { files: 0, patches: String(hit.patches) };
 	const rows = firstRow(
 		site.sql.exec<{ n: number }>(
 			'SELECT 1 AS n FROM cfw_module_file WHERE package = ? AND version = ? LIMIT 1',
@@ -296,7 +474,7 @@ function alreadyHeld(site: SitePhpDurableObject, entry: LockEntry): number | und
 			entry.version
 		)
 	);
-	return rows === undefined ? undefined : files;
+	return rows === undefined ? undefined : { files, patches: String(hit.patches) };
 }
 
 /** drops the compiled container once, after the last package, and records that it did */
@@ -331,7 +509,7 @@ export async function installLockPost(
 	if (!lock.ok) return jsonError(lock.error, lock.status, lock.extra);
 	site.ensureServeTables();
 	ensureTables(site);
-	const id = await sessionId(lock.packages);
+	const id = await sessionId(lock.packages, lock.patches);
 	let session = readSession(site, id);
 	if (session !== undefined && session.state === 'rolled-back') {
 		site.sql.exec('DELETE FROM cfw_lock_session WHERE id = ?', id);
@@ -362,46 +540,82 @@ export async function installLockPost(
 	}
 	const end = Math.min(lock.cursor + INSTALL_BATCH, lock.packages.length);
 	const held = new Map(ledgerRows(site, id).map((r) => [r.seq, r]));
+	const lockView: LockView | undefined =
+		lock.patches === undefined
+			? undefined
+			: { names: new Set(lock.packages.map((p) => p.name)), patches: lock.patches };
 	let reached = end;
+	let broke = false;
+	// a window stops before the platform's subrequest cap, one fetch for the archive and one per patch
+	let fetches = 0;
 	for (let seq = lock.cursor; seq < end; seq++) {
 		const entry = lock.packages[seq] as LockEntry;
 		const prior = held.get(seq);
 		if (prior !== undefined && prior.state !== 'failed') continue;
+		const requested = lock.patches?.[entry.name] ?? [];
 		const skip = skipReason(entry, SHIPPED);
 		if (skip !== undefined) {
-			note(site, id, seq, entry, 'skipped', skip);
+			const why = entry.name.startsWith('drupal/core')
+				? 'drupal/core ships in the pack'
+				: skip;
+			note(site, id, seq, entry, 'skipped', skip, 0, unattempted(requested, why));
 			continue;
 		}
-		const files = alreadyHeld(site, entry);
-		if (files !== undefined) {
-			note(site, id, seq, entry, 'reused', 'already installed at the locked version', files);
+		const want = requested.map((p) => p.sha256).join(',');
+		const reuse = alreadyHeld(site, entry, want);
+		if (reuse !== undefined) {
+			note(
+				site,
+				id,
+				seq,
+				entry,
+				'reused',
+				'already installed at the locked version',
+				reuse.files,
+				reuse.patches
+			);
 			continue;
 		}
+		const cost = 1 + requested.length;
+		if (fetches + cost > WINDOW_FETCH_CAP) {
+			reached = seq;
+			break;
+		}
+		fetches += cost;
 		let outcome: { ok: true } | { ok: false; error: string };
 		try {
-			outcome = await fetchOne(site, id, seq, entry);
+			outcome = await fetchOne(site, id, seq, entry, requested);
 		} catch (e) {
 			outcome = { ok: false, error: errorMessage(e) };
 		}
 		if (!outcome.ok) {
-			note(site, id, seq, entry, 'failed', outcome.error);
+			note(
+				site,
+				id,
+				seq,
+				entry,
+				'failed',
+				outcome.error,
+				0,
+				unattempted(requested, 'the package failed to fetch')
+			);
 			site.sql.exec("UPDATE cfw_lock_session SET state = 'failed' WHERE id = ?", id);
+			broke = true;
 			reached = seq;
 			break;
 		}
 	}
 	site.php = undefined;
 	const next = Math.max(session.cursor, reached);
-	const failed = reached < end;
 	site.sql.exec(
-		`UPDATE cfw_lock_session SET cursor = ?, updated_at = ?${failed ? '' : ", state = CASE WHEN state = 'done' THEN state ELSE 'open' END"}
+		`UPDATE cfw_lock_session SET cursor = ?, updated_at = ?${broke ? '' : ", state = CASE WHEN state = 'done' THEN state ELSE 'open' END"}
        WHERE id = ?`,
 		next,
 		site.nowMs(),
 		id
 	);
-	if (!failed && next >= lock.packages.length) finish(site, id);
-	return report(site, id, reached);
+	if (!broke && next >= lock.packages.length) finish(site, id);
+	return report(site, id, reached, lockView);
 }
 
 /** removes what a session wrote and puts back the rows it replaced */

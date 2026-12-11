@@ -1,0 +1,17 @@
+            if ($enabled && substr($tool, 0, 21) === 'ai_agents::ai_agent::') {
+              $tools[] = substr($tool, 21);
+            }
+          }
+        }
+
+        // Remove own agent if it exists.
+        if (isset($agent_options[$entity->id()])) {
+          unset($agent_options[$entity->id()]);
+        }
+
+        $form['agents_enabled']['agents_agent'] = [
+          '#type' => 'checkboxes',
+          '#title' => $this->t('Agents to use'),
+          '#options' => $agent_options,
+          '#default_value' => $tools,
+          '#description' => $this->t('Select which agents to use for this plugin.'),

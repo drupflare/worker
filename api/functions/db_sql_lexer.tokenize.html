@@ -14,21 +14,23 @@
 <section class="tsd-panel">
 <ul class="tsd-signatures">
 <li class="">
-<div class="tsd-signature tsd-anchor-link" id="tokenize"><span class="tsd-kind-call-signature">tokenize</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">sql</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <a href="../interfaces/db_sql_lexer.Token.html" class="tsd-signature-type tsd-kind-interface">Token</a><span class="tsd-signature-symbol">[]</span><a href="#tokenize" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-signature tsd-anchor-link" id="tokenize"><span class="tsd-kind-call-signature">tokenize</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">sql</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">dialect</span><span class="tsd-signature-symbol">?:</span> <a href="../types/db_sql_lexer.Dialect.html" class="tsd-signature-type tsd-kind-type-alias">Dialect</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <a href="../interfaces/db_sql_lexer.Token.html" class="tsd-signature-type tsd-kind-interface">Token</a><span class="tsd-signature-symbol">[]</span><a href="#tokenize" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
 <div class="tsd-comment tsd-typography"><p>Splits SQL into tokens, every byte of the input in exactly one token.</p>
 <p>Malformed input never throws: it becomes an <code>error</code> token and lexing carries on, so a statement
 the translator does not understand is refused by name later instead of vanishing here. Code
 units from 0x80 up are identifier characters, which is how MySQL treats multibyte names.
 Placeholders are not special; wpdb finishes the SQL before it reaches this function.</p>
+<p><code>dialect: 'pg'</code> lexes PostgreSQL instead (see <code>scanPg</code>); <code>$n</code> becomes a <code>parameter</code> token.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
 <ul class="tsd-parameter-list">
-<li><span><span class="tsd-kind-parameter">sql</span>: <span class="tsd-signature-type">string</span></span></li></ul></div>
+<li><span><span class="tsd-kind-parameter">sql</span>: <span class="tsd-signature-type">string</span></span></li>
+<li><span><span class="tsd-kind-parameter">dialect</span>: <a href="../types/db_sql_lexer.Dialect.html" class="tsd-signature-type tsd-kind-type-alias">Dialect</a><span class="tsd-signature-symbol"> = &#39;mysql&#39;</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <a href="../interfaces/db_sql_lexer.Token.html" class="tsd-signature-type tsd-kind-interface">Token</a><span class="tsd-signature-symbol">[]</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/db/sql/lexer.ts#L160">src/db/sql/lexer.ts:160</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/db/sql/lexer.ts#L289">src/db/sql/lexer.ts:289</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

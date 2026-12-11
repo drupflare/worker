@@ -16,7 +16,7 @@
 </div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">SliceLease</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#bound">bound</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#dropafter">dropAfter</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#id">id</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#since">since</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/slice-lease.ts#L12">src/do/slice-lease.ts:12</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/slice-lease.ts#L12">src/do/slice-lease.ts:12</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -38,28 +38,28 @@
 <div class="tsd-comment tsd-typography"><p>true from the slice's boot to the slice's end; a cold boot by anyone in that span is refused</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/slice-lease.ts#L18">src/do/slice-lease.ts:18</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/slice-lease.ts#L18">src/do/slice-lease.ts:18</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="dropafter"><code class="tsd-tag">Optional</code><span>drop<wbr/>After</span><a href="#dropafter" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">dropAfter</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
 <div class="tsd-comment tsd-typography"><p>the first caller whose drop of the interpreter was deferred to the lease's release</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/slice-lease.ts#L20">src/do/slice-lease.ts:20</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/slice-lease.ts#L20">src/do/slice-lease.ts:20</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="id"><span>id</span><a href="#id" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">id</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p>distinguishes one holder from the next, so a stale release is a no-op</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/slice-lease.ts#L14">src/do/slice-lease.ts:14</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/slice-lease.ts#L14">src/do/slice-lease.ts:14</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="since"><span>since</span><a href="#since" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">since</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
 <div class="tsd-comment tsd-typography"><p><code>Date.now()</code> at acquire; a lease older than <a href="../variables/do_slice-lease.LEASE_MAX_MS.html" class="tsd-kind-variable">LEASE_MAX_MS</a> is stale</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/slice-lease.ts#L16">src/do/slice-lease.ts:16</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/slice-lease.ts#L16">src/do/slice-lease.ts:16</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

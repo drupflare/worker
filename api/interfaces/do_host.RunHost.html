@@ -15,7 +15,7 @@
 <div class="tsd-comment tsd-typography"><p>the store, the interpreter and its run record, and the reads the run helpers make</p>
 </div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">RunHost</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#bootcount">bootCount</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#crossings">crossings</a><span class="tsd-signature-symbol">?:</span> <a href="../types/ops_crossings.CrossingTally.html" class="tsd-signature-type tsd-kind-type-alias">CrossingTally</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#effectbase">effectBase</a><span class="tsd-signature-symbol">?:</span> <a href="do_growth_retry.EffectBase.html" class="tsd-signature-type tsd-kind-interface">EffectBase</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#env">env</a><span class="tsd-signature-symbol">:</span> <a href="env.SiteEnv.html" class="tsd-signature-type tsd-kind-interface">SiteEnv</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#exitedruns">exitedRuns</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#forwardbuffer">forwardBuffer</a><span class="tsd-signature-symbol">?:</span> (<a href="../types/ops_replica_write-forwarding.ForwardStatement.html" class="tsd-signature-type tsd-kind-type-alias">ForwardStatement</a> <span class="tsd-signature-symbol">&amp;</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">params</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">table</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">}</span>)<span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#governedruns">governedRuns</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#growthcap">growthCap</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#growthexempt">growthExempt</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#growthrefusals">growthRefusals</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#growthretry">growthRetry</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#growthroute">growthRoute</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#lastexit">lastExit</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">at</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">partial</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#lastgoverned">lastGoverned</a><span class="tsd-signature-symbol">?:</span> <a href="do_growth_cap.GrowthRefusal.html" class="tsd-signature-type tsd-kind-interface">GrowthRefusal</a> <span class="tsd-signature-symbol">&amp;</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">at</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#lastgrowthrefusal">lastGrowthRefusal</a><span class="tsd-signature-symbol">?:</span> <a href="do_growth_cap.GrowthRefusal.html" class="tsd-signature-type tsd-kind-interface">GrowthRefusal</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#lastret">lastRet</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#lasttrap">lastTrap</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">at</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">message</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#mountinfo">mountInfo</a><span class="tsd-signature-symbol">?:</span> <a href="../types/do_lazy-mount.SiteMountInfo.html" class="tsd-signature-type tsd-kind-type-alias">SiteMountInfo</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#out">out</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#parksockets">parkSockets</a><span class="tsd-signature-symbol">?:</span> <a href="../classes/ops_park-drive.ParkSockets.html" class="tsd-signature-type tsd-kind-class">ParkSockets</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#php">php</a><span class="tsd-signature-symbol">:</span> <a href="site-do.PhpInstance.html" class="tsd-signature-type tsd-kind-interface">PhpInstance</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#phpbootedat">phpBootedAt</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#rowssinceflush">rowsSinceFlush</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#slicewrites">sliceWrites</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#sql">sql</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">SqlStorage</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#storage">storage</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">DurableObjectStorage</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#trappedruns">trappedRuns</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#dropinterpreter-1">dropInterpreter</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#ensurephp-1">ensurePhp</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">opts</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">memoryPages</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">skipRestore</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="site-do.PhpInstance.html" class="tsd-signature-type tsd-kind-interface">PhpInstance</a><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#ensureservetables-1">ensureServeTables</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#heapnow-1">heapNow</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#isolatenow-1">isolateNow</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#metaget-1">metaGet</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">fallback</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#metaset-1">metaSet</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">key</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">value</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#noteerror-1">noteError</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">where</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">e</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#nowms-1">nowMs</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#run-1">run</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">code</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">after</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">out</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#settlereply-1">settleReply</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">reply</span><span class="tsd-signature-symbol">:</span> <a href="../types/do_types.Payload.html" class="tsd-signature-type tsd-kind-type-alias">Payload</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="../types/do_types.Payload.html" class="tsd-signature-type tsd-kind-type-alias">Payload</a><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div>
-<section class="tsd-panel tsd-hierarchy" data-refl="4262">
+<section class="tsd-panel tsd-hierarchy" data-refl="5031">
 <h4>Hierarchy (<a href="../hierarchy.html#do/host.RunHost">View Summary</a>)</h4>
 <ul class="tsd-hierarchy">
 <li class="tsd-hierarchy-item"><a href="do_host.SiteStore.html" class="tsd-signature-type tsd-kind-interface">SiteStore</a></li>
@@ -23,7 +23,7 @@
 <ul class="tsd-hierarchy">
 <li class="tsd-hierarchy-item"><span class="tsd-hierarchy-target">RunHost</span></li></ul></li></ul></section><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/host.ts#L322">src/do/host.ts:322</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/host.ts#L322">src/do/host.ts:322</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -83,7 +83,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#bootcount">bootCount</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L848">src/site-do.ts:848</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L851">src/site-do.ts:851</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="crossings"><code class="tsd-tag">Optional</code><span>crossings</span><a href="#crossings" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">crossings</span><span class="tsd-signature-symbol">?:</span> <a href="../types/ops_crossings.CrossingTally.html" class="tsd-signature-type tsd-kind-type-alias">CrossingTally</a></div>
@@ -91,7 +91,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#crossings">crossings</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L693">src/site-do.ts:693</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L694">src/site-do.ts:694</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="effectbase"><code class="tsd-tag">Optional</code><span>effect<wbr/>Base</span><a href="#effectbase" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">effectBase</span><span class="tsd-signature-symbol">?:</span> <a href="do_growth_retry.EffectBase.html" class="tsd-signature-type tsd-kind-interface">EffectBase</a></div>
@@ -99,13 +99,13 @@
 </div><aside class="tsd-sources">
 <p>Inherited from Pick.effectBase</p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L850">src/site-do.ts:850</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L853">src/site-do.ts:853</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="env"><span>env</span><a href="#env" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">env</span><span class="tsd-signature-symbol">:</span> <a href="env.SiteEnv.html" class="tsd-signature-type tsd-kind-interface">SiteEnv</a></div><aside class="tsd-sources">
 <p>Inherited from <a href="do_host.SiteStore.html">SiteStore</a>.<a href="do_host.SiteStore.html#env">env</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/host.ts#L26">src/do/host.ts:26</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/host.ts#L26">src/do/host.ts:26</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="exitedruns"><code class="tsd-tag">Optional</code><span>exited<wbr/>Runs</span><a href="#exitedruns" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">exitedRuns</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -113,7 +113,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#exitedruns">exitedRuns</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L826">src/site-do.ts:826</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L827">src/site-do.ts:827</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="forwardbuffer"><code class="tsd-tag">Optional</code><span>forward<wbr/>Buffer</span><a href="#forwardbuffer" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">forwardBuffer</span><span class="tsd-signature-symbol">?:</span> (<a href="../types/ops_replica_write-forwarding.ForwardStatement.html" class="tsd-signature-type tsd-kind-type-alias">ForwardStatement</a> <span class="tsd-signature-symbol">&amp;</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">params</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">[]</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">table</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">}</span>)<span class="tsd-signature-symbol">[]</span></div>
@@ -121,7 +121,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from Pick.forwardBuffer</p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L725">src/site-do.ts:725</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L726">src/site-do.ts:726</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="governedruns"><code class="tsd-tag">Optional</code><span>governed<wbr/>Runs</span><a href="#governedruns" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">governedRuns</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -129,7 +129,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#governedruns">governedRuns</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L838">src/site-do.ts:838</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L841">src/site-do.ts:841</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="growthcap"><code class="tsd-tag">Optional</code><span>growth<wbr/>Cap</span><a href="#growthcap" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">growthCap</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -137,7 +137,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#growthcap">growthCap</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L830">src/site-do.ts:830</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L831">src/site-do.ts:831</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="growthexempt"><code class="tsd-tag">Optional</code><span>growth<wbr/>Exempt</span><a href="#growthexempt" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">growthExempt</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -145,7 +145,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#growthexempt">growthExempt</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L832">src/site-do.ts:832</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L833">src/site-do.ts:833</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="growthrefusals"><code class="tsd-tag">Optional</code><span>growth<wbr/>Refusals</span><a href="#growthrefusals" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">growthRefusals</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -153,7 +153,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#growthrefusals">growthRefusals</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L834">src/site-do.ts:834</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L835">src/site-do.ts:835</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="growthretry"><code class="tsd-tag">Optional</code><span>growth<wbr/>Retry</span><a href="#growthretry" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">growthRetry</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
@@ -161,7 +161,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#growthretry">growthRetry</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L852">src/site-do.ts:852</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L855">src/site-do.ts:855</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="growthroute"><code class="tsd-tag">Optional</code><span>growth<wbr/>Route</span><a href="#growthroute" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">growthRoute</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">string</span></div>
@@ -169,7 +169,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#growthroute">growthRoute</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L846">src/site-do.ts:846</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L849">src/site-do.ts:849</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="lastexit"><code class="tsd-tag">Optional</code><span>last<wbr/>Exit</span><a href="#lastexit" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">lastExit</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">at</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">partial</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">}</span></div>
@@ -177,7 +177,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from Pick.lastExit</p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L828">src/site-do.ts:828</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L829">src/site-do.ts:829</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="lastgoverned"><code class="tsd-tag">Optional</code><span>last<wbr/>Governed</span><a href="#lastgoverned" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">lastGoverned</span><span class="tsd-signature-symbol">?:</span> <a href="do_growth_cap.GrowthRefusal.html" class="tsd-signature-type tsd-kind-interface">GrowthRefusal</a> <span class="tsd-signature-symbol">&amp;</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">at</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span> <span class="tsd-signature-symbol">}</span></div>
@@ -185,7 +185,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from Pick.lastGoverned</p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L840">src/site-do.ts:840</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L843">src/site-do.ts:843</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="lastgrowthrefusal"><code class="tsd-tag">Optional</code><span>last<wbr/>Growth<wbr/>Refusal</span><a href="#lastgrowthrefusal" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">lastGrowthRefusal</span><span class="tsd-signature-symbol">?:</span> <a href="do_growth_cap.GrowthRefusal.html" class="tsd-signature-type tsd-kind-interface">GrowthRefusal</a></div>
@@ -193,7 +193,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#lastgrowthrefusal">lastGrowthRefusal</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L836">src/site-do.ts:836</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L839">src/site-do.ts:839</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="lastret"><code class="tsd-tag">Optional</code><span>last<wbr/>Ret</span><a href="#lastret" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">lastRet</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -201,7 +201,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#lastret">lastRet</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L858">src/site-do.ts:858</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L861">src/site-do.ts:861</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="lasttrap"><code class="tsd-tag">Optional</code><span>last<wbr/>Trap</span><a href="#lasttrap" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">lastTrap</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">at</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">message</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">}</span></div>
@@ -209,7 +209,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from Pick.lastTrap</p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L824">src/site-do.ts:824</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L825">src/site-do.ts:825</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="mountinfo"><code class="tsd-tag">Optional</code><span>mount<wbr/>Info</span><a href="#mountinfo" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">mountInfo</span><span class="tsd-signature-symbol">?:</span> <a href="../types/do_lazy-mount.SiteMountInfo.html" class="tsd-signature-type tsd-kind-type-alias">SiteMountInfo</a></div>
@@ -217,7 +217,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#mountinfo">mountInfo</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L530">src/site-do.ts:530</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L531">src/site-do.ts:531</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="out"><span>out</span><a href="#out" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">out</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">[]</span></div>
@@ -225,7 +225,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#out">out</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L512">src/site-do.ts:512</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L513">src/site-do.ts:513</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="parksockets"><code class="tsd-tag">Optional</code><span>park<wbr/>Sockets</span><a href="#parksockets" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">parkSockets</span><span class="tsd-signature-symbol">?:</span> <a href="../classes/ops_park-drive.ParkSockets.html" class="tsd-signature-type tsd-kind-class">ParkSockets</a></div>
@@ -233,14 +233,14 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#parksockets">parkSockets</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L699">src/site-do.ts:699</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L700">src/site-do.ts:700</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="php"><span>php</span><a href="#php" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">php</span><span class="tsd-signature-symbol">:</span> <a href="site-do.PhpInstance.html" class="tsd-signature-type tsd-kind-interface">PhpInstance</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span></div><aside class="tsd-sources">
 <p>Inherited from Pick.php</p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L479">src/site-do.ts:479</a></li>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L482">src/site-do.ts:482</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L480">src/site-do.ts:480</a></li>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L483">src/site-do.ts:483</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="phpbootedat"><code class="tsd-tag">Optional</code><span>php<wbr/>Booted<wbr/>At</span><a href="#phpbootedat" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">phpBootedAt</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -248,7 +248,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#phpbootedat">phpBootedAt</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L520">src/site-do.ts:520</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L521">src/site-do.ts:521</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="rowssinceflush"><code class="tsd-tag">Optional</code><span>rows<wbr/>Since<wbr/>Flush</span><a href="#rowssinceflush" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">rowsSinceFlush</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -256,7 +256,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#rowssinceflush">rowsSinceFlush</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L913">src/site-do.ts:913</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L916">src/site-do.ts:916</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="slicewrites"><code class="tsd-tag">Optional</code><span>slice<wbr/>Writes</span><a href="#slicewrites" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">sliceWrites</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -264,19 +264,19 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#slicewrites">sliceWrites</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L842">src/site-do.ts:842</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L845">src/site-do.ts:845</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="sql"><span>sql</span><a href="#sql" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">sql</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">SqlStorage</span></div><aside class="tsd-sources">
 <p>Inherited from <a href="do_host.SiteStore.html">SiteStore</a>.<a href="do_host.SiteStore.html#sql">sql</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/host.ts#L24">src/do/host.ts:24</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/host.ts#L24">src/do/host.ts:24</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="storage"><span>storage</span><a href="#storage" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">storage</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">DurableObjectStorage</span></div><aside class="tsd-sources">
 <p>Inherited from <a href="do_host.SiteStore.html">SiteStore</a>.<a href="do_host.SiteStore.html#storage">storage</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/host.ts#L25">src/do/host.ts:25</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/host.ts#L25">src/do/host.ts:25</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="trappedruns"><code class="tsd-tag">Optional</code><span>trapped<wbr/>Runs</span><a href="#trappedruns" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">trappedRuns</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div>
@@ -284,7 +284,7 @@
 </div><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#trappedruns">trappedRuns</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L822">src/site-do.ts:822</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L823">src/site-do.ts:823</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -297,7 +297,7 @@
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#dropinterpreter">dropInterpreter</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L2470">src/site-do.ts:2470</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L2478">src/site-do.ts:2478</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="ensurephp"><span>ensure<wbr/>Php</span><a href="#ensurephp" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -315,7 +315,7 @@ instantiates inside a request handler because it needs no runtime codegen.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="site-do.PhpInstance.html" class="tsd-signature-type tsd-kind-interface">PhpInstance</a><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <p>Inherited from Pick.ensurePhp</p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L1031">src/site-do.ts:1031</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L1039">src/site-do.ts:1039</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="ensureservetables"><span>ensure<wbr/>Serve<wbr/>Tables</span><a href="#ensureservetables" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -325,7 +325,7 @@ instantiates inside a request handler because it needs no runtime codegen.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="do_host.SiteStore.html">SiteStore</a>.<a href="do_host.SiteStore.html#ensureservetables">ensureServeTables</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/host.ts#L31">src/do/host.ts:31</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/host.ts#L31">src/do/host.ts:31</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="heapnow"><span>heap<wbr/>Now</span><a href="#heapnow" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -335,7 +335,7 @@ instantiates inside a request handler because it needs no runtime codegen.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#heapnow">heapNow</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L2411">src/site-do.ts:2411</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L2419">src/site-do.ts:2419</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="isolatenow"><span>isolate<wbr/>Now</span><a href="#isolatenow" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -345,7 +345,7 @@ instantiates inside a request handler because it needs no runtime codegen.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#isolatenow">isolateNow</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L2462">src/site-do.ts:2462</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L2470">src/site-do.ts:2470</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="metaget"><span>meta<wbr/>Get</span><a href="#metaget" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -360,7 +360,7 @@ instantiates inside a request handler because it needs no runtime codegen.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="do_host.SiteStore.html">SiteStore</a>.<a href="do_host.SiteStore.html#metaget">metaGet</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/host.ts#L28">src/do/host.ts:28</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/host.ts#L28">src/do/host.ts:28</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="metaset"><span>meta<wbr/>Set</span><a href="#metaset" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -375,7 +375,7 @@ instantiates inside a request handler because it needs no runtime codegen.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="do_host.SiteStore.html">SiteStore</a>.<a href="do_host.SiteStore.html#metaset">metaSet</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/host.ts#L29">src/do/host.ts:29</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/host.ts#L29">src/do/host.ts:29</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="noteerror"><span>note<wbr/>Error</span><a href="#noteerror" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -390,7 +390,7 @@ instantiates inside a request handler because it needs no runtime codegen.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="do_host.SiteStore.html">SiteStore</a>.<a href="do_host.SiteStore.html#noteerror">noteError</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/host.ts#L30">src/do/host.ts:30</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/host.ts#L30">src/do/host.ts:30</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="nowms"><span>now<wbr/>Ms</span><a href="#nowms" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -400,7 +400,7 @@ instantiates inside a request handler because it needs no runtime codegen.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="do_host.SiteStore.html">SiteStore</a>.<a href="do_host.SiteStore.html#nowms">nowMs</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/do/host.ts#L27">src/do/host.ts:27</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/do/host.ts#L27">src/do/host.ts:27</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="run"><span>run</span><a href="#run" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -415,7 +415,7 @@ instantiates inside a request handler because it needs no runtime codegen.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <p>Inherited from Pick.run</p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L2370">src/site-do.ts:2370</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L2378">src/site-do.ts:2378</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member tsd-is-inherited">
 <h3 class="tsd-anchor-link" id="settlereply"><span>settle<wbr/>Reply</span><a href="#settlereply" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures tsd-is-inherited">
@@ -429,7 +429,7 @@ instantiates inside a request handler because it needs no runtime codegen.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="../types/do_types.Payload.html" class="tsd-signature-type tsd-kind-type-alias">Payload</a><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <p>Inherited from <a href="../classes/site-do.SitePhpDurableObject.html">SitePhpDurableObject</a>.<a href="../classes/site-do.SitePhpDurableObject.html#settlereply">settleReply</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/a071333c411c591bf48b19a27c92d47420ef4bf9/src/site-do.ts#L2378">src/site-do.ts:2378</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/site-do.ts#L2386">src/site-do.ts:2386</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

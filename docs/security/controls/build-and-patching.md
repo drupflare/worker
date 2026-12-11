@@ -29,13 +29,13 @@ releases and deploys (`docs/operating/php-update-delivery/index.md`). The pin re
 sha256.
 
 The interpreter in the tree reports PHP 8.5.12, the first 8.5 release that carries the PHP2Shell
-fixes (Measured: `interpreter-lifecycle.spec.ts` asserts `PHP_VERSION >= 8.5.12`). The advisory was
+fixes (Measured: `interpreter/lifecycle.spec.ts` asserts `PHP_VERSION >= 8.5.12`). The advisory was
 published 2026-10-21 13:34 UTC. A local rig build that passes the park, heap and static-sweep specs
 finished 31 hours 39 minutes after it, and the attested CI artifact (phasm run 39876497434, artifact
 12463245201, `gh attestation verify` exit 0) was created 32 hours 35 minutes after it. (Corrected 2026-11-02: this paragraph first cited run 39861586180. The pin record for the item in `DRUPFLARE_ROADMAP.md` and commit `0ee10e9db` name 39876497434. The 32 hours 35 minutes figure was not re-derived from the run record; it ends at 22:09 UTC, which is the pin commit's 22:09 EDT clock time read as UTC, so treat it as unverified.) The advisory
 time is read from the PHP announcement; the build times come from the rig log and the workflow run
 record. That is one interval on one build, not a rate. Deployed sites move only when someone
-publishes the artifact, merges the pin and deploys. The root `composer.lock` pins Drupal core 11.4.11, which includes the 11.4.10 fix for the 11.4 line of SA-CORE-2026-014.
+publishes the artifact, merges the pin and deploys. The root `composer.lock` pins Drupal core 11.4.14, which includes the 11.4.10 fix for the 11.4 line of SA-CORE-2026-014.
 
 Rebuilding found a defect in `phasm`'s own park extension. When a parked chain completes after a
 resume, the root frame's `return_value` still pointed at a C local of `zend_eval_stringl` that the

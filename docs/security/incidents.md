@@ -16,7 +16,7 @@ above. No exploit was run against a Drupflare site. The verdict words are define
 | [CVE-2018-7602](https://www.drupal.org/sa-core-2018-004)                                                                                                               | 2018       | RCE, Drupal 7 and 8                            | contained | As CVE-2018-7600                                                                                                          |
 | [CVE-2019-6340](https://www.drupal.org/sa-core-2019-003)                                                                                                               | 2019       | RCE through REST input                         | contained | PHP runs in the sandbox                                                                                                   |
 | [CVE-2020-13663](https://www.drupal.org/sa-core-2020-004)                                                                                                              | 2020       | CSRF in Form API                               | open      | Browser-side flaw                                                                                                         |
-| [CVE-2026-108097](https://www.drupal.org/sa-core-2026-014)                                                                                                             | 2026       | RCE in Field UI, Drupal core                   | contained | PHP runs in the sandbox; lock pins 11.4.11, which includes the 11.4.10 fix                                                |
+| [CVE-2026-108097](https://www.drupal.org/sa-core-2026-014)                                                                                                             | 2026       | RCE in Field UI, Drupal core                   | contained | PHP runs in the sandbox; lock pins 11.4.14, which includes the 11.4.10 fix                                                |
 | [CVE-2019-11043](https://nvd.nist.gov/vuln/detail/CVE-2019-11043)                                                                                                      | 2019       | PHP-FPM buffer underflow via nginx             | removed   | No FPM, no nginx, no FastCGI socket                                                                                       |
 | [CVE-2024-4577](https://nvd.nist.gov/vuln/detail/CVE-2024-4577)                                                                                                        | 2024       | PHP-CGI argument injection, Windows            | removed   | Needs the CGI SAPI on Windows with Apache                                                                                 |
 | [CVE-2014-6271](https://nvd.nist.gov/vuln/detail/CVE-2014-6271)                                                                                                        | 2014       | Shellshock, Bash through CGI                   | removed   | No Bash and no CGI                                                                                                        |
@@ -101,20 +101,20 @@ against Drupal that uses the fatal-error backtrace state
 
 ### What the Shipping Interpreter Does
 
-| Fact                                                                                      | Value                                                                   | Basis                                                       |
-| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------- |
-| PHP version                                                                               | 8.5.12                                                                  | Measured: `tests/integration/interpreter-lifecycle.spec.ts` |
-| SAPI                                                                                      | `embed`                                                                 | Measured                                                    |
-| A fatal error in one run leaves `$GLOBALS` and `error_get_last()` visible to the next run | yes                                                                     | Measured                                                    |
-| Multipart bodies parsed by PHP's request startup                                          | no, parsed in userland                                                  | Measured: `tests/integration/multipart-submit.spec.ts`      |
-| `USE_ZEND_ALLOC`                                                                          | `0`, the system allocator                                               | Measured                                                    |
-| `memory_limit` enforced                                                                   | no: an 8M cap held 40 MB                                                | Measured, on 8.5.2; not repeated on 8.5.12                  |
-| Where PHP 8.5.12 checks `memory_limit`                                                    | inside `zend_mm` paths a custom heap bypasses                           | Read: php-src `PHP-8.5.12` `Zend/zend_alloc.c`              |
-| `malloc` failure under the system allocator                                               | `exit(1)`, no bailout                                                   | Read: the same file (8.5.2 was not diffed)                  |
-| `session.upload_progress.enabled`, `fatal_error_backtraces`                               | both `0` at boot; `fatal_error_backtraces` can be set back by user code | Measured: read back from the interpreter                    |
-| `file_uploads`, `expose_php`, `allow_url_include`                                         | all `0`                                                                 | Measured                                                    |
-| OPcache                                                                                   | loaded, `opcache.enable=0`                                              | Measured                                                    |
-| `soap`, `phar`                                                                            | not compiled in                                                         | Measured                                                    |
+| Fact                                                                                      | Value                                                                   | Basis                                                        |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------ |
+| PHP version                                                                               | 8.5.12                                                                  | Measured: `tests/integration/interpreter/lifecycle.spec.ts`  |
+| SAPI                                                                                      | `embed`                                                                 | Measured                                                     |
+| A fatal error in one run leaves `$GLOBALS` and `error_get_last()` visible to the next run | yes                                                                     | Measured                                                     |
+| Multipart bodies parsed by PHP's request startup                                          | no, parsed in userland                                                  | Measured: `tests/integration/forms/multipart-submit.spec.ts` |
+| `USE_ZEND_ALLOC`                                                                          | `0`, the system allocator                                               | Measured                                                     |
+| `memory_limit` enforced                                                                   | no: an 8M cap held 40 MB                                                | Measured, on 8.5.2; not repeated on 8.5.12                   |
+| Where PHP 8.5.12 checks `memory_limit`                                                    | inside `zend_mm` paths a custom heap bypasses                           | Read: php-src `PHP-8.5.12` `Zend/zend_alloc.c`               |
+| `malloc` failure under the system allocator                                               | `exit(1)`, no bailout                                                   | Read: the same file (8.5.2 was not diffed)                   |
+| `session.upload_progress.enabled`, `fatal_error_backtraces`                               | both `0` at boot; `fatal_error_backtraces` can be set back by user code | Measured: read back from the interpreter                     |
+| `file_uploads`, `expose_php`, `allow_url_include`                                         | all `0`                                                                 | Measured                                                     |
+| OPcache                                                                                   | loaded, `opcache.enable=0`                                              | Measured                                                     |
+| `soap`, `phar`                                                                            | not compiled in                                                         | Measured                                                     |
 
 The two settings PHP lists as interim mitigations are off at boot, and the analysis below does not
 depend on them. `session.upload_progress.enabled` is a per-directory setting that `ini_set` cannot
@@ -202,7 +202,7 @@ globals set in `src/site/php/kernel-boot.php`, one firing stored release data fo
 queue from 5 rows to 0. The control stored none and left the queue at 5. The cron queue unit also
 skips `update_fetch_tasks`, which has no worker plugin and drains inside the module's own hook.
 
-`tests/integration/cron-wire.spec.ts` covers the parked runner and the globals (the globals case fails
+`tests/integration/health/cron-wire.spec.ts` covers the parked runner and the globals (the globals case fails
 on the unfixed code), and `tests/unit/ops/cron-chain.spec.ts` covers the queue filter. A deployed run
 has not happened, and some release-history URLs are still requested twice in a firing, which is
 unattributed.

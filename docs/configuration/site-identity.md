@@ -121,4 +121,4 @@ on, and an unmapped host that reaches the site through the deployment primary ke
 links. The first request a site ever answers still pins its origin, so claim the site on its main
 host before adding aliases.
 
-Specs: `tests/unit/ops/site/origin.spec.ts`, `tests/integration/deployment-site.spec.ts`.
+Specs: `tests/unit/ops/site/origin.spec.ts`, `tests/integration/deployment/site.spec.ts`.

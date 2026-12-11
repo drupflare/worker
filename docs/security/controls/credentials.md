@@ -23,7 +23,7 @@ place that still holds the old one. A site upgraded from a version that kept a p
 deleted, and a sealed value always wins over a row. The git tokens, webhook secrets and Cloudflare
 OAuth grant follow the same path. A restore point from before the upgrade brings the old row back
 and the next wake adopts it again, so rotate through recovery after restoring to one. Verdict:
-contained (Measured, `site/secrets.spec.ts`, `owner/recovery.spec.ts`, `git-remotes.spec.ts`,
+contained (Measured, `site/secrets.spec.ts`, `owner/recovery.spec.ts`, `owner/git-remotes.spec.ts`,
 falsified by mirroring the hash into `cfw_meta` and by removing rotation). Residual: a Cloudflare
 account holder can read the object's storage. The keys that moved are `SEALED_META_KEYS` in `src/ops/site/secrets.ts`, and a legacy row is adopted on wake and at each alarm. The deployed check (a `SELECT` on `cfw_meta` of a live site, and a point-in-time restore) has not run.
 
@@ -42,7 +42,7 @@ git pulls, `/modify`, rollbacks, removals and branch switches. A row with no rec
 mounts as an empty file, is counted under `moduleIntegrity` in `/__serve-stats`, and is logged once
 per path. Measured on a local `workerd`: hashing 1,040 files and 6.1 MB costs 4 to 10 ms with
 `node:crypto` (550 ms with the pure-JavaScript SHA-256, which is why it is not used), and first open
-of every file read 42 to 46 ms claimed against 41 to 49 unclaimed (`modify-upload.spec.ts`,
+of every file read 42 to 46 ms claimed against 41 to 49 unclaimed (`module/modify-upload.spec.ts`,
 falsified). Verdict: `contained`. It stays `contained` for these reasons:
 
 - **Unclaimed sites.** Not held, because a migrated site's code arrives as rows before the claim.

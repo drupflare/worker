@@ -86,7 +86,7 @@ Specs under `tests/integration/` use `ctx.storage.sql`, `transactionSync()`, `se
 
 ## The Contrib Lane
 
-`contrib-verify.spec.ts` and `contrib-generic.spec.ts` re-establish the `verified` rows for contributed
+`module/contrib-verify.spec.ts` and `module/contrib-generic.spec.ts` re-establish the `verified` rows for contributed
 modules, and only against a pack that carries them. `bun scripts/census/install.ts` puts the census
 into `drupal-src` and `bun run test:contrib` builds that pack, runs both specs, runs one phase per
 module that cannot share a composer lock, and puts the shipping pack back.

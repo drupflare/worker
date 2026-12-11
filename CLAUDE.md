@@ -113,7 +113,7 @@ control. They are the case study for "a number outlives its mechanism":
 **Every class is priced on its DEARER path, and the two classes disagree about which that is.**
 `/user/login` realRenders in 8 and reassembles in 1; `/` realRenders in 3 and reassembles in 2. So
 `realRender` comes from login and `warmReassemble` from the front page. Measure both paths before
-moving either -- the reassemble was briefly set to the login figure and `fill-bins.spec.ts` caught it
+moving either -- the reassemble was briefly set to the login figure and `fill/bins.spec.ts` caught it
 undercutting a real fill. (This paragraph once carried an unsourced "476x" that no file derived.)
 
 **On free the 10 ms cap does not fail a Durable Object invocation, and a Worker handler is refused
@@ -136,7 +136,7 @@ A cache hit still costs one Worker request, and decomposition spends the DO quot
 dodge. Rows-per-fill is 2 to 94 across five classes depending on what is already warm, not a flat
 number -- **count it from `ROWS_PER_FILL`, do not quote it**, this line said 156 after the
 `WITHOUT ROWID` conversion took it to 94 -- and
-`tests/integration/rows-per-fill-audit.spec.ts` pins each class.
+`tests/integration/rows/per-fill-audit.spec.ts` pins each class.
 
 **When a measurement kills an approach, close the approach and keep the goal.** The tell is "X does
 not move today's dominant constraint, therefore X is closed" -- the first half is a measurement and
@@ -508,7 +508,7 @@ back, so `Html::getUniqueId()` took its `randomBytesBase64` branch for the rest 
 **every id on every later render differed on every request.** `content-type.pw.ts` adds a field through
 the field-UI modal, and `node-create.pw.ts` then could not find `form#node-page-form` because the page
 said `node-page-form--iGSVurTf0ZU`. Four specs failed in the full lane and passed in isolation, which
-reads as flake. `static-sweep.spec.ts`'s blind fingerprint could not have caught it: it diffs two
+reads as flake. `forms/static-sweep.spec.ts`'s blind fingerprint could not have caught it: it diffs two
 objects and neither makes an ajax request.
 
 Three things had to be right before the regression test could fail, and each was wrong first:
@@ -612,7 +612,7 @@ differs. The tracked database is rewritten in a build and republished by hand wi
 
 **11.4.8 stopped BigPipe handling the navigation placeholder** (`NavigationRenderer` denies
 `BigPipeStrategy`), so an admin's navigation is rendered into the page and is no longer one more
-hole than a member has. `shell/assembly.spec.ts` and `static-sweep.spec.ts` accept either arrangement.
+hole than a member has. `shell/assembly.spec.ts` and `forms/static-sweep.spec.ts` accept either arrangement.
 
 **It was also a correctness fix.** With no `core-recommended` the root resolved symfony 8.1 while the
 site runs 7.4, so static analysis was reading a different framework. Two things not to break:

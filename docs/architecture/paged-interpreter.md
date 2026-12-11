@@ -140,7 +140,7 @@ The earlier build ended in four deployed runs. Run 1 refused nothing. Run 2 esca
 
 ## The unified module under eviction and cuts
 
-The default build runs one module, paged or unpaged (`config/unified.lock.json`, 20,287,630 bytes). The paged arm needs evidence that it keeps interpreter state intact when pages are evicted and when a step is cut and restored. `tests/integration/paged-continuation.spec.ts` carries six cases for it, run through the unified arm. Each builds a few hundred PHP classes and interfaces with `eval`, fills arrays until the pager evicts, then checks `instanceof`, `is_subclass_of`, `class_implements` and a checksum of the arrays. Each result is compared with the same script run unpaged on the same module.
+The default build runs one module, paged or unpaged (`config/unified.lock.json`, 20,287,630 bytes). The paged arm needs evidence that it keeps interpreter state intact when pages are evicted and when a step is cut and restored. `tests/integration/paged/continuation.spec.ts` carries six cases for it, run through the unified arm. Each builds a few hundred PHP classes and interfaces with `eval`, fills arrays until the pager evicts, then checks `instanceof`, `is_subclass_of`, `class_implements` and a checksum of the arrays. Each result is compared with the same script run unpaged on the same module.
 
 | frames | cuts                                                   | what it isolates                            | result           |
 | ------ | ------------------------------------------------------ | ------------------------------------------- | ---------------- |

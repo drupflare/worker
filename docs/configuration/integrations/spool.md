@@ -93,7 +93,7 @@ The version of the installed library is the version of every device's replica. A
 the old version stored; it never serves a page from the old copy. Until the device next checks the
 script, at most a day, the old worker keeps running against the new server, which speaks the same
 protocol version. A page that still names `/.spool/0.3.0/client.js` finds a 404 and loads as a plain
-document. `tests/integration/spool.spec.ts` pins the code version a 0.3.0 device held against the
+document. `tests/integration/replica/spool.spec.ts` pins the code version a 0.3.0 device held against the
 one the script names now. The browser-level upgrade check is in the library's own repository.
 
 ## Reaching A Device

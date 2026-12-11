@@ -55,7 +55,7 @@ In a measured re-render after a tag invalidation, the bin in memory charged 4 ro
 SQL charged 8, for a byte-identical page (workerd, shipping pack, the two arms differing by this
 variable only). This is a tag-invalidated re-render, not the `realRender` class. That class, a
 first render of `/user/login` with both bins empty, charges 1 row in memory and 8 in SQL
-(`tests/integration/rows-per-fill-audit.spec.ts`, 2026-11-02). Rows written is the meter that bounds regeneration.
+(`tests/integration/rows/per-fill-audit.spec.ts`, 2026-11-02). Rows written is the meter that bounds regeneration.
 
 After an interpreter drop the in-memory bin is empty, and the next render rebuilds it. Across a drop,
 the in-memory setting charged 2 rows against 6 for the SQL bin. The cost is isolate memory for the

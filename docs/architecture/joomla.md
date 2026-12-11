@@ -57,4 +57,4 @@ The bake runs Joomla's CLI installer through the translator after the five insta
 - Form posts with multipart bodies, redirects and the administrator login are not exercised from the object.
 - The owner credential: the baked administrator cannot sign in.
 - A fresh container per authenticated request, the memory census on a deployed artifact and the registry pins.
-- A request that throws mid-transaction: its open transaction and locks are released when the request ends, which is tested in `tests/integration/mysql-bridge.spec.ts`. A Joomla request has not been driven through a throw from the object.
+- A request that throws mid-transaction: its open transaction and locks are released when the request ends, which is tested in `tests/integration/shims/mysql-bridge.spec.ts`. A Joomla request has not been driven through a throw from the object.

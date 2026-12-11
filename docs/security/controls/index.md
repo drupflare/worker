@@ -54,7 +54,7 @@ prototype, whose object or function replies become null. `vrzno_eval`, `vrzno_ru
 the stock glue made 3 recorded calls (a `fetch` to a metadata address, a `WebSocket`, a `fetch` to
 another host) and returned live proxies for `process`, `crypto` and `Function`; the tuned glue
 made 0 calls and returned null for each (`tests/node/growth-glue.spec.ts`,
-`tests/integration/interpreter-lifecycle.spec.ts`, both falsified). What it leaves open: PHP can
+`tests/integration/interpreter/lifecycle.spec.ts`, both falsified). What it leaves open: PHP can
 still call any `cfw*` function with any argument, which is the capability list below, and a PHP
 write to the frozen root throws a JavaScript `TypeError` through the wasm frame, which ends that
 invocation. Whether the open bridge could read `process.env` on a hosted Worker, where the secrets

@@ -80,7 +80,7 @@ Reading an evicted file depends on who asks:
 | a download at `/system/files/...`                 | the object restores the file before PHP runs, then PHP serves it           |
 | any other PHP read (`fopen`, `file_get_contents`) | the open fails and a restore is queued; a retry after the next alarm works |
 
-`tests/integration/offloaded-file-reads.spec.ts` drives real Drupal over an evicted file. `file_exists`,
+`tests/integration/strata/offloaded-file-reads.spec.ts` drives real Drupal over an evicted file. `file_exists`,
 `filesize` and an overwrite (`file_put_contents`) work. `file_get_contents`, `getimagesize`, the image
 factory, `fopen` in append mode and `FileSystem::copy()` and `move()` fail until the restore runs, and
 all of them work after it. These are the flows that read the bytes of an old file inside PHP: cloning

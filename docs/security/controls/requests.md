@@ -4,17 +4,17 @@ The controls on the request path, outbound requests, uploads and request parsing
 
 ## Request Path
 
-| Control                                            | Where it is enforced                                                                | Strength                                                 |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `__` object routes answer 404 from outside         | front worker, `src/site/entry.ts:174`                                               | route table                                              |
-| Owner routes need the owner token                  | front worker, `src/site/owner.ts`; object check in `src/do/routes/auth.ts`          | policy check, against a stored hash                      |
-| Failed-token budget, 12 per 60 s per IP            | front worker, `src/ops/owner/admin-session.ts`                                      | policy check; in memory, not a brute-force defence       |
-| `?site=` ignored on visitor routes                 | front worker, `src/site.ts`                                                         | policy check                                             |
-| Forged `x-cfw-*` headers stripped                  | `src/ops/forwarded-headers.ts`                                                      | policy check                                             |
-| Request body capped at 2 MiB, multipart at 100 MiB | `src/site/guards.ts`, `src/ops/body-limit.ts`; a chunked body is read under the cap | policy check                                             |
-| `PLAN` and `CSP_MODE` cannot be written by PHP     | `src/ops/plan.ts`, `src/do/capabilities.ts`                                         | policy check at the writer                               |
-| The outbound guard has no lever                    | `src/ops/outbound-guard.ts`; four spellings tried in `settings-capability.spec.ts`  | read from the operator's environment only                |
-| One Durable Object per site, id from host          | `src/ops/site/id.ts`                                                                | naming convention plus the platform's per-object storage |
+| Control                                            | Where it is enforced                                                                   | Strength                                                 |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `__` object routes answer 404 from outside         | front worker, `src/site/entry.ts:174`                                                  | route table                                              |
+| Owner routes need the owner token                  | front worker, `src/site/owner.ts`; object check in `src/do/routes/auth.ts`             | policy check, against a stored hash                      |
+| Failed-token budget, 12 per 60 s per IP            | front worker, `src/ops/owner/admin-session.ts`                                         | policy check; in memory, not a brute-force defence       |
+| `?site=` ignored on visitor routes                 | front worker, `src/site.ts`                                                            | policy check                                             |
+| Forged `x-cfw-*` headers stripped                  | `src/ops/forwarded-headers.ts`                                                         | policy check                                             |
+| Request body capped at 2 MiB, multipart at 100 MiB | `src/site/guards.ts`, `src/ops/body-limit.ts`; a chunked body is read under the cap    | policy check                                             |
+| `PLAN` and `CSP_MODE` cannot be written by PHP     | `src/ops/plan.ts`, `src/do/capabilities.ts`                                            | policy check at the writer                               |
+| The outbound guard has no lever                    | `src/ops/outbound-guard.ts`; four spellings tried in `ops/settings-capability.spec.ts` | read from the operator's environment only                |
+| One Durable Object per site, id from host          | `src/ops/site/id.ts`                                                                   | naming convention plus the platform's per-object storage |
 
 A hard boundary is one where the host has no such function. A policy check is one where the
 function exists and a list or a flag decides. The distinction matters for an attacker who can
@@ -49,7 +49,7 @@ builds `UploadedFile` objects in userland (`src/site/php/pw-serve-inline.php`), 
 empty. Nothing in `worker/src` or `phasm/src` calls `php_request_startup`, `sapi_activate` or
 `php_default_treat_data`, and `pib_run` runs no request-startup cycle (Read).
 
-Measured since v1.0.4: `tests/integration/multipart-submit.spec.ts` posts a multipart body with a
+Measured since v1.0.4: `tests/integration/forms/multipart-submit.spec.ts` posts a multipart body with a
 file and asserts from inside PHP that `$_FILES` is `[]`, that `is_uploaded_file()` is false on the
 userland path, that the file arrived as a Symfony `UploadedFile` built by the render fragment, and
 that its bytes match. Removing the fragment's record of the temp path fails it. The C-level claim
@@ -58,7 +58,7 @@ that PHP's own upload handler never runs stays Inferred, because php-src is fetc
 The boot ini also sets `session.upload_progress.enabled=0`, `file_uploads=0`, `expose_php=0` and
 `allow_url_include=0` (`PhpStatic` in `src/site-do.ts`). `session.upload_progress.enabled` is
 `PHP_INI_PERDIR`, so boot is the only place to change it. Each value is read back from the running
-interpreter in `interpreter-lifecycle.spec.ts`, and `disable_functions` is unchanged.
+interpreter in `interpreter/lifecycle.spec.ts`, and `disable_functions` is unchanged.
 
 ## Response Headers
 
@@ -107,4 +107,4 @@ A page whose response varies by `Accept`, `Origin`, `User-Agent` or `*` is not s
 key holds no request header, so storing such a page would hand one visitor's variant to everyone.
 On the stock pack nothing varies: `/` and `/user/login` rendered the same under five header sets,
 and four requests through the front worker with different headers got one body
-(`forwarded-headers.spec.ts`, `serve/edge.spec.ts`, Measured). The refusal is for modules that vary.
+(`serve/forwarded-headers.spec.ts`, `serve/edge.spec.ts`, Measured). The refusal is for modules that vary.

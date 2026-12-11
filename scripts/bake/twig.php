@@ -46,6 +46,8 @@ use Drupal\Core\Template\TwigPhpStorageCache;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Twig\Environment;
+use Twig\Extension\EscaperExtension;
+use Twig\Extension\SandboxExtension;
 use Twig\Template;
 
 $root = $argv[1] ?? null;
@@ -217,23 +219,57 @@ if (!$dry && is_array($shippedRow) && $localHash !== ($shippedRow['twig_extensio
  * optionsHash exactly as Twig\Environment::updateOptionsHash() builds it, with the PHP minor
  * left open so the same code can produce the local value (for the self-check) and the target one.
  */
-$optionsHash = function (int $minor) use ($twig): string {
+// Twig 3.31 serializes the extension list, adds the optimizations level to the options hash and
+// appends the autoescape and sandbox state to the class key
+$modern = Environment::VERSION_ID >= 33100;
+$envPrivate = fn(string $name) => (new ReflectionProperty(Environment::class, $name))->getValue(
+	$twig,
+);
+$optionsHash = function (int $minor) use ($twig, $modern, $envPrivate): string {
+	$extensions = array_keys($twig->getExtensions());
 	return implode(':', [
-		json_encode(array_keys($twig->getExtensions())),
+		$modern ? serialize($extensions) : json_encode($extensions),
 		PHP_MAJOR_VERSION,
 		$minor,
 		Environment::VERSION,
 		(int) $twig->isDebug(),
 		(int) $twig->isStrictVariables(),
 		$twig->useYield() ? '1' : '0',
+		...$modern ? [$envPrivate('optimizations')] : [],
 	]);
 };
 $localOptions = $optionsHash(PHP_MINOR_VERSION);
 $targetOptions = $optionsHash($targetMinor);
 
-$templateClass = function (string $cacheKey, string $options): string {
+$keySuffix = function (string $name) use ($twig, $modern, $envPrivate): string {
+	if (!$modern) {
+		return '';
+	}
+	$suffix = '';
+	if ($twig->hasExtension(EscaperExtension::class)) {
+		$strategy = $twig->getExtension(EscaperExtension::class)->getDefaultStrategy($name);
+		$suffix .=
+			':autoescape:' .
+			match (true) {
+				$strategy === false => 'false',
+				is_string($strategy) => 'string:' . strlen($strategy) . ':' . $strategy,
+				default => 'invalid:' . get_debug_type($strategy) . ':' . (int) (bool) $strategy,
+			};
+	}
+	if ($twig->hasExtension(SandboxExtension::class)) {
+		$suffix .= ':sandbox:' . $envPrivate('extensionSet')->getSandboxSignature();
+	}
+	return $suffix;
+};
+
+$templateClass = function (string $name, string $cacheKey, string $options) use (
+	$keySuffix,
+): string {
 	return '__TwigTemplate_' .
-		hash(PHP_VERSION_ID < 80100 ? 'sha256' : 'xxh128', $cacheKey . $options);
+		hash(
+			PHP_VERSION_ID < 80100 ? 'sha256' : 'xxh128',
+			$cacheKey . $options . $keySuffix($name),
+		);
 };
 
 /** TwigPhpStorageCache::generateKey(), reimplemented over a class name we chose rather than Twig's */
@@ -270,14 +306,14 @@ foreach ($names as $name => $localClass) {
 	$cacheKey = $twig->getLoader()->getCacheKey($name);
 	// self-check: if this arithmetic cannot reproduce the class name the local environment just
 	// used, it cannot be trusted to predict the runtime's either
-	if ($templateClass($cacheKey, $localOptions) !== $localClass) {
+	if ($templateClass($name, $cacheKey, $localOptions) !== $localClass) {
 		$mismatched[$name] = [
 			'expected' => $localClass,
-			'computed' => $templateClass($cacheKey, $localOptions),
+			'computed' => $templateClass($name, $cacheKey, $localOptions),
 		];
 		continue;
 	}
-	$targetClass = $templateClass($cacheKey, $targetOptions);
+	$targetClass = $templateClass($name, $cacheKey, $targetOptions);
 	$body = $twig->compileSource($twig->getLoader()->getSourceContext($name));
 	// the class name, then the build machine's absolute paths that Twig bakes into
 	// getSourceContext() for error reporting
@@ -288,6 +324,18 @@ foreach ($names as $name => $localClass) {
 	$manifest[$key] = ['name' => $name, 'cacheKey' => $cacheKey, 'class' => $targetClass];
 }
 // #endregion
+
+// a formula that reproduces none of the names is a Twig change this script has not learned, and a
+// pack built without the compiled templates is slower with no other sign
+if ($names && !$files && !$dry) {
+	fwrite(
+		STDERR,
+		'every template failed the class-name self-check: ' .
+			json_encode(array_slice($mismatched, 0, 1)) .
+			"\n",
+	);
+	exit(1);
+}
 
 $dir = $root . '/' . Settings::get('file_public_path', 'sites/default/files') . '/php/twig';
 $written = [];
@@ -338,7 +386,8 @@ if (!$dry) {
  */
 $listPath = $repo . '/assets/drupal/core.list.json';
 $list = null;
-if (!$dry && $written) {
+// even with nothing written: the directory above was emptied, so a list that still names its files is stale
+if (!$dry) {
 	$indexPath = $repo . '/assets/drupal/core.json';
 	if (!is_file($indexPath)) {
 		fwrite(STDERR, "no {$indexPath}: cannot build the pack list\n");

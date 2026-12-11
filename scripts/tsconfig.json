@@ -4,6 +4,6 @@
 		"types": ["bun", "node"],
 		"lib": ["ES2022", "DOM"]
 	},
-	"include": ["./**/*.ts", "../src/vendor.d.ts"],
+	"include": ["./**/*.ts", "../src/vendor.d.ts", "../src/edgeport-seams.d.ts"],
 	"exclude": []
 }

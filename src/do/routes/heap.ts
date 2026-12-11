@@ -156,8 +156,10 @@ export async function heap(
 			site.php = undefined;
 			await site.ensurePhp({ skipRestore: false, memoryPages: capture.extentPages });
 			from = site.bootImageBaseline ?? new Uint8Array(0);
-			if (from.length !== target)
+			// the shared arena is larger than the image and ignores the page count, so compare its head
+			if (from.length < target)
 				return jsonError(`baseline is ${from.length} bytes, not ${target}`, 409);
+			from = from.subarray(0, target);
 			const differing: number[] = [];
 			for (let at = 0; at < target; at += WASM_PAGE_BYTES)
 				if (

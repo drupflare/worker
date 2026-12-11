@@ -36,7 +36,7 @@ import {
 	packConfigDigest,
 	wordpressTreeDigestOnDisk
 } from './boot-image-pack';
-import { withWrangler } from './container';
+import { postFirstrun, withWrangler } from './container';
 
 const ASSETS = resolve(import.meta.dirname, '../..', 'assets');
 
@@ -80,14 +80,7 @@ async function capture(variant: BootImageVariant, paths: string): Promise<Captur
 			// its own process: workerd died after the claim while it held the migration's interpreter
 			await withWrangler(
 				state,
-				async (base) => {
-					const claimed = await fetch(`${base}/firstrun`, {
-						method: 'POST',
-						headers: { ...host, 'content-type': 'application/json' },
-						body: JSON.stringify({ siteName: CLAIMED_NAME })
-					});
-					if (!claimed.ok) throw new Error(`firstrun answered ${claimed.status}`);
-				},
+				(base) => postFirstrun(base, host, { siteName: CLAIMED_NAME }),
 				vars
 			);
 		}

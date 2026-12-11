@@ -127,7 +127,10 @@ async function waitForPort(
 	for (let i = 0; i < 600; i++) {
 		if (proc.killed) throw new Error('wrangler exited before it served');
 		try {
-			const res = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+			// a static path: a page request boots the fallback object, which then holds the one arena
+			const res = await fetch(`${url.replace(/\/$/, '')}/robots.txt`, {
+				signal: AbortSignal.timeout(2_000)
+			});
 			if (res.status > 0) return;
 		} catch {
 			/* not up yet */
@@ -170,13 +173,27 @@ async function captureMigrated(base: string, wanted: string): Promise<CapturedVa
  * interpreter; local state persists across processes, so the site carries over.
  */
 async function claim(base: string): Promise<void> {
-	const claimed = await fetch(`${base}/firstrun`, {
-		method: 'POST',
-		headers: { ...HOST, 'content-type': 'application/json' },
-		body: JSON.stringify({ adminPass: 'cfw-Bake-Container-7713', siteName: 'Bake' })
-	});
-	if (!claimed.ok)
-		throw new Error(`firstrun answered ${claimed.status}: ${await claimed.text()}`);
+	await postFirstrun(base, HOST, { adminPass: 'cfw-Bake-Container-7713', siteName: 'Bake' });
+}
+
+/** the container compiles on the first request, so the object answers 503 "rebuilding" until it is done */
+export async function postFirstrun(
+	base: string,
+	headers: Record<string, string>,
+	body: Record<string, string>
+): Promise<void> {
+	for (let attempt = 0; ; attempt++) {
+		const claimed = await fetch(`${base}/firstrun`, {
+			method: 'POST',
+			headers: { ...headers, 'content-type': 'application/json' },
+			body: JSON.stringify(body)
+		});
+		if (claimed.ok) return;
+		const text = await claimed.text();
+		if (claimed.status !== 503 || !text.includes('rebuilding') || attempt >= 30)
+			throw new Error(`firstrun answered ${claimed.status}: ${text}`);
+		await new Promise((r) => setTimeout(r, 2_000));
+	}
 }
 
 /**

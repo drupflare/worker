@@ -5172,7 +5172,7 @@ governor), `src/do/growth/retry.ts` (the repeat of a refused request and its all
 (the lexer and the return type rewrite run when module files are stored). `src/util/php.ts` gained
 `phpSingle`, `phpDouble` and `isModuleName`. `experiments/elastic-tier/` holds the closed tier 2 build
 and probe; the seam in `src/do/` is deleted. `src/drupal/standin-fix.ts` is gone from the tree, and the
-stand-in fragment is `src/site/shims/standin-fix.ts`. `drupal-src/` holds Drupal 11.4.11, and the first
+stand-in fragment is `src/site/shims/standin-fix.ts`. `drupal-src/` holds Drupal 11.4.14, and the first
 paragraph of this report, which says 11.4.7, was written against an older tree.
 
 **Correction, 2026-11-24 (layout).** 242 files moved into feature folders, with the prefix dropped from

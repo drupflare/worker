@@ -161,13 +161,14 @@ and the unlisted names, so a preflight that has gone stale cannot accept more th
 
 `POST /install-lock` takes a `composer.lock` as the JSON body and installs the packages it names, so a
 site restored from a template bundle gets the code its database expects. The body may also carry
-`dev: true` (to include `packages-dev`), `profile` (a Drupal machine name, recorded with the session)
-and `cursor`. The route is owner-token only; `GET` answers 405.
+`dev: true` (to include `packages-dev`), `profile` (a Drupal machine name, recorded with the session),
+`cursor` and `patches` (see Composer Patches below). The route is owner-token only; `GET` answers 405.
 
-One call handles a window of 40 packages, the same count `/install` takes, and answers
+One call handles a window of up to 40 packages and stops early at 45 fetches (one per archive and one
+per patch), under the platform's 50 subrequests per invocation. It answers
 `{ session, done, cursor, total, installed, skipped, skippedFiles, failed, patches, cache }`. Send the same body
-with the returned `cursor` until `done` is true. The session id comes from the lock's packages, so the
-same lock always maps to the same session. A package already installed at the locked version and
+with the returned `cursor` until `done` is true. The session id comes from the lock's packages and its
+patch list, so the same lock always maps to the same session. A package already installed at the locked version and
 digest counts as `installed` with `reused: true` and writes nothing, and repeating a call returns the
 same answer. A cursor ahead of the session answers 409.
 
@@ -175,8 +176,47 @@ A package is skipped, and listed by name with its reason, when it is a `composer
 cannot run PHP plugins), a `metapackage`, a `path` package (the template delivers its own package in
 its files tar), part of Drupal core, carried by the shipped pack, or has no `dist` URL. If the pack
 carries a skipped package at a different version, the pack's copy stays and the reason names both.
-Composer patches are not applied: a lock does not hold them, so the answer says
-`patches: 'not applied'` and lists none.
+A body without a `patches` key answers `patches: 'not applied'`.
+
+### Composer Patches
+
+A lock may carry `patches`, the `patches` map of a template's `patches.lock.json`: each package name
+maps to a list of `{ description, url, sha256, depth }`. The URL must be https, `sha256` is 64 hex
+characters, and `depth` is 0 to 5. A lock names at most 200 patches and at most 32 per package. A
+malformed entry refuses the whole call with 400 and the reason.
+
+Each patch is fetched with a 15 second timeout and a 1 MiB cap. Its bytes must hash to `sha256`; a
+mismatch fails that patch and nothing is applied from it. The diffs apply in listed order to the
+package's files in memory, before they are stored. A patch is atomic: every file and hunk in it
+applies, or none does. A hunk that does not match its stated line is searched for nearby lines, and
+up to two context lines may be ignored at each end, as `patch(1)` does. A binary patch, a malformed
+diff, or a path that leaves the package is refused.
+
+A failed patch does not stop the session. The package installs with the patches that applied, its
+`verified` text ends in `; patched N`, and the answer lists each failure:
+
+```text
+patches: { applied, failed: [{ package, description, reason }], skipped: [{ package, description, reason }] }
+```
+
+`skipped` holds the patches that were not attempted: every `drupal/core` patch, the patches of a
+package the lock skips, the patches of a package that failed to fetch, and patches naming a package
+the lock does not hold. Only a call that sends `patches` gets this object.
+
+Patches for `drupal/core` are not applied. Core files are read from the pack, and a changed core file
+would also need the compiled container and the baked Twig templates rebuilt. A `cfw_module_file` row
+triggers neither, so those patches stay in `skipped` until a pack release carries them.
+
+The corpus lane sends a project's root `patches.lock.json` with its `composer.lock` when the project has
+both. A lock past 400 packages is cut to the plan's roots and the packages they require, minus the
+packages the route skips; a body the route would refuse falls back to one `/install?deps=1` per
+package, and the row note says why. The install row's note reports the answer as
+`patches: A applied, F failed, S skipped (core ships in the pack: C)`, with the first failed packages
+and their reasons. The row is degraded only while a patch failed, was skipped, or was not sent.
+
+A package installed earlier without patches is reinstalled when the same lock names patches for it,
+and a package whose patch list is unchanged is reused. Rolling the session back restores the files it
+replaced, including their unpatched originals.
 
 Each archive is checked before anything is unpacked. A `dist.shasum` must match. Where the lock has
 only a `dist.reference` that is a commit and the archive is a GitHub zipball, the commit recorded in

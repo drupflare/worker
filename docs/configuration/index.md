@@ -144,11 +144,12 @@ Every variable and binding on the configuration pages, once each.
 | `ELASTIC_FRAMES`                | unset                                         | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_ARM`                   | `call`                                        | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_STORE`                 | `tiered:8` (`packed:6`, `derived`)            | [Runtime](runtime.md#paged-interpreter)                  |
-| `ELASTIC_CAP_MIB`               | 384                                           | [Runtime](runtime.md#paged-interpreter)                  |
+| `ELASTIC_CAP_MIB`               | 3,072                                         | [Runtime](runtime.md#paged-interpreter)                  |
 | `ELASTIC_SPILL_ROWS`            | 50000                                         | [Runtime](runtime.md#paged-interpreter)                  |
 | `KEEL_CUT`                      | off (`stream`)                                | [Runtime](runtime.md#the-streaming-cut)                  |
-| `KEEL_SPACE`                    | off (`1`)                                     | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_SPACE`                    | on when a capsule space exists (`0` opts out) | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_SPACE_DELTA`              | on (`0` stores pages whole)                   | [Runtime](runtime.md#the-streaming-cut)                  |
+| `KEEL_SPACE_SHADOW`             | off (`1` adds shadow aliases)                 | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_WRITE_BUDGET`             | 1,024                                         | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL`                          | on (`0` forces off, `explicit` fills nothing) | [Runtime](runtime.md#the-streaming-cut)                  |
 | `KEEL_ATTEMPT_MIB`              | 128                                           | [Runtime](runtime.md#the-streaming-cut)                  |

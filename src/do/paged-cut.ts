@@ -90,10 +90,17 @@ export function streamCutOn(
 	return String(env?.KEEL_CUT ?? '') === 'stream';
 }
 
-/** whether a chain keeps its pages in a capsule space: an open chain keeps its start, a new one follows KEEL_SPACE */
-export function spaceCutOn(env: SiteEnv | undefined, held?: { paged?: { space?: true } }): boolean {
+/**
+ * whether a chain keeps its pages in a capsule space: an open chain keeps its start, a new one uses
+ * a space unless KEEL_SPACE is `0` or the object has no capsule space to hand (`spaceAvailable`)
+ */
+export function spaceCutOn(
+	env: SiteEnv | undefined,
+	held?: { paged?: { space?: true } },
+	spaceAvailable = false
+): boolean {
 	if (held) return held.paged?.space === true;
-	return String(env?.KEEL_SPACE ?? '') === '1';
+	return spaceAvailable && String(env?.KEEL_SPACE ?? '') !== '0';
 }
 
 /** the adapter over the epoch store and the sealed root; builds the key with `epochRootKey` */

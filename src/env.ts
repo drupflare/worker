@@ -50,10 +50,12 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_PAGED_BUDGET?: string;
 	/** `stream` cuts a paged guest into the epoch page store one page at a time; unset keeps the old cut */
 	KEEL_CUT?: string;
-	/** `1` keeps a streaming chain's pages in a durabledb capsule space; needs DURABLEDB_FRAGMENT=1 and DURABLEDB_STORE=capsules */
+	/** `0` keeps a new streaming chain in the epoch store; unset uses a durabledb capsule space whenever DURABLEDB_FRAGMENT=1 and DURABLEDB_STORE=capsules give the object one */
 	KEEL_SPACE?: string;
 	/** `0` stores the space's pages whole instead of as deltas against their older copy */
 	KEEL_SPACE_DELTA?: string;
+	/** `1` asks the capsule space for shadow aliases, so a slot's first rewrite deltas against its partner; needs a durabledb that has the option */
+	KEEL_SPACE_SHADOW?: string;
 	/** pages an invocation's evictions may write to SQLite before the slice parks; default 512 */
 	KEEL_WRITE_BUDGET?: string | number;
 	/** `1` runs the tier-up triggers in a small paged memory before the real one is built */
@@ -154,7 +156,7 @@ export interface SiteEnv extends BaseSiteEnv {
 	ELASTIC_ARM?: string;
 	/** `tiered:<MiB>` spills evicted pages to rows past an isolate pool, default `tiered:8`; `packed:<MiB>` writes eight pages to a row, default `packed:6`; `derived` keeps them all in the isolate */
 	ELASTIC_STORE?: string;
-	/** the logical size in MiB past which a paged guest's grow is refused; default 384 */
+	/** the logical size in MiB past which a paged guest's grow is refused; default 3072, the most one root row can publish */
 	ELASTIC_CAP_MIB?: string | number;
 	/** spill rows one paged slice may write; default 50,000 */
 	ELASTIC_SPILL_ROWS?: string | number;

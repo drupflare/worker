@@ -1,6 +1,7 @@
 import type { PagedGuest, PageSource } from '@gmitch215/folio/continuation';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { spaceCutOn } from '../../../src/do/paged-cut';
 import {
 	loadPagedStreaming,
 	PagedStreamError,
@@ -9,6 +10,7 @@ import {
 } from '../../../src/do/paged-stream';
 import type { PagedStreamRoot, PagedStreamStore } from '../../../src/elastic/epoch-types';
 import { Pager, type PageStore } from '../../../src/elastic/pager';
+import type { SiteEnv } from '../../../src/env';
 
 const PAGE = 65536;
 
@@ -410,5 +412,26 @@ describe('a restored pager is clean until PHP writes a page', () => {
 		new Uint8Array(second.memory.buffer)[at] = 0xee;
 		savePagedStreaming(counted, second.pager as never).committed();
 		expect(writes).toEqual([4]);
+	});
+});
+
+describe('spaceCutOn', () => {
+	const env = (space?: string) => ({ KEEL_SPACE: space }) as unknown as SiteEnv;
+
+	it('uses a space for a new chain when one is available and KEEL_SPACE is not 0', () => {
+		expect(spaceCutOn(env(), undefined, true)).toBe(true);
+		expect(spaceCutOn(env('1'), undefined, true)).toBe(true);
+		expect(spaceCutOn(env('0'), undefined, true)).toBe(false);
+	});
+
+	it('falls back to the epoch store when no space is available, even for KEEL_SPACE=1', () => {
+		expect(spaceCutOn(env(), undefined, false)).toBe(false);
+		expect(spaceCutOn(env('1'), undefined, false)).toBe(false);
+		expect(spaceCutOn(env())).toBe(false);
+	});
+
+	it('keeps the mode an open chain began with, whatever the env says now', () => {
+		expect(spaceCutOn(env('0'), { paged: { space: true } }, false)).toBe(true);
+		expect(spaceCutOn(env(), { paged: {} }, true)).toBe(false);
 	});
 });

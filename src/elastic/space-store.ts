@@ -1,3 +1,4 @@
+import { isZeroPage } from '@gmitch215/folio/derived';
 import { SpillBudgetSpent } from './packed-store';
 import type { PageStore } from './pager';
 
@@ -16,7 +17,11 @@ export interface SpaceLike {
 
 /** the part of durabledb's fragment runtime the store uses */
 export interface SpaceHost {
-	space(domain: number, pageSize: number, opts?: { delta?: boolean }): SpaceLike;
+	space(
+		domain: number,
+		pageSize: number,
+		opts?: { delta?: boolean; shadow?: boolean }
+	): SpaceLike;
 	flush(): void;
 	/** whether a transaction is open, in which the runtime writes the capsule at commit; absent on an older runtime */
 	inTransaction?(): boolean;
@@ -27,8 +32,13 @@ export interface SpaceHost {
 	};
 }
 
-/** a page's state in a root: never written, or the slot that holds its committed copy */
+/**
+ * A page's state in a root: 0 never written, 1 or 2 the slot (0 or 1) that holds its committed copy,
+ * 3 an all-zero page, which is never stored. A zero page leaving no entry in the space would let a
+ * shadow alias of its partner slot overwrite what a root names as committed, so it names no slot.
+ */
 const ABSENT = 0;
+const ZERO = 3;
 
 /**
  * Pages of one paged operation in a durabledb capsule space. Logical page p lives at space page 2p
@@ -67,7 +77,7 @@ export class SpacePageStore implements PageStore {
 	/** the epoch the cut publishes: committedEpoch + 1 */
 	readonly pendingEpoch: number;
 	private committed: Uint8Array = new Uint8Array(0);
-	private readonly pending = new Map<number, 0 | 1>();
+	private readonly pending = new Map<number, 0 | 1 | 'zero'>();
 	private readonly written = new Set<number>();
 	private readonly space: SpaceLike;
 	private readonly baseline: { stored: number; rows: number };
@@ -75,12 +85,22 @@ export class SpacePageStore implements PageStore {
 
 	constructor(
 		private readonly host: SpaceHost,
-		private readonly options: { committedEpoch: number; rowBudget?: number; delta?: boolean }
+		private readonly options: {
+			committedEpoch: number;
+			rowBudget?: number;
+			delta?: boolean;
+			shadow?: boolean;
+			/** @internal a test seam: store all-zero pages in the space too, to prove the space is safe without the zero state */
+			storeZeroPages?: boolean;
+		}
 	) {
 		if (!Number.isSafeInteger(options.committedEpoch) || options.committedEpoch < 0)
 			throw new RangeError('invalid page store limits');
 		this.pendingEpoch = options.committedEpoch + 1;
-		this.space = host.space(SPACE_DOMAIN, PAGE, { delta: options.delta !== false });
+		this.space = host.space(SPACE_DOMAIN, PAGE, {
+			delta: options.delta !== false,
+			...(options.shadow === true ? { shadow: true } : {})
+		});
 		const at = host.stats();
 		this.baseline = { stored: at.storedBytes ?? 0, rows: at.capsuleRows ?? 0 };
 	}
@@ -96,15 +116,20 @@ export class SpacePageStore implements PageStore {
 			? Uint8Array.from(Buffer.from(encoded, 'base64'))
 			: new Uint8Array(0);
 		for (const state of this.committed)
-			if (state > 2) throw new RangeError('invalid page slot state');
+			if (state > ZERO) throw new RangeError('invalid page slot state');
 	}
 
 	/** the committed state this cut publishes: this slice's slots over the root's, for the first `pages` */
 	encodeLast(pages: number): string {
 		const out = new Uint8Array(pages);
 		for (let page = 0; page < pages; page++) {
-			const slot = this.pending.get(page);
-			out[page] = slot !== undefined ? slot + 1 : (this.committed[page] ?? ABSENT);
+			const held = this.pending.get(page);
+			out[page] =
+				held === 'zero'
+					? ZERO
+					: held !== undefined
+						? held + 1
+						: (this.committed[page] ?? ABSENT);
 		}
 		return Buffer.from(out).toString('base64');
 	}
@@ -112,18 +137,22 @@ export class SpacePageStore implements PageStore {
 	/** the slot a page is written to: never the one that holds its committed copy */
 	private targetSlot(page: number): 0 | 1 {
 		const known = this.pending.get(page);
-		if (known !== undefined) return known;
+		if (known === 0 || known === 1) return known;
 		return (this.committed[page] ?? ABSENT) === 1 ? 1 : 0;
 	}
 
 	/** Stages a page in its free slot; the capsule store takes the bytes now, so the caller may reuse them. */
 	write(page: number, bytes: Uint8Array) {
-		const slot = this.targetSlot(page);
-		this.space.write(2 * page + slot, bytes);
-		this.pending.set(page, slot);
+		if (this.options.storeZeroPages !== true && isZeroPage(bytes))
+			this.pending.set(page, 'zero');
+		else {
+			const slot = this.targetSlot(page);
+			this.space.write(2 * page + slot, bytes);
+			this.pending.set(page, slot);
+			this.encodes++;
+		}
 		this.written.add(page);
 		this.writes++;
-		this.encodes++;
 		this.bytesRaw += PAGE;
 		this.onWrite?.(this.writes);
 		if (this.writes % NOTE_EVERY === 0) {
@@ -144,13 +173,20 @@ export class SpacePageStore implements PageStore {
 		return this.fetch(page, undefined, into);
 	}
 
-	private fetch(page: number, pending: 0 | 1 | undefined, into: Uint8Array): boolean {
-		let slot = pending;
-		if (slot === undefined) {
+	private fetch(page: number, pending: 0 | 1 | 'zero' | undefined, into: Uint8Array): boolean {
+		let slot: 0 | 1;
+		if (pending === undefined) {
 			const state = this.committed[page] ?? ABSENT;
 			if (state === ABSENT) return false;
+			if (state === ZERO) {
+				into.fill(0);
+				return true;
+			}
 			slot = (state - 1) as 0 | 1;
-		}
+		} else if (pending === 'zero') {
+			into.fill(0);
+			return true;
+		} else slot = pending;
 		this.rowsRead++;
 		this.decodes++;
 		into.set(this.space.read(2 * page + slot));

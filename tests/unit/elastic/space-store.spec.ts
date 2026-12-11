@@ -16,24 +16,40 @@ class FakeCapsules {
 	noFlush = false;
 	inTransaction: boolean | undefined;
 	retired = 0;
+	opened: { delta?: boolean; shadow?: boolean } | undefined;
 
 	host(): SpaceHost {
 		return {
-			space: () => ({
-				read: (index) =>
-					(
-						this.staged.get(index) ??
-						this.durable.get(index) ??
-						new Uint8Array(PAGE)
-					).slice(),
-				write: (index, bytes) => {
-					this.onWrite?.(index);
-					this.staged.set(index, bytes.slice());
-				},
-				retire: () => {
-					this.retired++;
-				}
-			}),
+			space: (_domain, _size, opts) => {
+				this.opened = opts;
+				return {
+					read: (index) =>
+						(
+							this.staged.get(index) ??
+							this.durable.get(index) ??
+							new Uint8Array(PAGE)
+						).slice(),
+					write: (index, bytes) => {
+						this.onWrite?.(index);
+						const had = this.staged.has(index) || this.durable.has(index);
+						const partner = index ^ 1;
+						// the real store leaves no entry for a zero page written to an absent key
+						if (!had && bytes.every((b) => b === 0)) return;
+						// a shadow alias: a first write also fills a partner key that has no entry
+						if (
+							opts?.shadow &&
+							!had &&
+							!this.staged.has(partner) &&
+							!this.durable.has(partner)
+						)
+							this.staged.set(partner, bytes.slice());
+						this.staged.set(index, bytes.slice());
+					},
+					retire: () => {
+						this.retired++;
+					}
+				};
+			},
 			inTransaction: () => this.inTransaction as boolean,
 			flush: () => {
 				if (this.noFlush) return;
@@ -83,14 +99,14 @@ function pageOf(rand: () => number, zero: boolean) {
 const same = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
 
 describe('the space page store', () => {
-	it('never writes the slot that holds a page committed copy, and keeps every committed page through kills', () => {
+	const fuzz = (shadow: boolean) => {
 		const rand = prng(20261210);
 		const capsules = new FakeCapsules();
 		let epoch = 0;
 		let root: string | undefined;
 		let model = new Map<number, Uint8Array>();
 		for (let slice = 0; slice < 150; slice++) {
-			const store = new SpacePageStore(capsules.host(), { committedEpoch: epoch });
+			const store = new SpacePageStore(capsules.host(), { committedEpoch: epoch, shadow });
 			store.seedLast(root);
 			const committedState = root
 				? Uint8Array.from(Buffer.from(root, 'base64'))
@@ -130,7 +146,7 @@ describe('the space page store', () => {
 				capsules.crash();
 				store.discard();
 			}
-			const check = new SpacePageStore(capsules.host(), { committedEpoch: epoch });
+			const check = new SpacePageStore(capsules.host(), { committedEpoch: epoch, shadow });
 			check.seedLast(root);
 			for (let page = 0; page < PAGES; page++) {
 				const into = new Uint8Array(PAGE);
@@ -144,7 +160,13 @@ describe('the space page store', () => {
 				} else expect(found).toBe(false);
 			}
 		}
-	});
+	};
+
+	it('never writes the slot that holds a page committed copy, and keeps every committed page through kills', () =>
+		fuzz(false));
+
+	it('keeps every committed page through kills when the space aliases a first write to its partner, zero pages included', () =>
+		fuzz(true));
 
 	it('reads a page this slice wrote before its committed copy, and a committed page it never touched', () => {
 		const capsules = new FakeCapsules();
@@ -179,7 +201,7 @@ describe('the space page store', () => {
 
 	it('refuses a root with an unknown slot state and a read at another epoch', () => {
 		const store = new SpacePageStore(new FakeCapsules().host(), { committedEpoch: 2 });
-		expect(() => store.seedLast(Buffer.from([0, 1, 3]).toString('base64'))).toThrow(
+		expect(() => store.seedLast(Buffer.from([0, 1, 4]).toString('base64'))).toThrow(
 			'invalid page slot state'
 		);
 		expect(() => store.readAt(1, 0, new Uint8Array(PAGE))).toThrow('invalid epoch');
@@ -197,6 +219,15 @@ describe('the space page store', () => {
 		expect(store.distinctWritten).toBe(8);
 		expect(store.pendingBytes).toBe(0);
 		expect(() => store.flush()).toThrow(SpillBudgetSpent);
+	});
+
+	it('passes the delta and shadow options to the space and keeps shadow off by default', () => {
+		const plain = new FakeCapsules();
+		new SpacePageStore(plain.host(), { committedEpoch: 0 });
+		expect(plain.opened).toEqual({ delta: true });
+		const shadowed = new FakeCapsules();
+		new SpacePageStore(shadowed.host(), { committedEpoch: 0, shadow: true, delta: false });
+		expect(shadowed.opened).toEqual({ delta: false, shadow: true });
 	});
 
 	it('asks for a retire on the space and nothing else', () => {

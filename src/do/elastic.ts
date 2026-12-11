@@ -62,7 +62,7 @@ export interface ElasticArm {
 export { MIN_FRAMES } from './growth/frames';
 
 /** the most logical memory a paged guest may grow to unless `ELASTIC_CAP_MIB` says otherwise */
-export const DEFAULT_CAP_MIB = 384;
+export const DEFAULT_CAP_MIB = 3072;
 
 /** spill rows one slice may write unless `ELASTIC_SPILL_ROWS` says otherwise; each is a billed write */
 export const DEFAULT_SPILL_ROWS = 50_000;
@@ -270,12 +270,13 @@ export function startPaged(
 			const host = site.fragment as unknown as SpaceHost | undefined;
 			if (!host?.space)
 				throw new Error(
-					'KEEL_SPACE needs DURABLEDB_FRAGMENT=1 and DURABLEDB_STORE=capsules'
+					'an open space chain needs DURABLEDB_FRAGMENT=1 and DURABLEDB_STORE=capsules'
 				);
 			epochStore = new SpacePageStore(host, {
 				committedEpoch: options.stream.committedEpoch,
 				rowBudget: config.spillRows,
-				delta: String(site.env.KEEL_SPACE_DELTA ?? '') !== '0'
+				delta: String(site.env.KEEL_SPACE_DELTA ?? '') !== '0',
+				shadow: String(site.env.KEEL_SPACE_SHADOW ?? '') === '1'
 			});
 			if (options.stream.committedEpoch === 0) epochStore.retire();
 			store = epochStore;

@@ -65,6 +65,9 @@ export function renderPendingResponse(method: string, accept: string): Response 
 }
 
 /** one visitor's render: the path it asked for, the origin it renders against, and the request */
+/** the path without its query, for a trace line */
+const bare = (path: string) => path.split('?')[0] ?? path;
+
 interface Visit {
 	path: string;
 	origin: string;
@@ -193,12 +196,20 @@ export async function renderViaJob(
 	const key = await ownerKey(site, at);
 	let slot = slotOf(site);
 	if (slot?.name === RENDER_JOB_NAME && site.nowMs() - slot.startedAt > MAX_AGE_MS) {
-		abandon(site, 'render-job-stale');
+		abandon(
+			site,
+			'render-job-stale',
+			`age ${site.nowMs() - slot.startedAt} ms, met by ${bare(at.path)}`
+		);
 		slot = undefined;
 	}
 	if (slot !== undefined && (slot.name !== RENDER_JOB_NAME || !sameKey(ownerOf(site), key))) {
 		tally.foreign += 1;
-		keelTrace(site, 'render-job-foreign', { slot: slot.name });
+		keelTrace(site, 'render-job-foreign', {
+			slot: slot.name,
+			path: bare(at.path),
+			ageMs: site.nowMs() - slot.startedAt
+		});
 		// another visitor's render job: this request waits its turn and never drives or ends it
 		if (slot.name === RENDER_JOB_NAME) throw new RenderPending();
 		throw refusal;
@@ -206,7 +217,7 @@ export async function renderViaJob(
 	if (slot === undefined) {
 		site.metaSet(RENDER_JOB_KEY, JSON.stringify({ key, startedAt: site.nowMs() }));
 		tally.started += 1;
-		keelTrace(site, 'render-job-started', {});
+		keelTrace(site, 'render-job-started', { path: bare(at.path) });
 	}
 	let outcome: Awaited<ReturnType<typeof advanceStepJob>>;
 	try {
@@ -231,7 +242,7 @@ export async function renderViaJob(
 	}
 	if (outcome.state === 'more' || outcome.state === 'busy') {
 		tally.pending += 1;
-		keelTrace(site, 'render-job-pending', { state: outcome.state });
+		keelTrace(site, 'render-job-pending', { state: outcome.state, path: bare(at.path) });
 		throw new RenderPending();
 	}
 	if (outcome.state === 'failed') {

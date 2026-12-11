@@ -15,6 +15,26 @@ export const RIG_SETTINGS_PATH = `${ANACHRON_MOUNT}/rig-settings.php`;
 export const RIG_SETTINGS_SOURCE =
 	"<?php\n$GLOBALS['conf']['anachron_ignore_core_requirement'] = true;\n$GLOBALS['conf']['anachron_legacy_field_access'] = true;\n";
 
+/** the two diagnostic switches `ANACHRON_TRACE=1` adds: phase lines per request and every compatibility event */
+export const RIG_TRACE_SETTINGS =
+	"$GLOBALS['conf']['anachron_trace_phases'] = true;\n$GLOBALS['conf']['anachron_log_compatibility'] = 'all';\n";
+
+/** the rig settings file, with the diagnostic switches when the run asks for them */
+export function rigSettingsSource(env: NodeJS.ProcessEnv = process.env): string {
+	if (env['ANACHRON_TRACE'] !== '1') return RIG_SETTINGS_SOURCE;
+	const limit = Number(env['ANACHRON_HOOK_PROFILE']);
+	return (
+		RIG_SETTINGS_SOURCE +
+		RIG_TRACE_SETTINGS +
+		(Number.isInteger(limit) && limit > 0 ? hookProfileSettings(limit) : '')
+	);
+}
+
+/** the settings that let a deep hook cycle run to `limit` levels and report its time per level, with the cycle's guard on */
+export function hookProfileSettings(limit: number): string {
+	return `$GLOBALS['conf']['anachron_hook_profile'] = true;\n$GLOBALS['conf']['anachron_hook_depth_limit'] = ${limit};\n$GLOBALS['conf']['anachron_hook_repeat_limit'] = ${limit};\n$GLOBALS['conf']['anachron_diag_theme_alter'] = true;\n`;
+}
+
 /** autoload `files`, mount-relative, in the order the site requires them */
 const AUTOLOAD_FILES = [
 	'rig-settings.php',
@@ -188,10 +208,11 @@ export function buildBundle(dir: string): Bundle {
 				bytes: Buffer.byteLength(source, 'utf8')
 			};
 		});
+	const rig = rigSettingsSource();
 	files.push({
 		path: RIG_SETTINGS_PATH,
-		source: RIG_SETTINGS_SOURCE,
-		bytes: Buffer.byteLength(RIG_SETTINGS_SOURCE, 'utf8')
+		source: rig,
+		bytes: Buffer.byteLength(rig, 'utf8')
 	});
 	files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 

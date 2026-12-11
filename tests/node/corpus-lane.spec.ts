@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { checkNotVerifiable, rowsFor } from '../../scripts/e2e/certification';
 import { deployArgs } from '../../scripts/e2e/corpus/deploy';
@@ -26,17 +26,22 @@ import {
 	awaitRebuild,
 	busyBackoffMs,
 	cfwHeaders,
+	chunkBounds,
+	chunkTrace,
 	claimOwner,
 	claimStep,
 	composerReplaces,
 	composerRequires,
 	contentTypeFrom,
 	declaredNames,
+	deferVerify,
 	deliveredPackages,
 	deployedOrigin,
 	describeServerErrors,
+	diffDigests,
 	emptyNumbers,
 	enabledExtensions,
+	enableInChunks,
 	enabler,
 	enableSteps,
 	errorFieldNames,
@@ -51,20 +56,26 @@ import {
 	infoRequires,
 	inlineRetry,
 	installUrl,
+	isMemoryFailure,
 	isRecordable,
+	LIBRARY_PATHS_SQL,
 	libraryDirs,
 	libraryDirsFrom,
 	libraryNote,
 	linkLibraries,
 	lostServer,
+	maskUuids,
 	mergeResults,
 	missingClassModule,
 	missingDependency,
 	moduleDir,
+	moduleNamesOf,
 	nativeCause,
 	nativeLibraries,
+	nextChunkSize,
 	parseCorpusVars,
 	parseDevLog,
+	phaseMarks,
 	phpErrors,
 	pickSensors,
 	pickStats,
@@ -72,26 +83,33 @@ import {
 	projectEnv,
 	readableNote,
 	readSettled,
+	readSiteDigest,
 	recordDeployed,
 	redirectTarget,
 	refusalFor,
 	remoteServer,
 	renderMatrix,
 	repeatedAnswer,
+	replyText,
 	requiredText,
 	resultPaths,
+	RETRYABLE_UPLOAD,
 	routePaths,
 	seedSchema,
 	sensedStats,
 	setAside,
 	settleRows,
+	sha1,
+	sidecarPath,
 	stampRun,
+	topoOrder,
 	unknownRows,
 	unresolvedFailure,
 	unsettled,
 	untilNotBusy,
 	updateNote,
 	UPLOAD_REQUEST_TIMEOUT_MS,
+	uploadArgs,
 	waitForTimingLock,
 	withAnachronOverride,
 	withConfigMismatch,
@@ -100,11 +118,15 @@ import {
 	withServerErrorNote,
 	workerdRows,
 	type AnachronOverride,
+	type Answer,
+	type ChunkBounds,
+	type ChunkSignals,
 	type Compatibility,
 	type Corpus,
 	type RepoResult,
 	type RowState,
-	type ServerError
+	type ServerError,
+	type SiteDigest
 } from '../../scripts/e2e/corpus/lane';
 import {
 	admitsDrupal11,
@@ -2730,6 +2752,614 @@ describe('the memory readings kept around a failing row', () => {
 	});
 });
 
+describe('uploading modules one at a time', () => {
+	const site = { origin: 'http://localhost:1', owner: 'token' };
+
+	it('defers the boot verify only when CORPUS_DEFER_VERIFY is 1', () => {
+		expect(deferVerify({})).toBe(false);
+		expect(deferVerify({ CORPUS_DEFER_VERIFY: '0' })).toBe(false);
+		expect(deferVerify({ CORPUS_DEFER_VERIFY: '1' })).toBe(true);
+	});
+
+	it('builds the drangler arguments, with --defer-verify last when asked', () => {
+		const plain = uploadArgs('cli.ts', '/m', site, false);
+		expect(plain.slice(0, 6)).toEqual(['cli.ts', 'modify', 'upload', '--dir', '/m', '--site']);
+		expect(plain).not.toContain('--defer-verify');
+		expect(plain).toContain('--yes');
+		expect(uploadArgs('cli.ts', '/m', site, true).at(-1)).toBe('--defer-verify');
+	});
+
+	it('treats a failed TLS handshake or a reset connection as worth asking again, like busy', () => {
+		expect(RETRYABLE_UPLOAD.test('modify?action=blobs: EPROTO: The TLS handshake failed')).toBe(
+			true
+		);
+		expect(RETRYABLE_UPLOAD.test('503 busy')).toBe(true);
+		expect(RETRYABLE_UPLOAD.test('refused: module is not a package')).toBe(false);
+	});
+
+	it('retries a busy answer from an async send', async () => {
+		const answers = [
+			{ status: 1, stdout: '', stderr: 'busy' },
+			{ status: 0, stdout: '{}', stderr: '' }
+		];
+		let sent = 0;
+		const site = { owned: async () => ({ status: 200, json: {} }) as Answer };
+		const got = await untilNotBusy(
+			async () => answers[sent++]!,
+			site,
+			async () => undefined
+		);
+		expect([got.status, sent]).toEqual([0, 2]);
+	});
+});
+
+describe('the site digest', () => {
+	const extension =
+		'a:4:{s:6:"module";a:3:{s:6:"system";i:0;s:4:"node";i:0;s:5:"views";i:10;}s:5:"theme";a:1:{s:6:"claro";i:0;}}';
+
+	it('reads module names, in stored order, from a serialized core.extension', () => {
+		expect(moduleNamesOf(extension)).toEqual(['system', 'node', 'views']);
+		expect(moduleNamesOf('a:0:{}')).toEqual([]);
+	});
+
+	it('hashes a value with sha1', () => {
+		expect(sha1('abc')).toBe('a9993e364706816aba3e25717850c26c9cd0d89d');
+	});
+
+	it('digests modules, config rows, table counts and small worker tables', async () => {
+		const answers: [RegExp, unknown[]][] = [
+			[/FROM config WHERE name = 'core\.extension'/, [{ data: extension }]],
+			[/FROM config ORDER BY name LIMIT 100 OFFSET 0/, [{ name: 'a.b', data: 'x' }]],
+			[
+				/FROM sqlite_master/,
+				[{ name: 'config' }, { name: 'cfw_meta' }, { name: 'cfw_module_file' }]
+			],
+			[
+				/count\(\*\)/,
+				[
+					{ t: 'config', n: 1 },
+					{ t: 'cfw_meta', n: 2 },
+					{ t: 'cfw_module_file', n: 9 }
+				]
+			],
+			[/FROM "cfw_meta"/, [{ k: 'v' }]]
+		];
+		const site = {
+			owned: async (path: string) => {
+				const q = decodeURIComponent(path.split('q=')[1] ?? '');
+				const hit = answers.find(([re]) => re.test(q));
+				return { status: 200, json: { rows: hit?.[1] ?? [] } } as Answer;
+			}
+		};
+		const digest = await readSiteDigest(site);
+		expect(digest.modules).toEqual(['system', 'node', 'views']);
+		expect(digest.config).toEqual({ 'a.b': sha1('x') });
+		expect(digest.configData).toEqual({ 'a.b': 'x' });
+		expect(digest.tables).toEqual({ config: 1, cfw_meta: 2, cfw_module_file: 9 });
+		expect(Object.keys(digest.cfw)).toEqual(['cfw_meta']);
+		expect(digest.cfw['cfw_meta']).toBe(sha1(JSON.stringify([{ k: 'v' }])));
+	});
+});
+
+describe('comparing two site digests', () => {
+	const row = (uuid: string, extra = '') =>
+		`a:2:{s:4:"uuid";s:36:"${uuid}";s:2:"id";s:1:"x";${extra}}`;
+	const digest = (config: Record<string, string>): SiteDigest => ({
+		modules: ['system', 'node'],
+		config: Object.fromEntries(Object.entries(config).map(([k, v]) => [k, sha1(v)])),
+		configData: config,
+		configMasked: Object.fromEntries(
+			Object.entries(config).map(([k, v]) => [k, sha1(maskUuids(v))])
+		),
+		tables: { config: Object.keys(config).length },
+		cfw: {}
+	});
+	const u1 = '00d6904f-0a53-4ef0-a325-058d2b072b54';
+	const u2 = 'a60956cc-419f-4b35-afc5-a309d1a57d38';
+
+	it('masks serialized uuids and nothing else', () => {
+		expect(maskUuids(row(u1))).toBe(row('UUID'.padEnd(36, '0')).replace(/UUID0+/, 'UUID'));
+		expect(maskUuids('s:36:"not-a-uuid-at-all-but-36-chars-long"')).toContain('not-a-uuid');
+	});
+
+	it('calls two sites identical up to uuids when only the uuids differ', () => {
+		const d = diffDigests(digest({ 'a.b': row(u1) }), digest({ 'a.b': row(u2) }));
+		expect(d.config).toEqual(['a.b']);
+		expect(d.configMasked).toEqual([]);
+		expect([d.onlyA, d.onlyB]).toEqual([[], []]);
+	});
+
+	it('reports a changed value, a row in one site only, and a module difference', () => {
+		const a = digest({ 'a.b': row(u1), 'only.a': row(u1) });
+		const b = {
+			...digest({ 'a.b': row(u1, 's:1:"z";i:1;'), 'only.b': row(u1) }),
+			modules: ['system']
+		};
+		const d = diffDigests(a, b);
+		expect(d.configMasked).toEqual(['a.b']);
+		expect([d.onlyA, d.onlyB]).toEqual([['only.a'], ['only.b']]);
+		expect(d.modules).toBe(false);
+	});
+});
+
+describe('the library paths capture', () => {
+	it('reads each library package once, with its first path and file count', () => {
+		const db = new DatabaseSync(':memory:');
+		db.exec('CREATE TABLE cfw_module_file (package TEXT, path TEXT)');
+		const add = db.prepare('INSERT INTO cfw_module_file VALUES (?, ?)');
+		add.run('lib_panopoly_underscore', 'profiles/panopoly/libraries/underscore/underscore.js');
+		add.run(
+			'lib_panopoly_underscore',
+			'profiles/panopoly/libraries/underscore/underscore-min.js'
+		);
+		add.run(
+			'lib_panopoly_jquery.imagesloaded',
+			'profiles/panopoly/libraries/jquery.imagesloaded/a.js'
+		);
+		add.run('drupal/token', 'modules/contrib/token/token.module');
+		add.run('libx', 'modules/libx/libx.module');
+
+		const rows = db.prepare(LIBRARY_PATHS_SQL).all() as Record<string, unknown>[];
+
+		expect(rows.map((r) => [r['package'], r['files']])).toEqual([
+			['lib_panopoly_jquery.imagesloaded', 1],
+			['lib_panopoly_underscore', 2]
+		]);
+		expect(String(rows[1]?.['path'])).toMatch(
+			/^profiles\/panopoly\/libraries\/underscore\/underscore/
+		);
+	});
+});
+
+describe('enabling modules in chunks', () => {
+	const bounds: ChunkBounds = { start: 4, max: 80, rssSoftMiB: 2048, slicesSoft: 12 };
+	const signals: ChunkSignals = {
+		ok: true,
+		memoryError: false,
+		deltas: {},
+		slices: 0,
+		rssMiB: null
+	};
+	const names = (n: number) => Array.from({ length: n }, (_, i) => `m${i + 1}`);
+	type FakeEnable = (
+		module: string,
+		withModules?: string[],
+		polled?: (got: Answer) => Promise<void>
+	) => Promise<Answer>;
+	type Verdict = 'ok' | 'memory' | 'plain';
+
+	const fakeEnable = (verdict: (chunk: string[]) => Verdict) => {
+		const calls: string[][] = [];
+		const enable: FakeEnable = async (module, withModules = [], polled) => {
+			const chunk = [module, ...withModules];
+			calls.push(chunk);
+			const kind = verdict(chunk);
+			const got: Answer =
+				kind === 'ok'
+					? { status: 200, json: { ok: true, done: true, added: chunk } }
+					: kind === 'memory'
+						? {
+								status: 503,
+								json: {
+									ok: false,
+									error: 'the step needs more memory than the site is allowed; nothing it did was saved'
+								}
+							}
+						: {
+								status: 500,
+								json: { ok: false, throwMessage: `missing class in ${chunk[0]}` }
+							};
+			await polled?.(got);
+			return got;
+		};
+		return { calls, enable };
+	};
+
+	const run = (
+		modules: string[],
+		enable: FakeEnable,
+		extra: Partial<Parameters<typeof enableInChunks>[0]> = {}
+	) =>
+		enableInChunks({
+			modules,
+			depsOf: () => [],
+			enable,
+			single: async () => ({ ok: true as const }),
+			readStats: async () => ({}),
+			readRss: () => null,
+			bounds,
+			now: () => 0,
+			...extra
+		});
+
+	beforeEach(() => {
+		chunkTrace.length = 0;
+	});
+
+	it('puts a dependency before its dependent and ignores what the list does not hold', () => {
+		expect(topoOrder(['a', 'b'], (m) => (m === 'a' ? ['b'] : []))).toEqual(['b', 'a']);
+		expect(topoOrder(['a'], () => ['core_x'])).toEqual(['a']);
+	});
+
+	it('keeps the input order of a cycle and of independent modules', () => {
+		expect(topoOrder(['a', 'b'], (m) => (m === 'a' ? ['b'] : ['a']))).toEqual(['a', 'b']);
+		expect(topoOrder(['c', 'a', 'b'], () => [])).toEqual(['c', 'a', 'b']);
+	});
+
+	it('reads the chunk limits from the environment, and CORPUS_CHUNK_MAX=1 caps them at one', () => {
+		expect(chunkBounds({})).toEqual({ start: 4, max: 80, rssSoftMiB: 2048, slicesSoft: 12 });
+		expect(
+			chunkBounds({
+				CORPUS_CHUNK_START: '2',
+				CORPUS_CHUNK_MAX: '16',
+				CORPUS_CHUNK_RSS_SOFT_MIB: '1024',
+				CORPUS_CHUNK_SLICES_SOFT: '6'
+			})
+		).toEqual({ start: 2, max: 16, rssSoftMiB: 1024, slicesSoft: 6 });
+		expect(chunkBounds({ CORPUS_CHUNK_MAX: '1' })).toEqual({
+			start: 1,
+			max: 1,
+			rssSoftMiB: 2048,
+			slicesSoft: 12
+		});
+		expect(chunkBounds({ CORPUS_CHUNK_MAX: 'many', CORPUS_CHUNK_START: '0' })).toEqual({
+			start: 4,
+			max: 80,
+			rssSoftMiB: 2048,
+			slicesSoft: 12
+		});
+	});
+
+	it('enables from the end of the list when CORPUS_CHUNK_ORDER is reverse', async () => {
+		expect(chunkBounds({ CORPUS_CHUNK_ORDER: 'reverse' }).reverse).toBe(true);
+		const { calls, enable } = fakeEnable(() => 'ok');
+		await run(names(3), enable, { bounds: { ...bounds, start: 1, max: 1, reverse: true } });
+		expect(calls.map((c) => c[0])).toEqual(['m3', 'm2', 'm1']);
+	});
+
+	it('halves on a memory error and stops at one', () => {
+		const memory = { ...signals, ok: false, memoryError: true };
+		expect(nextChunkSize(8, memory, bounds)).toEqual({ size: 4, reason: 'memory error' });
+		expect(nextChunkSize(1, memory, bounds).size).toBe(1);
+	});
+
+	it('halves on any counter that rose during the chunk', () => {
+		const out = nextChunkSize(
+			16,
+			{ ...signals, deltas: { 'keel.memoryOverCap': 0, growthRefusals: 2 } },
+			bounds
+		);
+		expect(out).toEqual({ size: 8, reason: 'pressure: growthRefusals' });
+	});
+
+	it('doubles a clean success and stops at the maximum', () => {
+		expect(nextChunkSize(8, signals, bounds)).toEqual({ size: 16, reason: 'clean' });
+		expect(nextChunkSize(60, signals, bounds).size).toBe(80);
+		expect(nextChunkSize(80, signals, bounds).size).toBe(80);
+	});
+
+	it('holds a success over the slice limit or the resident limit, and says which', () => {
+		expect(nextChunkSize(8, { ...signals, slices: 13 }, bounds)).toEqual({
+			size: 8,
+			reason: 'slices 13 above 12'
+		});
+		expect(nextChunkSize(8, { ...signals, rssMiB: 2048 }, bounds)).toEqual({
+			size: 8,
+			reason: 'rss 2048 MiB at or above 2048'
+		});
+	});
+
+	it('holds on a plain failure, which the caller splits', () => {
+		expect(nextChunkSize(8, { ...signals, ok: false }, bounds)).toEqual({
+			size: 8,
+			reason: 'not a memory error; size held'
+		});
+	});
+
+	it('classes each memory failure the worker writes, and no plain refusal', () => {
+		expect(
+			isMemoryFailure(503, {
+				error: 'the step needs more memory than the site is allowed; nothing it did was saved'
+			})
+		).toBe(true);
+		expect(
+			isMemoryFailure(500, {
+				throwMessage: 'the request ran out of memory under the growth cap'
+			})
+		).toBe(true);
+		expect(
+			isMemoryFailure(503, {
+				raw: 'This request ran out of memory and was stopped. Nothing it did was saved.'
+			})
+		).toBe(true);
+		expect(
+			isMemoryFailure(200, {
+				error: 'This page needed more memory than the site is allowed.'
+			})
+		).toBe(true);
+		expect(
+			isMemoryFailure(500, {
+				error: 'the request ended with exit() before the harness answered; the interpreter was dropped'
+			})
+		).toBe(true);
+		expect(
+			isMemoryFailure(200, {
+				error: 'dropped the interpreter to free its heap; call again',
+				retry: true
+			})
+		).toBe(true);
+		expect(isMemoryFailure(500, { exited: true, error: 'x' })).toBe(true);
+		expect(isMemoryFailure(0, {})).toBe(true);
+		expect(
+			isMemoryFailure(500, {
+				throwMessage: 'enabling mantle2 was refused: missing dependency'
+			})
+		).toBe(false);
+		expect(
+			isMemoryFailure(409, {
+				error: 'a rebuild job is open; finish or abandon it at /__rebuild first'
+			})
+		).toBe(false);
+	});
+
+	it('sends the with list on every poll of a stepped enable and revives once', async () => {
+		enableSteps.length = 0;
+		const paths: string[] = [];
+		const replies = [
+			{ status: 202, json: { done: false } },
+			{ status: 202, json: { done: false } },
+			{ status: 200, json: { ok: true, done: true, added: ['a', 'b', 'c'] } }
+		];
+		let revived = 0;
+		const site = {
+			owned: async (path: string) => {
+				paths.push(path);
+				return replies[paths.length - 1]!;
+			}
+		};
+		const got = await enabler(site, async () => {
+			revived++;
+		})('a', ['b', 'c']);
+		expect(got.json['ok']).toBe(true);
+		expect(paths).toEqual(Array(3).fill('/enable?module=a&with=b,c'));
+		expect(revived).toBe(1);
+		enableSteps.length = 0;
+	});
+
+	it('polls up to 400 times with a list of modules and 100 times without one', async () => {
+		const stepping = () => {
+			let n = 0;
+			return {
+				owned: async () =>
+					++n <= 150
+						? { status: 202, json: { done: false } }
+						: { status: 200, json: { ok: true, done: true } }
+			};
+		};
+		enableSteps.length = 0;
+		expect((await enabler(stepping(), async () => {})('a', ['b'])).json['ok']).toBe(true);
+		expect((await enabler(stepping(), async () => {})('a')).json['done']).toBe(false);
+		enableSteps.length = 0;
+	});
+
+	it('doubles the chunk on each clean success and drains the queue', async () => {
+		const fake = fakeEnable(() => 'ok');
+		const modules = names(30);
+		const out = await run(modules, fake.enable);
+		expect(fake.calls.map((c) => c.length)).toEqual([4, 8, 16, 2]);
+		expect(fake.calls.flat()).toEqual(modules);
+		expect(out).toEqual({ enabled: modules, failures: [] });
+		expect(chunkTrace.map((r) => r.nextSize)).toEqual([8, 16, 32, 64]);
+	});
+
+	it('splits a failed chunk until the one bad module is alone, and names it in failures', async () => {
+		const fake = fakeEnable((chunk) => (chunk.includes('c') ? 'plain' : 'ok'));
+		const out = await run(['a', 'b', 'c', 'd'], fake.enable, {
+			single: async (m) =>
+				m === 'c'
+					? { ok: false, error: 'enabling c was refused: missing class' }
+					: { ok: true }
+		});
+		expect(fake.calls).toEqual([['a', 'b', 'c', 'd'], ['a', 'b'], ['c', 'd'], ['c'], ['d']]);
+		expect(out).toEqual({
+			enabled: ['a', 'b', 'd'],
+			failures: [{ module: 'c', error: 'enabling c was refused: missing class' }]
+		});
+	});
+
+	it('halves the next chunk after a memory error and splits the failed one', async () => {
+		const fake = fakeEnable((chunk) =>
+			chunk.includes('m9') && chunk.length >= 8 ? 'memory' : 'ok'
+		);
+		const modules = names(20);
+		const out = await run(modules, fake.enable);
+		expect(fake.calls.map((c) => c.length)).toEqual([4, 8, 4, 4, 8]);
+		expect(chunkTrace[1]).toMatchObject({
+			ok: false,
+			nextSize: 4,
+			decision: 'memory error',
+			splitInto: [
+				['m5', 'm6', 'm7', 'm8'],
+				['m9', 'm10', 'm11', 'm12']
+			]
+		});
+		expect(out).toEqual({ enabled: modules, failures: [] });
+	});
+
+	it('makes one call per module at CORPUS_CHUNK_MAX=1', async () => {
+		const fake = fakeEnable(() => 'ok');
+		const out = await run(names(5), fake.enable, {
+			bounds: chunkBounds({ CORPUS_CHUNK_MAX: '1' })
+		});
+		expect(fake.calls.map((c) => c.length)).toEqual([1, 1, 1, 1, 1]);
+		expect(out.enabled).toEqual(names(5));
+	});
+
+	it('turns every later call into a single after six failed chunks in a row', async () => {
+		const fake = fakeEnable(() => 'plain');
+		const out = await run(['a', 'b', 'c', 'd'], fake.enable, {
+			single: async (m) => ({ ok: false, error: `enabling ${m} was refused` })
+		});
+		expect(fake.calls.map((c) => c.length)).toEqual([4, 2, 1, 1, 2, 1, 1]);
+		expect(out.failures.map((f) => f.module)).toEqual(['a', 'b', 'c', 'd']);
+		expect(out.enabled).toEqual([]);
+	});
+
+	it('confirms through the single path a module an ok reply does not name', async () => {
+		const singled: string[] = [];
+		const out = await run(
+			['a', 'b'],
+			async (module) => ({ status: 200, json: { ok: true, done: true, added: [module] } }),
+			{
+				single: async (m) => {
+					singled.push(m);
+					return { ok: true };
+				}
+			}
+		);
+		expect(singled).toEqual(['b']);
+		expect(out).toEqual({ enabled: ['a', 'b'], failures: [] });
+	});
+
+	it('totals a chunk over its polls: the largest slice and pages, the sum of phases', async () => {
+		const enable: FakeEnable = async (module, _with, polled) => {
+			await polled?.({
+				status: 202,
+				json: { done: false, slice: 1, pages: 10, phases: { bootMs: 5 } }
+			});
+			const last: Answer = {
+				status: 200,
+				json: {
+					ok: true,
+					done: true,
+					added: [module],
+					slice: 2,
+					pages: 12,
+					phases: { bootMs: 7 }
+				}
+			};
+			await polled?.(last);
+			return last;
+		};
+		await run(['a'], enable, { readRss: () => 100 });
+		const rec = chunkTrace[0]!;
+		expect([rec.posts, rec.slices, rec.pages, rec.phases, rec.rssMiBPeak]).toEqual([
+			2,
+			2,
+			12,
+			{ bootMs: 12 },
+			100
+		]);
+	});
+
+	it('writes one trace record per chunk with the fields the run reads', async () => {
+		await run(names(5), fakeEnable(() => 'ok').enable);
+		expect(chunkTrace.length).toBe(2);
+		expect(Object.keys(chunkTrace[0]!).sort()).toEqual(
+			[
+				'after',
+				'before',
+				'bytes',
+				'decision',
+				'deltas',
+				'extensions',
+				'faults',
+				'index',
+				'modules',
+				'nextSize',
+				'notNamed',
+				'ok',
+				'pages',
+				'phases',
+				'posts',
+				'reason',
+				'rssMeter',
+				'rssMiBPeak',
+				'rows',
+				'size',
+				'slices',
+				'splitInto',
+				'startedAt',
+				'wallMs'
+			].sort()
+		);
+		expect(chunkTrace[0]!.modules).toEqual(['m1', 'm2', 'm3', 'm4']);
+		expect(chunkTrace[0]!.reason).toBeNull();
+	});
+
+	it('records the enabled modules after each chunk when a reader is given', async () => {
+		const seen: string[][] = [];
+		await run(names(5), fakeEnable(() => 'ok').enable, {
+			readModules: async () => {
+				const so_far = names(5).slice(0, seen.length === 0 ? 4 : 5);
+				seen.push(so_far);
+				return so_far;
+			}
+		});
+		expect(chunkTrace.map((r) => r.extensions?.length)).toEqual([4, 5]);
+	});
+
+	it('abandons the stored job of a failed chunk before the halves run', async () => {
+		const order: string[] = [];
+		const { enable } = fakeEnable((chunk) => (chunk.length > 2 ? 'plain' : 'ok'));
+		const traced: FakeEnable = async (module, withModules, polled) => {
+			order.push(`enable ${[module, ...(withModules ?? [])].join(',')}`);
+			return enable(module, withModules, polled);
+		};
+		await run(names(4), traced, {
+			abandon: async (module) => {
+				order.push(`abandon ${module}`);
+			}
+		});
+		expect(order).toEqual(['enable m1,m2,m3,m4', 'abandon m1', 'enable m1,m2', 'enable m3,m4']);
+	});
+
+	it('names the modules an ok chunk did not report as added', async () => {
+		const enable: FakeEnable = async (module, withModules = [], polled) => {
+			const got: Answer = { status: 200, json: { ok: true, done: true, added: [module] } };
+			await polled?.(got);
+			return got;
+		};
+		await run(names(3), enable);
+		expect(chunkTrace[0]!.notNamed).toEqual(['m2', 'm3']);
+	});
+
+	it('counts the page of a platform-reset object as a memory-class failure, so the chunk halves', () => {
+		const reset = {
+			ok: false,
+			raw: '<!doctype html><title>Try Again</title><h1>Try Again in a Moment</h1><p>The site restarted while answering this request.</p>'
+		};
+		expect(isMemoryFailure(503, reset)).toBe(true);
+		expect(isMemoryFailure(500, { ok: false, throwMessage: 'missing class in views' })).toBe(
+			false
+		);
+	});
+
+	it('reads the modules a list left out from the reply text', () => {
+		expect(replyText({ ok: false, withMissing: ['views', 'ctools'] })).toBe(
+			'not enabled: views, ctools'
+		);
+	});
+
+	it('leaves the extension list null without a reader', async () => {
+		await run(['a'], fakeEnable(() => 'ok').enable);
+		expect(chunkTrace[0]!.extensions).toBeNull();
+	});
+
+	it('adds the time of each enable call to the enable phase', async () => {
+		let clock = 0;
+		phaseMarks.enable = 0;
+		await run(['a'], fakeEnable(() => 'ok').enable, { now: () => (clock += 5) });
+		expect(phaseMarks.enable).toBe(5);
+		phaseMarks.enable = 0;
+	});
+
+	it('names the chunk and phase trace files beside the stats file', () => {
+		expect(sidecarPath('/tmp/run.json', 'chunks')).toBe('/tmp/run.json.chunks.json');
+		expect(sidecarPath('/tmp/run.json', 'phases')).toBe('/tmp/run.json.phases.json');
+	});
+});
+
 describe('seedSchema lowers one installed schema row', () => {
 	const schemas = (db: string) =>
 		new DatabaseSync(db).prepare('SELECT name, value FROM key_value ORDER BY name').all() as {
@@ -2783,15 +3413,27 @@ describe('the libraries a repository ships', () => {
 				'libraries/.cache',
 				'profiles/panopoly/libraries/backbone',
 				'profiles/panopoly/libraries/tinymce',
+				'profiles/panopoly/libraries/empty',
 				'profiles/panopoly/modules/x'
 			])
 				mkdirSync(join(root, dir), { recursive: true });
 			writeFileSync(join(root, 'libraries', 'README.txt'), 'x');
+			for (const dir of [
+				'libraries/jquery.imagesloaded',
+				'profiles/panopoly/libraries/backbone',
+				'profiles/panopoly/libraries/tinymce'
+			])
+				writeFileSync(join(root, dir, 'lib.js'), 'x');
+			mkdirSync(join(root, 'profiles/panopoly/libraries/nested/inner'), { recursive: true });
 			expect(libraryDirs(root)).toEqual([
 				join(root, 'libraries', 'jquery.imagesloaded'),
 				join(root, 'profiles', 'panopoly', 'libraries', 'backbone'),
 				join(root, 'profiles', 'panopoly', 'libraries', 'tinymce')
 			]);
+			writeFileSync(join(root, 'profiles/panopoly/libraries/nested/inner/a.js'), 'x');
+			expect(libraryDirs(root)).toContain(
+				join(root, 'profiles', 'panopoly', 'libraries', 'nested')
+			);
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -2805,8 +3447,10 @@ describe('the libraries a repository ships', () => {
 				[clone, 'profiles/panopoly/libraries/backbone'],
 				[site, 'profiles/panopoly/libraries/backbone'],
 				[site, 'profiles/panopoly/libraries/jquery.imagesloaded']
-			] as const)
+			] as const) {
 				mkdirSync(join(dir[0], dir[1]), { recursive: true });
+				writeFileSync(join(dir[0], dir[1], 'a.js'), 'x');
+			}
 			expect(libraryDirsFrom([clone, site])).toEqual([
 				join(clone, 'profiles', 'panopoly', 'libraries', 'backbone'),
 				join(site, 'profiles', 'panopoly', 'libraries', 'jquery.imagesloaded')

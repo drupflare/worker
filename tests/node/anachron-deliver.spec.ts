@@ -9,6 +9,7 @@ import {
 	deliverAnachron,
 	RETURN_TYPES_OFF,
 	RIG_SETTINGS_SOURCE,
+	rigSettingsSource,
 	sha256,
 	stageModule
 } from '../../scripts/e2e/anachron-deliver';
@@ -57,6 +58,26 @@ describe('the anachron bundle', () => {
 			`${ANACHRON_MOUNT}/src/Php/polyfills.php`,
 			`${ANACHRON_MOUNT}/src/templates/page.html.twig`
 		]);
+	});
+
+	it('adds the two diagnostic switches only when ANACHRON_TRACE is 1', () => {
+		expect(rigSettingsSource({})).toBe(RIG_SETTINGS_SOURCE);
+		expect(rigSettingsSource({ ANACHRON_TRACE: '0' })).toBe(RIG_SETTINGS_SOURCE);
+		const traced = rigSettingsSource({ ANACHRON_TRACE: '1' });
+		expect(traced.startsWith(RIG_SETTINGS_SOURCE)).toBe(true);
+		expect(traced).toContain("$GLOBALS['conf']['anachron_trace_phases'] = true;");
+		expect(traced).toContain("$GLOBALS['conf']['anachron_log_compatibility'] = 'all';");
+	});
+
+	it('adds the hook profile settings only with ANACHRON_TRACE and a positive ANACHRON_HOOK_PROFILE', () => {
+		expect(rigSettingsSource({ ANACHRON_HOOK_PROFILE: '5000' })).toBe(RIG_SETTINGS_SOURCE);
+		const traced = rigSettingsSource({ ANACHRON_TRACE: '1', ANACHRON_HOOK_PROFILE: '5000' });
+		expect(traced).toContain("$GLOBALS['conf']['anachron_hook_profile'] = true;");
+		expect(traced).toContain("$GLOBALS['conf']['anachron_hook_repeat_limit'] = 5000;");
+		expect(traced).toContain("$GLOBALS['conf']['anachron_diag_theme_alter'] = true;");
+		expect(
+			rigSettingsSource({ ANACHRON_TRACE: '1', ANACHRON_HOOK_PROFILE: '0' })
+		).not.toContain('anachron_hook_profile');
 	});
 
 	it('carries the rig settings file with exactly the one flag', () => {

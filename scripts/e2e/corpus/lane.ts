@@ -31,6 +31,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
 	appendFileSync,
 	copyFileSync,
@@ -1193,6 +1194,7 @@ class Local {
 	/** runs a Batch API redirect to its end without JavaScript, the way a browser's refresh would */
 	async batch(location: string | null): Promise<void> {
 		let next = location;
+		let waits = 0;
 		for (let i = 0; i < 300 && next !== null && next.includes('/batch'); i++) {
 			const res = await this.send(
 				next,
@@ -1203,6 +1205,13 @@ class Local {
 				300_000
 			);
 			const body = await res.text();
+			// the batch hop became a render job in steps: only this same request can drive it, so it is repeated
+			if (isRenderPending(res) && waits++ < 150) {
+				const wait = Number(res.headers.get('retry-after'));
+				await new Promise((r) => setTimeout(r, (wait > 0 ? wait : 2) * 1000));
+				i--;
+				continue;
+			}
 			const refresh = /http-equiv="Refresh"[^>]*URL=([^"]+)"/i.exec(body)?.[1];
 			next = res.headers.get('location') ?? (refresh ? unescapeHtml(refresh) : null);
 			if (next !== null && !next.includes('/batch')) return;
@@ -1970,6 +1979,425 @@ async function installWithDeps(
 	return { ok: results.every((r) => r['ok'] === true), name: pkg, installed: results };
 }
 
+// #region chunked enables
+
+/** one `/enable` answer: the status and the parsed body */
+export type Answer = { status: number; json: Record<string, unknown> };
+
+/** `start` and `max` are modules per call; the other two are the soft meters a chunk is held at */
+export type ChunkBounds = {
+	start: number;
+	max: number;
+	rssSoftMiB: number;
+	slicesSoft: number;
+	/** enables the listed modules from the end, for a second order to compare a digest against */
+	reverse?: boolean;
+};
+
+/** the signals of one chunk; `deltas` holds the change in each pressure counter across it */
+export type ChunkSignals = {
+	ok: boolean;
+	memoryError: boolean;
+	deltas: Record<string, number>;
+	slices: number;
+	rssMiB: number | null;
+};
+
+/** what one chunk did, one per chunk of the run; written to `<stats>.chunks.json` */
+export type ChunkRecord = {
+	index: number;
+	size: number;
+	modules: string[];
+	startedAt: string;
+	wallMs: number;
+	posts: number;
+	slices: number;
+	pages: number;
+	faults: number;
+	bytes: number;
+	rows: number;
+	phases: Record<string, number>;
+	before: ChunkPoint;
+	after: ChunkPoint;
+	deltas: Record<string, number>;
+	rssMiBPeak: number | null;
+	rssMeter: string;
+	ok: boolean;
+	reason: string | null;
+	nextSize: number;
+	decision: string;
+	splitInto: [string[], string[]] | null;
+	extensions: string[] | null;
+	/** modules of an ok chunk the reply did not name as added, which a dropped list would also leave */
+	notNamed: string[];
+};
+
+type ChunkPoint = { counters: Record<string, number>; cutPeakBytes: number; frames: number };
+
+type ChunkAcc = {
+	posts: number;
+	slices: number;
+	pages: number;
+	faults: number;
+	bytes: number;
+	rows: number;
+	phases: Record<string, number>;
+	rss: number | null;
+	cutPeakBytes: number;
+	frames: number;
+};
+
+/** the `/serve-stats` counters that rise when the site is under memory pressure */
+const PRESSURE = [
+	'keel.memoryOverCap',
+	'growthRefusals',
+	'rolledBackRuns',
+	'recycles',
+	'keel.noProgressFailures',
+	'keel.rowCapFailures'
+];
+
+const RSS_METER = 'local only: resident size of workerd from ps -C workerd';
+
+/** the chunk trace of this run, written beside the stats file */
+export const chunkTrace: ChunkRecord[] = [];
+
+/** milliseconds per phase; `enable` includes `revive` and `awaitRebuild`, which overlap it */
+export const phaseMarks = {
+	stage: 0,
+	upload: 0,
+	revive: 0,
+	awaitRebuild: 0,
+	enable: 0
+};
+
+/** the file a trace kind is written to beside the stats file */
+export function sidecarPath(statsOut: string, kind: 'chunks' | 'phases'): string {
+	return `${statsOut}.${kind}.json`;
+}
+
+/** the chunk limits from the environment; `CORPUS_CHUNK_MAX=1` is one module per call */
+export function chunkBounds(env: NodeJS.ProcessEnv = process.env): ChunkBounds {
+	const count = (value: string | undefined, fallback: number) => {
+		const n = Number(value);
+		return Number.isInteger(n) && n >= 1 ? n : fallback;
+	};
+	const max = count(env['CORPUS_CHUNK_MAX'], 80);
+	return {
+		start: Math.min(count(env['CORPUS_CHUNK_START'], 4), max),
+		max,
+		rssSoftMiB: count(env['CORPUS_CHUNK_RSS_SOFT_MIB'], 2048),
+		slicesSoft: count(env['CORPUS_CHUNK_SLICES_SOFT'], 12),
+		...(env['CORPUS_CHUNK_ORDER'] === 'reverse' ? { reverse: true } : {})
+	};
+}
+
+/** the worker's memory failures, each cited by the line that writes it */
+const MEMORY_CLASSES: RegExp[] = [
+	// src/do/growth/cap.ts:232, the GrowthRefused message
+	/ran out of memory under the growth cap/,
+	// src/do/growth/cap.ts:259, the page body of a refused GET
+	/needed more memory than the site is allowed/,
+	// src/do/growth/cap.ts:266, the body of a refused write
+	/ran out of memory and was stopped/,
+	// src/do/routes/packages.ts:647 and src/do/rebuild.ts:427, a refused step
+	/needs more memory than the site is allowed/,
+	// src/ops/json-reply.ts:72, a run that ended in exit(); see also body.exited in isMemoryFailure
+	/ended with exit\(\) before the harness answered/,
+	// src/do/routes/packages.ts:538, the interpreter dropped to free its heap (a forced recycle)
+	/dropped the interpreter to free its heap/,
+	// the page a Durable Object that the platform reset (memory or wall time) answers with
+	/The site restarted while answering this request/
+];
+
+/** the text an enable answer carries when it failed, across the fields the worker fills */
+export function replyText(body: Record<string, unknown>): string {
+	return ['throwMessage', 'error', 'raw', 'why', 'withMissing']
+		.map((k) => body[k])
+		.map((v) => (Array.isArray(v) && v.length > 0 ? `not enabled: ${v.join(', ')}` : v))
+		.filter((v): v is string => typeof v === 'string' && v !== '')
+		.join(' | ');
+}
+
+/** whether a failed enable was the worker running out of memory; a status 0 is a dropped worker */
+export function isMemoryFailure(status: number, body: Record<string, unknown>): boolean {
+	if (status === 0 || body['exited'] === true) return true;
+	const text = replyText(body);
+	return MEMORY_CLASSES.some((re) => re.test(text));
+}
+
+/** halves on memory pressure, doubles when clean, holds at a soft limit or a plain failure */
+export function nextChunkSize(
+	size: number,
+	signals: ChunkSignals,
+	bounds: ChunkBounds
+): { size: number; reason: string } {
+	const pressed = Object.entries(signals.deltas)
+		.filter(([, d]) => d > 0)
+		.map(([k]) => k);
+	if (signals.memoryError || pressed.length > 0)
+		return {
+			size: Math.max(1, Math.floor(size / 2)),
+			reason: signals.memoryError ? 'memory error' : `pressure: ${pressed.join(', ')}`
+		};
+	if (!signals.ok) return { size, reason: 'not a memory error; size held' };
+	const slow = signals.slices > bounds.slicesSoft;
+	const hot = signals.rssMiB !== null && signals.rssMiB >= bounds.rssSoftMiB;
+	if (slow || hot)
+		return {
+			size,
+			reason: [
+				slow ? `slices ${signals.slices} above ${bounds.slicesSoft}` : '',
+				hot
+					? `rss ${Math.round(signals.rssMiB ?? 0)} MiB at or above ${bounds.rssSoftMiB}`
+					: ''
+			]
+				.filter(Boolean)
+				.join('; ')
+		};
+	return { size: Math.min(bounds.max, size * 2), reason: 'clean' };
+}
+
+/** stable dependency order; deps outside the list are dropped; a cycle keeps input order */
+export function topoOrder(modules: string[], depsOf: (module: string) => string[]): string[] {
+	const listed = new Set(modules);
+	const deps = new Map(
+		modules.map((m) => [m, depsOf(m).filter((d) => listed.has(d) && d !== m)] as const)
+	);
+	const left = [...modules];
+	const emitted = new Set<string>();
+	const out: string[] = [];
+	while (left.length > 0) {
+		let at = left.findIndex((m) => (deps.get(m) ?? []).every((d) => emitted.has(d)));
+		if (at < 0) at = 0;
+		const [m] = left.splice(at, 1) as [string];
+		out.push(m);
+		emitted.add(m);
+	}
+	return out;
+}
+
+/** the modules an info file names as dependencies; core (`drupal:`) is left out */
+export function infoDepends(root: string, module: string): string[] {
+	const at = moduleDir(root, module);
+	if (at === null) return [];
+	const info = parse(readFileSync(join(at, `${module}.info.yml`), 'utf8')) as {
+		dependencies?: string[];
+	};
+	return (info.dependencies ?? []).flatMap((dep) => {
+		const m = /^(?:([a-z0-9_]+):)?([a-z0-9_]+)/.exec(dep.trim());
+		return m && m[1] !== 'drupal' ? [m[2] as string] : [];
+	});
+}
+
+/** the resident size of the local workerd processes in MiB; null where `ps -C` does not exist */
+export function workerdRssMiB(): number | null {
+	const got = spawnSync('ps', ['-C', 'workerd', '-o', 'rss='], { encoding: 'utf8' });
+	if (got.error !== undefined || got.status !== 0) return null;
+	const kib = got.stdout.split('\n').reduce((sum, line) => sum + (Number(line.trim()) || 0), 0);
+	return kib / 1024;
+}
+
+/** the value at a dotted path of a serve-stats answer, or 0 */
+function statValue(obj: Record<string, unknown>, path: string): number {
+	const v = path
+		.split('.')
+		.reduce<unknown>(
+			(o, k) =>
+				o !== null && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined,
+			obj
+		);
+	return typeof v === 'number' ? v : 0;
+}
+
+function chunkPoint(stats: Record<string, unknown>): ChunkPoint {
+	const counters: Record<string, number> = {};
+	for (const k of PRESSURE) counters[k] = statValue(stats, k);
+	return {
+		counters,
+		cutPeakBytes: statValue(stats, 'keel.cutPeakBytes'),
+		frames: statValue(stats, 'keel.frames')
+	};
+}
+
+/** adds one poll's reply to a chunk's totals; slices and pages (a level at the cut) keep the largest */
+function absorb(acc: ChunkAcc, json: Record<string, unknown>): void {
+	acc.slices = Math.max(acc.slices, statValue(json, 'slice'));
+	acc.pages = Math.max(acc.pages, statValue(json, 'pages'));
+	acc.faults += statValue(json, 'faults');
+	acc.bytes += statValue(json, 'bytes');
+	acc.rows += statValue(json, 'rows');
+	const phases = json['phases'];
+	if (phases !== null && typeof phases === 'object')
+		for (const [k, v] of Object.entries(phases))
+			if (typeof v === 'number') acc.phases[k] = (acc.phases[k] ?? 0) + v;
+}
+
+/** the chunk's modules the reply names as added, plus the first when it was already enabled */
+function enabledIn(chunk: string[], json: Record<string, unknown>): string[] {
+	const named = new Set(Array.isArray(json['added']) ? (json['added'] as string[]) : []);
+	if (json['alreadyEnabled'] === true && chunk[0] !== undefined) named.add(chunk[0]);
+	return chunk.filter((m) => named.has(m));
+}
+
+/** enables several modules per call; a failed chunk splits, six failures in a row go single */
+export async function enableInChunks(input: {
+	modules: string[];
+	depsOf: (module: string) => string[];
+	enable: (
+		module: string,
+		withModules?: string[],
+		polled?: (got: Answer) => Promise<void>
+	) => Promise<Answer>;
+	single: (module: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+	readStats: () => Promise<Record<string, unknown>>;
+	readRss: () => number | null;
+	readModules?: () => Promise<string[]>;
+	abandon?: (module: string) => Promise<void>;
+	bounds: ChunkBounds;
+	now?: () => number;
+}): Promise<{ enabled: string[]; failures: { module: string; error: string }[] }> {
+	const now = input.now ?? Date.now;
+	const { bounds } = input;
+	const queue = topoOrder(
+		bounds.reverse ? [...input.modules].reverse() : input.modules,
+		input.depsOf
+	);
+	const front: string[][] = [];
+	const done = new Set<string>();
+	const enabled: string[] = [];
+	const failures: { module: string; error: string }[] = [];
+	const timed = async <T>(run: () => Promise<T>): Promise<T> => {
+		const t = now();
+		try {
+			return await run();
+		} finally {
+			phaseMarks.enable += now() - t;
+		}
+	};
+	let size = bounds.start;
+	let singles = false;
+	let failedRow = 0;
+	let index = 0;
+	while (front.length > 0 || queue.length > 0) {
+		const chunk = (front.shift() ?? queue.splice(0, singles ? 1 : size)).filter(
+			(m) => !done.has(m)
+		);
+		if (chunk.length === 0) continue;
+		index++;
+		const started = now();
+		const before = chunkPoint(await input.readStats());
+		const acc: ChunkAcc = {
+			posts: 0,
+			slices: 0,
+			pages: 0,
+			faults: 0,
+			bytes: 0,
+			rows: 0,
+			phases: {},
+			rss: null,
+			cutPeakBytes: before.cutPeakBytes,
+			frames: before.frames
+		};
+		const polled = async (got: Answer) => {
+			acc.posts++;
+			absorb(acc, got.json);
+			const rss = input.readRss();
+			if (rss !== null) acc.rss = acc.rss === null ? rss : Math.max(acc.rss, rss);
+			const stats = chunkPoint(await input.readStats());
+			acc.cutPeakBytes = Math.max(acc.cutPeakBytes, stats.cutPeakBytes);
+			acc.frames = Math.max(acc.frames, stats.frames);
+		};
+		const first = chunk[0] as string;
+		const got = await timed(() => input.enable(first, chunk.slice(1), polled));
+		const ok = got.json['ok'] === true;
+		const after = chunkPoint(await input.readStats());
+		const deltas: Record<string, number> = {};
+		for (const k of PRESSURE) deltas[k] = (after.counters[k] ?? 0) - (before.counters[k] ?? 0);
+		const decision = nextChunkSize(
+			size,
+			{
+				ok,
+				memoryError: isMemoryFailure(got.status, got.json),
+				deltas,
+				slices: acc.slices,
+				rssMiB: acc.rss
+			},
+			bounds
+		);
+		size = decision.size;
+		let verify: string[] = [];
+		let splitInto: [string[], string[]] | null = null;
+		if (ok) {
+			const named = enabledIn(chunk, got.json);
+			for (const m of named) {
+				done.add(m);
+				enabled.push(m);
+			}
+			// a module the reply does not name was enabled earlier; the single path confirms it
+			verify = chunk.filter((m) => !named.includes(m));
+		} else if (chunk.length === 1) {
+			verify = chunk;
+		} else {
+			const mid = Math.ceil(chunk.length / 2);
+			splitInto = [chunk.slice(0, mid), chunk.slice(mid)];
+			front.unshift(...splitInto);
+			// the worker keeps one stored job per first name, so a failed chunk's job is dropped before the next
+			await input.abandon?.(first);
+		}
+		failedRow = ok ? 0 : failedRow + 1;
+		for (const m of verify) {
+			const on = await timed(() => input.single(m));
+			if (on.ok) {
+				done.add(m);
+				enabled.push(m);
+			} else failures.push({ module: m, error: on.error });
+		}
+		if (failedRow >= 6 && !singles) {
+			singles = true;
+			queue.unshift(...front.splice(0).flat());
+		}
+		const wallMs = now() - started;
+		const extensions = input.readModules ? await input.readModules() : null;
+		const record: ChunkRecord = {
+			index,
+			size: chunk.length,
+			modules: chunk,
+			startedAt: new Date(started).toISOString(),
+			wallMs,
+			posts: acc.posts,
+			slices: acc.slices,
+			pages: acc.pages,
+			faults: acc.faults,
+			bytes: acc.bytes,
+			rows: acc.rows,
+			phases: acc.phases,
+			before,
+			after: { counters: after.counters, cutPeakBytes: acc.cutPeakBytes, frames: acc.frames },
+			deltas,
+			rssMiBPeak: acc.rss,
+			rssMeter: RSS_METER,
+			ok,
+			reason: ok
+				? null
+				: (replyText(got.json) || `no reason in the reply, status ${got.status}`).slice(
+						0,
+						240
+					),
+			nextSize: size,
+			decision: decision.reason,
+			splitInto,
+			extensions,
+			notNamed: ok ? verify : []
+		};
+		chunkTrace.push(record);
+		console.error(`[lane-chunk] ${JSON.stringify(record)}`);
+	}
+	return { enabled, failures };
+}
+
+// #endregion
+
 /**
  * Delivers a module-shaped repository: the registry packages its composer file and info files name,
  * then each module uploaded and enabled with the dependencies the installer asks for. Failures are
@@ -2004,19 +2432,28 @@ async function deliverModules(
 			);
 	}
 	if (Object.keys(wanted).length > 0) await revive();
-	const enable = enabler(site, revive);
-	const enabled: string[] = [];
+	const timedRevive = async () => {
+		const t = Date.now();
+		await revive();
+		phaseMarks.revive += Date.now() - t;
+	};
+	const enable = enabler(site, timedRevive);
 	const reg: Registry = {
 		vendors: [...new Set(Object.keys(wanted).map((n) => n.split('/')[0] as string))],
 		tried: new Set()
 	};
+	// all uploads come before the first enable, so no enable's rebuild job is open during one
+	const dirs = new Map<string, string>();
+	const stagedModules: { module: string; staged: StagedModule }[] = [];
 	for (const module of modules) {
 		const at = moduleDir(dir, module);
 		if (at === null) {
 			failures.push(`${module}.info.yml is not in the repository at this commit`);
 			continue;
 		}
+		dirs.set(module, at);
 		let staged: StagedModule;
+		const staging = Date.now();
 		try {
 			staged =
 				anachron === undefined
@@ -2025,45 +2462,58 @@ async function deliverModules(
 		} catch (e) {
 			failures.push(`${module}: ${e instanceof Error ? e.message : String(e)}`);
 			continue;
+		} finally {
+			phaseMarks.stage += Date.now() - staging;
 		}
 		if (anachron !== undefined)
 			console.error(
 				`[${module}] return types added in ${staged.changed.length} files, ${staged.refusals.length} methods refused`
 			);
+		stagedModules.push({ module, staged });
+	}
+	const ready: string[] = [];
+	const defer = deferVerify();
+	for (const [i, { module, staged }] of stagedModules.entries()) {
+		const skipVerify = defer && i < stagedModules.length - 1;
 		const send = () =>
-			spawnSync(
-				'bun',
-				[
-					drangler,
-					'modify',
-					'upload',
-					'--dir',
-					staged.dir,
-					'--site',
-					site.origin,
-					'--token',
-					site.owner,
-					'--yes',
-					'--json',
-					'--timeout',
-					UPLOAD_REQUEST_TIMEOUT_MS
-				],
-				{ encoding: 'utf8', timeout: 600_000 }
-			);
-		// a rebuild job started by the last enable answers an upload as busy
+			spawnSync('bun', uploadArgs(drangler, staged.dir, site, skipVerify), {
+				encoding: 'utf8',
+				timeout: 600_000
+			});
+		// a rebuild job left open answers an upload as busy
+		const started = Date.now();
 		const upload = await untilNotBusy(send, site);
+		const ms = Date.now() - started;
+		phaseMarks.upload += ms;
+		uploadMarks.push({ module, ms, deferred: skipVerify });
 		staged.cleanup();
 		if (upload.status !== 0) {
 			failures.push(
-				`drangler modify upload of ${module} failed: ${(upload.stderr || upload.stdout).slice(0, 240)}`
+				`drangler modify upload of ${module} failed: ${(upload.stderr || upload.stdout).slice(0, 240)}${defer && !skipVerify ? '; the earlier uploads of this batch were not verified' : ''}`
 			);
 			continue;
 		}
-		const on = await enableWithDeps(enable, site, module, reg);
-		if (on.ok) enabled.push(module);
-		else failures.push(withConfigMismatch(on.error, at));
+		ready.push(module);
 	}
-	return { failures, enabled };
+	const chunks = await enableInChunks({
+		modules: ready,
+		depsOf: (module) => infoDepends(dir, module),
+		enable,
+		single: (module) => enableWithDeps(enable, site, module, reg),
+		readStats: async () => (await site.owned('/serve-stats')).json,
+		readRss: workerdRssMiB,
+		readModules: () => readEnabledModules(site),
+		abandon: async (module) => {
+			await site.owned(`/enable?module=${encodeURIComponent(module)}&abandon=1`, {
+				method: 'POST'
+			});
+		},
+		bounds: chunkBounds()
+	});
+	for (const f of chunks.failures)
+		failures.push(withConfigMismatch(f.error, dirs.get(f.module) ?? dir));
+	console.error(`[lane-phase] ${JSON.stringify(phaseMarks)}`);
+	return { failures, enabled: chunks.enabled };
 }
 
 /** names the module's own files when an enable was refused for a config name that differs from its id */
@@ -2146,6 +2596,136 @@ async function newestNode(site: Local, type: string, title: string): Promise<str
 	return nid === undefined ? undefined : String(nid);
 }
 
+/** the module names, in stored order, of a serialized core.extension value */
+export function moduleNamesOf(serialized: string): string[] {
+	const at = serialized.indexOf('s:6:"module";a:');
+	if (at < 0) return [];
+	const open = serialized.indexOf('{', at);
+	const close = serialized.indexOf('}', open);
+	if (open < 0 || close < 0) return [];
+	return [...serialized.slice(open, close).matchAll(/s:\d+:"([^"]+)";i:-?\d+;/g)].map(
+		(m) => m[1] as string
+	);
+}
+
+/** the sha1 of a stored value, which is how two runs' configuration rows are compared */
+export function sha1(text: string): string {
+	return createHash('sha1').update(text).digest('hex');
+}
+
+/** what a site holds once its modules are enabled, for comparing a grouped run with a single one */
+export type SiteDigest = {
+	modules: string[];
+	config: Record<string, string>;
+	tables: Record<string, number>;
+	cfw: Record<string, string>;
+	/** the stored value of each configuration row, so a differing hash can be read as a difference */
+	configData: Record<string, string>;
+	/** each row's hash with its uuids masked, since a uuid is random per creation */
+	configMasked: Record<string, string>;
+};
+
+/** a stored value with every serialized 36-character uuid replaced, for comparing two sites */
+export function maskUuids(data: string): string {
+	return data.replace(
+		/s:36:"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"/g,
+		's:36:"UUID"'
+	);
+}
+
+/** how two site digests differ; `configMasked` is what is left once uuids are ignored */
+export type DigestDiff = {
+	modules: boolean;
+	tables: string[];
+	cfw: string[];
+	config: string[];
+	configMasked: string[];
+	onlyA: string[];
+	onlyB: string[];
+};
+
+const differing = <T>(a: Record<string, T>, b: Record<string, T>) =>
+	Object.keys(a)
+		.filter((k) => k in b && a[k] !== b[k])
+		.sort();
+
+export function diffDigests(a: SiteDigest, b: SiteDigest): DigestDiff {
+	const names = (x: Record<string, unknown>) => Object.keys(x);
+	return {
+		modules: JSON.stringify([...a.modules].sort()) === JSON.stringify([...b.modules].sort()),
+		tables: differing(a.tables, b.tables),
+		cfw: differing(a.cfw, b.cfw),
+		config: differing(a.config, b.config),
+		configMasked: differing(a.configMasked, b.configMasked),
+		onlyA: names(a.config)
+			.filter((k) => !(k in b.config))
+			.sort(),
+		onlyB: names(b.config)
+			.filter((k) => !(k in a.config))
+			.sort()
+	};
+}
+
+async function sqlRows(site: Pick<Local, 'owned'>, q: string): Promise<Record<string, unknown>[]> {
+	const got = await site.owned(`/sql?q=${encodeURIComponent(q)}`);
+	return Array.isArray(got.json['rows']) ? (got.json['rows'] as Record<string, unknown>[]) : [];
+}
+
+/** the enabled modules of a site, read from its core.extension row */
+export async function readEnabledModules(site: Pick<Local, 'owned'>): Promise<string[]> {
+	const rows = await sqlRows(site, "SELECT data FROM config WHERE name = 'core.extension'");
+	return moduleNamesOf(String(rows[0]?.['data'] ?? ''));
+}
+
+/** worker tables that hold files, pages or checkpoints, which a digest leaves out */
+const CFW_DIGEST_SKIP = /file|page|capsule|epoch|frame|blob|chunk/;
+
+/** the module list, a hash per configuration row and a row count per table */
+export async function readSiteDigest(site: Pick<Local, 'owned'>): Promise<SiteDigest> {
+	const modules = await readEnabledModules(site);
+	const config: Record<string, string> = {};
+	const configData: Record<string, string> = {};
+	const configMasked: Record<string, string> = {};
+	for (let offset = 0; ; offset += 100) {
+		const rows = await sqlRows(
+			site,
+			`SELECT name, data FROM config ORDER BY name LIMIT 100 OFFSET ${offset}`
+		);
+		for (const r of rows) {
+			config[String(r['name'])] = sha1(String(r['data']));
+			configData[String(r['name'])] = String(r['data']);
+			configMasked[String(r['name'])] = sha1(maskUuids(String(r['data'])));
+		}
+		if (rows.length < 100) break;
+	}
+	const names = (
+		await sqlRows(site, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+	).map((r) => String(r['name']));
+	const tables: Record<string, number> = {};
+	for (let i = 0; i < names.length; i += 40) {
+		const batch = names
+			.slice(i, i + 40)
+			.filter((n) => /^[A-Za-z0-9_]+$/.test(n))
+			.map((n) => `SELECT '${n}' AS t, count(*) AS n FROM "${n}"`)
+			.join(' UNION ALL ');
+		if (batch === '') continue;
+		for (const r of await sqlRows(site, batch)) tables[String(r['t'])] = Number(r['n']);
+	}
+	// the worker's own small state tables, which can differ without Drupal noticing
+	const cfw: Record<string, string> = {};
+	for (const [name, count] of Object.entries(tables)) {
+		if (!name.startsWith('cfw_') || count < 1 || count > 500 || CFW_DIGEST_SKIP.test(name))
+			continue;
+		const rows = await sqlRows(site, `SELECT * FROM "${name}" ORDER BY rowid`);
+		cfw[name] = sha1(JSON.stringify(rows));
+	}
+	return { modules, config, tables, cfw, configData, configMasked };
+}
+
+/** where each delivered library landed, which is what a library lookup has to search */
+export const LIBRARY_PATHS_SQL =
+	"SELECT package, min(substr(path, 1, 70)) AS path, count(*) AS files FROM cfw_module_file WHERE package LIKE 'lib\\_%' ESCAPE '\\' GROUP BY package";
+
 /** every package the site holds code or an autoload root for */
 export const HELD_PACKAGES_SQL =
 	"SELECT group_concat(package, '|') AS v FROM (SELECT DISTINCT package FROM cfw_module_file UNION SELECT package FROM cfw_package_autoload UNION SELECT DISTINCT 'lib:' || substr(path, 11, instr(substr(path, 11), '/') - 1) FROM cfw_module_file WHERE path LIKE 'libraries/%/%')";
@@ -2184,6 +2764,10 @@ export async function awaitRebuild(
 	return waited;
 }
 
+/** an upload answer worth asking again: the site is busy, or the connection to it failed on the way */
+export const RETRYABLE_UPLOAD =
+	/busy|EPROTO|ECONNRESET|ETIMEDOUT|ECONNREFUSED|socket hang up|TLS handshake|fetch failed/;
+
 /** the wait before the nth retry of a busy answer: 2, 4, 8, 16 s, then 30 s */
 export function busyBackoffMs(held: number): number {
 	return Math.min(30_000, 2_000 * 2 ** held);
@@ -2196,33 +2780,69 @@ export function busyBackoffMs(held: number): number {
 export async function untilNotBusy<
 	T extends { status: number | null; stderr: string; stdout: string }
 >(
-	send: () => T,
+	send: () => T | Promise<T>,
 	site: Pick<Local, 'owned'>,
 	sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms)),
 	limit = 5
 ): Promise<T> {
 	await awaitRebuild(site, undefined, sleep);
-	let answer = send();
+	let answer = await send();
 	for (
 		let held = 0;
-		held < limit && answer.status !== 0 && /busy/.test(answer.stderr + answer.stdout);
+		held < limit && answer.status !== 0 && RETRYABLE_UPLOAD.test(answer.stderr + answer.stdout);
 		held++
 	) {
 		await awaitRebuild(site, undefined, sleep);
 		await sleep(busyBackoffMs(held));
-		answer = send();
+		answer = await send();
 	}
 	return answer;
 }
 
+/** whether every upload but the last skips the site's boot verify; the last one verifies the whole batch */
+export function deferVerify(env: NodeJS.ProcessEnv = process.env): boolean {
+	return env['CORPUS_DEFER_VERIFY'] === '1';
+}
+
+/** the arguments of one `drangler modify upload`; `skipVerify` adds `--defer-verify` */
+export function uploadArgs(
+	drangler: string,
+	dir: string,
+	site: { origin: string; owner: string },
+	skipVerify: boolean
+): string[] {
+	return [
+		drangler,
+		'modify',
+		'upload',
+		'--dir',
+		dir,
+		'--site',
+		site.origin,
+		'--token',
+		site.owner,
+		'--yes',
+		'--json',
+		'--timeout',
+		UPLOAD_REQUEST_TIMEOUT_MS,
+		...(skipVerify ? ['--defer-verify'] : [])
+	];
+}
+
+/** how long each module's upload took, from the spawn to the answer, including busy waits */
+export const uploadMarks: { module: string; ms: number; deferred: boolean }[] = [];
+
 /** `/enable` with the restarts the local worker needs, since it never collects the interpreters a drop leaves */
 export function enabler(site: Pick<Local, 'owned'>, revive: () => Promise<void>) {
 	let sinceBoot = 0;
-	const post = async (module: string) => {
+	const post = async (module: string, withModules?: string[]) => {
+		const path = `/enable?module=${encodeURIComponent(module)}${
+			withModules?.length
+				? `&with=${withModules.map((m) => encodeURIComponent(m)).join(',')}`
+				: ''
+		}`;
 		const started = Date.now();
-		let got = await site.owned(`/enable?module=${encodeURIComponent(module)}`, {
-			method: 'POST'
-		});
+		let got = await site.owned(path, { method: 'POST' });
 		for (
 			let held = 0;
 			held < 5 &&
@@ -2230,10 +2850,10 @@ export function enabler(site: Pick<Local, 'owned'>, revive: () => Promise<void>)
 				(got.status === 409 && /rebuild job is open/.test(String(got.json['error']))));
 			held++
 		) {
+			const waiting = Date.now();
 			await awaitRebuild(site);
-			got = await site.owned(`/enable?module=${encodeURIComponent(module)}`, {
-				method: 'POST'
-			});
+			phaseMarks.awaitRebuild += Date.now() - waiting;
+			got = await site.owned(path, { method: 'POST' });
 		}
 		if (enableSteps.length < 500)
 			enableSteps.push({
@@ -2245,8 +2865,17 @@ export function enabler(site: Pick<Local, 'owned'>, revive: () => Promise<void>)
 		sinceBoot++;
 		return got;
 	};
-	return async (module: string) => {
-		let got = await post(module);
+	return async (
+		module: string,
+		withModules?: string[],
+		polled?: (got: Answer) => Promise<void>
+	) => {
+		const once = async () => {
+			const got = await post(module, withModules);
+			await polled?.(got);
+			return got;
+		};
+		let got = await once();
 		for (
 			let tries = 0;
 			tries < 3 && (got.json['retry'] === true || got.status === 0);
@@ -2256,15 +2885,16 @@ export function enabler(site: Pick<Local, 'owned'>, revive: () => Promise<void>)
 				await revive();
 				sinceBoot = 0;
 			}
-			got = await post(module);
+			got = await once();
 		}
-		// a stepped enable answers 202 with done false until its last step has committed
+		// a stepped enable answers 202 until its last step commits; a list takes more steps
+		const cap = withModules === undefined ? 100 : 400;
 		for (
 			let polls = 0;
-			polls < 100 && (got.json['done'] === false || got.json['retry'] === true);
+			polls < cap && (got.json['done'] === false || got.json['retry'] === true);
 			polls++
 		)
-			got = await post(module);
+			got = await once();
 		// after the enable, not before the next one: the renders that follow boot beside the drop too
 		if (sinceBoot >= REVIVE_EVERY) {
 			await revive();
@@ -2399,8 +3029,17 @@ export function enabledExtensions(db: string): Set<string> {
 /**
  * The library directories a repository ships: each directory directly under `libraries/` at the root
  * and under `profiles/<name>/libraries/`. Each one is its own package, which is how drangler
- * detects it; a dot-directory is not a library.
+ * detects it; a dot-directory and a directory with no file in it are not libraries.
  */
+/** whether a directory holds a file at any depth; an empty library has nothing to upload */
+function holdsFile(dir: string): boolean {
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const at = join(dir, entry.name);
+		if (entry.isDirectory() ? holdsFile(at) : statSync(at).isFile()) return true;
+	}
+	return false;
+}
+
 export function libraryDirs(root: string): string[] {
 	const bases = [join(root, 'libraries')];
 	const profiles = join(root, 'profiles');
@@ -2412,7 +3051,7 @@ export function libraryDirs(root: string): string[] {
 		if (!existsSync(base)) continue;
 		for (const name of readdirSync(base).sort()) {
 			const at = join(base, name);
-			if (!name.startsWith('.') && statSync(at).isDirectory()) out.push(at);
+			if (!name.startsWith('.') && statSync(at).isDirectory() && holdsFile(at)) out.push(at);
 		}
 	}
 	return out;
@@ -3113,6 +3752,37 @@ async function driveCapabilities(
 			info = await site.page('/admin/config/system/site-information', true);
 		}
 		const ok = info.res.status === 200 && info.body.includes('config-import-corpus');
+		if (!ok && sensorDir !== null) {
+			// whether the textarea comes back filled says which side lost the field; a short value tells
+			// a length limit from a field-level loss
+			const echo = (body: string) =>
+				body.match(/<textarea[^>]*name="import"[^>]*>[\s\S]{0,120}/)?.[0] ?? null;
+			const short = await site.post('/admin/config/development/configuration/single/import', {
+				...askFields,
+				import: 'a: 1'
+			});
+			// the inline text under the field names the validation reasons; the page summary only names the field
+			const inline = (body: string) =>
+				[...body.matchAll(/form-item__error-message[^>]*>([\s\S]{0,1500}?)<\/div>/g)]
+					.map((m) =>
+						m[1]!
+							.replace(/<[^>]+>/g, ' ')
+							.replace(/\s+/g, ' ')
+							.trim()
+					)
+					.join(' | ')
+					.slice(0, 1500);
+			addProbe({
+				importEcho: {
+					longReasons: inline(asked.body),
+					shortReasons: inline(short.body),
+					long: echo(asked.body),
+					short: echo(short.body),
+					shortStatus: short.res.status,
+					shortMessages: messagesOf(short.body)
+				}
+			});
+		}
 		set(
 			'config import',
 			ok ? 'inline' : 'unsupported',
@@ -3881,6 +4551,13 @@ async function driveRepo(
 		setSensorStep('end');
 		const meters = (await site.owned('/serve-stats')).json;
 		console.log(`[lane-meters] ${JSON.stringify({ repo: repo.id, ...pickSensors(meters) })}`);
+		const libs = await site.owned(`/sql?q=${encodeURIComponent(LIBRARY_PATHS_SQL)}`);
+		console.log(`[lane-libs] ${JSON.stringify(libs.json['rows'] ?? libs.json)}`);
+		if (process.env.CORPUS_STATS_OUT)
+			writeFileSync(
+				`${process.env.CORPUS_STATS_OUT}.digest.json`,
+				JSON.stringify(await readSiteDigest(site))
+			);
 		await captureStats(site, statsDir, 'end');
 		return rows;
 	} catch (e) {
@@ -4070,6 +4747,16 @@ async function main(): Promise<void> {
 						`${process.env.CORPUS_STATS_OUT}.enables.json`,
 						JSON.stringify(enableSteps)
 					);
+				if (process.env.CORPUS_STATS_OUT) {
+					writeFileSync(
+						sidecarPath(process.env.CORPUS_STATS_OUT, 'chunks'),
+						JSON.stringify(chunkTrace)
+					);
+					writeFileSync(
+						sidecarPath(process.env.CORPUS_STATS_OUT, 'phases'),
+						JSON.stringify({ ...phaseMarks, uploads: uploadMarks })
+					);
+				}
 				ran[repo.id] = {
 					...base,
 					rows: withServerErrorNote(

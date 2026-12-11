@@ -27,7 +27,7 @@ import { ASSET_FILE_BYTES_LIMIT, assetUploadProblems } from '../release/payload'
  * are served by the asset layer, never mounted. The compression is `pack/perfile.ts`, unchanged.
  */
 
-const ROOT = resolve(import.meta.dirname, '..');
+const ROOT = resolve(import.meta.dirname, '..', '..');
 
 /** extensions PHP never reads, so they stay out of the mount even where a rule below names the directory */
 const BROWSER_ONLY = /\.(js|map|png|jpe?g|gif|webp|avif|ico|bmp|svg|woff2?|ttf|otf|eot|md|txt)$/i;

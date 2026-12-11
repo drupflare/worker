@@ -278,7 +278,7 @@ const BOOT_IMAGE_INDEXES = ['pack', 'claimed'].map((v) => `assets/bootimage/${v}
  * Whether every published boot image names the interpreter on disk.
  *
  * An image's context cannot say which interpreter built its heap, and a stale image costs every site
- * a plain boot without a word. `tests/integration/boot-image.spec.ts` checks the whole context
+ * a plain boot without a word. `tests/integration/heap/boot-image.spec.ts` checks the whole context
  * against a freshly migrated site; this only answers whether the step has work to do.
  */
 function bootImagesMatchInterpreter(root: string): boolean {

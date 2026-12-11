@@ -57,7 +57,7 @@ export const BATCH_YIELD_OPS = 20;
 
 /**
  * The gd constants, copied from `Gd::CONSTANTS` in the drupflare module because this fragment runs
- * before any class can load. `standins.spec.ts` compares the two so a drift fails there.
+ * before any class can load. `shims/standins.spec.ts` compares the two so a drift fails there.
  */
 export const GD_CONSTANTS: Record<string, number> = {
 	IMG_GIF: 1,

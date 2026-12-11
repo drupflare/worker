@@ -74,7 +74,7 @@ export const PLATFORM_PHP_VERSION = '8.5.12';
 /**
  * Extensions the interpreter loads, measured rather than inferred.
  *
- * `tests/integration/loaded-extensions.spec.ts` asserts this map both ways against
+ * `tests/integration/shims/loaded-extensions.spec.ts` asserts this map both ways against
  * `get_loaded_extensions()` on the shipping binary; no name in {@link POLYFILLED_PLATFORM} is
  * loaded. Function names in the binary are not evidence (opcache's `func_info` table names
  * functions of extensions the build lacks).
@@ -123,7 +123,7 @@ export const POLYFILLED_PLATFORM: PlatformVersions = {
  * Extensions a module can require and get, served by a stand-in the driver installs at boot.
  *
  * Unlike a polyfill these count as satisfied: each is parity-tested against the real extension
- * (`curl-fix.spec.ts`, `host-bridges.spec.ts`, drupflare's health suite). What a stand-in does not
+ * (`curl-fix.spec.ts`, `shims/host-bridges.spec.ts`, drupflare's health suite). What a stand-in does not
  * implement is refused at the call and recorded as a degradation, never answered wrongly.
  */
 export const STANDIN_PLATFORM: PlatformVersions = {

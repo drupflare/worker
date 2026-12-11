@@ -78,7 +78,7 @@ modules:
       appear in the `router` table. Its routes are named with underscores, so a dotted module-prefix
       match finds none of them
     capabilityEvidence:
-      the deferred POST it needs is measured end to end in `deferred-post.spec.ts`.
+      the deferred POST it needs is measured end to end in `forms/deferred-post.spec.ts`.
       The body arrives intact, two submissions stay apart, and the queue answers with no
       second visitor. The module itself is not in the pack, so it is unexercised
   drupal/cas:
@@ -593,7 +593,7 @@ modules:
       enabled against a real site; its admin routes are in the `router` table, and routes are
       the whole module
     capabilityEvidence: a UI over queues that only move when cron runs them, and the cron wire is
-      measured in `cron-wire.spec.ts`. The module is not in the pack
+      measured in `health/cron-wire.spec.ts`. The module is not in the pack
   drupal/rabbit_hole:
     needs: []
     why: the base module that lets an entity redirect, deny or hide its own page
@@ -612,7 +612,7 @@ modules:
       installed its own configuration
     capabilityEvidence:
       siteverify is a POST inside form validation, and that exact shape is measured in
-      `deferred-post.spec.ts` against a mocked endpoint. The tier keys on method + url + body, which
+      `forms/deferred-post.spec.ts` against a mocked endpoint. The tier keys on method + url + body, which
       is what keeps two submissions to one endpoint apart. The module is not in the pack
   drupal/redirect:
     needs: []
@@ -676,7 +676,7 @@ modules:
       enabled against a real site; it installed its own configuration and its routes are in the
       `router` table
     capabilityEvidence:
-      its work is `hook_cron` and nothing else; `cron-wire.spec.ts` invokes Drupal's
+      its work is `hook_cron` and nothing else; `health/cron-wire.spec.ts` invokes Drupal's
       cron handlers across several firings, inside the 6-unit / 500-row budget, and a second sweep
       runs again rather than latching. The module is not in the pack
   drupal/schema_metatag:
@@ -698,7 +698,7 @@ modules:
       where the database backend writes, and its index routes are in the `router` table
     capabilityEvidence:
       indexing runs on cron with the database backend, and the cron wire is measured
-      in `cron-wire.spec.ts`. The module is not in the pack
+      in `health/cron-wire.spec.ts`. The module is not in the pack
   drupal/search_api_solr:
     needs:
       - deferrable-outbound

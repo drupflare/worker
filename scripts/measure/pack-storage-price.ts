@@ -4,7 +4,7 @@
  *
  *   bun scripts/measure/pack-storage-price.ts [--cold-rows=2277] [--pack-rows=218]
  *
- * The inputs are row counts and byte counts from `tests/integration/pack-residency.spec.ts` on a
+ * The inputs are row counts and byte counts from `tests/integration/pack/residency.spec.ts` on a
  * local workerd; none is a CPU figure. Rows are labelled measured, derived or recalled beside each
  * constant.
  */

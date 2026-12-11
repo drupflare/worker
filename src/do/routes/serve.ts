@@ -81,7 +81,7 @@ export async function serve(
 	}
 
 	// a stale replica must not answer: a 503 carrying both generations sends the router to the
-	// primary (only as strong as the clock advancing on every change; `generation-fence.spec.ts`)
+	// primary (only as strong as the clock advancing on every change; `replica/generation-fence.spec.ts`)
 	const fence = site.fenceRefusal(request);
 	if (fence.refuse) {
 		return Response.json(

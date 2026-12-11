@@ -321,7 +321,7 @@ const master = db
  * twice on the meter that binds regeneration. Every bin `DatabaseBackend` creates keys on a TEXT
  * `cid`, and 13 of the 14 carry no secondary index at all, so that second charge IS the whole
  * index cost. Measured on a steady-state render: 8 charged rows -> 6, and the bins' index charge
- * 3 -> 0, with zero spread over three runs (`tests/integration/cache-bin-rowid.spec.ts`).
+ * 3 -> 0, with zero spread over three runs (`tests/integration/rows/cache-bin-rowid.spec.ts`).
  *
  * Scoped to `cache_`. `router` at 3x and `key_value` at 2x pay the same autoindex and
  * are NOT converted here: neither is on the render path, both are on the install path, and nothing

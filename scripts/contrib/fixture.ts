@@ -39,7 +39,7 @@ import {
  *
  * Contrib is a dev dependency here: `pack/drupal.ts` gates `modules/contrib` behind `PACK_CONTRIB=1`
  * so the shipping artifact stays small, and the `verified` rows are established against a build that
- * has the modules. Without a lane that mounts one, `contrib-verify.spec.ts` answers every fixture row
+ * has the modules. Without a lane that mounts one, `module/contrib-verify.spec.ts` answers every fixture row
  * with a skip -- and a skip and a pass are indistinguishable from the outside.
  *
  * **THE SHIPPING PACK IS NOT IN GIT AND NOTHING ELSE REPRODUCES IT CHEAPLY.** `assets/drupal-pf` is
@@ -67,8 +67,8 @@ const BACKUP = join(ROOT, '.contrib-fixture', 'shipping');
 const BUILD = join(ROOT, '.contrib-fixture', 'build');
 const MEMBERS = ['core.pf.bin', 'core.pf.json'] as const;
 const SPECS = [
-	'tests/integration/contrib-verify.spec.ts',
-	'tests/integration/contrib-generic.spec.ts'
+	'tests/integration/module/contrib-verify.spec.ts',
+	'tests/integration/module/contrib-generic.spec.ts'
 ];
 const DRUPAL_SRC = join(ROOT, 'drupal-src');
 const LOCK_FILES = [join(DRUPAL_SRC, 'composer.json'), join(DRUPAL_SRC, 'composer.lock')];

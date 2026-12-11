@@ -197,11 +197,11 @@ export const GENERATED_VERIFIED: Readonly<Record<string, string>> = {
 };
 
 export const GENERATED_CAPABILITY_EVIDENCE: Readonly<Record<string, string>> = {
-	"drupal/captcha": "the deferred POST it needs is measured end to end in `deferred-post.spec.ts`. The body arrives intact, two submissions stay apart, and the queue answers with no second visitor. The module itself is not in the pack, so it is unexercised",
-	"drupal/queue_ui": "a UI over queues that only move when cron runs them, and the cron wire is measured in `cron-wire.spec.ts`. The module is not in the pack",
-	"drupal/recaptcha": "siteverify is a POST inside form validation, and that exact shape is measured in `deferred-post.spec.ts` against a mocked endpoint. The tier keys on method + url + body, which is what keeps two submissions to one endpoint apart. The module is not in the pack",
-	"drupal/scheduler": "its work is `hook_cron` and nothing else; `cron-wire.spec.ts` invokes Drupal's cron handlers across several firings, inside the 6-unit / 500-row budget, and a second sweep runs again rather than latching. The module is not in the pack",
-	"drupal/search_api": "indexing runs on cron with the database backend, and the cron wire is measured in `cron-wire.spec.ts`. The module is not in the pack"
+	"drupal/captcha": "the deferred POST it needs is measured end to end in `forms/deferred-post.spec.ts`. The body arrives intact, two submissions stay apart, and the queue answers with no second visitor. The module itself is not in the pack, so it is unexercised",
+	"drupal/queue_ui": "a UI over queues that only move when cron runs them, and the cron wire is measured in `health/cron-wire.spec.ts`. The module is not in the pack",
+	"drupal/recaptcha": "siteverify is a POST inside form validation, and that exact shape is measured in `forms/deferred-post.spec.ts` against a mocked endpoint. The tier keys on method + url + body, which is what keeps two submissions to one endpoint apart. The module is not in the pack",
+	"drupal/scheduler": "its work is `hook_cron` and nothing else; `health/cron-wire.spec.ts` invokes Drupal's cron handlers across several firings, inside the 6-unit / 500-row budget, and a second sweep runs again rather than latching. The module is not in the pack",
+	"drupal/search_api": "indexing runs on cron with the database backend, and the cron wire is measured in `health/cron-wire.spec.ts`. The module is not in the pack"
 };
 
 export const GENERATED_SHIPPING_CONTRIB: readonly string[] = [

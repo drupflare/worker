@@ -179,7 +179,7 @@ export function mysqlStatementAllowedOnReplica(sql: string): boolean {
  *
  * A replica may serve generation G only if its view is valid through G; behind by any amount
  * refuses. It relies on the generation advancing on every change that matters
- * (`tests/integration/generation-fence.spec.ts`); an unbumped mutation is invisible to it.
+ * (`tests/integration/replica/generation-fence.spec.ts`); an unbumped mutation is invisible to it.
  */
 export function fenceAllows(appliedGeneration: number, requiredGeneration: number): boolean {
 	if (!Number.isFinite(appliedGeneration) || !Number.isFinite(requiredGeneration)) return false;

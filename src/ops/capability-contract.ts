@@ -64,7 +64,7 @@ export const VECTORS: readonly Vector[] = [
 		probe: "function_exists('vrzno_env') && vrzno_env('cfwQueueFetch') !== null",
 		expected: true,
 		blocker: null,
-		evidence: 'the queue/drain/cache tier; `deferred-post.spec.ts` drives it end to end'
+		evidence: 'the queue/drain/cache tier; `forms/deferred-post.spec.ts` drives it end to end'
 	},
 	{
 		id: 'http.outbound.blocking',
@@ -106,7 +106,7 @@ export const VECTORS: readonly Vector[] = [
 		expected: true,
 		blocker: null,
 		evidence:
-			'shimmed over the deferred queue; `host-bridges.spec.ts` asserts both are declared'
+			'shimmed over the deferred queue; `shims/host-bridges.spec.ts` asserts both are declared'
 	},
 	{
 		id: 'http.request_headers',
@@ -188,7 +188,7 @@ export const VECTORS: readonly Vector[] = [
 		expected: true,
 		blocker: null,
 		evidence:
-			'the statement is re-read wrapped as a subquery casting by output name; 9 shapes asserted in `wide-integers.spec.ts`'
+			'the statement is re-read wrapped as a subquery casting by output name; 9 shapes asserted in `write/wide-integers.spec.ts`'
 	},
 	{
 		id: 'database.regexp',
@@ -407,7 +407,7 @@ export const VECTORS: readonly Vector[] = [
 		expected: false,
 		blocker: 'scheduled',
 		evidence:
-			'cron RUNS from the alarm and `cron-wire.spec.ts` drives it, but nothing declares the capability to PHP. The marker is the missing half'
+			'cron RUNS from the alarm and `health/cron-wire.spec.ts` drives it, but nothing declares the capability to PHP. The marker is the missing half'
 	},
 	{
 		id: 'async.queue',

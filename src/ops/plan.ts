@@ -306,7 +306,7 @@ export const LEVER_DOMAINS: Record<KvOverridable, LeverDomain> = {
 	FILL_BATCH_SIZE: { kind: 'int', min: 1, max: 50 },
 	HTTP_DRAIN_LIMIT: { kind: 'int', min: 1, max: 25 },
 	MIRROR_LIMIT: { kind: 'int', min: 1, max: 25 },
-	// 16 MiB takes a module install past the JS ceiling (`lazy-fs-budget.spec.ts`); stop at half
+	// 16 MiB takes a module install past the JS ceiling (`render/lazy-fs-budget.spec.ts`); stop at half
 	LAZY_FS_BUDGET_BYTES: { kind: 'int', min: 0, max: 8 * 1024 * 1024, unit: 'bytes' },
 	PREFILL: { kind: 'flag' },
 	GEN_BUCKET_MS: { kind: 'int', min: 1_000, max: 300_000, unit: 'ms' },

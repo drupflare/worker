@@ -3,7 +3,7 @@
  *
  *   bun scripts/measure/render/census.ts [--runs=3] [--json] [--top=12]
  *
- * Drives `statement-census.spec.ts` and does the cross-run arithmetic here, since "the same number
+ * Drives `render/statement-census.spec.ts` and does the cross-run arithmetic here, since "the same number
  * every run" is a relationship BETWEEN runs. Two paths, three arms each -- `first` pays every
  * per-path bin as a miss, `repeat` is still warming, `steady` is what a regeneration re-does.
  * Counts and bytes only: a millisecond is not the same number on the edge.
@@ -25,7 +25,7 @@ import {
 	type TrafficMix
 } from '../free-envelope';
 
-const SPEC = 'tests/integration/statement-census.spec.ts';
+const SPEC = 'tests/integration/render/statement-census.spec.ts';
 const CASE = 'decomposes every crossing';
 const MARKER = '[render-census]';
 const CASE_DPC = 'measures what a fill';
@@ -73,7 +73,7 @@ export type Arm = Census & {
  * index to pay for. The table still declares no other index.
  *
  * Nothing downstream of the published ceiling moved with it: `ROWS_PER_FILL.realRender` is measured
- * against real fills by `rows-per-fill-audit.spec.ts` and already reflects one row. What this
+ * against real fills by `rows/per-fill-audit.spec.ts` and already reflects one row. What this
  * constant feeds is LEVER SCORING below, which overstated the saving from removing the page row by
  * exactly 2x.
  *

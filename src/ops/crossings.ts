@@ -193,7 +193,7 @@ export function batchableShare(tally: CrossingTally): {
  * call (7 and 11), while 13 operations inside one invocation billed 1, so today's bridge is free
  * and a crossing moved onto RPC would bill one-for-one.
  *
- * @param crossingsPerFill measured; `tests/integration/crossings.spec.ts` produces it
+ * @param crossingsPerFill measured; `tests/integration/shims/crossings.spec.ts` produces it
  * @param baseDoRequestsPerFill what a fill costs today, from `COST_PER_VIEW.missAndFill.do`
  */
 export function rpcMigrationCost(

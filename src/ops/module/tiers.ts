@@ -24,7 +24,7 @@ export interface TierNote {
 	 *
 	 * `needs` only says whether outbound calls can be split across invocations. `simple_sitemap`
 	 * forced this: it needs `ext-xmlwriter`, which the coarse vocabulary scored as installable and
-	 * `hook_requirements` then refused. `capability-contract.spec.ts` executes every id here on
+	 * `hook_requirements` then refused. `ops/capability-contract.spec.ts` executes every id here on
 	 * the shipping interpreter.
 	 */
 	vectors?: readonly string[];

@@ -16,9 +16,9 @@ export const GENERATED_FREE_QUOTAS = {
 	rowsWrittenPerDay: 100000,
 	/** 50x the write allowance and a separate meter */
 	rowsReadPerDay: 5000000,
-	/** what one idle warming tick charges, measured. It charged three until the daily meters were rate-limited, which was 32.4% of the row budget to count almost nothing; warm-alarm-cost.spec.ts pins it at 1 */
+	/** what one idle warming tick charges, measured. It charged three until the daily meters were rate-limited, which was 32.4% of the row budget to count almost nothing; fill/warm-alarm-cost.spec.ts pins it at 1 */
 	rowsPerAlarmArm: 1,
-	/** the packed daily-meter row, charged once per METER_FLUSH_SECONDS rather than per tick. It was 2, and 4 on a trafficked site, because each counter had a cfw_meta key of its own; src/ops/meters/day-meters.ts packs them and cold-encounter-wire.spec.ts pins the flush at one row */
+	/** the packed daily-meter row, charged once per METER_FLUSH_SECONDS rather than per tick. It was 2, and 4 on a trafficked site, because each counter had a cfw_meta key of its own; src/ops/meters/day-meters.ts packs them and boot/cold-encounter-wire.spec.ts pins the flush at one row */
 	rowsPerMeterFlush: 1,
 	/** one message costs three: a write, a read and a delete, each per 64 KB */
 	queueOperationsPerDay: 10000,

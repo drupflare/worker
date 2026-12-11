@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
  * `bun scripts/measure/per-site-census.ts` (add `--keep` to leave the emitted probe in place)
  *
  * Both questions need the same expensive thing, a real booted site twice. Rows and MEMFS nodes are
- * compared as multisets the way `snapshot-dedup.spec.ts` compares pages.
+ * compared as multisets the way `heap/snapshot-dedup.spec.ts` compares pages.
  *
  * The probe is EMITTED into `experiments/` rather than committed to `tests/`: a two-site boot is
  * minutes of wall clock and nothing here is a gate assertion. Every number is a count, never a

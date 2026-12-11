@@ -42,7 +42,7 @@ export const SWEEP_QUEUE_ROWS = 2;
 /** rows one swept page costs, fill plus queue */
 export const SWEEP_ROWS_PER_PAGE = SWEEP_ROWS_PER_FILL + SWEEP_QUEUE_ROWS;
 
-/** `FREE_QUOTAS.rowsPerAlarmArm`, measured and pinned by `warm-alarm-cost.spec.ts` */
+/** `FREE_QUOTAS.rowsPerAlarmArm`, measured and pinned by `fill/warm-alarm-cost.spec.ts` */
 export const SWEEP_ROWS_PER_ALARM_ARM = 1;
 
 /**

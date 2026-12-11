@@ -149,9 +149,12 @@ export async function installTree(
 	const replacedBefore = JSON.parse(site.metaGet('package_replaces', '[]') ?? '[]') as string[];
 	for (const name of replacedBefore) installed.add(name);
 	const results: Record<string, unknown>[] = [];
-	// ponytail: a replacer that sits deeper than the name it replaces still loses the race
 	const queue: [string, string | undefined][] = [[name, constraint]];
-	for (let next = queue.shift(); next; next = queue.shift()) {
+	// a requirement with no metadata may be provided by a package the walk reaches later
+	const late: [string, string | undefined][] = [];
+	const retried = new Set<string>();
+	// ponytail: one retry after the walk drains; a provider chain deeper than that still fails
+	for (let next = queue.shift() ?? late.shift(); next; next = queue.shift() ?? late.shift()) {
 		const [pkg, wanted] = next;
 		// the package asked for by name is reinstalled over a version an earlier walk pulled in
 		const asked = pkg === name && !!constraint && installed.has(pkg);
@@ -176,6 +179,17 @@ export async function installTree(
 		const out = await site.installPackage(registry, pkg, wanted, stability, ignoreCore, [
 			...repositories
 		]);
+		if (
+			out['ok'] !== true &&
+			pkg !== name &&
+			!retried.has(pkg) &&
+			/^metadata 404 /.test(String(out['error']))
+		) {
+			installed.delete(pkg);
+			retried.add(pkg);
+			late.push([pkg, wanted]);
+			continue;
+		}
 		results.push(out);
 		if (out['ok'] !== true) continue;
 		const replaces = (out['replaces'] ?? []) as string[];
@@ -391,7 +405,11 @@ export async function installPackage(
 			version: dist.version,
 			mount: dist.mount,
 			requires: packageRequirements(entry),
-			replaces: Object.keys((entry['replace'] ?? {}) as object),
+			// a monorepo names the modules it carries under provide, not replace
+			replaces: [
+				...Object.keys((entry['replace'] ?? {}) as object),
+				...Object.keys((entry['provide'] ?? {}) as object)
+			],
 			files: unpacked.files.length,
 			bytes: unpacked.totalBytes,
 			// false when the repository published no digest, as packagist does for a GitHub zipball

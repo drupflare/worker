@@ -815,6 +815,62 @@ describe('installing a package with what it requires', () => {
 		}
 	});
 
+	it('meets a requirement a later package provides, and reports one nothing provides', async () => {
+		const meta: Record<string, unknown> = {
+			'acme/app': {
+				packages: {
+					'acme/app': [
+						{
+							version: '1.0.0',
+							dist: { url: 'https://dist.test/app.zip', type: 'zip' },
+							require: { 'acme/old': '^1.0', 'acme/new': '^1.0', 'acme/gone': '^1.0' }
+						}
+					]
+				}
+			},
+			'acme/new': {
+				packages: {
+					'acme/new': [
+						{
+							version: '1.0.0',
+							dist: { url: 'https://dist.test/new.zip', type: 'zip' },
+							provide: { 'acme/old': 'self.version' }
+						}
+					]
+				}
+			}
+		};
+		const archives: Record<string, Uint8Array> = {
+			'https://dist.test/app.zip': zip({ 'app-1/src/App.php': '<?php class App {}' }),
+			'https://dist.test/new.zip': zip({ 'new-1/src/Widget.php': '<?php class Widget {}' })
+		};
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input instanceof Request ? input.url : input);
+			const name = /p2\/(.+)\.json$/.exec(url)?.[1];
+			if (name && meta[name]) return Response.json(meta[name]);
+			if (archives[url]) return new Response(archives[url]);
+			return new Response('not found', { status: 404 });
+		}) as typeof fetch;
+		try {
+			const seen = await inObject(freshSite(), async (site) => {
+				const tree = site as unknown as {
+					ensureServeTables(): void;
+					installTree(r: 'composer', n: string): Promise<Record<string, unknown>[]>;
+				};
+				tree.ensureServeTables();
+				return tree.installTree('composer', 'acme/app');
+			});
+			expect(seen.map((r) => [r['name'], r['ok']])).toEqual([
+				['acme/app', true],
+				['acme/new', true],
+				['acme/gone', false]
+			]);
+			expect(seen[2]?.['error']).toBe('metadata 404 for acme/gone');
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
 	it('installs a library whose dist is an npm tarball, and refuses one whose tarball leaves the mount', async () => {
 		const popper = gzipSync(tarOf([['package/dist/umd/popper.min.js', bytes('// popper')]]));
 		const hostile = gzipSync(tarOf([['package/../../evil.php', bytes('<?php')]]));

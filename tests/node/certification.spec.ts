@@ -18,6 +18,7 @@ import {
 } from '../../scripts/e2e/certification';
 import {
 	certifyLaneArgs,
+	certifyVars,
 	certName,
 	cpuLimitProblem,
 	isRecord,
@@ -1173,5 +1174,13 @@ describe('certification takes only a full deployed block', () => {
 		expect(() => certifyLaneArgs('alpha', 'free', ['--resume=/x'])).toThrow(
 			'certification runs the full lane only'
 		);
+	});
+
+	it('sets PLAN=paid on a paid run, keeps one the caller gave, and adds nothing on free', () => {
+		expect(certifyVars('paid', [])).toEqual(['PLAN=paid']);
+		expect(certifyVars('paid', ['KEEL_CODEC=1'])).toEqual(['KEEL_CODEC=1', 'PLAN=paid']);
+		expect(certifyVars('paid', ['PLAN=free'])).toEqual(['PLAN=free']);
+		expect(certifyVars('free', ['KEEL_CODEC=1'])).toEqual(['KEEL_CODEC=1']);
+		expect(certifyVars('free', [])).toEqual([]);
 	});
 });

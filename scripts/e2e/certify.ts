@@ -244,6 +244,17 @@ async function readMeters(origin: string): Promise<CertRecord['meters']> {
 	}
 }
 
+/**
+ * The worker vars a run deploys with. `--paid` only passes the account budget check, so a paid run
+ * sets PLAN itself: an unset PLAN is the free plan, whose 100,000 rows a day turn a site read-only
+ * at 95 percent.
+ */
+export function certifyVars(plan: 'free' | 'paid', vars: readonly string[]): string[] {
+	return plan === 'paid' && !vars.some((v) => v.startsWith('PLAN='))
+		? [...vars, 'PLAN=paid']
+		: [...vars];
+}
+
 async function certify(args: string[]): Promise<number> {
 	const fixture = flag(args, 'fixture');
 	const out = flag(args, 'out');
@@ -260,7 +271,10 @@ async function certify(args: string[]): Promise<number> {
 	// a paid worker can raise the per-request CPU ceiling past the 30 s default, up to 300,000 ms
 	const cpuMs = plan === 'paid' ? Number(flag(args, 'cpu-ms') ?? 0) : 0;
 	// worker vars for an experiment, set on the deployed script only; the record then says it is one
-	const vars = args.filter((a) => a.startsWith('--var=')).map((a) => a.slice(6));
+	const vars = certifyVars(
+		plan,
+		args.filter((a) => a.startsWith('--var=')).map((a) => a.slice(6))
+	);
 	const experiment = flag(args, 'experiment');
 	const laneFlags = anachron ? ['--anachron'] : [];
 	const name = certName(fixture);

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "c0d5100e34d0d25fae9dfaf415006966",
+    "content-hash": "03a183ffad59e8a360ce684e8a6c9ff2",
     "packages": [
         {
             "name": "asm89/stack-cors",
@@ -744,16 +744,16 @@
         },
         {
             "name": "drupal/core-recipe-unpack",
-            "version": "11.4.14",
+            "version": "12.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/drupal/core-recipe-unpack.git",
-                "reference": "6328365d870f9545ec8f953a9c16f6a628fc5e46"
+                "reference": "47c9d0469f7299167bea2ab22d88d1e00eeda075"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/drupal/core-recipe-unpack/zipball/6328365d870f9545ec8f953a9c16f6a628fc5e46",
-                "reference": "6328365d870f9545ec8f953a9c16f6a628fc5e46",
+                "url": "https://api.github.com/repos/drupal/core-recipe-unpack/zipball/47c9d0469f7299167bea2ab22d88d1e00eeda075",
+                "reference": "47c9d0469f7299167bea2ab22d88d1e00eeda075",
                 "shasum": ""
             },
             "require": {
@@ -767,7 +767,7 @@
             "extra": {
                 "class": "Drupal\\Composer\\Plugin\\RecipeUnpack\\Plugin",
                 "branch-alias": {
-                    "dev-main": "11.x-dev"
+                    "dev-main": "12.x-dev"
                 }
             },
             "autoload": {
@@ -785,9 +785,10 @@
                 "drupal"
             ],
             "support": {
-                "source": "https://github.com/drupal/core-recipe-unpack/tree/11.5.0-beta1"
+                "source": "https://github.com/drupal/core-recipe-unpack/tree/12.0.0"
             },
-            "time": "2026-01-07T19:00:53+00:00"
+            "time": "2026-09-24T08:23:52+00:00",
+            "published-time": "2026-12-11T09:20:11+00:00"
         },
         {
             "name": "drupal/core-recommended",
@@ -6690,5 +6691,5 @@
         "php": ">=8.3"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.9.0"
+    "plugin-api-version": "2.11.0"
 }

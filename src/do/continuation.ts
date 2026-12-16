@@ -751,7 +751,7 @@ async function runSliceBody(
 		});
 		keelTrace(site, 'ballast-done', { heldMiB: total });
 	}
-	void step.markAttempt(step.attempt, 'run');
+	await step.markAttempt(step.attempt, 'run');
 
 	const epochStore = session?.epochStore;
 	const governor = epochStore

@@ -17,7 +17,7 @@ import {
 } from '../../../src/do/elastic';
 import { GrowthRefused } from '../../../src/do/growth/cap';
 import { RERUN_MARKS_KEY } from '../../../src/do/keys';
-import { elasticTrigger } from '../../../src/do/stepper';
+import { elasticTrigger, writeAttemptMarker } from '../../../src/do/stepper';
 import type { SiteEnv } from '../../../src/env';
 
 const env = (vars: Record<string, string | number>) => vars as unknown as SiteEnv;
@@ -483,6 +483,56 @@ describe('pagedArenaBytes', () => {
 	it('falls back to 80 MiB outside the range or when it is not a number', () => {
 		for (const bad of [15, 105, 0, -4, 'big', NaN]) {
 			expect(pagedArenaBytes(env({ KEEL_PAGED_ARENA_MIB: bad }))).toBe(80 * MIB);
+		}
+	});
+});
+
+describe('writeAttemptMarker', () => {
+	/** a site whose sync resolves only when the test says so */
+	const markerSite = () => {
+		const meta = new Map<string, string>();
+		let release: () => void = () => undefined;
+		const site = {
+			metaSet: (k: string, v: string) => void meta.set(k, v),
+			noteError: () => undefined,
+			isolateNow: () => 0,
+			heapNow: () => 0,
+			ctx: { waitUntil: () => undefined },
+			storage: { sync: () => new Promise<void>((resolve) => (release = resolve)) }
+		};
+		return { site, meta, release: () => release() };
+	};
+	const attempt = { k: 1, polls: 10, lost: 0 };
+	const settled = async (p: Promise<void>): Promise<boolean> => {
+		let done = false;
+		void p.then(() => (done = true));
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		return done;
+	};
+
+	it('holds the run marker until its commit lands, so PHP starts with no lock open', async () => {
+		const { site, meta, release } = markerSite();
+		const p = writeAttemptMarker(site as never, { plan: [], next: 0 } as never, attempt, 'run');
+		expect(meta.size).toBe(1);
+		expect(await settled(p)).toBe(false);
+		release();
+		expect(await settled(p)).toBe(true);
+	});
+
+	it('does not hold the boot marker or a run marker that carries counters', async () => {
+		for (const [phase, notes] of [
+			['boot', undefined],
+			['run', { evicted: 1024 }]
+		] as const) {
+			const { site } = markerSite();
+			const p = writeAttemptMarker(
+				site as never,
+				{ plan: [], next: 0 } as never,
+				attempt,
+				phase,
+				notes
+			);
+			expect(await settled(p)).toBe(true);
 		}
 	});
 });

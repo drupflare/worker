@@ -17,9 +17,11 @@ import {
 	pagedPolls,
 	pruneCheckpoints,
 	runContinued,
+	type AttemptNotes,
 	type ContAttempt,
 	type ContReason,
 	type ContRecord,
+	type SlicePhase,
 	type SliceReport
 } from './continuation';
 import { SliceStalled } from './deadline';
@@ -260,7 +262,7 @@ export function releaseOrphanLocks(site: SitePhpDurableObject): number {
 }
 
 /** starts a sync the slice does not wait for; a failure is noted, never thrown into the slice */
-function syncInBackground(site: SitePhpDurableObject, what: string): void {
+function syncInBackground(site: SitePhpDurableObject, what: string): Promise<void> {
 	const p = site.storage.sync().then(
 		() => keelTrace(site, `${what}-synced`, {}),
 		(e) => {
@@ -273,6 +275,24 @@ function syncInBackground(site: SitePhpDurableObject, what: string): void {
 	} catch {
 		// the sync still runs; only the isolate's hold on it is missing
 	}
+	return p;
+}
+
+/** writes the attempt marker; the run marker waits for its commit before PHP starts */
+export async function writeAttemptMarker(
+	site: SitePhpDurableObject,
+	before: StepJob,
+	attempt: ContAttempt,
+	phase: SlicePhase,
+	notes?: AttemptNotes
+): Promise<void> {
+	site.metaSet(
+		STEP_JOB_KEY,
+		JSON.stringify({ ...before, attempt: { ...attempt, phase, ...notes } })
+	);
+	const synced = syncInBackground(site, 'attempt');
+	// an open write lock times out at 30 s, and the PHP after this runs in one turn
+	if (phase === 'run' && notes === undefined) await synced;
 }
 
 // a RuntimeError is a trap in the interpreter; the slice that hit it is retried, not abandoned
@@ -521,16 +541,8 @@ async function runStepJob(
 								polls,
 								lost: before.attempt?.lost ?? 0
 							},
-							markAttempt: async (attempt, phase = 'boot', notes) => {
-								site.metaSet(
-									STEP_JOB_KEY,
-									JSON.stringify({
-										...before,
-										attempt: { ...attempt, phase, ...notes }
-									})
-								);
-								syncInBackground(site, 'attempt');
-							},
+							markAttempt: (attempt, phase = 'boot', notes) =>
+								writeAttemptMarker(site, before, attempt, phase, notes),
 							onFinish: finish,
 							onCut: (cont) => {
 								job = { ...before, cont, attempt: undefined };
@@ -542,6 +554,8 @@ async function runStepJob(
 						})
 					: undefined;
 			if (ran === undefined) {
+				// the cursor write holds a lock that times out at 30 s; commit it before a long turn
+				await site.storage.sync();
 				await site.run(fragment(step), (out) => finish(out));
 			} else if (ran.state === 'cut') {
 				site.contOpen = true;

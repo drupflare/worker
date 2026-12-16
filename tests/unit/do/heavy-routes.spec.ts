@@ -6,7 +6,7 @@ import { freshSite, inObject } from '../../helpers/serve-do';
 
 type Rerun = (site: unknown, refusal: unknown, render: () => Promise<unknown>) => Promise<unknown>;
 let behavior: Rerun = async () => undefined;
-let rerunArgs: { trigger: unknown; path: unknown; untouched: unknown }[] = [];
+let rerunArgs: { trigger: unknown; path: unknown; untouched: unknown; program?: unknown }[] = [];
 vi.mock('../../../src/do/elastic', () => ({
 	rerunPagedAfterRefusal: (
 		site: unknown,
@@ -14,15 +14,25 @@ vi.mock('../../../src/do/elastic', () => ({
 		trigger: unknown,
 		render: () => Promise<unknown>,
 		path: unknown,
-		untouched: unknown
+		untouched: unknown,
+		program: unknown
 	) => {
-		rerunArgs.push({ trigger, path, untouched });
+		rerunArgs.push({ trigger, path, untouched, program });
 		return behavior(site, refusal, render);
 	}
 }));
 
-const { heavyRefusal, heavyRoutesOn, isHeavyRoute, renderHeavyPaged, runUpdbUnit } =
-	await import('../../../src/do/heavy-routes');
+const {
+	heavyRefusal,
+	heavyRoutesOn,
+	inlineSlicesOn,
+	isHeavyRoute,
+	InlineSlicesStopped,
+	renderHeavyPaged,
+	runSlicedInline,
+	runUpdbUnit
+} = await import('../../../src/do/heavy-routes');
+const { maxSlicePolls } = await import('../../../src/do/slice-budget');
 const learn = await import('../../../src/do/heavy-routes');
 const { loadedWeightsOf } = await import('../../../src/do/growth/weights');
 
@@ -182,6 +192,185 @@ describe('runUpdbUnit', () => {
 		});
 		await expect(runUpdbUnit(unit(plain), render)).rejects.toBe(failure);
 		expect(rerunArgs).toEqual([]);
+	});
+});
+
+describe('inlineSlicesOn', () => {
+	it('is on only when KEEL_INLINE_SLICES is 1', () => {
+		expect(inlineSlicesOn(undefined)).toBe(false);
+		expect(inlineSlicesOn(env({ KEEL_INLINE_SLICES: '0' }))).toBe(false);
+		expect(inlineSlicesOn(env({ KEEL_INLINE_SLICES: '1' }))).toBe(true);
+	});
+});
+
+describe('runSlicedInline', () => {
+	const PROGRAM = '<?php echo json_encode(["ok" => true]);';
+	const CONFIG = { frames: 800 } as never;
+
+	type Step = {
+		fragment: string;
+		polls: number;
+		pollsFor?: (frames: number) => number;
+		cont?: { epoch: number; idle?: number };
+		onFinish: (out: string) => void;
+	};
+
+	const cutOf = (epoch: number, faults = 5) =>
+		({ state: 'cut', report: { faults }, cont: { epoch } }) as never;
+	const finished = (step: Step, out: string) => {
+		step.onFinish(out);
+		return { state: 'finished', report: {} } as never;
+	};
+
+	const fake = (vars: Record<string, string> = {}, hasTable = (_name: string) => false) => {
+		const statements: string[] = [];
+		const site = {
+			env: vars,
+			contOpen: false,
+			storage: { transactionSync: (fn: () => unknown) => fn() },
+			settleReply: async (reply: unknown) => reply,
+			hasTable,
+			sql: { exec: (statement: string) => statements.push(statement) },
+			nowMs: () => 0
+		};
+		return { site: site as never, statements };
+	};
+
+	it('answers the reply of a program that finishes in one slice', async () => {
+		const { site } = fake();
+		const continued = vi.fn(async (_site: unknown, step: Step) =>
+			finished(step, '{"ok":true,"n":3}')
+		);
+		await expect(
+			runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never })
+		).resolves.toEqual({ ok: true, n: 3 });
+		expect(continued).toHaveBeenCalledTimes(1);
+	});
+
+	it('sends the program to the first slice only, and each later slice the checkpoint it resumes', async () => {
+		const { site } = fake();
+		const seen: Step[] = [];
+		const continued = vi.fn(async (_site: unknown, step: Step) => {
+			seen.push({ ...step });
+			if (seen.length <= 3) return cutOf(seen.length);
+			return finished(step, '{"ok":true}');
+		});
+		await runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never });
+		expect(seen.map((step) => step.fragment)).toEqual([PROGRAM, '', '', '']);
+		expect(seen.map((step) => step.cont?.epoch)).toEqual([undefined, 1, 2, 3]);
+	});
+
+	it('keeps every slice under the poll cap, also at a larger frame count', async () => {
+		const { site } = fake();
+		const seen: Step[] = [];
+		const continued = vi.fn(async (_site: unknown, step: Step) => {
+			seen.push(step);
+			if (seen.length === 1) return cutOf(1);
+			return finished(step, '{"ok":true}');
+		});
+		await runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never });
+		const cap = maxSlicePolls(undefined);
+		for (const step of seen) {
+			expect(step.polls).toBeGreaterThan(0);
+			expect(step.polls).toBeLessThanOrEqual(cap);
+			expect(step.pollsFor?.(4_096)).toBeLessThanOrEqual(cap);
+		}
+	});
+
+	it('stops after two cut slices in a row that run no PHP', async () => {
+		const { site } = fake();
+		const continued = vi.fn(async () => cutOf(1, 0));
+		await expect(
+			runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never })
+		).rejects.toBeInstanceOf(InlineSlicesStopped);
+		expect(continued).toHaveBeenCalledTimes(2);
+	});
+
+	it('stops at KEEL_INLINE_MAX_SLICES', async () => {
+		const { site } = fake({ KEEL_INLINE_MAX_SLICES: '2' });
+		const continued = vi.fn(async () => cutOf(1));
+		await expect(
+			runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never })
+		).rejects.toMatchObject({ reason: 'slices' });
+		expect(continued).toHaveBeenCalledTimes(2);
+	});
+
+	it('starts no slice past KEEL_INLINE_MAX_MS', async () => {
+		const { site } = fake({ KEEL_INLINE_MAX_MS: '100' });
+		let clock = 0;
+		const now = () => {
+			const at = clock;
+			clock += 60;
+			return at;
+		};
+		const continued = vi.fn(async () => cutOf(1));
+		await expect(
+			runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never, now })
+		).rejects.toMatchObject({ reason: 'time' });
+		expect(continued).toHaveBeenCalledTimes(1);
+	});
+
+	it('stops when the slice runner cannot cut the program', async () => {
+		const { site } = fake();
+		const continued = vi.fn(async () => undefined);
+		await expect(
+			runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never })
+		).rejects.toMatchObject({ reason: 'unsliceable' });
+	});
+
+	it('retires the checkpoint tables and restores the open-cut flag when a run cuts and finishes', async () => {
+		const { site, statements } = fake({}, (name) => name !== 'cfw_pg_root');
+		const continued = vi.fn(async (host: unknown, step: Step) => {
+			if (continued.mock.calls.length === 1) {
+				(host as { contOpen: boolean }).contOpen = true;
+				return cutOf(1);
+			}
+			return finished(step, '{"ok":true}');
+		});
+		await runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never });
+		expect(statements.some((s) => s.includes('RENAME TO'))).toBe(true);
+		expect((site as { contOpen: boolean }).contOpen).toBe(false);
+	});
+
+	it('retires the checkpoint tables when a run stops', async () => {
+		const { site, statements } = fake({}, (name) => name !== 'cfw_pg_root');
+		const continued = vi.fn(async () => cutOf(1, 0));
+		await expect(
+			runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never })
+		).rejects.toBeInstanceOf(InlineSlicesStopped);
+		expect(statements.some((s) => s.includes('RENAME TO'))).toBe(true);
+	});
+});
+
+describe('the program reaches the paged re-run', () => {
+	const PROGRAM = '<?php echo "x";';
+
+	beforeEach(() => {
+		behavior = async () => 'paged';
+		rerunArgs = [];
+	});
+
+	it('passes renderHeavyPaged its program thunk', async () => {
+		const site = { env: env({ ELASTIC_TRIGGER: 'refusal' }) } as never;
+		await renderHeavyPaged(
+			site,
+			PERFORMANCE,
+			async () => 'flat',
+			undefined,
+			() => PROGRAM
+		);
+		expect(rerunArgs.at(-1)?.program).toBeTypeOf('function');
+	});
+
+	it('passes runUpdbUnit its program thunk to the paged re-run', async () => {
+		const heavy = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal' });
+		const unit = { env: heavy, serveRetry: { retried: 0 } } as never;
+		await runUpdbUnit(
+			unit,
+			async () => 'flat',
+			() => PROGRAM
+		);
+		expect((rerunArgs.at(-1)?.program as () => string)()).toBe(PROGRAM);
 	});
 });
 

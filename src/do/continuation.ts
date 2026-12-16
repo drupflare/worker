@@ -75,10 +75,12 @@ import {
 	commitBudgetReached,
 	crossedEvery,
 	governorWriteBudget,
+	maxSlicePolls,
 	overrunCapture,
 	overrunReached,
 	pagedGcOff,
 	pagedPollBudget,
+	sliceDecodes,
 	SliceGovernor,
 	SliceOverrun,
 	sliceWallMs
@@ -185,6 +187,13 @@ export class ContinuationFailed extends Error {
 		detail: string
 	) {
 		super(`${reason}: ${detail}`);
+	}
+}
+
+/** a deferred commit whose sync rejected; the slice that wrote it is lost and its work runs again */
+export class SliceCommitRejected extends Error {
+	constructor(detail: string) {
+		super(`the deferred commit was rejected: ${detail}`);
 	}
 }
 
@@ -307,14 +316,15 @@ export function halvedPolls(polls: number): number {
 	return Math.max(Math.min(MIN_POLLS, polls), Math.floor(polls / 2));
 }
 
-/** Sizes a fresh call-shaped paged slice by the paged factor at its frame count; retries keep their budget. */
-export function pagedPolls(polls: number, retry: boolean, frames: number): number {
-	return retry ? polls : pagedPollBudget(polls, frames);
+/** Sizes a fresh paged slice by the paged factor; retries keep theirs. Capped at the slice cap. */
+export function pagedPolls(polls: number, retry: boolean, frames: number, env?: SiteEnv): number {
+	return Math.min(maxSlicePolls(env), retry ? polls : pagedPollBudget(polls, frames));
 }
 
-/** Shortens a lost paged slice down to the paged floor at its frame count. */
-export function halvedPagedPolls(polls: number, frames: number): number {
-	return Math.max(Math.min(pagedPollBudget(MIN_POLLS, frames), polls), Math.floor(polls / 2));
+/** Shortens a lost paged slice to the paged floor at its frame count; capped at the slice cap. */
+export function halvedPagedPolls(polls: number, frames: number, env?: SiteEnv): number {
+	const floor = pagedPollBudget(MIN_POLLS, frames);
+	return Math.min(maxSlicePolls(env), Math.max(Math.min(floor, polls), Math.floor(polls / 2)));
 }
 
 /** what the running binary, driver and pack are; a checkpoint is loaded only under the same */
@@ -565,6 +575,10 @@ export interface ContinuedStep {
 	onCut(cont: ContRecord): void;
 	/** throws the failure a run that ended with no state reports; never returns */
 	onNoState(program: string): never;
+	/** leaves the slice's commit to the caller, which awaits the result's `pending` instead */
+	deferCommit?: boolean;
+	/** earlier writes are not yet confirmed, so the run marker does not wait on them */
+	unconfirmed?: boolean;
 }
 
 /** how a slice ended */
@@ -574,8 +588,16 @@ export type ContinuedResult =
 			report: Omit<SliceReport, 'slice' | 'pages' | 'epoch' | 'bytes' | 'rows'>;
 			/** the step ran paged, so no interpreter is resident and the caller must not boot beside it */
 			paged?: true;
+			/** the commit, when the slice was asked to defer it; resolves to the sync's wall ms */
+			pending?: () => Promise<number>;
 	  }
-	| { state: 'cut'; report: SliceReport; cont: ContRecord };
+	| {
+			state: 'cut';
+			report: SliceReport;
+			cont: ContRecord;
+			/** the commit, when the slice was asked to defer it; resolves to the sync's wall ms */
+			pending?: () => Promise<number>;
+	  };
 
 /**
  * Runs one slice of a step under the armed interrupt, or answers undefined when the interpreter
@@ -636,6 +658,10 @@ export async function runContinued(
 				polls
 			});
 		}
+		// the stepper sizes a paged slice only under KEEL_PAGED_BUDGET; the cap holds either way
+		const max = maxSlicePolls(site.env);
+		if (sized.polls > max)
+			sized = { ...sized, polls: max, attempt: { ...sized.attempt, polls: max } };
 		return await runSlice(site, sized, session);
 	} finally {
 		session.end();
@@ -662,6 +688,8 @@ async function runSliceBody(
 ): Promise<ContinuedResult | undefined> {
 	const totals = (site.continuation ??= { cuts: 0, resumes: 0, finished: 0, lost: 0, failed: 0 });
 	const held = step.cont;
+	// awaits that can yield to the event loop before the commit; reported as `awaits` on last-commit
+	let sliceAwaits = 0;
 	const sliceAt = Date.now();
 	const tracing = continuationTrace(site.env);
 	const trace = (at: string, extra?: Record<string, unknown>): void => {
@@ -676,6 +704,7 @@ async function runSliceBody(
 	// restore is still lost on the next firing and its retry runs on halved polls (follow-up 7)
 	const attemptAt = Date.now();
 	trace('attempt-start');
+	sliceAwaits += 1;
 	await step.markAttempt(step.attempt, 'boot');
 	const attemptMs = Date.now() - attemptAt;
 	trace('attempt-done', { ms: attemptMs });
@@ -686,15 +715,18 @@ async function runSliceBody(
 		// a paged session dropped the interpreter when it started and sized its own memory
 		if (!session) {
 			site.dropInterpreter();
+			sliceAwaits += 1;
 			await site.ensurePhp({ skipRestore: true, memoryPages: held.pages });
 		}
 	}
+	sliceAwaits += 1;
 	const inst = await withDeadline(
 		site.ensurePhp(session ? { skipRestore: true } : undefined),
 		deadlineMs(site.env, 'KEEL_BOOT_DEADLINE_MS', BOOT_DEADLINE_MS),
 		'boot'
 	);
 	if (session && !held && step.prepare) {
+		sliceAwaits += 1;
 		const prepared = await site.runJson(step.prepare);
 		if (prepared?.['ok'] === false) step.onNoState(JSON.stringify(prepared));
 	}
@@ -704,7 +736,10 @@ async function runSliceBody(
 	keelTrace(site, 'meter-parts', { at: 'booted', ...meterParts(site, session) });
 	// G10: the cycle collector walks the whole graph through the pager and thrashes; the first paged
 	// slice turns it off, and the restored images carry the flag
-	if (session && !held && pagedGcOff(site.env)) await site.run('gc_disable(); echo 1;');
+	if (session && !held && pagedGcOff(site.env)) {
+		sliceAwaits += 1;
+		await site.run('gc_disable(); echo 1;');
+	}
 	keelTrace(site, 'booted', {
 		tableLen: tableLength(inst.binary as unknown as SliceBinary),
 		held: held?.epoch ?? null
@@ -712,6 +747,7 @@ async function runSliceBody(
 	bindLease(site);
 	const binary = inst.binary as unknown as SliceBinary;
 	void step.markAttempt(step.attempt, 'restore');
+	sliceAwaits += 1;
 	const park = await withDeadline(
 		site.parkState(),
 		deadlineMs(site.env, 'KEEL_PROBE_DEADLINE_MS', PROBE_DEADLINE_MS),
@@ -740,6 +776,7 @@ async function runSliceBody(
 	// a measurement: the real memory margin at rest, read off the last trace line before a reset
 	if (session && held && step.attempt.lost === 0 && step.attempt.k === ballastSlice(site.env)) {
 		keelTrace(site, 'ballast-start', { slice: step.attempt.k, ...meterParts(site, session) });
+		sliceAwaits += 1;
 		const total = await runBallast({
 			maxMiB: ballastMaxMiB(site.env),
 			stepMiB: 4,
@@ -751,12 +788,17 @@ async function runSliceBody(
 		});
 		keelTrace(site, 'ballast-done', { heldMiB: total });
 	}
-	await step.markAttempt(step.attempt, 'run');
+	if (step.unconfirmed) void step.markAttempt(step.attempt, 'run');
+	else {
+		sliceAwaits += 1;
+		await step.markAttempt(step.attempt, 'run');
+	}
 
 	const epochStore = session?.epochStore;
 	const governor = epochStore
 		? new SliceGovernor({
 				writeBudget: governorWriteBudget(site.env, epochStore.compressing),
+				decodeBudget: sliceDecodes(site.env),
 				wallMs: sliceWallMs(site.env),
 				now: Date.now,
 				arm: () => arm(binary, 1)
@@ -767,6 +809,9 @@ async function runSliceBody(
 		const ceiling = attemptPageCeiling(site.env);
 		const commitBudget = commitBudgetBytes(site.env);
 		let lastN = 0;
+		// polls stop tracking CPU when frames thrash, so the page-ins since this slice began park it too
+		const decodesAtStart = epochStore.decodes;
+		epochStore.onDecode = (total) => governor.noteDecodes(total - decodesAtStart);
 		// a kill leaves the last trace line, and a pooled eviction fires no onPagesWritten, so sample here
 		epochStore.onWrite = (writes) => {
 			if (writes % 256 !== 0 || !keelTraceOn(site.env)) return;
@@ -872,6 +917,8 @@ async function runSliceBody(
 	let finished = false;
 	let cut: ContRecord | undefined;
 	let report: Omit<SliceReport, 'slice' | 'phases'> | undefined;
+	// pages the cut wrote to the store, the `written` of its cut-done trace line
+	let cutWritten = 0;
 	const refusalsBefore = stat(binary, 8);
 	const kind = session ? 'derived' : (held?.store ?? continuationStore(site.env));
 
@@ -948,6 +995,7 @@ async function runSliceBody(
 				rows: (site.rowsSinceFlush ?? 0) - rowsAt,
 				...(faults !== undefined ? { faults } : {})
 			};
+			cutWritten = session?.epochStore?.pagesWritten ?? 0;
 			trace('save-done', { epoch: saved.epoch, pages, bytes: blobs.n, rows: report.rows });
 			step.onCut(cut);
 			trace('cut-recorded');
@@ -961,6 +1009,7 @@ async function runSliceBody(
 	let left = 0;
 	let refusalsNow = 0;
 	try {
+		sliceAwaits += 1;
 		run = await withCancellingDeadline(
 			(signal) =>
 				drivePark(
@@ -1040,36 +1089,52 @@ async function runSliceBody(
 	beatAdmission();
 	// G19: the database's size around the commit, read at the await boundary
 	const dbBefore = Number(site.sql.databaseSize);
-	const commitAt = Date.now();
-	trace('sync-start');
-	await site.storage.sync();
-	beatAdmission();
-	// the full-frame retry was for the attempt that overran; later slices go back to the stated arena
-	site.keelOverran = undefined;
-	const commitMs = Date.now() - commitAt;
-	// N18: the commit's own wall and what it carried; unawaited, so the next slice's first await keeps it
-	const lastCommit = {
-		commitSyncMs: commitMs,
-		dbBytesBefore: dbBefore,
-		dbBytesAfter: Number(site.sql.databaseSize),
-		poolBytes: epochStore?.peakBytes ?? 0,
-		...awaits,
-		storedBytes: epochStore?.bytesStored ?? 0,
-		rawBytes: epochStore?.bytesRaw ?? 0,
-		rowsWritten: epochStore?.rowsWritten ?? 0,
-		rowsRead: epochStore?.rowsRead ?? 0,
-		staleRows: epochStore?.staleRowsDeleted ?? 0,
-		reaped
+	const awaitsAtCut = sliceAwaits;
+	const cutPages = cutWritten;
+	// the commit is a closure so a chained slice can leave it to the caller, which awaits it after the chain
+	const commit = async (): Promise<number> => {
+		const commitAt = Date.now();
+		trace('sync-start');
+		try {
+			await site.storage.sync();
+		} catch (e) {
+			if (step.deferCommit) throw new SliceCommitRejected(errorMessage(e));
+			throw e;
+		}
+		beatAdmission();
+		// the full-frame retry was for the attempt that overran; later slices go back to the stated arena
+		site.keelOverran = undefined;
+		const commitMs = Date.now() - commitAt;
+		// N18: the commit's own wall and what it carried; unawaited, so the next slice's first await keeps it
+		const lastCommit = {
+			commitSyncMs: commitMs,
+			dbBytesBefore: dbBefore,
+			dbBytesAfter: Number(site.sql.databaseSize),
+			poolBytes: epochStore?.peakBytes ?? 0,
+			...awaits,
+			awaits: awaitsAtCut,
+			cutWritten: cutPages,
+			storedBytes: epochStore?.bytesStored ?? 0,
+			rawBytes: epochStore?.bytesRaw ?? 0,
+			rowsWritten: epochStore?.rowsWritten ?? 0,
+			rowsRead: epochStore?.rowsRead ?? 0,
+			staleRows: epochStore?.staleRowsDeleted ?? 0,
+			reaped
+		};
+		site.metaSet('keel_last_commit', JSON.stringify(lastCommit));
+		keelTrace(site, 'last-commit', lastCommit);
+		return commitMs;
 	};
-	site.metaSet('keel_last_commit', JSON.stringify(lastCommit));
-	keelTrace(site, 'last-commit', lastCommit);
+	const pending = step.deferCommit ? commit : undefined;
+	if (pending) trace('sync-deferred');
+	const commitMs = pending ? 0 : await commit();
 	const phases: SlicePhases = { bootMs, attemptMs, commitMs, sliceMs: Date.now() - sliceAt };
 	trace('slice-end', { ...phases, state: cut ? 'cut' : 'finished' });
 	if (cut && report) {
 		totals.cuts += 1;
 		const slice: SliceReport = { slice: cut.slices, ...report, phases };
 		totals.last = { ...slice, state: 'cut' };
-		return { state: 'cut', report: slice, cont: cut };
+		return { state: 'cut', report: slice, cont: cut, pending };
 	}
 	const refusals = refusalsNow - refusalsBefore;
 	const polls = Math.max(0, step.polls - left) + refusals;
@@ -1085,7 +1150,7 @@ async function runSliceBody(
 		rows: 0,
 		state: 'finished'
 	};
-	return { state: 'finished', report: done, ...pagedMark };
+	return { state: 'finished', report: done, ...pagedMark, pending };
 }
 
 /**

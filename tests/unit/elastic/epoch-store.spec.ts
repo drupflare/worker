@@ -138,6 +138,24 @@ describe('EpochPageStore', () => {
 			expect(out).toEqual(zero());
 		}));
 
+	it('reports each codec decode with the running count', () =>
+		withSql((sql) => {
+			const store = new EpochPageStore(sql, 'decode-hook', {
+				poolBytes: 0,
+				committedEpoch: 0,
+				codec: deflatePageCodec()
+			});
+			const seen: number[] = [];
+			store.onDecode = (n) => seen.push(n);
+			store.write(0, filled(7));
+			store.flush();
+			const out = new Uint8Array(PAGE);
+			store.read(0, out);
+			store.read(0, out);
+			expect(out).toEqual(filled(7));
+			expect(seen).toEqual([1, 2]);
+		}));
+
 	it('counts a page flushed again in the same epoch once, at its latest stored size', () =>
 		withSql((sql) => {
 			const codec = deflatePageCodec();

@@ -181,6 +181,7 @@ describe('refusalDecision', () => {
 			[{ config: false }, 'no-paged-config'],
 			[{ alreadyPaged: true }, 'already-paged'],
 			[{ sliceRunning: true }, 'slice-running'],
+			[{ jobOpen: true }, 'job-open'],
 			[{ killedBefore: true }, 'killed-before'],
 			[{ rolledBack: false }, 'not-rolled-back'],
 			[{ effects: 'some' }, 'effects-some'],
@@ -384,6 +385,18 @@ describe('rerunPagedAfterRefusal guards', () => {
 		).rejects.toBe(r);
 		expect(ran).toBe(false);
 		expect(tally(site).refused).toEqual({ 'slice-running': 1 });
+	});
+
+	it('does not start a rerun while a stepped job is cut and waiting for its next slice', async () => {
+		const { site } = guardedSite();
+		(site as { contOpen?: boolean }).contOpen = true;
+		const r = refusal();
+		let ran = false;
+		await expect(
+			rerunPagedAfterRefusal(site as never, r, 'refusal', async () => (ran = true), '/admin')
+		).rejects.toBe(r);
+		expect(ran).toBe(false);
+		expect(tally(site).refused).toEqual({ 'job-open': 1 });
 	});
 
 	it('refuses the lease case with the guard off too', async () => {

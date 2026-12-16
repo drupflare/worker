@@ -190,8 +190,16 @@ export async function fillOne(
 		result = viaJob
 			? await renderViaJob(site, visit, fragment, e)
 			: heavy
-				? await renderHeavyPaged(site, path, render)
-				: await rerunPagedAfterRefusal(site, e, elasticTrigger(site.env), render, path);
+				? await renderHeavyPaged(site, path, render, undefined, fragment)
+				: await rerunPagedAfterRefusal(
+						site,
+						e,
+						elasticTrigger(site.env),
+						render,
+						path,
+						false,
+						fragment
+					);
 	}
 	if (viaJob) await retireRenderJob(site, visit);
 	if (oneShot) {

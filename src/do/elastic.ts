@@ -28,6 +28,7 @@ import {
 import { GrowthRefused } from './growth/cap';
 import { framesFor, limitModelOf, MIN_FRAMES } from './growth/frames';
 import { effectsSince } from './growth/retry';
+import { inlineSlicesOn, InlineSlicesStopped, runSlicedInline } from './heavy-routes';
 import { isolateResidency, markFixedMemory } from './isolate';
 import { keelStats } from './keel-stats';
 import { keelTrace } from './keel-trace';
@@ -35,6 +36,7 @@ import { RERUN_MARKS_KEY } from './keys';
 import { STREAM_OP } from './paged-cut';
 import { epochPoolBytes, pagedGcOff } from './slice-budget';
 import { leaseHeld } from './slice-lease';
+import { continuationOpen } from './stepper';
 
 const MIB = 1_048_576;
 const PAGE = 65_536;
@@ -455,6 +457,7 @@ export type RefusalClass =
 	| 'no-paged-config'
 	| 'already-paged'
 	| 'slice-running'
+	| 'job-open'
 	| 'killed-before'
 	| 'not-rolled-back'
 	| 'effects-some'
@@ -472,6 +475,12 @@ export interface RefusalFacts {
 	alreadyPaged: boolean;
 	/** a stepped-job slice holds the object's interpreter, which a rerun would replace */
 	sliceRunning?: boolean;
+	/**
+	 * a stepped job is cut and waiting for its next slice. Between slices nothing holds the
+	 * interpreter, so a rerun would start a second paged session beside the job's next one, and two
+	 * arenas in one isolate were killed for memory on the cache-clear POST
+	 */
+	jobOpen?: boolean;
 	/** the last rerun of this path never finished and its cooldown has not ended */
 	killedBefore?: boolean;
 	/** the refused run's slice transaction undid its writes */
@@ -495,6 +504,7 @@ export function refusalDecision(
 	if (!facts.config) return { retry: false, refused: 'no-paged-config' };
 	if (facts.alreadyPaged) return { retry: false, refused: 'already-paged' };
 	if (facts.sliceRunning) return { retry: false, refused: 'slice-running' };
+	if (facts.jobOpen) return { retry: false, refused: 'job-open' };
 	if (facts.killedBefore) return { retry: false, refused: 'killed-before' };
 	if (!facts.rolledBack) return { retry: false, refused: 'not-rolled-back' };
 	if (facts.effects === 'some') return { retry: false, refused: 'effects-some' };
@@ -610,6 +620,9 @@ function clearRerunInflight(site: SitePhpDurableObject): void {
  * `untouched` is for a run that starts paged with no flat attempt before it: nothing has run, so the
  * effects ledger, which has no base until the interpreter boots, would answer unknown for a request
  * that has sent nothing.
+ *
+ * `program` is the PHP `render` runs. With `KEEL_INLINE_SLICES` on, the re-run is sliced from it
+ * instead, and each slice opens its own paged session, so this function opens none in that case.
  */
 export async function rerunPagedAfterRefusal<T>(
 	site: SitePhpDurableObject,
@@ -617,7 +630,8 @@ export async function rerunPagedAfterRefusal<T>(
 	trigger: RefusalFacts['trigger'],
 	render: () => Promise<T>,
 	path?: string,
-	untouched = false
+	untouched = false,
+	program?: () => string
 ): Promise<T> {
 	const config = elasticConfig(site.env);
 	const key = rerunGuardOn(site.env) && path !== undefined ? path.slice(0, 200) : undefined;
@@ -645,6 +659,7 @@ export async function rerunPagedAfterRefusal<T>(
 		config: config !== undefined,
 		alreadyPaged: site.seamOverride !== undefined || site.rerunLive === true,
 		sliceRunning: leaseHeld(site),
+		jobOpen: continuationOpen(site),
 		killedBefore,
 		rolledBack: refusal.rolledBack,
 		effects: untouched ? 'none' : effectsSince(site, site.effectBase)
@@ -671,11 +686,24 @@ export async function rerunPagedAfterRefusal<T>(
 			site.metaSet(RERUN_MARKS_KEY, JSON.stringify(marks));
 			await site.storage.sync();
 		}
-		const session = startPaged(site, config);
+		const sliced = program !== undefined && inlineSlicesOn(site.env) ? program : undefined;
+		let session = sliced ? undefined : startPaged(site, config);
 		try {
 			// a boot restores no native heap: the paged memory is a different layout
-			await site.ensurePhp({ skipRestore: true });
-			const value = await render();
+			if (!sliced) await site.ensurePhp({ skipRestore: true });
+			let value: T;
+			try {
+				value = sliced
+					? ((await runSlicedInline(site, sliced(), config)) as T)
+					: await render();
+			} catch (e) {
+				// nothing ran when the first slice could not be made, so the unsliced run is safe
+				if (!(sliced && e instanceof InlineSlicesStopped && e.reason === 'unsliceable'))
+					throw e;
+				session = startPaged(site, config);
+				await site.ensurePhp({ skipRestore: true });
+				value = await render();
+			}
 			const keys = typeof value === 'object' && value !== null ? Object.keys(value) : [];
 			keelTrace(site, 'rerun-render', { keys: keys.slice(0, 12) });
 			return value;
@@ -687,7 +715,7 @@ export async function rerunPagedAfterRefusal<T>(
 			throw refusal;
 		} finally {
 			keelTrace(site, 'rerun-end');
-			session.end({ serveRetry: true });
+			session?.end({ serveRetry: true });
 		}
 	} finally {
 		site.rerunLive = false;

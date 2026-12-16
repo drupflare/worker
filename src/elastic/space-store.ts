@@ -54,6 +54,8 @@ export class SpacePageStore implements PageStore {
 	onStaleDelete?: (rows: number) => void;
 	/** called after every `write`, for a sampled trace */
 	onWrite?: (writes: number) => void;
+	/** called after every page read from the space with the running count */
+	onDecode?: (decodes: number) => void;
 	/** a space deletes nothing at first use */
 	staleRowsDeleted = 0;
 	/** bytes this slice put in capsules, open one included, after the codec; sampled every few writes */
@@ -190,6 +192,7 @@ export class SpacePageStore implements PageStore {
 		this.rowsRead++;
 		this.decodes++;
 		into.set(this.space.read(2 * page + slot));
+		this.onDecode?.(this.decodes);
 		return true;
 	}
 

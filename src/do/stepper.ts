@@ -17,22 +17,34 @@ import {
 	pagedPolls,
 	pruneCheckpoints,
 	runContinued,
+	SliceCommitRejected,
 	type AttemptNotes,
 	type ContAttempt,
+	type ContinuedResult,
 	type ContReason,
 	type ContRecord,
 	type SlicePhase,
+	type SlicePhases,
 	type SliceReport
 } from './continuation';
 import { SliceStalled } from './deadline';
 import { elasticConfig, type ElasticConfig } from './elastic';
 import { GrowthRefused, syncGrowthCap } from './growth/cap';
 import { keelStats } from './keel-stats';
+import {
+	chainMax,
+	chainPolls,
+	chainRefusals,
+	chainSlicesOn,
+	chainSpanPolls,
+	chainWallMs
+} from './keel-switch';
 import { keelTrace } from './keel-trace';
 import { STEP_JOB_KEY } from './keys';
 import { retireCheckpoints } from './retire';
 import { startFlatCooldown } from './route-ledger';
 import {
+	commitBudgetBytes,
 	escalatedFrames,
 	noProgressSlices,
 	retryAttempt,
@@ -299,12 +311,54 @@ export async function writeAttemptMarker(
 function isLostSlice(e: unknown): boolean {
 	return (
 		e instanceof SliceInterpreterLost ||
+		e instanceof SliceCommitRejected ||
 		// a stalled boot and an overrun are retried on the halved polls and the doubled ceiling
 		e instanceof SliceStalled ||
 		e instanceof SliceOverrun ||
 		e instanceof WebAssembly.RuntimeError ||
 		(e as Error)?.name === 'RuntimeError'
 	);
+}
+
+/** why a chain ends before its next slice; `finished` is a step that ran to its end */
+type ChainEnd =
+	'finished' | 'max' | 'span' | 'bytes' | 'stall' | 'oversized' | 'budget' | 'wall' | 'refusals';
+
+/** a real yield, so `Date.now()` has caught up with the CPU a synchronous PHP turn used */
+const refreshClock = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** the rules a cut must pass to run the next slice in the same invocation; undefined when it may */
+function chainStop(
+	site: SitePhpDurableObject,
+	state: {
+		chainRun: number;
+		spent: number;
+		budget: number;
+		unconfirmedBytes: number;
+		idle: number;
+		rowCapHit: boolean;
+		wallMs: number;
+	}
+): ChainEnd | undefined {
+	if (state.idle > 0) return 'stall';
+	if (state.wallMs >= chainWallMs(site.env)) return 'wall';
+	if (state.spent >= state.budget || state.rowCapHit) return 'budget';
+	if (site.oversized()) return 'oversized';
+	if (state.chainRun >= chainMax(site.env)) return 'max';
+	if (state.unconfirmedBytes >= commitBudgetBytes(site.env)) return 'bytes';
+	return undefined;
+}
+
+/** awaits a slice's deferred commit and traces why the chain confirmed; no deferred commit, no-op */
+async function confirmSlice(
+	site: SitePhpDurableObject,
+	ran: { report: { phases: SlicePhases }; pending?: () => Promise<number> },
+	reason: ChainEnd
+): Promise<void> {
+	if (ran.pending === undefined) return;
+	keelStats.chainConfirms = (keelStats.chainConfirms ?? 0) + 1;
+	keelTrace(site, 'chain-confirm', { reason });
+	ran.report.phases.commitMs = await ran.pending();
 }
 
 /** the reply a poll gets for a job that ended with a named reason */
@@ -449,13 +503,20 @@ async function runStepJob(
 				elasticTrigger(site.env) === 'always');
 		const frames = job.cont?.paged?.frames ?? elasticConfig(site.env)?.frames ?? 0;
 		polls = pagedRetry
-			? halvedPagedPolls(job.attempt.polls, frames)
+			? halvedPagedPolls(job.attempt.polls, frames, site.env)
 			: halvedPolls(job.attempt.polls);
 		job = { ...job, attempt: { ...job.attempt, lost } };
 	}
 	let spent = 0;
 	let steps = 0;
 	let last: Payload | undefined;
+	// a chain runs cut slices back to back; its commits are deferred and confirmed once, at the chain's end
+	const chaining = chainSlicesOn(site.env);
+	const chainStartedAt = Date.now();
+	let chainRun = 0;
+	let spanPolls = 0;
+	let unconfirmedBytes = 0;
+	let unconfirmed: boolean = false;
 	while (job.next < job.plan.length) {
 		if (
 			options?.rowCap !== undefined &&
@@ -507,9 +568,12 @@ async function runStepJob(
 			pagedConfig !== undefined &&
 			(trigger === 'always' || before.paged === index || before.cont?.paged !== undefined);
 		const pagedBudget = runPaged && String(site.env?.KEEL_PAGED_BUDGET ?? '') === '1';
+		const invocationPolls = polls;
+		const sliceChained = chainRun > 0;
+		if (sliceChained) polls = Math.min(polls, chainPolls(site.env));
 		const basePolls = polls;
 		const retry = before.attempt !== undefined;
-		if (pagedBudget) polls = pagedPolls(polls, retry, pagedConfig.frames);
+		if (pagedBudget) polls = pagedPolls(polls, retry, pagedConfig.frames, site.env);
 		// the enable route is an owner phase, so the growth cap is off for it and nothing would be
 		// refused; under `refusal` a first flat attempt runs with the cap on, so what it refuses is paged
 		const exemptWas =
@@ -524,7 +588,7 @@ async function runStepJob(
 			syncGrowthCap(site);
 		}
 		try {
-			const ran =
+			const ran: ContinuedResult | undefined =
 				armed && before.plain !== index
 					? await (options?.continued ?? runContinued)(site, {
 							fragment: fragment(step),
@@ -532,10 +596,12 @@ async function runStepJob(
 							paged: runPaged ? pagedFor(pagedConfig, before.cont) : undefined,
 							...(before.cont?.escalated ? { escalated: true as const } : {}),
 							pollsFor: pagedBudget
-								? (frames) => pagedPolls(basePolls, retry, frames)
+								? (frames) => pagedPolls(basePolls, retry, frames, site.env)
 								: undefined,
 							prepare,
 							cont: before.cont,
+							deferCommit: chaining,
+							...(unconfirmed ? { unconfirmed: true as const } : {}),
 							attempt: {
 								k: (before.cont?.slices ?? 0) + 1,
 								polls,
@@ -584,6 +650,7 @@ async function runStepJob(
 					});
 				}
 				if (stall.action === 'fail') {
+					await confirmSlice(site, ran, 'stall');
 					keelStats.noProgressFailures += 1;
 					return endFailed(
 						site,
@@ -600,6 +667,51 @@ async function runStepJob(
 						frames: cont.paged?.frames ?? null
 					});
 				}
+				if (chaining) {
+					chainRun += 1;
+					unconfirmedBytes += ran.report.bytes;
+					spanPolls += ran.report.polls;
+					spent += ran.report.phases.sliceMs;
+					polls = invocationPolls;
+					// the clock is frozen across PHP; yield once so the elapsed wall includes its CPU
+					await refreshClock();
+					const end = chainStop(site, {
+						wallMs: Date.now() - chainStartedAt,
+						chainRun,
+						spent,
+						budget,
+						unconfirmedBytes,
+						idle: stall.idle,
+						rowCapHit:
+							options?.rowCap !== undefined &&
+							job.rowsAt !== undefined &&
+							(site.rowsSinceFlush ?? 0) - job.rowsAt > options.rowCap
+					});
+					if (end === undefined) {
+						const refused: boolean = ran.report.refusals >= chainRefusals(site.env);
+						const confirm: boolean =
+							refused ||
+							spanPolls + Math.min(polls, chainPolls(site.env)) >
+								chainSpanPolls(site.env);
+						if (confirm) {
+							await confirmSlice(site, ran, refused ? 'refusals' : 'span');
+							spanPolls = 0;
+							unconfirmedBytes = 0;
+						} else {
+							keelStats.chained = (keelStats.chained ?? 0) + 1;
+						}
+						unconfirmed = !confirm;
+						job = { ...job, cont };
+						site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
+						keelTrace(site, 'chain-continue', {
+							chain: chainRun,
+							spanPolls,
+							confirmed: confirm
+						});
+						continue;
+					}
+					await confirmSlice(site, ran, end);
+				}
 				job = { ...job, cont };
 				site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 				return {
@@ -611,7 +723,12 @@ async function runStepJob(
 					reply: last
 				};
 			} else {
-				polls -= ran.report.polls;
+				await confirmSlice(site, ran, 'finished');
+				chainRun = 0;
+				spanPolls = 0;
+				unconfirmedBytes = 0;
+				unconfirmed = false;
+				polls = (sliceChained ? invocationPolls : polls) - ran.report.polls;
 				// a paged step leaves no interpreter, and a boot cannot share its invocation with a drop
 				if (ran.paged && job.next < job.plan.length) {
 					site.contOpen = false;
@@ -640,6 +757,7 @@ async function runStepJob(
 			// only a step that ran as a slice has the lost-slice count that bounds this
 			if (armed && before.plain !== index && isLostSlice(e)) {
 				site.dropInterpreter();
+				if (chainRun > 0) keelStats.chainLost = (keelStats.chainLost ?? 0) + 1;
 				keelTrace(site, 'slice-retry', {
 					error: errorMessage(e),
 					index,

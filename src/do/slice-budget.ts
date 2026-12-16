@@ -35,6 +35,22 @@ export function sliceWallMs(env: SiteEnv | undefined): number {
 	return whole(env?.KEEL_SLICE_WALL_MS) ?? DEFAULT_SLICE_WALL_MS;
 }
 
+/**
+ * The most polls a paged slice may run. Deployed slices at the first cap (1.2M) ran from 1 to 98 s of
+ * CPU per million polls; the ones that cost over 30 s were thrashing frames, which
+ * {@link DEFAULT_SLICE_DECODES} bounds. At the ordinary worst of 20 s per million, 600,000 is 12 s.
+ */
+export const DEFAULT_MAX_SLICE_POLLS = 600_000;
+
+/** the least KEEL_MAX_SLICE_POLLS may be; a smaller value is read as unset */
+const MIN_MAX_SLICE_POLLS = 100_000;
+
+/** the most polls one paged slice may run, from KEEL_MAX_SLICE_POLLS; default 600,000 */
+export function maxSlicePolls(env: SiteEnv | undefined): number {
+	const set = env && 'KEEL_MAX_SLICE_POLLS' in env ? whole(env.KEEL_MAX_SLICE_POLLS) : undefined;
+	return set !== undefined && set >= MIN_MAX_SLICE_POLLS ? set : DEFAULT_MAX_SLICE_POLLS;
+}
+
 /** the most pages a cut writes: every frame may be dirty, plus every identity page */
 export function cutReserve(frames: number, identityPages: number): number {
 	return frames + identityPages;
@@ -53,8 +69,27 @@ export function pagedPollBudget(nativePolls: number, frames: number): number {
 	return Math.max(1, Math.floor(nativePolls / pagedFactor(frames)));
 }
 
+/**
+ * The most page decodes a paged slice may run. A slice that thrashes its frames faults on nearly every
+ * access and decodes a 64 KiB page each time, so polls stop tracking CPU: deployed slices under the
+ * poll cap ran 80 to 117 s of CPU. About 1 ms a decode puts 6,000 near 6 s; the constant is a guess
+ * until a deployed run reads decodes against cpuTime.
+ */
+export const DEFAULT_SLICE_DECODES = 6_000;
+
+/** the least KEEL_SLICE_DECODES may be; a smaller value is read as unset */
+const MIN_SLICE_DECODES = 500;
+
+/** the most page decodes one paged slice may run, from KEEL_SLICE_DECODES; default 6,000 */
+export function sliceDecodes(env: SiteEnv | undefined): number {
+	const set = env && 'KEEL_SLICE_DECODES' in env ? whole(env.KEEL_SLICE_DECODES) : undefined;
+	return set !== undefined && set >= MIN_SLICE_DECODES ? set : DEFAULT_SLICE_DECODES;
+}
+
 interface GovernorOptions {
 	writeBudget: number;
+	/** decodes the slice may run before it parks; absent for no rule */
+	decodeBudget?: number;
 	wallMs: number;
 	now: () => number;
 	arm: () => void;
@@ -63,7 +98,7 @@ interface GovernorOptions {
 /** parks a slice on the first of its write and wall rules; each rule arms at most once */
 export class SliceGovernor {
 	/** the rule that armed the interrupt, if one did */
-	private armed?: 'writes' | 'wall';
+	private armed?: 'writes' | 'wall' | 'decodes';
 	/** the clock reading when the governor was built */
 	private readonly startedAt: number;
 	/** the budgets, the clock and the interrupt the governor was built with */
@@ -79,6 +114,12 @@ export class SliceGovernor {
 		if (total >= this.options.writeBudget) this.fire('writes');
 	}
 
+	/** arms once when the decodes since the slice began reach the budget */
+	noteDecodes(sinceStart: number): void {
+		const budget = this.options.decodeBudget;
+		if (budget !== undefined && sinceStart >= budget) this.fire('decodes');
+	}
+
 	/** arms once when the wall since construction reaches the limit; call only at an await boundary */
 	noteBoundary(): void {
 		if (this.options.now() - this.startedAt >= this.options.wallMs) this.fire('wall');
@@ -92,7 +133,7 @@ export class SliceGovernor {
 	}
 
 	/** records the first rule that fires and arms the interrupt; later rules do nothing */
-	private fire(rule: 'writes' | 'wall'): void {
+	private fire(rule: 'writes' | 'wall' | 'decodes'): void {
 		if (this.armed) return;
 		this.armed = rule;
 		this.options.arm();

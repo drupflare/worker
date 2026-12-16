@@ -80,7 +80,12 @@ export async function opsJobBeat(host: SteppedHost): Promise<{ opsJob: Payload }
 export function updbDeps(host: SitePhpDurableObject): UpdbDeps {
 	return {
 		sql: host.sql,
-		runJson: (code: string) => runUpdbUnit(host, () => host.runJson(code)),
+		runJson: (code: string) =>
+			runUpdbUnit(
+				host,
+				() => host.runJson(code),
+				() => code
+			),
 		// no `phpReady`: a unit boots a cold interpreter itself (free's 10 ms cap does not fail
 		// a DO invocation)
 		txn: (fn: () => void) => host.storage.transactionSync(fn),

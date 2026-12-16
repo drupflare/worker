@@ -152,6 +152,8 @@ export class EpochPageStore implements PageStore {
 	spills = 0;
 	/** called after every `write`, for a sampled trace */
 	onWrite?: (writes: number) => void;
+	/** called after every codec decode with the running count, so a slice can bound its page-ins */
+	onDecode?: (decodes: number) => void;
 
 	/** pages and bytes in each pool, for the trace */
 	poolSplit() {
@@ -175,6 +177,7 @@ export class EpochPageStore implements PageStore {
 		if (this.options.codec) {
 			this.decodes++;
 			this.options.codec.decode(stored, into);
+			this.onDecode?.(this.decodes);
 		} else into.set(stored);
 	}
 
@@ -200,6 +203,7 @@ export class EpochPageStore implements PageStore {
 		else {
 			this.decodes++;
 			this.options.codec!.decode(entry, into);
+			this.onDecode?.(this.decodes);
 		}
 	}
 

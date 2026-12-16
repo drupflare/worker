@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { halvedPagedPolls, MIN_POLLS, pagedPolls } from '../../../src/do/continuation';
 import {
 	cutReserve,
+	DEFAULT_MAX_SLICE_POLLS,
 	DEFAULT_NOPROGRESS_SLICES,
 	DEFAULT_REBUILD_RESTARTS,
 	DEFAULT_REBUILD_ROWS,
+	DEFAULT_SLICE_DECODES,
 	DEFAULT_SLICE_WALL_MS,
 	DEFAULT_WRITE_BUDGET,
 	ESCALATED_MAX_FRAMES,
 	escalatedFrames,
+	maxSlicePolls,
 	nextRestartStreak,
 	noProgressSlices,
 	PAGED_FACTOR_MAX,
@@ -17,6 +21,7 @@ import {
 	rebuildRestarts,
 	rebuildRowCap,
 	restartLoop,
+	sliceDecodes,
 	SliceGovernor,
 	sliceWallMs,
 	stallVerdict,
@@ -162,6 +167,29 @@ describe('SliceGovernor', () => {
 		expect(g.endedBy(true, false)).toBe('wall');
 	});
 
+	it('arms the decode rule once at the budget and reports it', () => {
+		const arms: number[] = [];
+		const g = new SliceGovernor({
+			writeBudget: 512,
+			decodeBudget: 100,
+			wallMs: 8000,
+			now: () => 0,
+			arm: () => arms.push(1)
+		});
+		g.noteDecodes(99);
+		expect(arms).toHaveLength(0);
+		g.noteDecodes(100);
+		g.noteDecodes(500);
+		expect(arms).toHaveLength(1);
+		expect(g.endedBy(true, false)).toBe('decodes');
+	});
+
+	it('has no decode rule unless a budget is given', () => {
+		const { g, arms } = governor(512, 8000, { t: 0 });
+		g.noteDecodes(1_000_000);
+		expect(arms).toHaveLength(0);
+	});
+
 	it('reports writes when writes fired before the wall', () => {
 		const clock = { t: 0 };
 		const { g } = governor(512, 8000, clock);
@@ -261,5 +289,72 @@ describe('rebuildRowCap', () => {
 	it('defaults when unset and reads a whole number', () => {
 		expect(rebuildRowCap(undefined)).toBe(DEFAULT_REBUILD_ROWS);
 		expect(rebuildRowCap(env({ KEEL_REBUILD_ROWS: '5000' }))).toBe(5000);
+	});
+});
+
+describe('sliceDecodes', () => {
+	it('defaults when unset or below the floor', () => {
+		expect(sliceDecodes(undefined)).toBe(DEFAULT_SLICE_DECODES);
+		expect(sliceDecodes(env({}))).toBe(DEFAULT_SLICE_DECODES);
+		expect(sliceDecodes(env({ KEEL_SLICE_DECODES: '10' }))).toBe(DEFAULT_SLICE_DECODES);
+	});
+
+	it('reads a count from a string or a number', () => {
+		expect(sliceDecodes(env({ KEEL_SLICE_DECODES: '2000' }))).toBe(2000);
+		expect(sliceDecodes(env({ KEEL_SLICE_DECODES: 3000 }))).toBe(3000);
+	});
+});
+
+describe('maxSlicePolls', () => {
+	it('defaults when unset or below the least value', () => {
+		expect(maxSlicePolls(undefined)).toBe(DEFAULT_MAX_SLICE_POLLS);
+		expect(maxSlicePolls(env({}))).toBe(DEFAULT_MAX_SLICE_POLLS);
+		for (const bad of ['99999', '0', '-5', 'soon', '', 1.5])
+			expect(maxSlicePolls(env({ KEEL_MAX_SLICE_POLLS: bad }))).toBe(DEFAULT_MAX_SLICE_POLLS);
+	});
+
+	it('reads a whole number at or above 100,000', () => {
+		expect(maxSlicePolls(env({ KEEL_MAX_SLICE_POLLS: '100000' }))).toBe(100_000);
+		expect(maxSlicePolls(env({ KEEL_MAX_SLICE_POLLS: 800_000 }))).toBe(800_000);
+	});
+});
+
+describe('the paged slice cap', () => {
+	it('caps a fresh and a retry budget at the default', () => {
+		expect(pagedPollBudget(9_250_000, 800)).toBeGreaterThan(DEFAULT_MAX_SLICE_POLLS);
+		expect(pagedPolls(9_250_000, false, 800)).toBe(DEFAULT_MAX_SLICE_POLLS);
+		expect(pagedPolls(9_250_000, true, 800)).toBe(DEFAULT_MAX_SLICE_POLLS);
+	});
+
+	it('takes KEEL_MAX_SLICE_POLLS over the default for both paths', () => {
+		const set = env({ KEEL_MAX_SLICE_POLLS: '500000' });
+		expect(pagedPolls(9_250_000, false, 800, set)).toBe(500_000);
+		expect(pagedPolls(9_250_000, true, 800, set)).toBe(500_000);
+	});
+
+	it('leaves a budget under the cap alone on the retry path', () => {
+		expect(pagedPolls(400_000, true, 800)).toBe(400_000);
+	});
+
+	it('sizes a fresh budget under the cap by the paged factor', () => {
+		expect(pagedPolls(1_000_000, false, 800)).toBe(pagedPollBudget(1_000_000, 800));
+	});
+
+	it('halves a lost slice to the floor, and no halved budget exceeds the cap', () => {
+		const floor = pagedPollBudget(MIN_POLLS, 800);
+		let polls = 9_250_000;
+		for (let i = 0; i < 40; i++) {
+			const next = halvedPagedPolls(polls, 800);
+			expect(next).toBeLessThanOrEqual(DEFAULT_MAX_SLICE_POLLS);
+			expect(next).toBeLessThanOrEqual(polls);
+			polls = next;
+		}
+		expect(polls).toBe(floor);
+	});
+
+	it('lets an explicit cap below the floor win over the floor', () => {
+		expect(halvedPagedPolls(9_250_000, 800, env({ KEEL_MAX_SLICE_POLLS: '100000' }))).toBe(
+			100_000
+		);
 	});
 });

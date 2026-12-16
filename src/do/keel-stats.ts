@@ -1,5 +1,5 @@
 /** why the last paged slice ended */
-export type SliceEnd = 'polls' | 'wall' | 'writes' | 'done';
+export type SliceEnd = 'polls' | 'wall' | 'writes' | 'decodes' | 'done';
 
 /** what `/serve-stats` reports about the Keel parts; one object per isolate, reset by {@link resetKeelStats} */
 export interface KeelStats {
@@ -27,6 +27,12 @@ export interface KeelStats {
 	noProgressFailures: number;
 	/** jobs that ended `row-cap` */
 	rowCapFailures: number;
+	/** cut slices whose commit was left to the next slice of the invocation; absent until a chain runs */
+	chained?: number;
+	/** chains that ended in a confirming commit, for any reason; absent until a chain runs */
+	chainConfirms?: number;
+	/** chained slices whose deferred commit or work was lost and retried; absent until a chain runs */
+	chainLost?: number;
 }
 
 const fresh = (): KeelStats => ({
@@ -50,4 +56,7 @@ export function resetKeelStats(): void {
 	Object.assign(keelStats, fresh());
 	delete keelStats.sliceEndedBy;
 	delete keelStats.prewarm;
+	delete keelStats.chained;
+	delete keelStats.chainConfirms;
+	delete keelStats.chainLost;
 }

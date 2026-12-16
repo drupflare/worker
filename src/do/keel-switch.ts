@@ -20,7 +20,9 @@ export const KEEL_DEFAULTS: Readonly<Record<string, string>> = {
 	KEEL_COMMIT_MIB: '64',
 	KEEL_PAGED_ARENA_MIB: '64',
 	KEEL_HEAVY_ROUTES: '1',
-	ARENA_PLANNER: '1'
+	ARENA_PLANNER: '1',
+	KEEL_CHAIN_SLICES: '1',
+	KEEL_INLINE_SLICES: '1'
 };
 
 /** N9: the parts `KEEL=0` (the kill switch) forces off, whatever else is set */
@@ -34,7 +36,9 @@ export const KEEL_OFF: Readonly<Record<string, string>> = {
 	KEEL_RENDER_JOB: '0',
 	KEEL_ADMISSION: '0',
 	KEEL_HEAVY_ROUTES: '0',
-	ARENA_PLANNER: '0'
+	ARENA_PLANNER: '0',
+	KEEL_CHAIN_SLICES: '0',
+	KEEL_INLINE_SLICES: '0'
 };
 
 /**
@@ -57,4 +61,64 @@ export function keelEnv(env: SiteEnv): SiteEnv {
 	const filled: Record<string, unknown> = { ...record };
 	for (const name of missing) filled[name] = KEEL_DEFAULTS[name];
 	return filled as unknown as SiteEnv;
+}
+
+/** the most cut slices one invocation runs back to back; `KEEL_CHAIN_MAX`, default 8 */
+export const DEFAULT_CHAIN_MAX = 8;
+
+/** the poll cap of a chained slice, before the paged frame factor; `KEEL_CHAIN_POLLS`, default 800,000 */
+export const DEFAULT_CHAIN_POLLS = 800_000;
+
+/** most polls since the last confirmed commit; `KEEL_CHAIN_SPAN_POLLS`, default 1,600,000 */
+export const DEFAULT_CHAIN_SPAN_POLLS = 1_600_000;
+
+/** the most wall ms a chain may have run, read after a real yield; `KEEL_CHAIN_WALL_MS`, default 12,000 */
+export const DEFAULT_CHAIN_WALL_MS = 12_000;
+
+/**
+ * refused polls in a slice that make the chain confirm before the next one; `KEEL_CHAIN_REFUSALS`,
+ * default 20,000. A slice that sat under a frame the cut cannot leave runs on for millions of polls,
+ * and the next slice often does too, so it must not start on writes nobody has confirmed.
+ */
+export const DEFAULT_CHAIN_REFUSALS = 20_000;
+
+/** a flag read off the env by name; the chain flags are not in the `SiteEnv` type */
+function flagOf(env: SiteEnv | undefined, name: string): unknown {
+	return (env as unknown as Record<string, unknown> | undefined)?.[name];
+}
+
+/** whether a cut runs the next slice in the same invocation; `KEEL_CHAIN_SLICES`, on via {@link keelEnv} */
+export function chainSlicesOn(env: SiteEnv | undefined): boolean {
+	return String(flagOf(env, 'KEEL_CHAIN_SLICES') ?? '') === '1';
+}
+
+/** a whole number of at least 1 from a flag, or the fallback */
+function atLeastOne(value: unknown, fallback: number): number {
+	const n = Number(value);
+	return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback;
+}
+
+/** {@link DEFAULT_CHAIN_MAX} unless `KEEL_CHAIN_MAX` names a count */
+export function chainMax(env: SiteEnv | undefined): number {
+	return atLeastOne(flagOf(env, 'KEEL_CHAIN_MAX'), DEFAULT_CHAIN_MAX);
+}
+
+/** {@link DEFAULT_CHAIN_POLLS} unless `KEEL_CHAIN_POLLS` names a budget */
+export function chainPolls(env: SiteEnv | undefined): number {
+	return atLeastOne(flagOf(env, 'KEEL_CHAIN_POLLS'), DEFAULT_CHAIN_POLLS);
+}
+
+/** {@link DEFAULT_CHAIN_SPAN_POLLS} unless `KEEL_CHAIN_SPAN_POLLS` names a budget */
+export function chainSpanPolls(env: SiteEnv | undefined): number {
+	return atLeastOne(flagOf(env, 'KEEL_CHAIN_SPAN_POLLS'), DEFAULT_CHAIN_SPAN_POLLS);
+}
+
+/** {@link DEFAULT_CHAIN_REFUSALS} unless `KEEL_CHAIN_REFUSALS` names a count */
+export function chainRefusals(env: SiteEnv | undefined): number {
+	return atLeastOne(flagOf(env, 'KEEL_CHAIN_REFUSALS'), DEFAULT_CHAIN_REFUSALS);
+}
+
+/** {@link DEFAULT_CHAIN_WALL_MS} unless `KEEL_CHAIN_WALL_MS` names a limit */
+export function chainWallMs(env: SiteEnv | undefined): number {
+	return atLeastOne(flagOf(env, 'KEEL_CHAIN_WALL_MS'), DEFAULT_CHAIN_WALL_MS);
 }

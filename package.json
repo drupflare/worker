@@ -43,7 +43,7 @@
 		"build:all": "bun run vendor && bun run assets",
 		"build:wasm": "bun run fetch:interp85",
 		"vendor": "bun scripts/vendor.ts",
-		"assets": "bun run assets:twig && bun run assets:core && bun run assets:pack && bun run assets:static && bun run assets:sql && bun run assets:driver && bun run assets:scrub",
+		"assets": "bun run assets:twig && bun run assets:core && bun run assets:pack && bun run assets:static && bun run assets:sql && bun run assets:driver && bun run assets:scrub && bun run gen:core-pack",
 		"assets:twig": "php -d opcache.enable_cli=0 -d xdebug.mode=off scripts/bake/twig.php drupal-src --path=/,/user/login,/filter/tips",
 		"assets:core": "PACK_INDEX=1 node scripts/pack/drupal.ts drupal-src assets/drupal/core.list.json drupal",
 		"assets:pack": "bun scripts/pack/perfile.ts drupal-src assets/drupal-pf assets/drupal/core.json",

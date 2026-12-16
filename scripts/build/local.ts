@@ -570,9 +570,12 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		// the scrub belongs to this step rather than beside it: core.pf.bin carries settings.php with a
 		// real hash_salt, Workers assets serve it publicly, and a pack that is packed but not scrubbed
 		// is the state release/payload.ts refuses to publish
+		// and the pin is regenerated last: the cold-pack staging refuses a pack that is not the pinned
+		// length and digest, and the object then holds the whole pack in its JS heap on every boot
 		commands: () => [
 			['bun', 'run', 'assets:pack'],
-			['bun', 'run', 'assets:scrub']
+			['bun', 'run', 'assets:scrub'],
+			['bun', 'run', 'gen:core-pack']
 		]
 	},
 	{

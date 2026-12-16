@@ -141,3 +141,63 @@ describe('scripts/drupal/patch.mjs on PageContext::build()', () => {
 		expect(result.stderr).toContain('build() moved');
 	});
 });
+
+const HOOKS = 'core/lib/Drupal/Core/Extension/ModuleHandler.php';
+const GLOBAL_FILE = 'core/modules/system/system.module';
+
+const NAMESPACED = [
+	'<?php',
+	'namespace Drupal\\Core\\Extension;',
+	'class ModuleHandler {',
+	'  // call_user_func_array($a, $b) in a comment stays as written',
+	'  public function run($hook, $args, $cb) {',
+	'    $result = call_user_func_array($hook, $args);',
+	'    $other = $this->call_user_func($cb);',
+	'    $same = \\call_user_func($cb, 1);',
+	'    return call_user_func($cb, [$result, $other, $same]);',
+	'  }',
+	'}',
+	''
+].join('\n');
+
+function twoFileRoot(namespaced: string, global: string): string {
+	const root = mkdtempSync(join(tmpdir(), 'drupflare-patch-drupal-'));
+	scratches.push(root);
+	for (const [rel, body] of [
+		[HOOKS, namespaced],
+		[GLOBAL_FILE, global]
+	] as const) {
+		mkdirSync(join(root, dirname(rel)), { recursive: true });
+		writeFileSync(join(root, rel), body);
+	}
+	return root;
+}
+
+describe('scripts/drupal/patch.mjs on call_user_func', () => {
+	const globalFile = '<?php\nfunction f($a) { return call_user_func_array($a, []); }\n';
+
+	it('qualifies a bare call in a namespaced file and nothing else', () => {
+		const root = twoFileRoot(NAMESPACED, globalFile);
+		const result = patch(root);
+		expect(result.status, result.stderr).toBe(0);
+		const src = readFileSync(join(root, HOOKS), 'utf8');
+		expect(src).toContain('$result = \\call_user_func_array($hook, $args);');
+		expect(src).toContain('return \\call_user_func($cb, [$result, $other, $same]);');
+		expect(src).toContain('$same = \\call_user_func($cb, 1);');
+		expect(src).toContain('$other = $this->call_user_func($cb);');
+		expect(src).toContain('// call_user_func_array($a, $b) in a comment stays as written');
+		expect(src).not.toContain('\\\\call_user_func');
+		expect(readFileSync(join(root, GLOBAL_FILE), 'utf8')).toBe(globalFile);
+		expect(result.stdout).toContain('call_user_func qualified in 1 files (2 calls)');
+	});
+
+	it('leaves the tree byte-identical when run a second time', () => {
+		const root = twoFileRoot(NAMESPACED, globalFile);
+		patch(root);
+		const once = readFileSync(join(root, HOOKS), 'utf8');
+		const second = patch(root);
+		expect(second.status, second.stderr).toBe(0);
+		expect(second.stdout).toContain('call_user_func (already qualified or not present)');
+		expect(readFileSync(join(root, HOOKS), 'utf8')).toBe(once);
+	});
+});

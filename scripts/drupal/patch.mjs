@@ -1,4 +1,4 @@
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { chmod, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /**
@@ -285,6 +285,63 @@ if (PHP_SAPI === 'cli') {
 	} catch {
 		skipped.push(`${SETTINGS} (not present, psr4)`);
 	}
+}
+// #endregion
+
+// #region call_user_func in namespaced files
+// inside a namespace an unqualified call_user_func() is resolved at run time, so PHP calls the
+// internal function and the callee runs under a C frame; the interrupt park refuses every poll
+// under one, and a hook body dispatched that way ran 1M to 3.6M polls with no cut. A qualified
+// call is compiled to the VM's own user-call opcodes, which leave no C frame and change nothing else
+const CUF_DIRS = ['core/lib', 'core/modules'];
+const CUF_CALL = /(^|[^\\\w>$:])(call_user_func(?:_array)?)\(/g;
+const CUF_COMMENT = /^\s*(\*|\/\/|#|\/\*)/;
+
+let cufSites = 0;
+
+/** qualifies the bare calls in one file's code lines; comment lines are left as written */
+function qualifyUserFuncs(src) {
+	if (!/^namespace\s/m.test(src)) return src;
+	return src
+		.split('\n')
+		.map((line) =>
+			CUF_COMMENT.test(line)
+				? line
+				: line.replace(CUF_CALL, (_, before, name) => {
+						cufSites++;
+						return `${before}\\${name}(`;
+					})
+		)
+		.join('\n');
+}
+
+async function* phpFiles(dir) {
+	let entries;
+	try {
+		entries = await readdir(dir, { withFileTypes: true });
+	} catch {
+		return;
+	}
+	for (const entry of entries) {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) yield* phpFiles(path);
+		else if (entry.name.endsWith('.php')) yield path;
+	}
+}
+
+{
+	let files = 0;
+	for (const rel of CUF_DIRS) {
+		for await (const path of phpFiles(join(root, rel))) {
+			const src = await readFile(path, 'utf8');
+			const next = qualifyUserFuncs(src);
+			if (next === src) continue;
+			await writeFile(path, next);
+			files++;
+		}
+	}
+	if (files > 0) applied.push(`call_user_func qualified in ${files} files (${cufSites} calls)`);
+	else skipped.push('call_user_func (already qualified or not present)');
 }
 // #endregion
 

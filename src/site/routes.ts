@@ -108,6 +108,8 @@ export const OWNER_ROUTES = new Set([
 	'/health',
 	// cached paths, queue depth, recycles and the day's spend; owners read their own meters
 	'/serve-stats',
+	// the stored rebuild job alone, for a poll that must not pay for the full stats read
+	'/rebuild-state',
 	'/setup/cf',
 	'/setup/mail',
 	'/setup/oidc',
@@ -255,6 +257,7 @@ export const DO_ROUTE: Record<string, string> = {
 	'/assemble': '/__assemble',
 	'/plan': '/__plan',
 	'/serve-stats': '/__serve-stats',
+	'/rebuild-state': '/__rebuild-state',
 	'/bump': '/__bump',
 	'/export': '/__export',
 	'/restore': '/__restore',

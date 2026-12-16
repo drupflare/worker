@@ -91,7 +91,7 @@ listing, and a read of a `private://` file), `/migrate`, `/bump`, `/invalidate`,
 `check`, `branches`, `prs`, `diff` and `status`, `/queue?action=drop`, `/ops` with an `op`, the
 `/setup/*` pages when they write, `/health?clear=1`, and a `/settings` write. A token recovery is
 recorded with the actor `proof`, since it presents no token. Reads and polling (`/serve-stats`,
-`/health`, `/queue?action=list`) are not, and neither is a call with no valid owner token.
+`/health`, `/rebuild-state`, `/queue?action=list`) are not, and neither is a call with no valid owner token.
 
 An entry is `{seq, at, route, method, status, actor, prev, hash}`. `actor` is the first 8 hex
 characters of the SHA-256 of the presented token, and `hash` is the SHA-256 of `prev` followed by

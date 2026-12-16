@@ -55,6 +55,7 @@ import {
 	moduleasset
 } from './packages';
 import { rebuild } from './rebuild';
+import { rebuildState } from './rebuild-state';
 import { replica } from './replica';
 import { restoreParts } from './restore-parts';
 import { queue, serve, serveStats } from './serve';
@@ -129,6 +130,7 @@ export const ROUTES: Record<string, Route> = {
 	'/__sweep': sweep,
 	'/__queue': queue,
 	'/__serve-stats': serveStats,
+	'/__rebuild-state': rebuildState,
 	'/__migrate': migrate,
 	'/__armfill': armfill,
 	'/__recycle': recycle,

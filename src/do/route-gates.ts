@@ -81,7 +81,9 @@ export const LEASE_FREE_ROUTES: ReadonlySet<string> = new Set([
 	// offloaded.ts:118 file reads and R2 streams
 	'/__offloaded',
 	// serve-stats is read-only except its first park probe and ?exec=1 (routes/serve.ts:591, 596)
-	'/__serve-stats'
+	'/__serve-stats',
+	// one cfw_meta row and no PHP, so a poll during a slice answers instead of waiting for it
+	'/__rebuild-state'
 ]);
 
 /** whether the front gate applies to this path: a route of the table that is none of the lists above */

@@ -45,7 +45,8 @@ const OWNER_ONLY = [
 	'/db-console',
 	'/admin-password',
 	'/file',
-	'/extensions'
+	'/extensions',
+	'/rebuild-state'
 ] as const;
 
 describe('site maintenance is reachable with an owner token', () => {

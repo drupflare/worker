@@ -214,6 +214,12 @@ not persisted: the counter is keyed per UTC day, so midnight clears it.
 `*At`. Every alarm unit catches its own error so one failure cannot stop the chain, so these
 timestamps are the way to see a unit that has been failing.
 
+A poll that only waits for a rebuild job should read `/rebuild-state` instead of `/serve-stats`. It
+answers `{ "rebuild": { "job": ... } }` from one stored row and runs no PHP. `/serve-stats` scans the
+HTML of every cached page on each call, and its park probe and table counts are not free either, so
+a poll repeated every few seconds costs the site more than it reports. An older deploy has no
+`/rebuild-state`; a caller falls back to `/serve-stats` when the answer carries no `rebuild` field.
+
 ## The Admin Surface
 
 The seven `/_cfw` pages take the same owner token. A browser cannot put a header on its own navigation,

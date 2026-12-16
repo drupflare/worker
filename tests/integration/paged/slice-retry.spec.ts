@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmContext } from '../../../src/do/alarm/context';
 import { rebuildPhase } from '../../../src/do/alarm/stepped';
+import { markContainerDrop } from '../../../src/do/container-drop';
 import type { AttemptNotes, ContAttempt, SlicePhase } from '../../../src/do/continuation';
 import { SliceStalled } from '../../../src/do/deadline';
 import { REBUILD_LAST_KEY, STEP_JOB_KEY } from '../../../src/do/keys';
@@ -714,6 +715,116 @@ describe('the routes and the alarm on a held lease', () => {
 			});
 			expect(out.busy).toBe(true);
 			expect(out.calls).toEqual([1_500]);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+describe('the container rebuild after a drop waits out a quiet window', () => {
+	/** a site whose container is missing, with a drop recorded at 1 s and the clock at `now` */
+	function dropped(site: ServeDo, now: number) {
+		probe(site);
+		vars(site)['REBUILD_STEPPED'] = '1';
+		vars(site)['REBUILD_QUIET_MS'] = '20000';
+		vi.spyOn(
+			site as unknown as { containerMissing(): boolean },
+			'containerMissing'
+		).mockReturnValue(true);
+		vi.spyOn(site, 'nowMs').mockReturnValue(1_000);
+		markContainerDrop(asSite(site));
+		vi.spyOn(site, 'nowMs').mockReturnValue(now);
+		return vi.spyOn(site, 'setAlarmAt').mockImplementation(async () => {});
+	}
+
+	it(
+		'an alarm inside the window starts no job and re-arms for the end of the window',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				const setAlarm = dropped(site, 5_000);
+				const end = await rebuildPhase({ site } as unknown as AlarmContext);
+				return {
+					job: rebuildJob(asSite(site)) !== undefined,
+					outcome: end?.outcome,
+					calls: setAlarm.mock.calls.map((c) => c[0])
+				};
+			});
+			expect(out.job).toBe(false);
+			expect(out.outcome).toEqual({ rebuild: { deferred: true, until: 21_000 } });
+			expect(out.calls).toEqual([21_000]);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'a drop inside the window moves the window out, and the alarm still starts nothing',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				const setAlarm = dropped(site, 15_000);
+				markContainerDrop(asSite(site));
+				vi.spyOn(site, 'nowMs').mockReturnValue(21_000);
+				const end = await rebuildPhase({ site } as unknown as AlarmContext);
+				return {
+					job: rebuildJob(asSite(site)) !== undefined,
+					outcome: end?.outcome,
+					calls: setAlarm.mock.calls.map((c) => c[0])
+				};
+			});
+			expect(out.job).toBe(false);
+			expect(out.outcome).toEqual({ rebuild: { deferred: true, until: 35_000 } });
+			expect(out.calls).toEqual([35_000]);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'an alarm after the window starts one job',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				dropped(site, 21_000);
+				const end = await rebuildPhase({ site } as unknown as AlarmContext);
+				return {
+					deferred: (end?.outcome as { rebuild?: { deferred?: boolean } } | undefined)
+						?.rebuild?.deferred,
+					started:
+						rebuildJob(asSite(site)) !== undefined ||
+						site.metaGet(REBUILD_LAST_KEY) !== null
+				};
+			});
+			expect(out.deferred).toBeUndefined();
+			expect(out.started).toBe(true);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'a request that needs the container starts the job at once, inside the window',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				dropped(site, 5_000);
+				const answer = await site.fetch(new Request('https://do.local/'));
+				return { status: answer.status, job: rebuildJob(asSite(site)) !== undefined };
+			});
+			expect(out.job).toBe(true);
+			expect(out.status).toBe(503);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'a deferred rebuild leaves /__modify answering, with no job stored',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				dropped(site, 5_000);
+				await rebuildPhase({ site } as unknown as AlarmContext);
+				const url = new URL('https://do.local/__modify?action=status');
+				const modify = site as unknown as {
+					handleModify(u: URL, r: Request): Promise<Response>;
+				};
+				const answer = await modify.handleModify(url, new Request(url));
+				return { status: answer.status, job: rebuildJob(asSite(site)) !== undefined };
+			});
+			expect(out.job).toBe(false);
+			expect(out.status).toBe(200);
 		},
 		REQUEST_TIMEOUT
 	);

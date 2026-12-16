@@ -326,6 +326,15 @@ $out['driver']['filesTotal'] = $after['files'];
 $out['driver']['sourceBytesTotal'] = $after['sourceBytes'];
 $out['driver']['peakBytesTotal'] = $after['peakBytes'];
 
+// the row the install left, read before the reply and after any rollback
+try {
+	$out['containerRowsAfterInstall'] = (int) Drupal::database()
+		->query('SELECT COUNT(*) FROM {cache_container}')
+		->fetchField();
+} catch (Throwable $e) {
+	$out['containerRowsAfterInstall'] = null;
+}
+
 // how many times the router was DUMPED and how many of those were skipped, read out of the dumper
 // rather than divided out of a row count. A statement total cannot tell a repeat from a wide write
 try {

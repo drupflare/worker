@@ -57,6 +57,9 @@ export const REBUILD_LAST_KEY = 'rebuild_last';
 /** how many rebuild jobs in a row finished with the container still missing; cleared by the owner's abandon */
 export const REBUILD_STREAK_KEY = 'rebuild_streak';
 
+/** when the compiled container was last dropped and when the current burst of drops began, as JSON */
+export const CONTAINER_DROP_KEY = 'container_drop';
+
 /** the tag set an invocation has invalidated and not yet purged; see {@link notePendingTags} */
 export const PENDING_TAGS_KEY = 'pending_tags';
 

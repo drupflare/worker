@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BOOT_KERNEL } from '../../../src/drupal/php/site';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
@@ -99,6 +99,38 @@ describe('a module enable in the workers pool lane', () => {
 			// the object survived the install and answered a second request
 			expect(out.after['ok'], 'the object stopped answering after the enable').toBe(true);
 			expect(Number(out.enabled['rowsWritten'])).toBeGreaterThan(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'reports the container row after the install and at the reply, and traces both',
+		async () => {
+			const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			try {
+				const out = await inObject(freshSite(), async (site) => {
+					await migrate(site);
+					const target = site.env as unknown as Record<string, string | undefined>;
+					target['KEEL_TRACE'] = '1';
+					const enabled = await enable(site, 'token');
+					delete target['KEEL_TRACE'];
+					return enabled;
+				});
+				const rows = log.mock.calls
+					.map((c: unknown[]) => String(c[0]))
+					.filter((l: string) => l.startsWith('keel: '))
+					.map((l: string) => JSON.parse(l.slice(6)) as Record<string, unknown>)
+					.filter((r: Record<string, unknown>) => r['at'] === 'container-row');
+				expect(typeof out['containerRowsAfterInstall']).toBe('number');
+				expect(out['containerRows']).toBe(out['containerRowsAfterInstall']);
+				expect(rows.map((r: Record<string, unknown>) => r['phase'])).toEqual([
+					'enter',
+					'reply'
+				]);
+				expect(rows[1]).toMatchObject({ module: 'token', rows: out['containerRows'] });
+			} finally {
+				log.mockRestore();
+			}
 		},
 		REQUEST_TIMEOUT
 	);

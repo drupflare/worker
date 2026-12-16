@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { enterGrowthExempt, leaveGrowthExempt } from '../../../src/do/growth/cap';
 import { acquireLease } from '../../../src/do/slice-lease';
 import {
@@ -224,6 +224,86 @@ describe('a stepped job on the real interpreter', () => {
 			if (out.outcome.state === 'busy') throw new Error('busy');
 			expect(out.outcome.steps).toBe(3);
 			expect(out.rows).toEqual(['a', 'b', 'c']);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'traces the start and the end of a job with its kind, steps and rows',
+		async () => {
+			const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			try {
+				const outcome = await inObject(freshSite(), async (site: ServeDo) => {
+					probe(site);
+					await site.ensurePhp();
+					return withVars(site, { KEEL_TRACE: '1' }, () =>
+						advanceStepJob(asSite(site), 'op', plan(['a', 'b']), recording, undefined, {
+							kind: 'enable'
+						})
+					);
+				});
+				const lines = log.mock.calls
+					.map((c: unknown[]) => String(c[0]))
+					.filter((l: string) => l.startsWith('keel: '))
+					.map((l: string) => JSON.parse(l.slice(6)) as Record<string, unknown>)
+					.filter(
+						(r: Record<string, unknown>) =>
+							r['at'] === 'job-start' || r['at'] === 'job-end'
+					);
+				expect(outcome.state).toBe('done');
+				expect(lines.map((r: Record<string, unknown>) => r['at'])).toEqual([
+					'job-start',
+					'job-end'
+				]);
+				expect(lines[0]).toMatchObject({ name: 'op', kind: 'enable', next: 0 });
+				expect(lines[1]).toMatchObject({
+					name: 'op',
+					kind: 'enable',
+					state: 'done',
+					steps: 2,
+					next: 2
+				});
+				expect(typeof lines[1]!['rows']).toBe('number');
+			} finally {
+				log.mockRestore();
+			}
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'adds the endTrace fields to the job end line, and calls endTrace only when tracing is on',
+		async () => {
+			const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			const endTrace = vi.fn(() => ({ missing: true }));
+			try {
+				await inObject(freshSite(), async (site: ServeDo) => {
+					probe(site);
+					await site.ensurePhp();
+					await withVars(site, { KEEL_TRACE: '0' }, () =>
+						advanceStepJob(asSite(site), 'quiet', plan(['a']), recording, undefined, {
+							kind: 'container',
+							endTrace
+						})
+					);
+					clearStepJob(asSite(site));
+					await withVars(site, { KEEL_TRACE: '1' }, () =>
+						advanceStepJob(asSite(site), 'loud', plan(['a']), recording, undefined, {
+							kind: 'container',
+							endTrace
+						})
+					);
+				});
+				expect(endTrace).toHaveBeenCalledTimes(1);
+				const end = log.mock.calls
+					.map((c: unknown[]) => String(c[0]))
+					.filter((l: string) => l.startsWith('keel: '))
+					.map((l: string) => JSON.parse(l.slice(6)) as Record<string, unknown>)
+					.find((r: Record<string, unknown>) => r['at'] === 'job-end');
+				expect(end).toMatchObject({ name: 'loud', kind: 'container', missing: true });
+			} finally {
+				log.mockRestore();
+			}
 		},
 		REQUEST_TIMEOUT
 	);

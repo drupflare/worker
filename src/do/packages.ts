@@ -46,6 +46,7 @@ import { emptyReport, receiptOf, type ReturnTypeReport } from '../ops/return-typ
 import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage, isMissingTable } from '../util/errors';
 import { firstRow } from '../util/sql';
+import { markContainerDrop } from './container-drop';
 import type { AutoloadHost, SiteStore } from './host';
 import { INSTALLED_FS_BUDGET_BYTES, type LazyInstalledNode } from './lazy-mount';
 import { changeModuleFiles, prepareIntegrity } from './module-files';
@@ -575,4 +576,5 @@ export function dropCompiledContainer(host: SiteStore): void {
 			// a table the site has not created has nothing cached to drop
 		}
 	}
+	markContainerDrop(host);
 }

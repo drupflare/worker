@@ -1,5 +1,7 @@
 import { updbAlarmDelayMs, updbOptions } from '../../ops/updb';
 import type { SitePhpDurableObject } from '../../site-do';
+import { containerRebuildHold } from '../container-drop';
+import { rebuildQuietMs } from '../levers';
 import {
 	advanceRebuild,
 	containerOwed,
@@ -30,14 +32,28 @@ async function updbFiring(site: SitePhpDurableObject): Promise<AlarmEnd> {
 
 /**
  * A container rebuild owns the chain while it runs (a fill would compile the container inline,
- * which is what the job exists to avoid), and starts when the container is missing.
+ * which is what the job exists to avoid), and starts when the container is missing. After a drop
+ * the alarm waits out the quiet window first, so a burst of drops compiles once.
  */
 export function rebuildPhase({ site }: AlarmContext): Promise<AlarmEnd> | undefined {
 	if (!rebuildStepped(site.env)) return undefined;
-	if (!rebuildOpen(site) && !(containerOwed(site) && startRebuild(site, 'container').ok)) {
-		return undefined;
+	if (!rebuildOpen(site)) {
+		if (!containerOwed(site)) return undefined;
+		const hold = containerRebuildHold(site, rebuildQuietMs(site.env));
+		if (hold !== undefined) return rebuildDeferred(site, hold);
+		if (!startRebuild(site, 'container').ok) return undefined;
 	}
 	return rebuildFiring(site);
+}
+
+/** ends the firing and re-arms it for the end of the quiet window; the rebuild starts then */
+async function rebuildDeferred(site: SitePhpDurableObject, until: number): Promise<AlarmEnd> {
+	const outcome = { rebuild: { deferred: true, until } };
+	site.lastAlarmOutcome = outcome;
+	site.alarmFirings = (site.alarmFirings ?? 0) + 1;
+	site.alarmRearms = (site.alarmRearms ?? 0) + 1;
+	await site.setAlarmAt(until);
+	return { outcome };
 }
 
 async function rebuildFiring(site: SitePhpDurableObject): Promise<AlarmEnd> {

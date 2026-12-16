@@ -39,7 +39,7 @@ import {
 	chainSpanPolls,
 	chainWallMs
 } from './keel-switch';
-import { keelTrace } from './keel-trace';
+import { keelTrace, keelTraceOn } from './keel-trace';
 import { STEP_JOB_KEY } from './keys';
 import { retireCheckpoints } from './retire';
 import { startFlatCooldown } from './route-ledger';
@@ -373,6 +373,10 @@ function failureReply(failure: { reason: ContReason; detail: string }): Payload 
 
 /** what a caller asks of one advance; `rowCap` ends the job `row-cap` once it has written more rows than this */
 export interface StepOptions {
+	/** the operation a trace line names, such as `enable` or `container` */
+	kind?: string;
+	/** fields the job-end trace line adds; called only when tracing is on */
+	endTrace?: () => Record<string, unknown>;
 	acceptAny?: boolean;
 	startPaged?: boolean;
 	rowCap?: number;
@@ -436,6 +440,38 @@ export async function advanceStepJob(
  * @param options - `acceptAny` takes a step's reply without `ok: true` as its result (a render's reply)
  */
 async function runStepJob(
+	site: SitePhpDurableObject,
+	name: string,
+	plan: () => Promise<string[]>,
+	fragment: (step: string) => string,
+	prepare?: string,
+	options?: StepOptions
+): Promise<StepOutcome> {
+	const kind = options?.kind ?? 'job';
+	const startRows = site.rowsSinceFlush ?? 0;
+	const stored = readStepJob(site, name);
+	keelTrace(site, 'job-start', {
+		name,
+		kind,
+		steps: stored?.plan.length ?? null,
+		next: stored?.next ?? 0,
+		rows: startRows
+	});
+	const outcome = await runStepSlices(site, name, plan, fragment, prepare, options);
+	keelTrace(site, 'job-end', {
+		name,
+		kind,
+		state: outcome.state,
+		steps: 'steps' in outcome ? outcome.steps : 0,
+		next: 'job' in outcome ? outcome.job.next : null,
+		rows: (site.rowsSinceFlush ?? 0) - startRows,
+		...(options?.endTrace !== undefined && keelTraceOn(site.env) ? options.endTrace() : {})
+	});
+	return outcome;
+}
+
+/** the slices of one invocation of a job; {@link runStepJob} traces what they did */
+async function runStepSlices(
 	site: SitePhpDurableObject,
 	name: string,
 	plan: () => Promise<string[]>,
@@ -545,6 +581,16 @@ async function runStepJob(
 		const finish = (program: string) => {
 			const reply = parseJsonReply(program);
 			if (!options?.acceptAny && reply['ok'] !== true) throw new StepFailed(reply);
+			// hostCalls is cumulative for the interpreter, so a step's cost is the difference
+			if (reply['counters'] !== undefined) {
+				keelTrace(site, 'flush-step', {
+					step,
+					index,
+					counters: reply['counters'],
+					hostCalls: site.crossings?.total ?? null,
+					bridge: site.crossings?.bytes ?? null
+				});
+			}
 			last = reply;
 			const added = Array.isArray(reply['added']) ? (reply['added'] as string[]) : [];
 			if (before.cont) retireCheckpoints(site, flatCheckpointTables());

@@ -10,6 +10,7 @@ import {
 	migrateEngine,
 	phpStringList,
 	prefillDefault,
+	rebuildQuietMs,
 	visitorHoldUntil,
 	visitorQuietMs
 } from '../../../src/do/levers';
@@ -43,6 +44,13 @@ describe('the visitor quiet window', () => {
 	it('lets a fill through once none has run for ten windows', () => {
 		expect(visitorHoldUntil(5_000, 1, 5_001, 500)).toBeUndefined();
 		expect(visitorHoldUntil(5_000, 4_600, 5_001, 500)).toBe(5_500);
+	});
+
+	it('reads the container rebuild window from REBUILD_QUIET_MS and defaults to 20 s', () => {
+		expect(rebuildQuietMs(env({}))).toBe(20_000);
+		expect(rebuildQuietMs(env({ REBUILD_QUIET_MS: '1500' }))).toBe(1_500);
+		expect(rebuildQuietMs(env({ REBUILD_QUIET_MS: '0' }))).toBe(0);
+		expect(rebuildQuietMs(env({ REBUILD_QUIET_MS: 'soon' }))).toBe(20_000);
 	});
 
 	it('reads the window from VISITOR_QUIET_MS and defaults to half a second', () => {

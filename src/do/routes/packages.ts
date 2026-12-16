@@ -27,8 +27,9 @@ import { GIT_TOKEN_HEADER } from '../git/handler';
 import { GROWTH_REFUSED_HEADER } from '../growth/cap';
 import { heavyRoutesOn } from '../heavy-routes';
 import { installLockPost, installLockRollback } from '../install-lock';
+import { keelTrace, keelTraceOn } from '../keel-trace';
 import { lazyMountBytes } from '../lazy-mount';
-import { holdForRebuild, rebuildJob } from '../rebuild';
+import { cacheContainerRows, holdForRebuild, rebuildJob } from '../rebuild';
 import { leaseHeld } from '../slice-lease';
 import {
 	ENABLE_PLAN_PHP,
@@ -542,6 +543,14 @@ export async function enable(
 		}
 		site.php = undefined;
 	}
+	if (keelTraceOn(site.env)) {
+		keelTrace(site, 'container-row', {
+			phase: 'enter',
+			module: name,
+			resuming,
+			rows: cacheContainerRows(site)
+		});
+	}
 	const booted = resuming ? undefined : await site.runJson(BOOT_KERNEL);
 	if (booted?.ok === false) {
 		return jsonError('kernel boot failed', 500, { booted });
@@ -610,7 +619,10 @@ export async function enable(
 			(m) =>
 				`<?php $GLOBALS['__cfw_enable_module'] = ${phpSingle(m)}; $GLOBALS['__cfw_enable_with'] = ${m === name ? phpSingleList(withModules) : '[]'}; $GLOBALS['__cfw_enable_dry'] = false; $GLOBALS['__cfw_enable_stop'] = '';\n${body}`,
 			BOOT_KERNEL,
-			{ startPaged: heavyRoutesOn(site.env) && elasticTrigger(site.env) !== 'off' }
+			{
+				kind: 'enable',
+				startPaged: heavyRoutesOn(site.env) && elasticTrigger(site.env) !== 'off'
+			}
 		);
 		site.suppressBump = priorSuppress;
 		if (stepped.state === 'done') {
@@ -698,6 +710,11 @@ export async function enable(
 	// no `setAlarm()` inside the install (it resets the object and rolls the install back: 0/6
 	// landed inline, 6/6 without); `armInstallFill()` wakes the queue from a separate event
 	const armFill = bump !== null && bump.requeued > 0;
+	const containerRows = Number(
+		firstRow(site.sql.exec<Row<{ c: number }>>('SELECT COUNT(*) AS c FROM cache_container'))
+			?.c ?? 0
+	);
+	keelTrace(site, 'container-row', { phase: 'reply', module: name, rows: containerRows });
 	return Response.json({
 		...(reply ?? { ok: false, error: 'no reply' }),
 		localMs: Date.now() - t0,
@@ -725,10 +742,7 @@ export async function enable(
 					.sort((a, b) => b[1] - a[1])
 					.slice(0, 8)
 			: [],
-		containerRows: Number(
-			firstRow(site.sql.exec<Row<{ c: number }>>('SELECT COUNT(*) AS c FROM cache_container'))
-				?.c ?? 0
-		),
+		containerRows,
 		// the widest single value written, against the 2,199,995-byte per-record limit (a compiled
 		// container is one blob)
 		containerBytes: Number(

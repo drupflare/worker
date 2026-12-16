@@ -164,6 +164,8 @@ export interface SiteEnv extends BaseSiteEnv {
 	ELASTIC_TRIGGER?: string;
 	/** `1` compiles a missing container, and runs a cache flush, as a stepped job that can be cut and paged; default off */
 	REBUILD_STEPPED?: string;
+	/** ms the alarm waits after the last compiled-container drop before it starts a rebuild; default 20,000, 0 is off */
+	REBUILD_QUIET_MS?: string | number;
 	/** headroom the build holds with the interpreter resident, measured; default 36 MiB */
 	GROWTH_HEADROOM_BYTES?: string | number;
 	/** bytes held back below the headroom; default 4 MiB */

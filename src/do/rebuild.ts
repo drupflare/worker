@@ -15,6 +15,7 @@ import { cmsOf } from '../util/cms';
 import { errorMessage } from '../util/errors';
 import { phpRender } from '../util/php';
 import { firstRow } from '../util/sql';
+import { clearContainerDrop } from './container-drop';
 import { GROWTH_REFUSED_HEADER } from './growth/cap';
 import { heavyRoutesOn } from './heavy-routes';
 import { REBUILD_LAST_KEY, REBUILD_STREAK_KEY, STEP_JOB_KEY } from './keys';
@@ -122,7 +123,7 @@ export function containerDiag(facts: DoneFacts): ContainerDiag | undefined {
 }
 
 /** the host's count of `cache_container`, or null when the table does not exist yet */
-function cacheContainerRows(site: SitePhpDurableObject): number | null {
+export function cacheContainerRows(site: SitePhpDurableObject): number | null {
 	try {
 		const row = firstRow(
 			site.sql.exec<Row<{ n: number }>>('SELECT COUNT(*) AS n FROM cache_container')
@@ -252,6 +253,7 @@ export function startRebuild(
 	};
 	site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 	site.sql.exec('DELETE FROM cfw_meta WHERE k = ?', REBUILD_LAST_KEY);
+	clearContainerDrop(site);
 	site.contOpen = undefined;
 	return { ok: true, job };
 }
@@ -325,7 +327,9 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 			rebuildFragment,
 			undefined,
 			{
-				rowCap: rebuildRowCap(site.env)
+				kind,
+				rowCap: rebuildRowCap(site.env),
+				endTrace: () => ({ missing: site.containerMissing() })
 			}
 		);
 	} catch (e) {

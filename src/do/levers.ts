@@ -120,6 +120,17 @@ export function visitorQuietMs(env?: SiteEnv): number {
 }
 
 /**
+ * How long the alarm waits after the last compiled-container drop before it starts a rebuild, in ms.
+ *
+ * A burst of package commits drops the container once per commit; the rebuild then runs once, after
+ * the burst. `0` starts the rebuild at the first alarm. A request that needs the container never
+ * waits for this window.
+ */
+export function rebuildQuietMs(env?: SiteEnv): number {
+	return leverInt(env?.REBUILD_QUIET_MS) ?? 20_000;
+}
+
+/**
  * When a background fill may run after a visitor, or undefined when it may run now.
  *
  * A fill goes through anyway once none has run for ten quiet windows, so a stream of requests that

@@ -302,6 +302,12 @@ try {
 			$out['refused'] = 'unknown-flush-step';
 			$out['error'] = 'unknown flush step: ' . $step;
 		}
+		// host calls are counted JavaScript-side; the crossings tally is not visible here
+		$out['counters'] = [
+			'step' => $step,
+			'peakBytes' => memory_get_peak_usage(),
+			'usageBytes' => memory_get_usage(),
+		];
 		if (!isset($out['refused'])) {
 			$out['flushed'] = $did;
 			$out['finished'] = 1;

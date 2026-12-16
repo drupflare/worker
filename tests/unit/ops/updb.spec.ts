@@ -646,6 +646,15 @@ describe('the JS-only precondition reads, against the real engine', () => {
 	});
 });
 
+describe('a flush unit reply', () => {
+	it.each(UPDB_FLUSH_STEPS)('%s carries the step name and the memory counters', (step) => {
+		const php = updbUnit({ seq: 1, kind: 'flush', step });
+		expect(php).toContain("'counters' => [");
+		expect(php).toContain("'step' => $step");
+		expect(php).toContain('memory_get_peak_usage()');
+	});
+});
+
 describe("buildPlanUnits: core's order, expressed as data", () => {
 	const units = buildPlanUnits(samplePlan()) as unknown as PlanUnit[];
 	const kinds = units.map((u) => u.kind);

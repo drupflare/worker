@@ -506,6 +506,143 @@ describe('the fill batch and a visitor', () => {
 	);
 });
 
+/**
+ * A firing that finds a slice holding the lease re-arms and nothing else. The pre-work and the final
+ * block would reset the slice's bridge tallies, seal its half-built replication record, settle its
+ * plans and flush tags the slice is still collecting.
+ */
+describe('a firing that finds a slice holding the lease', () => {
+	type Probe = Stubs & {
+		alarmDepth: number;
+		alarmMoves: number;
+		armHolds: number;
+		lastAlarmAt?: number;
+		doRequestsSinceFlush?: number;
+		activitySinceFlush?: { renders: number; alarms: number; fetches: number };
+		invalidatedTags: Set<string>;
+		purge: { plansStaled?: boolean };
+		pendingReplication?: { statements: unknown[] };
+		crossings?: { bytes?: { in: number } };
+		sliceLease?: { id: number; since: number; bound: boolean };
+		setAlarmAt: (at: number, exact?: boolean) => Promise<void>;
+		alarm: () => Promise<unknown>;
+	};
+
+	const PRE_WORK = [
+		'adoptSecrets',
+		'adoptSettings',
+		'resetBridgeBytes',
+		'holdArming',
+		'releaseArming',
+		'sealGeneration',
+		'flushTagPurge',
+		'settlePlans',
+		'settlePendingIfOwed'
+	];
+
+	/** wraps each named method so a call records its name, then runs the original */
+	function record(site: ServeDo, names: string[], called: string[]): void {
+		const s = site as unknown as Probe;
+		for (const name of names) {
+			const original = s[name] as (...args: unknown[]) => unknown;
+			s[name] = (...args: unknown[]) => {
+				called.push(name);
+				return original.apply(site, args);
+			};
+		}
+	}
+
+	it(
+		'calls none of the pre-work or final-block functions and re-arms once',
+		async () => {
+			const seen = await inObject(await provisionedSite(), async (site: ServeDo) => {
+				const s = site as unknown as Probe;
+				markProvisioned(site);
+				await clearAlarm(site);
+				s.sliceLease = { id: 7, since: Date.now(), bound: true };
+				s.invalidatedTags.add('cfw:held-by-slice');
+				s.purge.plansStaled = true;
+				s.pendingReplication = { statements: [{ sql: 'UPDATE x', params: [] }] };
+				s.crossings = { bytes: { in: 11 } };
+				const called: string[] = [];
+				record(site, PRE_WORK, called);
+				const arms: number[] = [];
+				const setAt = s.setAlarmAt.bind(site);
+				s.setAlarmAt = async (at, exact) => {
+					arms.push(at);
+					return setAt(at, exact);
+				};
+				const before = site.nowMs();
+				const moves = s.alarmMoves;
+				const alarms = s.activitySinceFlush?.alarms ?? 0;
+				const requests = s.doRequestsSinceFlush ?? 0;
+				const outcome = await s.alarm();
+				const alarm = await site.ctx.storage.getAlarm();
+				const result = {
+					outcome,
+					called,
+					arms: arms.length,
+					armedIn: arms[0] === undefined ? null : arms[0] - before,
+					alarm,
+					before,
+					moves: s.alarmMoves - moves,
+					depth: s.alarmDepth,
+					holds: s.armHolds,
+					tags: [...s.invalidatedTags],
+					plansStaled: s.purge.plansStaled,
+					buffered: s.pendingReplication?.statements.length,
+					bridgeIn: s.crossings?.bytes?.in,
+					alarms: (s.activitySinceFlush?.alarms ?? 0) - alarms,
+					requests: (s.doRequestsSinceFlush ?? 0) - requests,
+					lastAlarmAt: s.lastAlarmAt
+				};
+				await clearAlarm(site);
+				s.sliceLease = undefined;
+				return result;
+			});
+
+			expect(seen.outcome).toEqual({ skipped: 'slice holds the interpreter' });
+			expect(seen.called).toEqual([]);
+			expect(seen.arms).toBe(1);
+			expect(seen.armedIn as number).toBeGreaterThanOrEqual(1_000);
+			expect(seen.armedIn as number).toBeLessThan(2_000);
+			expect(seen.alarm).not.toBeNull();
+			expect(seen.alarm as number).toBeLessThan(seen.before + 2_000);
+			expect(seen.moves).toBe(0);
+			expect(seen.depth).toBe(0);
+			expect(seen.holds).toBe(0);
+			expect(seen.tags).toEqual(['cfw:held-by-slice']);
+			expect(seen.plansStaled).toBe(true);
+			expect(seen.buffered).toBe(1);
+			expect(seen.bridgeIn).toBe(11);
+			expect(seen.alarms).toBe(1);
+			expect(seen.requests).toBe(1);
+			expect(seen.lastAlarmAt).toBeDefined();
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'a firing with no slice runs the pre-work and the final block as before',
+		async () => {
+			const seen = await inObject(await provisionedSite(), async (site: ServeDo) => {
+				const s = site as unknown as Probe;
+				markProvisioned(site);
+				await clearAlarm(site);
+				const called: string[] = [];
+				record(site, PRE_WORK, called);
+				const outcome = await s.alarm();
+				await clearAlarm(site);
+				return { outcome, called };
+			});
+
+			expect(seen.outcome).not.toEqual({ skipped: 'slice holds the interpreter' });
+			for (const name of PRE_WORK) expect(seen.called).toContain(name);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
 type ShapeProbe = {
 	alarmDepth: number;
 	alarmMoves: number;

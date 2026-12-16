@@ -63,17 +63,8 @@ export async function alarmBody(
 	site: SitePhpDurableObject,
 	info?: AlarmInvocationInfo
 ): Promise<any> {
-	site.lastAlarmAt = site.nowMs();
 	// the alarm this firing consumed; whatever the firing sets on its way out replaces it
 	site.alarmDueMs = undefined;
-	// an alarm is a billed invocation, so slicing work into more alarms spends the meter it dodges
-	site.doRequestsSinceFlush = (site.doRequestsSinceFlush ?? 0) + 1;
-	// a slice owns the interpreter; a firing here would run PHP or drop it under that slice
-	if (leaseHeld(site)) {
-		keelTrace(site, 'alarm-skipped-lease');
-		await site.setAlarmAt(site.nowMs() + LEASE_SKIP_MS);
-		return { skipped: 'slice holds the interpreter' };
-	}
 	// before the budgets are read: an alarm never passes handle(), so KV edits would not reach them
 	await site.adoptSettings();
 	const ctx: AlarmContext = {
@@ -103,6 +94,23 @@ export async function alarmBody(
 }
 
 /**
+ * A firing that finds a slice holding the lease only re-arms. Its pre-work and its final block
+ * would reset the slice's bridge tallies, seal its half-built replication record, settle its plans
+ * and flush a tag set that is still filling.
+ */
+async function skipLeaseHeld(site: SitePhpDurableObject): Promise<any> {
+	keelTrace(site, 'alarm-skipped-lease');
+	// depth keeps this arm out of the shape gate and the move count, as a firing's arm is
+	site.alarmDepth += 1;
+	try {
+		await site.setAlarmAt(site.nowMs() + LEASE_SKIP_MS);
+	} finally {
+		site.alarmDepth -= 1;
+	}
+	return { skipped: 'slice holds the interpreter' };
+}
+
+/**
  * Fill one page, then re-arm at +1 ms (each link is a fresh invocation with a fresh budget).
  *
  * The fill runs inside the gate. The return is `any` because the platform discards it and this
@@ -113,11 +121,16 @@ export async function alarmEntry(
 	info?: AlarmInvocationInfo
 ): Promise<any> {
 	if (site.retired) return { retired: true };
+	// these count the firing whether or not it does work, so they precede the lease check
+	site.lastAlarmAt = site.nowMs();
+	// an alarm is a billed invocation, so slicing work into more alarms spends the meter it dodges
+	site.doRequestsSinceFlush = (site.doRequestsSinceFlush ?? 0) + 1;
+	site.countActivity('alarms');
+	if (leaseHeld(site)) return skipLeaseHeld(site);
 	await site.adoptSecrets();
 	adoptRetained(site);
 	recordInDeployment(site);
 	site.sleepBudget = { remainingMs: sleepBudgetMs(site.env, 'alarm') };
-	site.countActivity('alarms');
 	// an alarm writes authoritative state (cron), so seal in `finally`: an unsealed buffer
 	// would leak into the next request with the wrong parent
 	const linearBefore = site.heapNow();

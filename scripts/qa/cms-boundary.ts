@@ -34,6 +34,7 @@ export const DIRECTORY_SIDES: Readonly<Record<string, Side>> = {
 /** one side per module outside `DIRECTORY_SIDES`, or an override for one module inside it */
 export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/db/backend.ts': 'host',
+	'src/edgeport-seams.d.ts': 'host',
 	// knows which tables are Drupal's disposable caches (cachetags, cache_*)
 	'src/db/dump/export.ts': 'mixed',
 	'src/db/file-store.ts': 'host',
@@ -115,6 +116,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/keel-switch.ts': 'host',
 	'src/do/meter-parts.ts': 'host',
 	'src/do/retire.ts': 'host',
+	'src/do/row-attribution.ts': 'host',
 	'src/do/route-gates.ts': 'host',
 	'src/do/route-ledger.ts': 'host',
 	'src/do/views.ts': 'host',
@@ -274,7 +276,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/ops/warm/claim.ts': 'cms',
 	'src/ops/cold/encounter.ts': 'host',
 	// serves the Drupal core pack from the object's own storage; refuses any other prefix
-	'src/ops/cold/pack.ts': 'cms',
+	'src/ops/cold/pack.ts': 'mixed',
 	'src/ops/composer/constraint.ts': 'host',
 	'src/ops/container-digest.ts': 'host',
 	// the Drupal core version embedded in cache rows
@@ -323,6 +325,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/ops/image/transform.ts': 'host',
 	'src/ops/inflate-raw.ts': 'host',
 	'src/ops/json-reply.ts': 'host',
+	'src/ops/composer/library-root.ts': 'cms',
 	'src/ops/composer/lock-install.ts': 'mixed',
 	'src/ops/composer/lock-map.ts': 'mixed',
 	'src/ops/log-level.ts': 'host',
@@ -356,6 +359,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	// drupal/* packages resolve against packages.drupal.org
 	'src/ops/composer/package-install.ts': 'mixed',
 	'src/ops/composer/packagist.ts': 'mixed',
+	'src/ops/composer/patch.ts': 'host',
 	// Drupal's compiled container row and its core.extension fingerprint
 	'src/ops/packed-container.ts': 'mixed',
 	'src/ops/packed-output.ts': 'host',

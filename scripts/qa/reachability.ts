@@ -32,7 +32,8 @@ const ENTRY = join(SRC, 'site.ts');
 const EXEMPT_MODULES = new Map<string, string>([
 	['src/runtime/php-binary-85.ts', 'wrangler alias target for ./runtime/php-binary.js'],
 	['src/runtime/php-binary.ts', 'the default binary seam the alias replaces'],
-	['src/vendor.d.ts', 'ambient declarations; no runtime form']
+	['src/vendor.d.ts', 'ambient declarations; no runtime form'],
+	['src/edgeport-seams.d.ts', 'ambient declarations; no runtime form']
 ]);
 
 /**

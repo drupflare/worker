@@ -9,7 +9,15 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
 import { join } from 'node:path';
 import type { RepoEntry } from './lane';
 
@@ -114,6 +122,74 @@ export function orderByDependencies(
 	};
 	for (const name of names) visit(name, new Set());
 	return out;
+}
+
+/**
+ * Whether the run renames the Drupal 7 modules that collide with a Drupal 11 core module (views,
+ * views_ui, media, link) and delivers them under anachron's aliases; `ANACHRON_RENAME_CORE_COLLISIONS=1`.
+ * Off, they are left to the core module of the same name, as before.
+ */
+export function renameCoreCollisions(env: NodeJS.ProcessEnv = process.env): boolean {
+	return env['ANACHRON_RENAME_CORE_COLLISIONS'] === '1';
+}
+
+/** the module-to-alias table of anachron's `ModuleAliases::TABLE`, read from its source so they cannot drift */
+export function aliasTable(source: string): Record<string, string> {
+	const block = /const TABLE = \[([\s\S]*?)\];/.exec(source)?.[1] ?? '';
+	return Object.fromEntries(
+		[...block.matchAll(/'([a-z0-9_]+)'\s*=>\s*'([a-z0-9_]+)'/g)].map((m) => [m[1], m[2]])
+	) as Record<string, string>;
+}
+
+/**
+ * The directories that hold an aliased module, each with the module its collisions file is passed
+ * under: the module the directory is named after, else the first. A module at the source root is
+ * left out, as `convert-info.php` skips it.
+ */
+export function aliasedDirectories(
+	files: readonly string[],
+	aliases: Readonly<Record<string, string>>
+): { dir: string; named: string; modules: string[] }[] {
+	const byDir = new Map<string, string[]>();
+	for (const file of files) {
+		if (!file.endsWith('.info')) continue;
+		const module = file.slice(file.lastIndexOf('/') + 1, -'.info'.length);
+		const dir = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '.';
+		if (dir === '.' || aliases[module] === undefined) continue;
+		byDir.set(dir, [...(byDir.get(dir) ?? []), module]);
+	}
+	return [...byDir].map(([dir, modules]) => ({
+		dir,
+		modules,
+		named: modules.includes(dir.slice(dir.lastIndexOf('/') + 1))
+			? dir.slice(dir.lastIndexOf('/') + 1)
+			: (modules[0] as string)
+	}));
+}
+
+/** the module that moved, as `convert-info.php` reports it */
+export type MovedModule = { from: string; module: string; path: string };
+
+/**
+ * Puts the delivered names on the aliases: a module that moved is delivered, enabled and ordered
+ * under its alias, and the native site's enabled list says the alias too. Everything else is as it
+ * was, so a module that moved is no longer taken for the core module that shares its old name.
+ */
+export function applyAliases(
+	extensions: D7Extensions,
+	converted: readonly Converted[],
+	moved: readonly MovedModule[]
+): { extensions: D7Extensions; converted: Converted[] } {
+	const alias = new Map(moved.map((m) => [m.from, m.module]));
+	const rename = (name: string): string => alias.get(name) ?? name;
+	return {
+		extensions: { ...extensions, modules: extensions.modules.map(rename) },
+		converted: converted.map((c) => ({
+			...c,
+			name: rename(c.name),
+			dependencies: c.dependencies.map(rename)
+		}))
+	};
 }
 
 /** the machine names of the modules the Drupal 11 tree ships */
@@ -236,17 +312,30 @@ export function prepareD7(
 				typeof controlNote
 			>[0])
 		: d7Verify(cloneDir, out);
-	const extensions = d7Extensions(out);
-	if (extensions === undefined)
+	const installed = d7Extensions(out);
+	if (installed === undefined)
 		return { ok: false, why: 'the native install left no extension list' };
 	const plan = d7Plan(cloneDir);
 	const tree = join(work, `${repo.id}-d7`);
-	const { converted } = d7Convert(anachron, out, plan.profile, tree);
+	const drupalRoot = join(import.meta.dir, '..', '..', '..', 'drupal-src');
+	const rename = renameCoreCollisions();
+	const profileDir = join(out, 'site', 'profiles', plan.profile);
+	const run = d7Convert(
+		anachron,
+		out,
+		plan.profile,
+		tree,
+		rename ? collisionArgs(anachron, drupalRoot, profileDir, join(work, 'collisions')) : []
+	);
+	const aliased = rename
+		? applyAliases(installed, run.converted, run.movedModules ?? [])
+		: { extensions: installed, converted: run.converted };
+	const { extensions, converted } = aliased;
 	const { modules, core, missing, shadowed } = d7Deliverable(
 		extensions,
 		converted,
 		plan.profile,
-		coreModuleNames(join(import.meta.dir, '..', '..', '..', 'drupal-src'))
+		coreModuleNames(drupalRoot)
 	);
 	const ordered = orderByDependencies(
 		modules,
@@ -262,6 +351,9 @@ export function prepareD7(
 		controlNote(verify),
 		d7NoteText(built.notes),
 		`${ordered.length} of ${extensions.modules.length} enabled modules delivered through anachron, ${core.length} core modules left to Drupal 11`,
+		(run.movedModules ?? []).length > 0
+			? `delivered under aliases because a Drupal 11 core module has the name: ${(run.movedModules ?? []).map((m) => `${m.from} as ${m.module}`).join(', ')}`
+			: undefined,
 		shadowed.length > 0
 			? `not delivered, a Drupal 11 core module has the name: ${shadowed.join(', ')}`
 			: undefined,
@@ -385,22 +477,72 @@ export function d7Convert(
 	anachron: string,
 	out: string,
 	profile: string,
-	into: string
-): { converted: Converted[] } {
+	into: string,
+	extraArgs: readonly string[] = []
+): { converted: Converted[]; movedModules?: MovedModule[] } {
 	const script = join(anachron, 'bin', 'convert-info.php');
 	if (!existsSync(script))
 		throw new Error(`${script} is missing; is ${anachron} an anachron checkout?`);
 	rmSync(into, { recursive: true, force: true });
-	const run = spawnSync('php', [script, join(out, 'site', 'profiles', profile), into], {
-		encoding: 'utf8',
-		timeout: 300_000,
-		maxBuffer: 64 * 1024 * 1024
-	});
+	const run = spawnSync(
+		'php',
+		[script, join(out, 'site', 'profiles', profile), into, ...extraArgs],
+		{ encoding: 'utf8', timeout: 300_000, maxBuffer: 64 * 1024 * 1024 }
+	);
 	if (run.status !== 0)
 		throw new Error(
 			`info conversion exited ${run.status}: ${(run.stderr || run.stdout).slice(0, 300)}`
 		);
-	return JSON.parse(run.stdout) as { converted: Converted[] };
+	return JSON.parse(run.stdout) as { converted: Converted[]; movedModules?: MovedModule[] };
+}
+
+/**
+ * The arguments that make `convert-info.php` rename the modules that collide with Drupal 11 core:
+ * the flag and one collisions file per aliased directory, from anachron's own scripts. The core
+ * symbols are the Drupal 11 tree's, read once into `work` and kept for the next fixture.
+ */
+export function collisionArgs(
+	anachron: string,
+	drupalRoot: string,
+	profileDir: string,
+	work: string
+): string[] {
+	const aliases = aliasTable(
+		readFileSync(join(anachron, 'src', 'Drupal', 'Extension', 'ModuleAliases.php'), 'utf8')
+	);
+	const files = (readdirSync(profileDir, { recursive: true }) as string[]).filter(
+		(f) => !f.split('/').includes('.git')
+	);
+	const directories = aliasedDirectories(files, aliases);
+	if (directories.length === 0) return [];
+	mkdirSync(work, { recursive: true });
+	const symbols = join(work, 'core-symbols.json');
+	if (!existsSync(symbols)) {
+		const made = spawnSync(
+			'php',
+			[join(anachron, 'scripts', 'inventory', 'symbols.php'), join(drupalRoot, 'core')],
+			{ encoding: 'utf8', timeout: 300_000, maxBuffer: 256 * 1024 * 1024 }
+		);
+		if (made.status !== 0)
+			throw new Error(`core symbols exited ${made.status}: ${made.stderr.slice(0, 300)}`);
+		writeFileSync(symbols, made.stdout);
+	}
+	const args = ['--rename-core-collisions'];
+	for (const { dir, named } of directories) {
+		const run = spawnSync(
+			'bun',
+			[join(anachron, 'scripts', 'core-collisions.ts'), join(profileDir, dir), symbols],
+			{ encoding: 'utf8', timeout: 300_000, maxBuffer: 64 * 1024 * 1024 }
+		);
+		if (run.status !== 0)
+			throw new Error(
+				`collisions of ${dir} exited ${run.status}: ${run.stderr.slice(0, 300)}`
+			);
+		const tsv = join(work, `collisions-${named}.tsv`);
+		writeFileSync(tsv, run.stdout);
+		args.push(`--collisions=${named}=${tsv}`);
+	}
+	return args;
 }
 
 /** a row that tests the enable step and is scored by the render that follows it */

@@ -15,16 +15,24 @@ export const RIG_SETTINGS_PATH = `${ANACHRON_MOUNT}/rig-settings.php`;
 export const RIG_SETTINGS_SOURCE =
 	"<?php\n$GLOBALS['conf']['anachron_ignore_core_requirement'] = true;\n$GLOBALS['conf']['anachron_legacy_field_access'] = true;\n";
 
+/** the switch that makes a renamed core-collision module answer to its old name; `Switches::RENAME_CORE_COLLISIONS` */
+export const RIG_RENAME_SETTINGS = "$GLOBALS['conf']['anachron_rename_core_collisions'] = true;\n";
+
 /** the two diagnostic switches `ANACHRON_TRACE=1` adds: phase lines per request and every compatibility event */
 export const RIG_TRACE_SETTINGS =
 	"$GLOBALS['conf']['anachron_trace_phases'] = true;\n$GLOBALS['conf']['anachron_log_compatibility'] = 'all';\n";
 
 /** the rig settings file, with the diagnostic switches when the run asks for them */
 export function rigSettingsSource(env: NodeJS.ProcessEnv = process.env): string {
-	if (env['ANACHRON_TRACE'] !== '1') return RIG_SETTINGS_SOURCE;
+	// the alias only resolves at run time when this is on, so it goes with the renamed delivery
+	const base =
+		env['ANACHRON_RENAME_CORE_COLLISIONS'] === '1'
+			? RIG_SETTINGS_SOURCE + RIG_RENAME_SETTINGS
+			: RIG_SETTINGS_SOURCE;
+	if (env['ANACHRON_TRACE'] !== '1') return base;
 	const limit = Number(env['ANACHRON_HOOK_PROFILE']);
 	return (
-		RIG_SETTINGS_SOURCE +
+		base +
 		RIG_TRACE_SETTINGS +
 		(Number.isInteger(limit) && limit > 0 ? hookProfileSettings(limit) : '')
 	);

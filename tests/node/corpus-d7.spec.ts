@@ -1,9 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
+	aliasedDirectories,
+	aliasTable,
+	applyAliases,
 	controlNote,
 	coreModuleNames,
 	D7_INSTALL,
@@ -15,6 +18,7 @@ import {
 	dependentsOfShadowed,
 	legacyRiskNote,
 	orderByDependencies,
+	renameCoreCollisions,
 	rowAfterEnables,
 	type Converted
 } from '../../scripts/e2e/corpus/d7';
@@ -135,6 +139,117 @@ describe('the modules a Drupal 7 fixture delivers', () => {
 		const deps = { a: ['b', 'outside'], b: ['c'], c: [], d: ['e'], e: ['d'] };
 		expect(orderByDependencies(['a', 'b', 'c'], deps)).toEqual(['c', 'b', 'a']);
 		expect(orderByDependencies(['d', 'e'], deps)).toEqual(['e', 'd']);
+	});
+});
+
+describe('the modules that collide with Drupal 11 core, renamed on request', () => {
+	const TABLE = [
+		'class ModuleAliases {',
+		'	public const TABLE = [',
+		"		'link' => 'anachron_link',",
+		"		'media' => 'anachron_media',",
+		"		'views' => 'anachron_views',",
+		"		'views_ui' => 'anachron_views_ui',",
+		'	];',
+		'	public const DISPATCHERS = [',
+		"		'drupal_alter',",
+		'	];',
+		'}'
+	].join('\n');
+
+	it('is off unless ANACHRON_RENAME_CORE_COLLISIONS is 1', () => {
+		expect(renameCoreCollisions({})).toBe(false);
+		expect(renameCoreCollisions({ ANACHRON_RENAME_CORE_COLLISIONS: '0' })).toBe(false);
+		expect(renameCoreCollisions({ ANACHRON_RENAME_CORE_COLLISIONS: '1' })).toBe(true);
+	});
+
+	it('reads the alias table from anachron and not the dispatcher list after it', () => {
+		expect(aliasTable(TABLE)).toEqual({
+			link: 'anachron_link',
+			media: 'anachron_media',
+			views: 'anachron_views',
+			views_ui: 'anachron_views_ui'
+		});
+		expect(aliasTable('nothing here')).toEqual({});
+		const real = resolve(
+			import.meta.dirname,
+			'../../../anachron/src/Drupal/Extension/ModuleAliases.php'
+		);
+		if (existsSync(real)) {
+			expect(aliasTable(readFileSync(real, 'utf8')).views).toBe('anachron_views');
+		}
+	});
+
+	it('groups the aliased modules by directory and names each group as convert-info does', () => {
+		const aliases = aliasTable(TABLE);
+		expect(
+			aliasedDirectories(
+				[
+					'modules/contrib/views/views.info',
+					'modules/contrib/views/views_ui.info',
+					'modules/contrib/views/views.module',
+					'modules/contrib/media/media.info',
+					'modules/contrib/shared/link.info',
+					'modules/contrib/ctools/ctools.info',
+					'link.info'
+				],
+				aliases
+			)
+		).toEqual([
+			{
+				dir: 'modules/contrib/views',
+				modules: ['views', 'views_ui'],
+				named: 'views'
+			},
+			{ dir: 'modules/contrib/media', modules: ['media'], named: 'media' },
+			{ dir: 'modules/contrib/shared', modules: ['link'], named: 'link' }
+		]);
+	});
+
+	it('delivers a moved module under its alias, so it is no longer taken for the core module', () => {
+		const extensions = {
+			core: '7.82',
+			modules: ['node', 'ctools', 'views', 'views_ui', 'media', 'x'],
+			themes: []
+		};
+		const all = [
+			converted('ctools'),
+			converted('views'),
+			converted('views_ui', 'module', ['views']),
+			converted('media'),
+			converted('x', 'module', ['views'])
+		];
+		const moved = [
+			{ from: 'views', module: 'anachron_views', path: 'views' },
+			{ from: 'views_ui', module: 'anachron_views_ui', path: 'views' },
+			{ from: 'media', module: 'anachron_media', path: 'media' }
+		];
+		const aliased = applyAliases(extensions, all, moved);
+		const got = d7Deliverable(
+			aliased.extensions,
+			aliased.converted,
+			'panopoly',
+			new Set(['views', 'media', 'node'])
+		);
+		expect(got.shadowed).toEqual([]);
+		expect(got.modules).toEqual([
+			'ctools',
+			'anachron_views',
+			'anachron_views_ui',
+			'anachron_media',
+			'x'
+		]);
+		expect(aliased.converted.find((c) => c.name === 'anachron_views_ui')?.dependencies).toEqual(
+			['anachron_views']
+		);
+		// the module that depends on views now depends on the alias, and nothing is blocked
+		expect(
+			dependentsOfShadowed(
+				got.modules,
+				got.shadowed,
+				Object.fromEntries(aliased.converted.map((c) => [c.name, c.dependencies]))
+			)
+		).toEqual([]);
 	});
 });
 

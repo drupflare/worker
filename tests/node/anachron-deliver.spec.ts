@@ -60,6 +60,19 @@ describe('the anachron bundle', () => {
 		]);
 	});
 
+	it('turns on the core-collision alias switch only when the run renames', () => {
+		expect(rigSettingsSource({})).not.toContain('anachron_rename_core_collisions');
+		expect(rigSettingsSource({ ANACHRON_RENAME_CORE_COLLISIONS: '0' })).toBe(
+			RIG_SETTINGS_SOURCE
+		);
+		const on = rigSettingsSource({ ANACHRON_RENAME_CORE_COLLISIONS: '1' });
+		expect(on.startsWith(RIG_SETTINGS_SOURCE)).toBe(true);
+		expect(on).toContain("$GLOBALS['conf']['anachron_rename_core_collisions'] = true;");
+		expect(
+			rigSettingsSource({ ANACHRON_RENAME_CORE_COLLISIONS: '1', ANACHRON_TRACE: '1' })
+		).toContain('anachron_trace_phases');
+	});
+
 	it('adds the two diagnostic switches only when ANACHRON_TRACE is 1', () => {
 		expect(rigSettingsSource({})).toBe(RIG_SETTINGS_SOURCE);
 		expect(rigSettingsSource({ ANACHRON_TRACE: '0' })).toBe(RIG_SETTINGS_SOURCE);

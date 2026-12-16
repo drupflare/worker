@@ -633,6 +633,62 @@ describe('unpacking', () => {
 		]);
 	});
 
+	it('keeps the data files a module reads, from a tarball and a zip alike', () => {
+		const names = [
+			'data/countries.csv',
+			'data/rates.tsv',
+			'data/notes.txt',
+			'data/feed.xml',
+			'translations/de.po',
+			'config/seed.sql',
+			'data/import.xlsx',
+			'data/letter.docx'
+		];
+		const entries = names.map((n) => [`package/${n}`, bytes('a,b\n1,2\n')] as const);
+		const fromTar = unpackTar(tarOf(entries), 'modules/contrib/x');
+		const fromZip = unpackZip(
+			zipSync(Object.fromEntries(entries.map(([n, b]) => [n, b]))),
+			'modules/contrib/x'
+		);
+		for (const out of [fromTar, fromZip]) {
+			expect(out.files.map((f) => f.path).sort()).toEqual(
+				names.map((n) => `modules/contrib/x/${n}`).sort()
+			);
+		}
+	});
+
+	it('holds a binary data file as the bytes it is and counts its base64 against the cap', () => {
+		const binary = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0, 255, 128, 0]);
+		const out = unpackTar(tarOf([['package/data/a.xlsx', binary]]), 'modules/contrib/x');
+		expect(out.files[0]?.bytes).toEqual(binary);
+		const huge = new Uint8Array(RECORD_CAP).fill(255);
+		const refused = unpackTar(tarOf([['package/data/big.xlsx', huge]]), 'modules/contrib/x');
+		expect(refused.files).toEqual([]);
+		expect(refused.skipped[0]?.why).toMatch(/record cap/);
+	});
+
+	it('still drops markdown and documentation text in a module tree', () => {
+		const out = unpackTar(
+			tarOf([
+				['package/README.md', bytes('# x')],
+				['package/README.txt', bytes('x')],
+				['package/LICENSE.txt', bytes('x')],
+				['package/CHANGELOG.txt', bytes('x')],
+				['package/docs/guide.md', bytes('x')],
+				['package/x.module', bytes('<?php')]
+			]),
+			'modules/contrib/x'
+		);
+		expect(out.files.map((f) => f.path)).toEqual(['modules/contrib/x/x.module']);
+		expect(out.skipped.map((s) => s.path).sort()).toEqual([
+			'CHANGELOG.txt',
+			'LICENSE.txt',
+			'README.md',
+			'README.txt',
+			'docs/guide.md'
+		]);
+	});
+
 	it('has no allow-list entry that the drop list would also match', () => {
 		// a pattern in both lists is a rule nobody can predict the outcome of
 		for (const keep of KEEP) {

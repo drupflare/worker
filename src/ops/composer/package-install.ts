@@ -630,6 +630,23 @@ export const KEEP = [
 	/\.json$/
 ] as const;
 
+/**
+ * Data a module reads at runtime: tables, plain text, markup, translations, SQL and office
+ * documents. Text stays text and anything else is held as base64 (`bytesToSource`), so one list
+ * serves both. Images and fonts are not here; they are {@link ASSET_KEEP}.
+ */
+export const DATA_KEEP =
+	/\.(csv|tsv|txt|xml|xsd|xsl|xslt|dtd|xlf|xliff|po|pot|ini|sql|html?|ics|vcf|geojson|topojson|jsonl|ndjson|toml|neon|yaml|rdf|ttl|xlsx|xlsm|xls|ods|docx|doc|odt|rtf|pdf|zip|gz|mo|mmdb|sqlite|db)$/i;
+
+/** documentation that ships beside a module and is never read by it, whatever its extension */
+export const DATA_DOCS =
+	/(^|\/)(readme|license|licence|changelog|changes|maintainers|copyright|notice|install|upgrade|authors|todo|contributing)(\.[a-z]+)?$/i;
+
+/** whether a path is data a module may read: {@link DATA_KEEP} and not a documentation file */
+export function keepsData(path: string): boolean {
+	return DATA_KEEP.test(path) && !DATA_DOCS.test(path);
+}
+
 /** the images and fonts a library ships, which the front worker serves from `/libraries` */
 export const ASSET_KEEP = /\.(png|jpe?g|gif|webp|avif|ico|svg|woff2?|ttf|otf)$/i;
 
@@ -733,11 +750,12 @@ function collect(
 			continue;
 		}
 		const asset = assets && ASSET_KEEP.test(rel);
-		if (!asset && !KEEP.some((re) => re.test(rel))) {
+		const data = keepsData(rel);
+		if (!asset && !data && !KEEP.some((re) => re.test(rel))) {
 			skipped.push({ path: rel, why: 'extension is not executable or readable here' });
 			continue;
 		}
-		const stored = asset ? bytesToSource(bytes).length : bytes.length;
+		const stored = asset || data ? bytesToSource(bytes).length : bytes.length;
 		if (stored > RECORD_CAP) {
 			skipped.push({ path: rel, why: `${stored} bytes exceeds the record cap` });
 			continue;

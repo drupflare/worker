@@ -42,8 +42,12 @@ name that provides another installs correctly, and a repository holding several 
 all of them at their own paths. Modules land in `modules/custom/`, themes in `themes/custom/` and
 profiles in `profiles/custom/`.
 
-Only mountable files are kept: PHP, YAML, Twig, JavaScript and CSS. `tests/`, `vendor/`,
-`node_modules/`, `.github/` and dotfiles are dropped. Each kept file is stored as its own row, and
+Only mountable files are kept: PHP, YAML, Twig, JavaScript and CSS, plus the data a module reads at
+runtime. That covers CSV and TSV tables, text, XML, translations (`.po`, `.xlf`), SQL, JSON, HTML,
+and office or archive files such as `.xlsx`, `.docx`, `.pdf` and `.zip`. A file that is not UTF-8
+text is stored as base64. Markdown and documentation files (`README`, `LICENSE`, `CHANGELOG` and
+similar, with any extension) are dropped, and so are `tests/`, `vendor/`, `node_modules/`,
+`.github/` and dotfiles. Each kept file is stored as its own row and must fit the record cap, and
 the pull reports what it skipped and why.
 
 PHP costs no bundle bytes. Module source is fetched over the assets binding and not compiled into

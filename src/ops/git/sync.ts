@@ -4,7 +4,8 @@
  * holding three modules) is a decision about paths, not storage.
  * @module
  */
-import { DROP, KEEP, RECORD_CAP } from '../composer/package-install';
+import { DROP, KEEP, keepsData, RECORD_CAP } from '../composer/package-install';
+import { bytesToSource } from '../module/bytes';
 import type { WorkingFile } from './smart';
 
 // #region layout
@@ -175,7 +176,8 @@ export function selectFiles(
 			skipped.push({ path: file.path, why: 'not part of a mountable tree' });
 			continue;
 		}
-		if (!KEEP.some((re) => re.test(file.path))) {
+		const data = keepsData(file.path);
+		if (!data && !KEEP.some((re) => re.test(file.path))) {
 			skipped.push({ path: file.path, why: 'extension is not executable or readable here' });
 			continue;
 		}
@@ -193,7 +195,7 @@ export function selectFiles(
 		}
 		files.push({
 			path: mounted,
-			source: decoder.decode(file.bytes),
+			source: data ? bytesToSource(file.bytes) : decoder.decode(file.bytes),
 			bytes: file.bytes.length
 		});
 		totalBytes += file.bytes.length;

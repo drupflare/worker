@@ -111,6 +111,27 @@ describe('selecting what may be mounted', () => {
 		expect(chosen.skipped.find((s) => s.path === 'big.php')?.why).toMatch(/record cap/);
 	});
 
+	it('keeps a data file as text and a binary one as base64, and drops documentation', () => {
+		const binary: WorkingFile = {
+			path: 'data/a.xlsx',
+			bytes: Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0, 255, 128]),
+			mode: '100644'
+		};
+		const chosen = selectFiles(
+			[
+				file('x.info.yml', 'type: module\n'),
+				file('data/countries.csv', 'a,b\n1,2\n'),
+				file('README.txt', 'docs'),
+				binary
+			],
+			'x'
+		);
+		const byName = new Map(chosen.files.map((f) => [f.path.split('/').pop(), f.source]));
+		expect(byName.get('countries.csv')).toBe('a,b\n1,2\n');
+		expect(byName.get('a.xlsx')).toMatch(/^\u0001cfw-base64\u0001/);
+		expect(byName.has('README.txt')).toBe(false);
+	});
+
 	it('says why each drop happened, so a thin install is explainable', () => {
 		const chosen = selectFiles(
 			[

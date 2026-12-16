@@ -23,7 +23,7 @@ import {
 	type OutboxSql
 } from '../ops/outbox';
 import { installPark, parkEnabled, type ParkClassName, type ParkInstall } from '../ops/park';
-import { drivePark } from '../ops/park-drive';
+import { drivePark, tripSummary } from '../ops/park-drive';
 import { declaredFetches, pendingDeclared } from '../ops/prefetch';
 import {
 	isTcpUrl,
@@ -235,7 +235,7 @@ export async function runJsonMaybeParked(
 	if (driven.state !== 'done' && 'raw' in reply && reply['exited'] !== true) {
 		return {
 			...reply,
-			error: `the park ended ${driven.state}: ${driven.why ?? String(reply['error'])}`
+			error: `the park ended ${driven.state}: ${driven.why ?? String(reply['error'])} (trips: ${tripSummary(driven.trips)})`
 		};
 	}
 	return reply;

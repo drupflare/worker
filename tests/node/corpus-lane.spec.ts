@@ -80,6 +80,7 @@ import {
 	mergePartial,
 	mergePartialRuns,
 	mergeResults,
+	messagesOf,
 	missingClassModule,
 	missingDependency,
 	moduleDir,
@@ -3012,7 +3013,7 @@ describe('enabling modules in chunks', () => {
 	});
 
 	it('reads the chunk limits from the environment, and CORPUS_CHUNK_MAX=1 caps them at one', () => {
-		expect(chunkBounds({})).toEqual({ start: 32, max: 80, rssSoftMiB: 2048, slicesSoft: 12 });
+		expect(chunkBounds({})).toEqual({ start: 48, max: 48, rssSoftMiB: 2048, slicesSoft: 12 });
 		expect(
 			chunkBounds({
 				CORPUS_CHUNK_START: '2',
@@ -3028,8 +3029,8 @@ describe('enabling modules in chunks', () => {
 			slicesSoft: 12
 		});
 		expect(chunkBounds({ CORPUS_CHUNK_MAX: 'many', CORPUS_CHUNK_START: '0' })).toEqual({
-			start: 32,
-			max: 80,
+			start: 48,
+			max: 48,
 			rssSoftMiB: 2048,
 			slicesSoft: 12
 		});
@@ -3505,6 +3506,21 @@ describe('enabling modules in chunks', () => {
 		);
 		expect(inlineErrors(page, 20)).toHaveLength(20);
 		expect(inlineErrors('<p>no errors</p>', 100)).toBe('');
+	});
+
+	it('reads the error of a JSON answer when the page has no messages', () => {
+		const body = JSON.stringify({
+			ok: false,
+			error: 'the park ended capped: stopped after 400 trips (fetch/curl_exec x230)'
+		});
+		expect(messagesOf(body)).toBe(
+			'error body: the park ended capped: stopped after 400 trips (fetch/curl_exec x230)'
+		);
+		expect(messagesOf('<p>nothing</p>')).toBe('no message on the page');
+		expect(messagesOf('{"ok":true}')).toBe('no message on the page');
+		expect(messagesOf('<div class="messages__content"><div>Saved</div></div>')).toContain(
+			'Saved'
+		);
 	});
 
 	it('reads a reasons list longer than 1500 characters inside a nested item list', () => {

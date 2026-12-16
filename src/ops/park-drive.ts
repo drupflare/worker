@@ -441,6 +441,20 @@ export type ParkBinary = { runText: (code: string) => Promise<string> };
 /** one answered park: the call, how it was classified and why it was refused, if so */
 export type ParkTrip = { fn: string; op: ParkOp['kind']; why?: string };
 
+/**
+ * What the trips of one run were, most frequent first: `op/fn xN`, at most `limit` entries. A run
+ * that stops at the trip cap says only how many it took, so this names the calls that took them.
+ */
+export function tripSummary(trips: readonly ParkTrip[], limit = 6): string {
+	const counts = new Map<string, number>();
+	for (const t of trips) counts.set(`${t.op}/${t.fn}`, (counts.get(`${t.op}/${t.fn}`) ?? 0) + 1);
+	return [...counts]
+		.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+		.slice(0, limit)
+		.map(([key, n]) => `${key} x${n}`)
+		.join(', ');
+}
+
 /** the result of one parked run */
 export type ParkRun = {
 	/**

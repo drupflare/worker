@@ -2529,9 +2529,9 @@ export function chunkBounds(env: NodeJS.ProcessEnv = process.env): ChunkBounds {
 		const n = Number(value);
 		return Number.isInteger(n) && n >= 1 ? n : fallback;
 	};
-	const max = count(env['CORPUS_CHUNK_MAX'], 80);
+	const max = count(env['CORPUS_CHUNK_MAX'], 48);
 	return {
-		start: Math.min(count(env['CORPUS_CHUNK_START'], 32), max),
+		start: Math.min(count(env['CORPUS_CHUNK_START'], 48), max),
 		max,
 		rssSoftMiB: count(env['CORPUS_CHUNK_RSS_SOFT_MIB'], 2048),
 		slicesSoft: count(env['CORPUS_CHUNK_SLICES_SOFT'], 12),
@@ -4033,7 +4033,7 @@ const unescapeHtml = (text: string) =>
 		.replace(/&amp;/g, '&');
 
 /** the status or error messages Drupal printed on a page, as plain text */
-function messagesOf(body: string): string {
+export function messagesOf(body: string): string {
 	const found = [...body.matchAll(/class="messages[^"]*"[\s\S]{0,900}?<\/div>/g)]
 		.map((m) =>
 			m[0]
@@ -4043,7 +4043,15 @@ function messagesOf(body: string): string {
 		)
 		// update status repeats its notice on every admin page; it says nothing about the form
 		.filter((m) => !/There (is a security update|are updates) available/.test(m));
-	return found.length > 0 ? found.join(' | ').slice(0, 400) : 'no message on the page';
+	if (found.length > 0) return found.join(' | ').slice(0, 400);
+	// a failed render answers JSON with the reason, not a Drupal page
+	try {
+		const error = (JSON.parse(body) as { error?: unknown }).error;
+		if (typeof error === 'string' && error !== '') return `error body: ${error}`.slice(0, 600);
+	} catch {
+		// not JSON, so there is no message to read
+	}
+	return 'no message on the page';
 }
 
 /** the text under a form field's error marker, which carries the reasons the page summary leaves out */

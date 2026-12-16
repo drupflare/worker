@@ -28,7 +28,8 @@ import {
 	parseSocketTarget,
 	performFetch,
 	performImage,
-	stripPhpTag
+	stripPhpTag,
+	tripSummary
 } from '../../../src/ops/park-drive';
 
 /**
@@ -972,6 +973,18 @@ describe('the drive loop', () => {
 		);
 		expect(out.state).toBe('capped');
 		expect(out.trips.length).toBe(PARK_MAX_TRIPS);
+		expect(tripSummary(out.trips)).toBe(`${out.trips[0]!.op}/fgets x${PARK_MAX_TRIPS}`);
+	});
+
+	it('names the calls that took the trips, most frequent first', () => {
+		const trips = [
+			...Array.from({ length: 3 }, () => ({ fn: 'curl_exec', op: 'fetch' as const })),
+			{ fn: 'usleep', op: 'sleep' as const },
+			...Array.from({ length: 2 }, () => ({ fn: 'fgets', op: 'line' as const }))
+		];
+		expect(tripSummary(trips)).toBe('fetch/curl_exec x3, line/fgets x2, sleep/usleep x1');
+		expect(tripSummary(trips, 1)).toBe('fetch/curl_exec x3');
+		expect(tripSummary([])).toBe('');
 	});
 
 	/** a parked chain that reports no pending call is a broken extension, not an empty answer */

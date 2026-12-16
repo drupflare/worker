@@ -265,7 +265,12 @@ async function certify(args: string[]): Promise<number> {
 	const repo = corpus.repos.find((r) => r.id === fixture);
 	if (!repo) throw new Error(`no fixture ${fixture} in config/corpus.yml`);
 	const listed = rowsFor(corpus.rows, repo);
-	const sha = flag(args, 'sha') ?? (await resolveHeads([repo]))[fixture]!.head;
+	// the stock pack has no upstream to resolve; its sha is this tree's commit
+	const sha =
+		flag(args, 'sha') ??
+		(repo.install === 'pack'
+			? (gitShortSha(ROOT) ?? 'unversioned')
+			: (await resolveHeads([repo]))[fixture]!.head);
 	process.env[shaEnv(fixture)] = sha;
 	const anachron = args.includes('--anachron');
 	// a paid worker can raise the per-request CPU ceiling past the 30 s default, up to 300,000 ms

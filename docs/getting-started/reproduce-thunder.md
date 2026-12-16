@@ -59,3 +59,22 @@ CORPUS_PLAN=paid bun scripts/e2e/corpus/lane.ts --repo=thunder --keep
 ```
 
 It needs Docker running and the drangler repository cloned beside the worker (`git clone https://github.com/drupflare/drangler ~/drupflare/drangler`). The dev server it starts is at `http://localhost:8840`. Thunder's native build lands in `native/thunder`, the scored row is written to `docs/architecture/compatibility.md` and `docs/compatibility.json`, and `--keep` leaves the site's state under `/tmp/cfw-corpus-thunder-*` so you can start it again and look around.
+
+## Run the Stock Pack
+
+The `stock` fixture deploys the shipped pack with no upload and claims it the way a first visitor does. Its claim is scored on the `baked claim` row, and its container build on `container build`. The claim's wall is in the row note, and each phase is printed as a `[lane-phase]` line on stderr.
+
+The deployed run writes beside the local record of the same fixture, so run the local lane once first:
+
+```sh
+cd ~/drupflare/worker
+bun scripts/e2e/corpus/lane.ts --repo=stock
+```
+
+Then deploy and drive it on a Cloudflare account:
+
+```sh
+bun scripts/e2e/certify.ts --fixture=stock --plan=free --out=<dir>
+```
+
+`stock` is not in `config/corpus-certify.yml`, so the schedule does not run it. Its three exempt rows are `outbound http`, `update` and `module workflow`, which need a module or a profile the stock pack does not carry.

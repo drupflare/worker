@@ -25,6 +25,8 @@ import {
 	answerRecord,
 	attributeDrops,
 	awaitRebuild,
+	bakedClaimCell,
+	bakedContainerCell,
 	blastRadius,
 	busyBackoffMs,
 	cfwHeaders,
@@ -92,12 +94,14 @@ import {
 	parseDevLog,
 	parseRows,
 	patchNote,
+	phaseLine,
 	phaseMarks,
 	phpErrors,
 	pickSensors,
 	pickStats,
 	planFields,
 	planRows,
+	prepareOutcome,
 	projectEnv,
 	readableNote,
 	readLaneSession,
@@ -142,11 +146,13 @@ import {
 	writeLaneSession,
 	type AnachronOverride,
 	type Answer,
+	type BakedRow,
 	type ChunkBounds,
 	type ChunkSignals,
 	type Compatibility,
 	type Corpus,
 	type DeployedRun,
+	type PrepareAnswer,
 	type RepoResult,
 	type RowState,
 	type ServerError,
@@ -819,10 +825,13 @@ describe('config/corpus.yml', () => {
 
 	it('pins every repository to a full commit and a known install path', () => {
 		for (const repo of file.repos) {
-			expect(repo.sha, repo.id).toMatch(/^[0-9a-f]{40}$/);
-			expect(['modify', 'project', 'profile', 'd7-docker', 'none'], repo.id).toContain(
-				repo.install
-			);
+			// the stock pack has no upstream commit; its sha is set per run from this tree
+			if (repo.install === 'pack') expect(repo.sha, repo.id).toBe('pack');
+			else expect(repo.sha, repo.id).toMatch(/^[0-9a-f]{40}$/);
+			expect(
+				['modify', 'project', 'profile', 'd7-docker', 'none', 'pack'],
+				repo.id
+			).toContain(repo.install);
 			expect(Array.isArray(repo.needs), repo.id).toBe(true);
 		}
 		expect(new Set(file.repos.map((r) => r.id)).size).toBe(file.repos.length);
@@ -834,6 +843,127 @@ describe('config/corpus.yml', () => {
 		)) {
 			expect(repo.modules?.length ?? 0, repo.id).toBeGreaterThan(0);
 		}
+	});
+});
+
+describe('the stock pack fixture', () => {
+	const file = parse(readFileSync(resolve(process.cwd(), 'config/corpus.yml'), 'utf8')) as Corpus;
+	const stock = file.repos.find((r) => r.id === 'stock')!;
+	const listed = rowsFor(file.rows, stock);
+	const answer = (
+		phase: 'warm' | 'consistency',
+		status: number,
+		body: unknown,
+		ms = 10
+	): PrepareAnswer => ({ phase, status, body, ms });
+	const skipped = {
+		warm: answer('warm', 200, { ok: true, skipped: 'pack module set' }, 40),
+		consistency: answer('consistency', 200, { ok: true, skipped: 'pack module set' }, 12)
+	};
+	const claim = {
+		claimStatus: 200,
+		claimMs: 1800,
+		holds: 0,
+		enabled: '1004:d7f89195',
+		variants: ['1004:d7f89195', '1029:13ccbb83']
+	};
+	const baked: BakedRow[] = [{ cid: '/drupal/sites/default/services.yml:x', bytes: 558768 }];
+	const container = {
+		enabled: '1029:13ccbb83',
+		expected: baked,
+		rows: baked,
+		jobsOpened: 0,
+		frontStatus: 200
+	};
+
+	it('is registered as a pack that adds the baked claim row and exempts three rows', () => {
+		expect(stock.install).toBe('pack');
+		expect(admitsDrupal11(stock.core)).toBe(true);
+		expect(stock.rows).toEqual(['baked claim']);
+		expect(listed).toContain('baked claim');
+		expect(listed).toContain('container build');
+		for (const row of ['outbound http', 'update', 'module workflow'])
+			expect(listed).not.toContain(row);
+		expect(listed).toHaveLength(file.rows.length - 3 + 1);
+	});
+
+	it('leaves the other fixtures on the corpus list', () => {
+		expect(rowsFor(file.rows, {})).toEqual(file.rows);
+	});
+
+	it('reads a prepare as skipped, ran or refused', () => {
+		expect(prepareOutcome(skipped.warm)).toBe('skipped');
+		expect(prepareOutcome(answer('warm', 200, { ok: true, complete: true }))).toBe('ran');
+		expect(prepareOutcome(answer('consistency', 503, { ok: false, error: 'migrating' }))).toBe(
+			'refused'
+		);
+		expect(prepareOutcome(answer('warm', 200, 'not json'))).toBe('refused');
+	});
+
+	it('scores the baked claim inline when both prepares skip and the claim takes one call', () => {
+		const cell = bakedClaimCell({ ...claim, phases: [skipped.warm, skipped.consistency] });
+		expect(cell.state).toBe('inline');
+		expect(cell.note).toContain('warm skipped in 40 ms');
+		expect(cell.note).toContain('claim answered 200 in 1800 ms after 0 hold(s)');
+	});
+
+	it('scores the baked claim degraded and names both fingerprints when a prepare ran', () => {
+		const ran = [
+			answer('warm', 200, { ok: true }, 9000),
+			answer('consistency', 200, { ok: true })
+		];
+		const cell = bakedClaimCell({ ...claim, enabled: '1500:aaaaaaaa', phases: ran });
+		expect(cell.state).toBe('degraded');
+		expect(cell.note).toContain(
+			'1500:aaaaaaaa matched no baked variant (1004:d7f89195, 1029:13ccbb83)'
+		);
+	});
+
+	it('scores the baked claim unsupported when a prepare is refused or the claim held', () => {
+		const refused = [
+			answer('warm', 503, { ok: false, error: 'rebuilding' }),
+			skipped.consistency
+		];
+		const cell = bakedClaimCell({ ...claim, phases: refused });
+		expect(cell.state).toBe('unsupported');
+		expect(cell.note).toContain('warm refused (503 rebuilding) in 10 ms');
+		expect(
+			bakedClaimCell({ ...claim, holds: 2, phases: [skipped.warm, skipped.consistency] })
+				.state
+		).toBe('unsupported');
+		expect(
+			bakedClaimCell({
+				...claim,
+				claimStatus: 500,
+				phases: [skipped.warm, skipped.consistency]
+			}).state
+		).toBe('unsupported');
+	});
+
+	it('scores the container build inline when the baked row is in place and no job opened', () => {
+		const cell = bakedContainerCell(container);
+		expect(cell.state).toBe('inline');
+		expect(cell.note).toContain('558768 bytes');
+	});
+
+	it('scores the container build degraded on a rebuild job or a rebuilt row', () => {
+		expect(bakedContainerCell({ ...container, jobsOpened: 1 }).state).toBe('degraded');
+		const rebuilt = bakedContainerCell({
+			...container,
+			rows: [{ cid: baked[0]!.cid, bytes: 561000 }]
+		});
+		expect(rebuilt.state).toBe('degraded');
+		expect(rebuilt.note).toContain('not the baked variant');
+	});
+
+	it('scores the container build unsupported with no variant, an empty row or a dead front page', () => {
+		expect(bakedContainerCell({ ...container, expected: [] }).state).toBe('unsupported');
+		expect(bakedContainerCell({ ...container, rows: [] }).state).toBe('unsupported');
+		expect(bakedContainerCell({ ...container, frontStatus: 503 }).state).toBe('unsupported');
+	});
+
+	it('prints each phase mark as one JSON line', () => {
+		expect(phaseLine('claim-warm', 40)).toBe('[lane-phase] {"phase":"claim-warm","ms":40}');
 	});
 });
 
@@ -2631,7 +2761,7 @@ describe('who refused a request that answered 5xx', () => {
 			async () => {}
 		);
 		expect(waited).toBe(0);
-		expect(paths).toEqual(['/serve-stats']);
+		expect(paths).toEqual(['/rebuild-state', '/serve-stats']);
 	});
 
 	it('keeps waiting while serve-stats reports an open rebuild job on a 200 login page', async () => {
@@ -2647,6 +2777,42 @@ describe('who refused a request that answered 5xx', () => {
 			async () => {}
 		);
 		expect(waited).toBe(2);
+	});
+
+	it('polls the narrow route alone while it answers, and never the full stats', async () => {
+		const jobs = [{ kind: 'rebuild_container' }, null];
+		const paths: string[] = [];
+		const waited = await awaitRebuild(
+			{
+				owned: async (path: string) => {
+					paths.push(path);
+					return { status: 200, json: { rebuild: { job: jobs.shift() } } } as never;
+				}
+			},
+			60_000,
+			async () => {}
+		);
+		expect(waited).toBe(1);
+		expect(paths).toEqual(['/rebuild-state', '/rebuild-state']);
+	});
+
+	it('moves to the full stats read when an older deploy has no narrow route', async () => {
+		const jobs = [{ kind: 'rebuild_container' }, null];
+		const paths: string[] = [];
+		const waited = await awaitRebuild(
+			{
+				owned: async (path: string) => {
+					paths.push(path);
+					return path === '/rebuild-state'
+						? ({ status: 404, json: { error: 'not found' } } as never)
+						: ({ status: 200, json: { rebuild: { job: jobs.shift() } } } as never);
+				}
+			},
+			60_000,
+			async () => {}
+		);
+		expect(waited).toBe(1);
+		expect(paths).toEqual(['/rebuild-state', '/serve-stats', '/serve-stats']);
 	});
 
 	it('says no header is readable when the answer is the platform reset page', () => {
@@ -2737,6 +2903,8 @@ describe('the memory readings kept around a failing row', () => {
 		const site = {
 			owned: async (path: string) => {
 				if (path === '/user/login') return { status: 200, json: {} };
+				if (path === '/rebuild-state')
+					return { status: 200, json: { rebuild: { job: null } } };
 				if (path === '/serve-stats')
 					return { status: 200, json: { rebuild: { job: null } } };
 				return enables.shift()!;

@@ -147,13 +147,17 @@ export const HISTORY_PER_FIXTURE = 30;
 const PASSING = new Set(['inline', 'parked', 'degraded']);
 const DAY_MS = 86_400_000;
 
-/** the rows a fixture is judged on: the corpus list minus the rows its `not_verifiable` exempts */
+/**
+ * the rows a fixture is judged on: the corpus list plus the rows the fixture adds, minus the rows its
+ * `not_verifiable` exempts
+ */
 export function rowsFor(
 	rows: readonly string[],
-	repo: { not_verifiable?: Record<string, string> }
+	repo: { not_verifiable?: Record<string, string>; rows?: readonly string[] }
 ): string[] {
 	const exempt = repo.not_verifiable ?? {};
-	return rows.filter((row) => !Object.hasOwn(exempt, row));
+	const listed = [...new Set([...rows, ...(repo.rows ?? [])])];
+	return listed.filter((row) => !Object.hasOwn(exempt, row));
 }
 
 /** throws when a fixture exempts a row the corpus does not list, an empty reason, or every row */

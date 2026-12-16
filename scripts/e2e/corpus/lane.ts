@@ -67,6 +67,11 @@ import {
 } from '../../../src/ops/composer/lock-install';
 import { shippedLock } from '../../../src/ops/composer/lock-map';
 import { repositoryValue, type Repository } from '../../../src/ops/composer/repositories';
+import {
+	base64Bytes,
+	extensionFingerprint,
+	type PackedContainer
+} from '../../../src/ops/packed-container';
 import { startDevServer, type DevServer } from '../../dev-server';
 import { deliverAnachron, gitShortSha, stageModule, type StagedModule } from '../anachron-deliver';
 import { checkNotVerifiable, rowsFor } from '../certification';
@@ -104,7 +109,8 @@ export type RepoEntry = {
 	sha: string;
 	shape: string;
 	core: string;
-	install: 'modify' | 'project' | 'profile' | 'd7-docker' | 'none';
+	/** `pack` is the shipped stock pack, deployed as is with no upload: nothing is cloned or installed */
+	install: 'modify' | 'project' | 'profile' | 'd7-docker' | 'none' | 'pack';
 	/** the directory of the project inside the repository, when it is not the top */
 	root?: string;
 	modules?: string[];
@@ -138,6 +144,8 @@ export type RepoEntry = {
 	notes?: Record<string, string>;
 	/** rows the fixture cannot verify, with the reason; each leaves this fixture's list */
 	not_verifiable?: Record<string, string>;
+	/** rows only this fixture is judged on, beyond the corpus list */
+	rows?: string[];
 };
 
 export type Corpus = { rows: string[]; repos: RepoEntry[] };
@@ -2080,6 +2088,106 @@ function trace(method: string, path: string, res: Response, body: string) {
 	return { res, body };
 }
 
+/** one prepare call the claim makes before `/firstrun` itself, as the object answered it */
+export type PrepareAnswer = {
+	phase: 'warm' | 'consistency';
+	status: number;
+	body: unknown;
+	ms: number;
+};
+
+/** a `cache_container` row by its cid and its size in bytes */
+export type BakedRow = { cid: string; bytes: number };
+
+/** the `error` a refused answer carries, or the answer's text when it has none */
+function answerError(body: unknown): string {
+	const error = (body as { error?: unknown } | null)?.error;
+	return typeof error === 'string' ? error : String(body).slice(0, 80);
+}
+
+/** `skipped` when the object found a baked variant for the module set, `ran` when the phase did the work */
+export function prepareOutcome(answer: PrepareAnswer): 'skipped' | 'ran' | 'refused' {
+	const body = (answer.body ?? {}) as Record<string, unknown>;
+	if (body['skipped'] === 'pack module set') return 'skipped';
+	return answer.status === 200 && body['ok'] === true ? 'ran' : 'refused';
+}
+
+/**
+ * The `baked claim` row. Inline when both prepares skipped and the claim answered 200 in its one call;
+ * degraded when a prepare ran, which only happens when the enabled set matches no baked variant.
+ */
+export function bakedClaimCell(input: {
+	phases: PrepareAnswer[];
+	claimStatus: number;
+	claimMs: number;
+	holds: number;
+	enabled: string;
+	variants: string[];
+}): { state: RowState; note: string } {
+	const detail = [
+		...input.phases.map((p) => {
+			const outcome = prepareOutcome(p);
+			const reason = outcome === 'refused' ? ` (${p.status} ${answerError(p.body)})` : '';
+			return `${p.phase} ${outcome}${reason} in ${p.ms} ms`;
+		}),
+		`claim answered ${input.claimStatus} in ${input.claimMs} ms after ${input.holds} hold(s)`
+	].join('; ');
+	const outcomes = input.phases.map(prepareOutcome);
+	const shape = input.phases.length === 2 && input.claimStatus === 200 && input.holds === 0;
+	if (shape && outcomes.every((o) => o === 'skipped'))
+		return {
+			state: 'inline',
+			note: `both prepare phases skipped on the baked module set ${input.enabled}; ${detail}`
+		};
+	if (shape && outcomes.every((o) => o !== 'refused'))
+		return {
+			state: 'degraded',
+			note: `the enabled set fingerprint ${input.enabled || 'unread'} matched no baked variant (${input.variants.join(', ') || 'none'}), so a prepare phase ran; ${detail}`
+		};
+	return { state: 'unsupported', note: `the claim did not finish in one invocation: ${detail}` };
+}
+
+/**
+ * The `container build` row for a stock deploy. Inline when the variant for the enabled set is the row
+ * in place and no rebuild job opened; degraded when a row is in place but it is a rebuilt one.
+ */
+export function bakedContainerCell(input: {
+	enabled: string;
+	expected: BakedRow[];
+	rows: BakedRow[];
+	jobsOpened: number;
+	frontStatus: number;
+}): { state: RowState; note: string } {
+	if (input.frontStatus !== 200)
+		return { state: 'unsupported', note: `the front page answered ${input.frontStatus}` };
+	if (input.expected.length === 0)
+		return {
+			state: 'unsupported',
+			note: `no baked variant matches the enabled set ${input.enabled || 'unread'}`
+		};
+	if (input.rows.length === 0)
+		return { state: 'unsupported', note: 'cache_container is empty after the claim' };
+	const baked = input.expected.every((e) =>
+		input.rows.some((r) => r.cid === e.cid && r.bytes === e.bytes)
+	);
+	const sized = input.expected.map((e) => `${e.bytes} bytes`).join(', ');
+	if (baked && input.jobsOpened === 0)
+		return {
+			state: 'inline',
+			note: `the baked row (${sized}) is in place and no rebuild job opened`
+		};
+	const seen = input.rows.map((r) => `${r.cid} ${r.bytes} bytes`).join(', ');
+	return {
+		state: 'degraded',
+		note: `${baked ? 'the baked row is in place' : `the row in place is not the baked variant (${seen})`}; ${input.jobsOpened} rebuild job sample(s) were open`
+	};
+}
+
+/** one `[lane-phase]` line: a phase name and its wall in milliseconds, for a run's report */
+export function phaseLine(phase: string, ms: number): string {
+	return `[lane-phase] ${JSON.stringify({ phase, ms })}`;
+}
+
 /** the directory holding `<module>.info.yml`, searched breadth-first under the clone */
 export function moduleDir(root: string, module: string): string | null {
 	const queue = [root];
@@ -3228,20 +3336,31 @@ export const enableSteps: EnableStep[] = [];
 
 /**
  * Waits while a rebuild job is open, which refuses /enable with a 409 and holds routes at 503.
- * Reads /serve-stats only: an owner page such as /user/login also answers 503 while an enable's
- * own continuation is open, and only the lane's next /enable poll closes that, so waiting on it
- * would never end. A rebuild job clears itself through alarms. Gives up quietly after `maxMs`.
+ * Reads the job only: /rebuild-state first, and /serve-stats on a deploy that has no such route.
+ * An owner page such as /user/login also answers 503 while an enable's own continuation is open,
+ * and only the lane's next /enable poll closes that, so waiting on it would never end. A rebuild
+ * job clears itself through alarms. Gives up quietly after `maxMs`.
  */
 export async function awaitRebuild(
 	site: Pick<Local, 'owned'>,
 	maxMs = 20 * 60_000,
 	sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms))
 ): Promise<number> {
+	type StatsReply = { rebuild?: { job?: unknown } };
 	const until = Date.now() + maxMs;
 	let waited = 0;
+	let narrow = true;
 	while (Date.now() < until) {
-		const stats = (await site.owned('/serve-stats')).json as { rebuild?: { job?: unknown } };
-		if (stats?.rebuild?.job == null) break;
+		let job: unknown;
+		if (narrow) {
+			// an older deploy answers a page or a 404 here, which carries no rebuild field
+			const reply = (await site.owned('/rebuild-state')).json as StatsReply | undefined;
+			narrow = reply?.rebuild !== undefined;
+			job = reply?.rebuild?.job;
+		}
+		if (!narrow)
+			job = ((await site.owned('/serve-stats')).json as StatsReply | undefined)?.rebuild?.job;
+		if (job == null) break;
 		waited++;
 		await sleep(5_000);
 	}
@@ -4805,6 +4924,61 @@ export function nativeLibraries(out: string): string | null {
 
 // #endregion
 
+/**
+ * The two prepare calls a first visitor's claim makes. `force=1` keeps the front worker from making
+ * them again, so the answers come back here; the claim itself is sent after.
+ */
+async function prepareDirect(origin: string): Promise<PrepareAnswer[]> {
+	const answers: PrepareAnswer[] = [];
+	for (const phase of ['warm', 'consistency'] as const) {
+		const start = Date.now();
+		const res = await fetch(new URL(`/firstrun?force=1&phase=${phase}`, origin), {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: '{}'
+		});
+		const text = await res.text();
+		const ms = Date.now() - start;
+		let body: unknown = text;
+		try {
+			body = JSON.parse(text);
+		} catch {
+			// the answer stays as text; prepareOutcome reads it as refused
+		}
+		answers.push({ phase, status: res.status, body, ms });
+		console.error(phaseLine(`claim-${phase}`, ms));
+	}
+	return answers;
+}
+
+/** the rebuild job the site holds, or null when none is open */
+async function rebuildJobOf(site: Local): Promise<unknown> {
+	const reply = (await site.owned('/rebuild-state')).json as { rebuild?: { job?: unknown } };
+	return reply.rebuild?.job ?? null;
+}
+
+/** the enabled-set fingerprint, read from `core.extension` the way the object reads it */
+async function enabledFingerprint(site: Local): Promise<string> {
+	const q =
+		"SELECT CAST(data AS TEXT) AS d FROM config WHERE name = 'core.extension' AND collection = ''";
+	const ext = await site.owned(`/sql?q=${encodeURIComponent(q)}`);
+	const text = String((ext.json['rows'] as { d?: string }[] | undefined)?.[0]?.d ?? '');
+	return extensionFingerprint(text);
+}
+
+/** the `cache_container` rows in place, by cid and byte size */
+async function bakedRowsOf(site: Local): Promise<BakedRow[]> {
+	const q = 'SELECT cid, length(data) AS bytes FROM cache_container';
+	const got = await site.owned(`/sql?q=${encodeURIComponent(q)}`);
+	const rows = (got.json['rows'] as { cid: string; bytes: number }[] | undefined) ?? [];
+	return rows.map((r) => ({ cid: r.cid, bytes: Number(r.bytes) }));
+}
+
+/** the baked `container.json` variants of the shipped pack, by module-set fingerprint */
+function packedVariants(root: string): PackedContainer {
+	return JSON.parse(readFileSync(join(root, 'assets', 'drupal-sql', 'container.json'), 'utf8'));
+}
+
 async function driveRepo(
 	repo: RepoEntry,
 	corpus: Corpus,
@@ -4829,7 +5003,9 @@ async function driveRepo(
 		rows[row] = text ? { state, note: text } : { state };
 	};
 	const dir = d7Tree ?? join(workRoot, repo.id);
-	if (d7Tree === undefined) clone(repo, dir);
+	// the stock pack is deployed as shipped: no clone, no upload, and its admin password is minted
+	const stock = repo.install === 'pack';
+	if (d7Tree === undefined && !stock) clone(repo, dir);
 	const remote = deployedOrigin(process.argv, process.env);
 	const boot = (stateDir?: string) =>
 		startDevServer({
@@ -4880,6 +5056,8 @@ async function driveRepo(
 		let delivered: Awaited<ReturnType<typeof deliverProject>> | null = null;
 		let modular: Awaited<ReturnType<typeof deliverModules>> | null = null;
 		let loginNeeded = true;
+		let stockJobs = 0;
+		let rowsFrom = 0;
 		if (resumeStateDir === undefined) {
 			if (anachron !== undefined) {
 				const sent = await deliverAnachron(dev.origin, 'pw-diagnostics', anachron);
@@ -4939,6 +5117,9 @@ async function driveRepo(
 			pass = `corpus-${crypto.randomUUID()}`;
 			// a large migrated database is still replaying after the polls above, and the claim answers
 			// 503 until it is done; an empty token was then passed on silently and every upload refused
+			const phases = stock ? await prepareDirect(dev.origin) : [];
+			const enabledBefore = stock ? await enabledFingerprint(new Local(dev.origin, '')) : '';
+			let claimMs = 0;
 			let claimStatus = 0;
 			let claimText = '';
 			let tally: ClaimTally = { holds: 0, lost: 0, restarts: 0 };
@@ -4958,13 +5139,15 @@ async function driveRepo(
 								headers: { 'content-type': 'application/json' },
 								body: JSON.stringify({
 									adminName: 'admin',
-									adminPass: pass,
+									// a stock claim leaves the password to the object, which the lane reads from the answer
+									adminPass: stock ? undefined : pass,
 									siteName: `corpus ${repo.id}`
 								})
 							})
 					);
 					claimStatus = claim.status;
 					claimText = await claim.text();
+					claimMs = Date.now() - claimStart;
 					answer = { status: claimStatus, text: claimText };
 					console.log(`  claim answered ${claimStatus} in ${Date.now() - claimStart} ms`);
 				} catch (error) {
@@ -4985,13 +5168,30 @@ async function driveRepo(
 				await new Promise((r) => setTimeout(r, step.action === 'hold' ? 2000 : 1000));
 			}
 			owner = await claimOwner(dev.origin, claimStatus, claimText, pass);
-			if (owner === '') writeFileSync(join(tmpdir(), `cfw-claim-${repo.id}.json`), claimText);
+			if (owner === '' && !stock)
+				writeFileSync(join(tmpdir(), `cfw-claim-${repo.id}.json`), claimText);
 			if (owner === '')
 				throw new Error(
-					`/firstrun answered ${claimStatus} with no owner token: ${claimText.slice(0, 3000)}`
+					`/firstrun answered ${claimStatus} with no owner token: ${stock ? 'body withheld, it carries a password' : claimText.slice(0, 3000)}`
 				);
 			site = new Local(dev.origin, owner);
 			site.onLost = revive;
+			if (stock) {
+				pass = (JSON.parse(claimText) as { adminPass?: string }).adminPass ?? pass;
+				const packed = packedVariants(workerRoot);
+				const cell = bakedClaimCell({
+					phases,
+					claimStatus,
+					claimMs,
+					holds: tally.holds,
+					enabled: enabledBefore,
+					variants: packed.variants.map((v) => v.modules)
+				});
+				set('baked claim', cell.state, cell.note);
+				console.error(phaseLine('claim', claimMs));
+				stockJobs = (await rebuildJobOf(site)) === null ? 0 : 1;
+				rowsFrom = Date.now();
+			}
 
 			setSensorStep('install');
 			delivered = migratedPlanned
@@ -5081,6 +5281,12 @@ async function driveRepo(
 						`${failures.join('; ')}; ${enabled.length} of ${modules.length} modules enabled${libraryText}`
 					);
 				set('container build', 'inline', 'the container was rebuilt by the enable');
+			} else if (stock) {
+				set(
+					'install',
+					'inline',
+					'claimed by /firstrun with an admin password the object minted; the password is not recorded'
+				);
 			} else {
 				set('install', 'inline');
 			}
@@ -5141,6 +5347,21 @@ async function driveRepo(
 				'the container was rebuilt by the enables and the site then rendered',
 				'the enables ran and the first render'
 			);
+			set('container build', cell.state, cell.note);
+		} else if (stock) {
+			const enabled = await enabledFingerprint(site);
+			const packed = packedVariants(workerRoot);
+			const expected = (packed.variants.find((v) => v.modules === enabled)?.rows ?? []).map(
+				(r) => ({ cid: r.cid, bytes: base64Bytes(r.data).length })
+			);
+			stockJobs += (await rebuildJobOf(site)) === null ? 0 : 1;
+			const cell = bakedContainerCell({
+				enabled,
+				expected,
+				rows: await bakedRowsOf(site),
+				jobsOpened: stockJobs,
+				frontStatus: front
+			});
 			set('container build', cell.state, cell.note);
 		}
 
@@ -5361,6 +5582,7 @@ async function driveRepo(
 				JSON.stringify(await readSiteDigest(site))
 			);
 		await captureStats(site, statsDir, 'end');
+		if (stock) console.error(phaseLine('rows', Date.now() - rowsFrom));
 		return rows;
 	} catch (e) {
 		// the dev server's log is deleted with it, and it is the only account of a crash

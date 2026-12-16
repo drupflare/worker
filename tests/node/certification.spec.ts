@@ -393,6 +393,16 @@ describe('a row a fixture cannot verify', () => {
 	});
 });
 
+describe('a fixture that adds rows of its own', () => {
+	it('is judged on the corpus list plus its own rows, minus its exemptions', () => {
+		const got = rowsFor(['install', 'update', 'file rw'], {
+			rows: ['baked claim', 'file rw'],
+			not_verifiable: { update: 'no update to run' }
+		});
+		expect(got).toEqual(['install', 'file rw', 'baked claim']);
+	});
+});
+
 describe('the certify driver helpers', () => {
 	it('names the throwaway so teardown accepts it and the name stays short', () => {
 		expect(certName('simple_oauth_21')).toBe('cfw-e2e-cert-simple-oauth-21');

@@ -387,3 +387,16 @@ repos:
     database: pgsql
     assessment: needs-runtime
     needs: [project-delivery, openssl, http-client]
+  - id: stock
+    repo: pack
+    sha: pack
+    shape: pack
+    core: '11'
+    install: pack
+    assessment: runs
+    needs: []
+    rows: [baked claim]
+    not_verifiable:
+      outbound http: the stock pack enables no module that makes an outbound call, so the parked path has nothing to drive
+      update: the stock pack has no installed release to update from, so there is no update to run
+      module workflow: the stock pack enables no module, so there is no module workflow to score

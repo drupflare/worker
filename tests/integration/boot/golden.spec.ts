@@ -6,8 +6,13 @@ import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
  * What a booted site holds at the two paths boot writes, against bytes captured from the code
  * before the Drupal half of the boot moved to `src/drupal/`.
  *
- * The salt is random per site, so its value is masked and its line is still compared.
+ * The salt and the config sync directory are random per site, so their values are masked and their
+ * lines are still compared.
  */
+
+/** the sync directory name carries 55 random bytes */
+const maskConfigDir = (settings: string): string =>
+	settings.replace(/\/files\/config_[A-Za-z0-9_-]+\/sync/, '/files/config_<random>/sync');
 
 const LIVE = (
 	golden as unknown as { live?: Record<string, { settings: string; services: string }> }
@@ -50,7 +55,7 @@ describe('the files a boot writes', () => {
 				console.log(`GOLDEN ${name} ${JSON.stringify(got)}`);
 				return;
 			}
-			expect(got.settings).toBe(LIVE[name]!.settings);
+			expect(maskConfigDir(got.settings)).toBe(maskConfigDir(LIVE[name]!.settings));
 			expect(got.services).toBe(LIVE[name]!.services);
 		}, 900_000);
 	}

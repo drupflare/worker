@@ -18,7 +18,7 @@ import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
  */
 
 const sources = import.meta.glob(
-	['../../../drupflare/src/Wp/Bridge.php', '../../.siblings/drupflare/src/Wp/Bridge.php'],
+	['../../../../drupflare/src/Wp/Bridge.php', '../../../.siblings/drupflare/src/Wp/Bridge.php'],
 	{ query: '?raw', import: 'default', eager: true }
 );
 const BRIDGE_PHP = Object.values(sources)[0] as string | undefined;

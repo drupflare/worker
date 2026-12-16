@@ -66,18 +66,20 @@ describe('the outbound drain', () => {
 
 	it('was found in the source at all, or the rest asserts nothing', () => {
 		expect(drain).toBeTruthy();
-		expect(drain).toContain('i += 6');
+		expect(drain).toContain('width: 6');
 	});
 
-	it('does not start a fetch in the preparation loop', () => {
-		// THE COMMENT WAS TRUE AND THE CODE WAS NOT. `run: this.performOutbound(...)` sat in the
-		// first loop, so all 25 opened at once and the chunked loop below chunked only the AWAITS,
-		// while its own comment said the batch "is chunked rather than opened all at once"
-		const prepare = drain.slice(0, drain.indexOf('i += 6'));
+	it('starts a fetch only inside the outbox run, which caps how many open at once', () => {
+		// THE COMMENT WAS TRUE AND THE CODE WAS NOT. `run: this.performOutbound(...)` sat in a
+		// preparation loop, so all 25 opened at once and the chunked loop chunked only the AWAITS
+		const outbox = drain.indexOf('openOutbox(');
+		expect(outbox).toBeGreaterThan(-1);
+		const before = drain.slice(0, outbox);
 		expect(
-			/(?:this|site)\.performOutbound\(/.test(prepare),
-			'a fetch is started in the preparation loop again, so the whole queue opens at once'
+			/(?:this|site)\.performOutbound\(/.test(before),
+			'a fetch is started outside the outbox run again, so the whole queue opens at once'
 		).toBe(false);
+		expect(drain.indexOf('performOutbound(')).toBeGreaterThan(outbox);
 	});
 
 	it('caps a response body instead of buffering whatever arrives', () => {

@@ -81,6 +81,10 @@ export const EFFECT_CAPABILITIES = [
 export interface EffectBase {
 	boots: number;
 	counts: Record<string, number>;
+	/** effects the tallies of earlier boots counted since the request began; see {@link foldEffects} */
+	carry?: Record<string, number>;
+	/** set by a fold: the one boot that follows starts a tally from zero, and the carry covers the rest */
+	folded?: boolean;
 }
 
 /** what the ledger reads off the object */
@@ -109,11 +113,43 @@ export function effectsSince(
 	host: EffectHost,
 	base: EffectBase | undefined
 ): 'none' | 'some' | 'unknown' {
-	if (base === undefined || !host.crossings) return 'unknown';
-	if ((host.bootCount ?? 0) !== base.boots) return 'unknown';
+	const totals = effectTotals(host, base);
+	if (totals === undefined) return 'unknown';
 	if ((host.parkSockets?.size ?? 0) > 0) return 'some';
+	return EFFECT_CAPABILITIES.some((name) => totals[name]! > 0) ? 'some' : 'none';
+}
+
+/** effect calls per capability since the base, or undefined when the ledger cannot tell */
+function effectTotals(
+	host: EffectHost,
+	base: EffectBase | undefined
+): Record<string, number> | undefined {
+	if (base === undefined || !host.crossings) return undefined;
+	const boots = host.bootCount ?? 0;
+	let from = base.counts;
+	// a fold took the tally's count into the carry, so the boot after it is counted from zero
+	if (base.folded === true && boots === base.boots + 1) from = {};
+	else if (boots !== base.boots) return undefined;
 	const now = effectCounts(host.crossings);
-	return EFFECT_CAPABILITIES.some((name) => now[name]! > (base.counts[name] ?? 0))
-		? 'some'
-		: 'none';
+	return Object.fromEntries(
+		EFFECT_CAPABILITIES.map((name) => [
+			name,
+			(base.carry?.[name] ?? 0) + Math.max(0, now[name]! - (from[name] ?? 0))
+		])
+	);
+}
+
+/**
+ * Takes the interpreter's effect count into the base, so one boot after it does not make the
+ * ledger unknown. A paged run that is cut into slices boots once per slice and each boot starts a
+ * new tally; call this after a slice ends and before the next one boots. A ledger that is already
+ * unknown stays so.
+ */
+export function foldEffects(host: EffectHost, base: EffectBase | undefined): void {
+	const totals = effectTotals(host, base);
+	if (base === undefined || totals === undefined || !host.crossings) return;
+	base.carry = totals;
+	base.counts = effectCounts(host.crossings);
+	base.boots = host.bootCount ?? 0;
+	base.folded = true;
 }

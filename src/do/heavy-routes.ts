@@ -11,10 +11,12 @@ import {
 } from './continuation';
 import { type ElasticConfig, rerunPagedAfterRefusal } from './elastic';
 import { GrowthRefused } from './growth/cap';
+import { foldEffects } from './growth/retry';
 import { loadedWeightsOf, plannerOn, routeClassOf } from './growth/weights';
 import { keelTrace } from './keel-trace';
 import { retireCheckpoints } from './retire';
 import { noProgressSlices, stallVerdict } from './slice-budget';
+import { acquireLease, releaseLease, runAsHolder } from './slice-lease';
 import { elasticTrigger, stepBudgetMs } from './stepper';
 import type { Payload } from './types';
 
@@ -105,12 +107,36 @@ export interface InlineOptions {
  * passes the cap, and each cut awaits its own commit before the next slice starts. Nothing is
  * stored as a stepped job: a reset mid-run fails the request, as a refused run always has. The
  * checkpoint rows are retired however the run ends.
+ *
+ * The run holds the object's slice lease from its first slice to its end, as a stepped job's slice
+ * does, so a job slice, a recycle or another request's drop cannot take the interpreter in the
+ * awaits between two slices. Run 5 (arm 32) showed a render job booting between the slices of a
+ * cache clear; the next slice of the clear then exited with status 137.
  */
 export async function runSlicedInline(
 	site: SitePhpDurableObject,
 	program: string,
 	config: ElasticConfig,
 	options: InlineOptions = {}
+): Promise<Payload> {
+	const lease = acquireLease(site);
+	if (!lease) {
+		keelTrace(site, 'inline-busy', { jobOpen: site.contOpen === true });
+		throw new InlineSlicesStopped('busy');
+	}
+	try {
+		return await runAsHolder(lease, () => inlineSlices(site, program, config, options));
+	} finally {
+		const dropped = releaseLease(site, lease);
+		if (dropped !== undefined) keelTrace(site, 'php-drop-performed', { caller: dropped });
+	}
+}
+
+async function inlineSlices(
+	site: SitePhpDurableObject,
+	program: string,
+	config: ElasticConfig,
+	options: InlineOptions
 ): Promise<Payload> {
 	const continued = options.continued ?? runContinued;
 	const now = options.now ?? Date.now;
@@ -153,6 +179,8 @@ export async function runSlicedInline(
 				return await site.settleReply(parseJsonReply(sink.out));
 			}
 			cuts += 1;
+			// the next slice boots a new interpreter, and a new tally
+			foldEffects(site, site.effectBase);
 			const progressed = ran.report.faults === undefined || ran.report.faults > 0;
 			const stall = stallVerdict(
 				{ idle: cont?.idle ?? 0 },

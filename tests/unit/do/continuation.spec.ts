@@ -89,9 +89,9 @@ describe('the continuation levers', () => {
 describe('a slice that died', () => {
 	it('sizes a fresh paged budget by the paged factor, and leaves a retry alone', () => {
 		for (const frames of [64, 800, 1300]) {
-			const fresh = pagedPolls(2_200_000, false, frames);
-			expect(fresh).toBe(Math.floor(2_200_000 / pagedFactor(frames)));
-			expect(fresh).toBeLessThan(2_200_000);
+			const fresh = pagedPolls(700_000, false, frames);
+			expect(fresh).toBe(Math.floor(700_000 / pagedFactor(frames)));
+			expect(fresh).toBeLessThan(700_000);
 			expect(pagedPolls(fresh, true, frames)).toBe(fresh);
 		}
 	});

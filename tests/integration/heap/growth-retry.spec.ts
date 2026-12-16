@@ -6,6 +6,7 @@ import {
 	GROWTH_RETRY_BODY_MAX_BYTES,
 	effectBase,
 	effectsSince,
+	foldEffects,
 	growthRetryEnabled,
 	retryCap,
 	type EffectHost
@@ -81,6 +82,76 @@ describe('the effects ledger', () => {
 		// the interpreter was booted again during the request: the counts before it are gone
 		expect(effectsSince(host({}, 2), effectBase(host({}, 1)))).toBe('unknown');
 		expect(effectBase({ bootCount: 1 })).toBeUndefined();
+	});
+
+	// the second boot of a sliced run starts a new tally; a fold between the two keeps the count
+	const reboot = (h: EffectHost, counts: Record<string, number> = {}): void => {
+		h.crossings = tally(counts);
+		h.bootCount = (h.bootCount ?? 0) + 1;
+	};
+
+	it('stays none across one boot when the slice before it was folded', () => {
+		const h = host({});
+		const base = effectBase(h);
+		foldEffects(h, base);
+		reboot(h);
+		expect(effectsSince(h, base)).toBe('none');
+	});
+
+	it('carries an effect of the folded slice into the boot after it', () => {
+		const h = host({});
+		const base = effectBase(h);
+		h.crossings!.byName['cfwFetch'] = 1;
+		foldEffects(h, base);
+		reboot(h);
+		expect(effectsSince(h, base)).toBe('some');
+	});
+
+	it('counts the new tally from zero and keeps the carry through a second fold', () => {
+		const h = host({});
+		const base = effectBase(h);
+		foldEffects(h, base);
+		reboot(h, { cfwMail: 1 });
+		expect(effectsSince(h, base)).toBe('some');
+		foldEffects(h, base);
+		reboot(h);
+		expect(effectsSince(h, base)).toBe('some');
+	});
+
+	it('says unknown for a boot no fold covers, or two boots after one', () => {
+		const a = host({});
+		const unfolded = effectBase(a);
+		reboot(a);
+		expect(effectsSince(a, unfolded)).toBe('unknown');
+		const b = host({});
+		const folded = effectBase(b);
+		foldEffects(b, folded);
+		reboot(b);
+		reboot(b);
+		expect(effectsSince(b, folded)).toBe('unknown');
+	});
+
+	it('does not count a fold twice when no boot came between', () => {
+		const h = host({});
+		const base = effectBase(h);
+		h.crossings!.byName['cfwFetch'] = 1;
+		foldEffects(h, base);
+		foldEffects(h, base);
+		expect(effectsSince(h, base)).toBe('some');
+		const g = host({ cfwFetch: 0 });
+		const b = effectBase(g);
+		foldEffects(g, b);
+		foldEffects(g, b);
+		expect(effectsSince(g, b)).toBe('none');
+	});
+
+	it('leaves an unknown ledger unknown when folded', () => {
+		const h = host({}, 1);
+		const base = effectBase(h);
+		reboot(h);
+		foldEffects(h, base);
+		reboot(h);
+		expect(effectsSince(h, base)).toBe('unknown');
 	});
 });
 

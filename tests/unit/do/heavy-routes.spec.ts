@@ -33,6 +33,7 @@ const {
 	runUpdbUnit
 } = await import('../../../src/do/heavy-routes');
 const { maxSlicePolls } = await import('../../../src/do/slice-budget');
+const { effectBase, effectsSince } = await import('../../../src/do/growth/retry');
 const learn = await import('../../../src/do/heavy-routes');
 const { loadedWeightsOf } = await import('../../../src/do/growth/weights');
 
@@ -339,6 +340,92 @@ describe('runSlicedInline', () => {
 			runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never })
 		).rejects.toBeInstanceOf(InlineSlicesStopped);
 		expect(statements.some((s) => s.includes('RENAME TO'))).toBe(true);
+	});
+
+	it('holds the slice lease through every slice and releases it when the run ends', async () => {
+		const { site } = fake();
+		const held: boolean[] = [];
+		const continued = vi.fn(async (host: unknown, step: Step) => {
+			held.push((host as { sliceLease?: unknown }).sliceLease !== undefined);
+			return held.length < 3 ? cutOf(held.length) : finished(step, '{"ok":true}');
+		});
+		await runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never });
+		expect(held).toEqual([true, true, true]);
+		expect((site as { sliceLease?: unknown }).sliceLease).toBeUndefined();
+	});
+
+	it('releases the lease when a slice throws', async () => {
+		const { site } = fake();
+		const continued = vi.fn(async () => {
+			throw new Error('the interpreter exited');
+		});
+		await expect(
+			runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never })
+		).rejects.toThrow('exited');
+		expect((site as { sliceLease?: unknown }).sliceLease).toBeUndefined();
+	});
+
+	it('stops without running a slice while another invocation holds the lease', async () => {
+		const { site } = fake();
+		(site as { sliceLease?: unknown }).sliceLease = { id: 1, since: Date.now(), bound: false };
+		const continued = vi.fn(async (_host: unknown, step: Step) =>
+			finished(step, '{"ok":true}')
+		);
+		await expect(
+			runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never })
+		).rejects.toMatchObject({ reason: 'busy' });
+		expect(continued).not.toHaveBeenCalled();
+		expect((site as { sliceLease?: { id: number } }).sliceLease?.id).toBe(1);
+	});
+
+	it('keeps the effects ledger known across the boot of each slice', async () => {
+		const { site } = fake();
+		const host = site as unknown as {
+			crossings: { total: number; byName: Record<string, number> };
+			bootCount: number;
+			effectBase?: unknown;
+		};
+		const boot = (): void => {
+			host.crossings = { total: 0, byName: {} };
+			host.bootCount += 1;
+		};
+		host.bootCount = 0;
+		let slice = 0;
+		const continued = vi.fn(async (_host: unknown, step: Step) => {
+			boot();
+			slice += 1;
+			if (slice === 1) host.effectBase = effectBase(host as never);
+			if (slice === 3) throw new Error('the interpreter exited');
+			return slice < 3 ? cutOf(slice) : finished(step, '{"ok":true}');
+		});
+		await expect(
+			runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never })
+		).rejects.toThrow('exited');
+		expect(effectsSince(host as never, host.effectBase as never)).toBe('none');
+	});
+
+	it('reads some when an earlier slice made an outbound call', async () => {
+		const { site } = fake();
+		const host = site as unknown as {
+			crossings: { total: number; byName: Record<string, number> };
+			bootCount: number;
+			effectBase?: unknown;
+		};
+		host.bootCount = 0;
+		let slice = 0;
+		const continued = vi.fn(async () => {
+			host.crossings = { total: 0, byName: {} };
+			host.bootCount += 1;
+			slice += 1;
+			if (slice === 1) host.effectBase = effectBase(host as never);
+			if (slice === 1) host.crossings.byName['cfwFetch'] = 1;
+			if (slice === 3) throw new Error('the interpreter exited');
+			return cutOf(slice);
+		});
+		await expect(
+			runSlicedInline(site, PROGRAM, CONFIG, { continued: continued as never })
+		).rejects.toThrow('exited');
+		expect(effectsSince(host as never, host.effectBase as never)).toBe('some');
 	});
 });
 

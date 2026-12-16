@@ -264,6 +264,11 @@ export interface SiteEnv extends BaseSiteEnv {
 	 * The pack delivers only at provisioning, so off means pack fixes never arrive.
 	 */
 	RECONCILE?: string;
+	/**
+	 * Reconciliation step ids to leave undone, comma separated, such as `config-orphans`, which
+	 * removes config left by extensions that are not enabled. Removing an id lets the step run.
+	 */
+	RECONCILE_SKIP?: string;
 	/** `1` logs memory readings at each boot and invocation end; for diagnosing a reset */
 	MEMORY_TRACE?: string;
 	/** `1` awaits a storage sync before each reply */

@@ -1,5 +1,6 @@
 import {
 	RECONCILE_CLOCK_PHP,
+	RECONCILE_CONFIG_ORPHANS_PHP,
 	RECONCILE_CONFIG_PHP,
 	RECONCILE_DISCOVERY_PHP,
 	RECONCILE_OWNER_PHP,
@@ -87,6 +88,20 @@ export function reconcileRouterPhp(origin = ''): string {
  */
 export function reconcileToolkitPhp(origin = ''): string {
 	return phpRender(RECONCILE_TOOLKIT_PHP, {
+		FIBER_SHIM,
+		KERNEL_BOOT: kernelBoot(phpDouble(JSON.stringify(String(origin ?? ''))))
+	});
+}
+
+/**
+ * Removes config that Drupal's import validator refuses: objects owned by an extension that is not
+ * enabled, and the modules a config entity depends on that are not enabled.
+ *
+ * It goes through `ConfigManager::uninstall()`, the cleanup a module uninstall runs, so a
+ * dependent entity is fixed (a field widget falls back) or deleted and nothing is dropped by SQL.
+ */
+export function reconcileConfigOrphansPhp(origin = ''): string {
+	return phpRender(RECONCILE_CONFIG_ORPHANS_PHP, {
 		FIBER_SHIM,
 		KERNEL_BOOT: kernelBoot(phpDouble(JSON.stringify(String(origin ?? ''))))
 	});

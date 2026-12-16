@@ -340,8 +340,17 @@ export function reconcileHost(host: ReconcileStateHost): ReconcileHost {
 		setMeta: (key: string, value: string) => host.metaSet(key, value),
 		origin: () => host.canonicalOrigin(),
 		packedContainer: () => host.packedContainer,
-		modules: () => host.enabledModulesFingerprint()
+		modules: () => host.enabledModulesFingerprint(),
+		skipped: () => skippedSteps(host.env)
 	};
+}
+
+/** the step ids `RECONCILE_SKIP` names, comma separated; empty when it is unset */
+export function skippedSteps(env: { RECONCILE_SKIP?: string } | undefined): string[] {
+	return String(env?.RECONCILE_SKIP ?? '')
+		.split(',')
+		.map((id) => id.trim())
+		.filter((id) => id !== '');
 }
 
 /** loads the pack's container row from `ASSETS` once */

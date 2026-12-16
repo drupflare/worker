@@ -6,6 +6,7 @@
  */
 import {
 	reconcileClockPhp,
+	reconcileConfigOrphansPhp,
 	reconcileConfigPhp,
 	reconcileDiscoveryPhp,
 	reconcileOwnerPhp,
@@ -13,6 +14,7 @@ import {
 	reconcileToolkitPhp,
 	reconcileUninstallPhp
 } from '../drupal/php/reconcile';
+import { unserializePhp, type PhpValue } from '../util/php-unserialize';
 import { firstRow } from '../util/sql';
 import { ANACHRON_PACKAGE_NAME } from './composer/package-install';
 import { DRIVER_DIGEST, DRIVER_ROUTE_PERMISSIONS, DRIVER_ROUTES } from './driver-digest';
@@ -53,6 +55,11 @@ export interface ReconcileHost {
 	packedContainer?(): PackedContainer | undefined;
 	/** {@link extensionFingerprint} of the site's own `core.extension` */
 	modules?(): string;
+	/**
+	 * Step ids the operator turned off (`RECONCILE_SKIP`). A skipped step is neither run nor marked
+	 * applied, so removing the id later lets it run.
+	 */
+	skipped?(): readonly string[];
 }
 
 /** a step's answer to whether the site's end state matches */
@@ -237,6 +244,74 @@ export function enabledModules(sql: ReconcileSql): string[] | undefined {
 	const end = data.indexOf('s:5:"theme";', start);
 	const list = data.slice(start, end < 0 ? undefined : end);
 	return [...list.matchAll(/s:\d+:"([a-z0-9_]+)";i:/g)].map((m) => m[1] as string);
+}
+
+/** an unserialised array's keys, or none for anything else */
+function keysOf(value: PhpValue | undefined): string[] {
+	return value !== null && typeof value === 'object' ? Object.keys(value) : [];
+}
+
+/**
+ * What Drupal's config import validator would refuse in the stored config: objects owned by an
+ * extension `core.extension` does not enable, and modules a config entity depends on that are not
+ * enabled. Mirrors `ConfigImportSubscriber::validateDependencies()`. Undefined when
+ * `core.extension` cannot be read or does not list `system`, so an unreadable row never reads as
+ * "everything is orphaned".
+ */
+export function configOrphans(
+	sql: ReconcileSql
+): { owners: string[]; modules: string[] } | undefined {
+	let rows: Record<string, unknown>[];
+	try {
+		rows = sql.exec("SELECT name, data FROM config WHERE collection = ''").toArray();
+	} catch {
+		return undefined;
+	}
+	const parsed = new Map<string, PhpValue>();
+	for (const row of rows) {
+		const text = columnText(row.data);
+		if (typeof row.name !== 'string' || text === undefined) continue;
+		// only a config entity carries both keys, and the rest need no reading
+		if (row.name !== 'core.extension' && !text.includes('s:4:"uuid";')) {
+			parsed.set(row.name, null);
+			continue;
+		}
+		try {
+			parsed.set(row.name, unserializePhp(text));
+		} catch {
+			parsed.set(row.name, null);
+		}
+	}
+	const extension = parsed.get('core.extension');
+	if (extension === undefined || extension === null || typeof extension !== 'object') {
+		return undefined;
+	}
+	const record = extension as { [key: string]: PhpValue };
+	const modules = new Set(keysOf(record.module));
+	const themes = new Set(keysOf(record.theme));
+	if (!modules.has('system')) return undefined;
+
+	const owners = new Set<string>();
+	const missing = new Set<string>();
+	for (const [name, data] of parsed) {
+		const owner = name.split('.', 1)[0] as string;
+		if (owner !== 'core' && !modules.has(owner) && !themes.has(owner)) owners.add(owner);
+		if (data === null || typeof data !== 'object' || Array.isArray(data)) continue;
+		const entity = data as { [key: string]: PhpValue };
+		if (entity.uuid === undefined || entity.dependencies === undefined) continue;
+		const dependencies = entity.dependencies;
+		if (dependencies === null || typeof dependencies !== 'object') continue;
+		const wanted = (dependencies as { [key: string]: PhpValue }).module;
+		const list = Array.isArray(wanted)
+			? wanted
+			: wanted !== null && typeof wanted === 'object'
+				? Object.values(wanted)
+				: [];
+		for (const dependency of list) {
+			if (typeof dependency === 'string' && !modules.has(dependency)) missing.add(dependency);
+		}
+	}
+	return { owners: [...owners].sort(), modules: [...missing].sort() };
 }
 
 /** the toolkit `system.image` names, or undefined when the row cannot be read */
@@ -550,6 +625,28 @@ export const RECONCILE_STEPS: readonly ReconcileStep[] = [
 			sql.exec('DELETE FROM cache_discovery');
 			host.setMeta(ANACHRON_MANIFEST_KEY, anachronDeclaration(sql) ?? '');
 		}
+	},
+	{
+		id: 'config-orphans',
+		since: 9,
+		describe:
+			'config objects whose extension is not enabled and entities that depend on a missing module, which make Drupal refuse every config import',
+		verdict(sql) {
+			const found = configOrphans(sql);
+			if (found === undefined)
+				return { state: 'deferred', detail: 'no readable core.extension' };
+			if (found.owners.length === 0 && found.modules.length === 0)
+				return { state: 'satisfied' };
+			const named = (list: string[]) =>
+				list.length > 5
+					? `${list.slice(0, 5).join(', ')} and ${list.length - 5} more`
+					: list.join(', ');
+			return {
+				state: 'owed',
+				detail: `owned by extensions that are not enabled: ${named(found.owners) || 'none'}; depends on modules that are not enabled: ${named(found.modules) || 'none'}`
+			};
+		},
+		php: (host) => reconcileConfigOrphansPhp(host.origin())
 	}
 ];
 
@@ -646,8 +743,9 @@ export function recurringWork(
 	host: ReconcileHost,
 	steps: readonly ReconcileStep[] = RECONCILE_STEPS
 ): boolean {
+	const skipped = new Set(host.skipped?.() ?? []);
 	for (const step of steps) {
-		if (!step.recurring) continue;
+		if (!step.recurring || skipped.has(step.id)) continue;
 		if ((state.failed[step.id]?.attempts ?? 0) >= STEP_ATTEMPT_LIMIT) continue;
 		if (step.verdict(sql, host).state === 'owed') return true;
 	}
@@ -678,7 +776,9 @@ export function planReconcile(
 	// a deferred step must not block later ones (`bake-clock` defers forever on an unclaimed site);
 	// the first deferral is reported only when nothing else has work
 	let waiting: { step: ReconcileStep; reason: string } | undefined;
+	const skipped = new Set(host.skipped?.() ?? []);
 	for (const step of steps) {
+		if (skipped.has(step.id)) continue;
 		// a recurring step is never retired: its answer moves with the pack, and marking it applied
 		// would skip its verdict on every site reconciled against an older pack
 		const settled = applied.has(step.id);
@@ -758,10 +858,14 @@ export function reconcileReport(
 	steps: { id: string; since: number; describe: string; state: string; detail: string }[];
 } {
 	const applied = new Set(state.applied);
+	const skipped = new Set(host.skipped?.() ?? []);
 	return {
 		version: state.version,
 		packVersion: PACK_VERSION,
 		steps: steps.map((step) => {
+			if (skipped.has(step.id)) {
+				return { ...pick(step), state: 'skipped', detail: 'turned off by RECONCILE_SKIP' };
+			}
 			const failure = state.failed[step.id];
 			if (failure) {
 				return {

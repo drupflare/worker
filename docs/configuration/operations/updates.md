@@ -38,9 +38,16 @@ unit's writes can commit before its own result row does.
 The pack delivers only at provisioning, so a fix that lands inside it reaches new sites and no
 existing one. Reconciliation is the delivery path for the rest.
 
-| var         | default | what it does                                            |
-| ----------- | ------- | ------------------------------------------------------- |
-| `RECONCILE` | on      | brings an existing site up to the pack that ships today |
+| var              | default | what it does                                                        |
+| ---------------- | ------- | ------------------------------------------------------------------- |
+| `RECONCILE`      | on      | brings an existing site up to the pack that ships today             |
+| `RECONCILE_SKIP` | none    | step ids to leave undone, comma separated, such as `config-orphans` |
+
+A skipped step is neither run nor marked applied, so the status report shows it as `skipped` and
+removing its id lets it run on the next firing. `config-orphans` is the one most worth knowing: it
+deletes config objects that belong to an extension the site does not enable, and fixes or deletes
+entities that depend on a module it does not enable, using Drupal's own uninstall cleanup. Drupal
+refuses every config import while such objects exist, so the step is on; skip it to keep them.
 
 Each step in `src/ops/reconcile.ts` carries an observation of the site's end state, asked before the
 step runs and again afterwards. So a site provisioned after a fix answers `satisfied` and is marked

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { withCause } from '../../../src/do/reconcile';
+import { skippedSteps, withCause } from '../../../src/do/reconcile';
 import { reconcileRouterPhp } from '../../../src/drupal/php/reconcile';
 import {
 	DRIVER_DIGEST,
@@ -23,6 +23,7 @@ import {
 	SHIPPED_PAGE_MAX_AGE,
 	STEP_ATTEMPT_LIMIT,
 	configMaxAge,
+	configOrphans,
 	enabledModules,
 	imageToolkit,
 	parseReconcileState,
@@ -484,6 +485,105 @@ describe('the image toolkit step', () => {
 		// the claim selects the toolkit on a fresh site, which ships naming gd
 		expect(step.verdict(site('gd'), fakeHost(undefined)).state).toBe('deferred');
 		expect(step.verdict(site('gd', ['system']), fakeHost(1_000)).state).toBe('deferred');
+	});
+});
+
+/** a serialized config entity: a uuid and the modules it depends on */
+function entityRow(modules: string[]): string {
+	const list = modules.map((m, i) => `i:${i};s:${m.length}:"${m}";`).join('');
+	return `a:3:{s:4:"uuid";s:3:"abc";s:6:"status";b:1;s:12:"dependencies";a:1:{s:6:"module";a:${modules.length}:{${list}}}}`;
+}
+
+const SIMPLE_ROW = 'a:1:{s:3:"foo";i:1;}';
+
+describe('the config orphans step, which lets Drupal import config again', () => {
+	const step = RECONCILE_STEPS.find((s) => s.id === 'config-orphans') as ReconcileStep;
+	const site = (rows: { name: string; data: string }[], modules = ['system', 'node', 'user']) =>
+		fakeSql({ config: [{ name: 'core.extension', data: coreExtension(modules) }, ...rows] });
+
+	it('is in the default chain, after the pack version it was added at', () => {
+		expect(step).toBeDefined();
+		expect(step.since).toBeGreaterThanOrEqual(9);
+		expect(PACK_VERSION).toBeGreaterThanOrEqual(step.since);
+	});
+
+	it('is satisfied when every object belongs to an enabled extension and every dependency is enabled', () => {
+		const sql = site([
+			{ name: 'system.site', data: SIMPLE_ROW },
+			{ name: 'node.type.page', data: entityRow(['node']) },
+			{ name: 'olivero.settings', data: SIMPLE_ROW },
+			{ name: 'core.date_format.long', data: entityRow(['system']) }
+		]);
+		expect(configOrphans(sql)).toEqual({ owners: [], modules: [] });
+		expect(step.verdict(sql, fakeHost(1_000))).toEqual({ state: 'satisfied' });
+	});
+
+	it('owes a site whose config holds disabled extensions and missing dependencies, naming them', () => {
+		const sql = site([
+			{ name: 'rabbit_hole.settings', data: SIMPLE_ROW },
+			{ name: 'tour.tour.honeypot', data: entityRow(['tour']) },
+			{ name: 'language.content_settings.redirect.redirect', data: entityRow(['language']) },
+			{
+				name: 'core.entity_form_display.node.blog.default',
+				data: entityRow(['node', 'advanced_text_formatter'])
+			},
+			{ name: 'node.type.page', data: entityRow(['node']) }
+		]);
+		expect(configOrphans(sql)).toEqual({
+			owners: ['language', 'rabbit_hole', 'tour'],
+			modules: ['advanced_text_formatter', 'language', 'tour']
+		});
+		const verdict = step.verdict(sql, fakeHost(1_000));
+		expect(verdict.state).toBe('owed');
+		if (verdict.state === 'owed') {
+			expect(verdict.detail).toContain('language, rabbit_hole, tour');
+			expect(verdict.detail).toContain('advanced_text_formatter');
+		}
+	});
+
+	it('defers, and never reads everything as orphaned, when core.extension is missing or has no system', () => {
+		expect(step.verdict(fakeSql({ config: [] }), fakeHost(1_000)).state).toBe('deferred');
+		expect(step.verdict(fakeSql({}), fakeHost(1_000)).state).toBe('deferred');
+		const noSystem = site([{ name: 'rabbit_hole.settings', data: SIMPLE_ROW }], ['node']);
+		expect(configOrphans(noSystem)).toBeUndefined();
+		expect(step.verdict(noSystem, fakeHost(1_000)).state).toBe('deferred');
+	});
+
+	it('skips a row it cannot read rather than failing the step', () => {
+		const sql = site([
+			{ name: 'broken.thing', data: 'O:8:"stdClass":0:{}' },
+			{ name: 'node.type.page', data: entityRow(['node']) }
+		]);
+		expect(configOrphans(sql)?.modules).toEqual([]);
+	});
+
+	it('is left undone, not marked, when RECONCILE_SKIP names it, and runs once the id is removed', () => {
+		const orphaned = site([{ name: 'rabbit_hole.settings', data: SIMPLE_ROW }]);
+		const host = (skip: string[]): ReconcileHost => ({
+			...fakeHost(1_000),
+			skipped: () => skip
+		});
+		const only = [step];
+		const planned = planReconcile(CLEAN_RECONCILE, orphaned, host(['config-orphans']), only);
+		expect(planned.action).toBe('done');
+		expect(planReconcile(CLEAN_RECONCILE, orphaned, host([]), only).action).toBe('run');
+		const report = reconcileReport(CLEAN_RECONCILE, orphaned, host(['config-orphans']), only);
+		expect(report.steps[0]).toMatchObject({ id: 'config-orphans', state: 'skipped' });
+		expect(skippedSteps({ RECONCILE_SKIP: ' config-orphans , owner-tiers,' })).toEqual([
+			'config-orphans',
+			'owner-tiers'
+		]);
+		expect(skippedSteps({})).toEqual([]);
+		expect(skippedSteps(undefined)).toEqual([]);
+	});
+
+	it('builds a fragment that cleans up through the config manager and checks its own result', () => {
+		const php = step.php?.(fakeHost(1_000)) ?? '';
+		expect(php).toContain("Drupal::service('config.manager')");
+		expect(php).toContain('->uninstall(');
+		expect(php).toContain("in_array('system', $modules, true)");
+		expect(php).toContain("$out['ok']");
+		expect(php).not.toContain('DELETE FROM');
 	});
 });
 

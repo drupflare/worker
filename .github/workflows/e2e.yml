@@ -40,6 +40,8 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 'latest'
+      - name: Check Out Folio
+        uses: ./.github/actions/folio
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
@@ -53,7 +55,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .interp
-          key: interp-${{ hashFiles('cdn-manifest.json') }}
+          key: interp-${{ hashFiles('cdn-manifest.json', 'config/elastic.lock.json') }}
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile
@@ -103,6 +105,18 @@ jobs:
             fi
             sleep 3
           done
+
+      - name: Cache the WordPress and Joomla Trees
+        uses: actions/cache@v6
+        with:
+          path: |
+            wordpress-src
+            joomla-src
+          key: cms-trees-${{ hashFiles('config/wordpress.lock.json', 'config/joomla.lock.json') }}
+      - name: Build the WordPress Assets
+        run: bun run fetch:wordpress && bun run assets:wordpress
+      - name: Build the Joomla Assets
+        run: bun run fetch:joomla && bun run assets:joomla
 
       - name: Run the Gate Shard With the Pack Asserted
         env:

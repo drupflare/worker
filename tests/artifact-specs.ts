@@ -190,6 +190,9 @@ export const ARTIFACT_SPECS = [
 	'tests/integration/heap/boot-image.spec.ts'
 ];
 
+/** the paged arm's glue, built only where a folio checkout is present */
+const ELASTIC_GLUE = '.interp/php8.5-worker.elastic.mjs';
+
 /**
  * Specs that import an artifact of their own at COLLECTION time, and the file that has to exist.
  *
@@ -205,5 +208,11 @@ export const ARTIFACT_SPECS = [
  */
 export const PROBE_IMPORTS: Record<string, string> = {
 	'tests/integration/render/buckets.spec.ts': 'assets/probe/pw-probe.php',
-	'tests/integration/render/plan-arms.spec.ts': 'scripts/bench/pw/plan-replay.php'
+	'tests/integration/render/plan-arms.spec.ts': 'scripts/bench/pw/plan-replay.php',
+	'tests/integration/paged/boot-session.spec.ts': ELASTIC_GLUE,
+	'tests/integration/paged/continuation.spec.ts': ELASTIC_GLUE,
+	'tests/integration/paged/rebuild-step.spec.ts': ELASTIC_GLUE,
+	'tests/integration/paged/serve.spec.ts': ELASTIC_GLUE,
+	'tests/integration/paged/slice-concurrency.spec.ts': ELASTIC_GLUE,
+	'tests/integration/paged/slice-retry.spec.ts': ELASTIC_GLUE
 };

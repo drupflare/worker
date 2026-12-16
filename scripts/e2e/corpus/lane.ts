@@ -2531,7 +2531,7 @@ export function chunkBounds(env: NodeJS.ProcessEnv = process.env): ChunkBounds {
 	};
 	const max = count(env['CORPUS_CHUNK_MAX'], 80);
 	return {
-		start: Math.min(count(env['CORPUS_CHUNK_START'], 4), max),
+		start: Math.min(count(env['CORPUS_CHUNK_START'], 32), max),
 		max,
 		rssSoftMiB: count(env['CORPUS_CHUNK_RSS_SOFT_MIB'], 2048),
 		slicesSoft: count(env['CORPUS_CHUNK_SLICES_SOFT'], 12),

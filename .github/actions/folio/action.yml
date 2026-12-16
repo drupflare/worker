@@ -1,0 +1,29 @@
+name: Check Out Folio
+description: Checks out the folio commit config/elastic.lock.json pins, installs its one dependency and exports FOLIO_SRC for the elastic arm build.
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve the Folio Pin
+      id: pin
+      shell: bash
+      run: |
+        repo="$(jq -r '.pass.repo' config/elastic.lock.json)"
+        commit="$(jq -r '.pass.commit' config/elastic.lock.json)"
+        if [ -z "$repo" ] || [ "$repo" = "null" ] || [ -z "$commit" ] || [ "$commit" = "null" ]; then
+          echo "::error::config/elastic.lock.json does not pin the folio pass" >&2
+          exit 1
+        fi
+        echo "repo=$repo" >> "$GITHUB_OUTPUT"
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        echo "$repo -> $commit"
+    - name: Clone Folio at the Pinned Commit
+      shell: bash
+      env:
+        REPO: ${{ steps.pin.outputs.repo }}
+        COMMIT: ${{ steps.pin.outputs.commit }}
+      run: |
+        git clone "https://github.com/$REPO.git" .siblings/folio
+        git -C .siblings/folio checkout "$COMMIT"
+        bun install --cwd .siblings/folio --production --frozen-lockfile --ignore-scripts
+        echo "FOLIO_SRC=$GITHUB_WORKSPACE/.siblings/folio" >> "$GITHUB_ENV"

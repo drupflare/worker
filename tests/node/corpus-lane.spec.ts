@@ -3012,7 +3012,7 @@ describe('enabling modules in chunks', () => {
 	});
 
 	it('reads the chunk limits from the environment, and CORPUS_CHUNK_MAX=1 caps them at one', () => {
-		expect(chunkBounds({})).toEqual({ start: 4, max: 80, rssSoftMiB: 2048, slicesSoft: 12 });
+		expect(chunkBounds({})).toEqual({ start: 32, max: 80, rssSoftMiB: 2048, slicesSoft: 12 });
 		expect(
 			chunkBounds({
 				CORPUS_CHUNK_START: '2',
@@ -3028,7 +3028,7 @@ describe('enabling modules in chunks', () => {
 			slicesSoft: 12
 		});
 		expect(chunkBounds({ CORPUS_CHUNK_MAX: 'many', CORPUS_CHUNK_START: '0' })).toEqual({
-			start: 4,
+			start: 32,
 			max: 80,
 			rssSoftMiB: 2048,
 			slicesSoft: 12

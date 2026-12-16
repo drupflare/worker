@@ -1,6 +1,7 @@
 <?php
 
 // __CFW_HOST_HELPERS__
+// __CFW_MULTIPART__
 
 // __CFW_SPLIT__
 
@@ -144,83 +145,16 @@ if (
 	parse_str($cfwBody, $_POST);
 }
 
-// no POST SAPI fills $_POST and $_FILES for a multipart body, so it is read here. Each file part is
-// written to a temp path and listed in $GLOBALS['__cfw_uploads'], which is what the host plugin
-// accepts in place of is_uploaded_file(). A part over the size limit gets UPLOAD_ERR_INI_SIZE and
-// no file, which is the error WordPress words for it.
+// the multipart body is read by hand; the file parts are listed in $GLOBALS['__cfw_uploads'], which is
+// what the host plugin accepts in place of is_uploaded_file()
 $_FILES = [];
 $GLOBALS['__cfw_uploads'] = [];
-$cfwBoundary = '';
-if (
-	$cfwMethod !== 'GET' &&
-	$cfwMethod !== 'HEAD' &&
-	$cfwBody !== '' &&
-	preg_match(
-		'/^multipart\/form-data;.*boundary="?([^";]+)"?/i',
-		(string) $cfwReq['contentType'],
-		$cfwMatch,
-	)
-) {
-	$cfwBoundary = $cfwMatch[1];
-}
-if ($cfwBoundary !== '') {
-	$cfwPairs = [];
-	foreach (explode('--' . $cfwBoundary, $cfwBody) as $cfwPart) {
-		$cfwSplit = strpos($cfwPart, "\r\n\r\n");
-		if ($cfwSplit === false) {
-			continue;
-		}
-		$cfwHead = substr($cfwPart, 0, $cfwSplit);
-		$cfwValue = substr($cfwPart, $cfwSplit + 4);
-		if (substr($cfwValue, -2) === "\r\n") {
-			$cfwValue = substr($cfwValue, 0, -2);
-		}
-		if (!preg_match('/content-disposition:[^\r\n]*\sname="([^"]*)"/i', $cfwHead, $cfwName)) {
-			continue;
-		}
-		if (!preg_match('/\sfilename="([^"]*)"/i', $cfwHead, $cfwFile)) {
-			$cfwPairs[] = urlencode($cfwName[1]) . '=' . urlencode($cfwValue);
-			continue;
-		}
-		// a file field left empty arrives as filename="" and is no upload
-		if ($cfwFile[1] === '') {
-			$_FILES[$cfwName[1]] = [
-				'name' => '',
-				'type' => '',
-				'tmp_name' => '',
-				'error' => UPLOAD_ERR_NO_FILE,
-				'size' => 0,
-			];
-			continue;
-		}
-		$cfwType = preg_match('/content-type:\s*([^\r\n;]+)/i', $cfwHead, $cfwKind)
-			? trim($cfwKind[1])
-			: 'application/octet-stream';
-		$cfwEntry = [
-			'name' => $cfwFile[1],
-			'type' => $cfwType,
-			'tmp_name' => '',
-			'error' => UPLOAD_ERR_OK,
-			'size' => strlen($cfwValue),
-		];
-		// the host plugin buffers an upload whole, so this is also the most it will store
-		if (strlen($cfwValue) > 10485760) {
-			$cfwEntry['error'] = UPLOAD_ERR_INI_SIZE;
-			$cfwEntry['size'] = 0;
-		} else {
-			$cfwTmp = tempnam(sys_get_temp_dir(), 'cfwup');
-			if ($cfwTmp === false || file_put_contents($cfwTmp, $cfwValue) === false) {
-				$cfwEntry['error'] = UPLOAD_ERR_CANT_WRITE;
-			} else {
-				$cfwTmp = realpath($cfwTmp) ?: $cfwTmp;
-				$GLOBALS['__cfw_uploads'][$cfwTmp] = true;
-				$cfwEntry['tmp_name'] = $cfwTmp;
-			}
-		}
-		$_FILES[$cfwName[1]] = $cfwEntry;
-	}
-	if ($cfwPairs !== []) {
-		parse_str(implode('&', $cfwPairs), $_POST);
+if ($cfwMethod !== 'GET' && $cfwMethod !== 'HEAD') {
+	$cfwMulti = cfw_parse_multipart($cfwBody, (string) $cfwReq['contentType']);
+	$_FILES = $cfwMulti['files'];
+	$GLOBALS['__cfw_uploads'] = $cfwMulti['uploads'];
+	if ($cfwMulti['post'] !== []) {
+		$_POST = $cfwMulti['post'];
 	}
 }
 // wp_handle_upload asks is_uploaded_file(), which only a POST SAPI answers true for, and core has

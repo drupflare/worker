@@ -1,6 +1,10 @@
 <?php
 
+use Joomla\CMS\Factory;
+
 // __CFW_HOST_HELPERS__
+// __CFW_EXIT_REPLY__
+// __CFW_MULTIPART__
 
 // Joomla defines JPATH_BASE and its constants once, so an interpreter serves one request
 if (defined('JPATH_BASE')) {
@@ -85,14 +89,95 @@ if (
 ) {
 	parse_str($cfwBody, $_POST);
 }
+// the multipart body is read by hand; the file parts are listed in $GLOBALS['__cfw_uploads']
+$_FILES = [];
+$GLOBALS['__cfw_uploads'] = [];
+if ($cfwMethod !== 'GET' && $cfwMethod !== 'HEAD') {
+	$cfwMulti = cfw_parse_multipart($cfwBody, (string) $cfwReq['contentType']);
+	$_FILES = $cfwMulti['files'];
+	$GLOBALS['__cfw_uploads'] = $cfwMulti['uploads'];
+	if ($cfwMulti['post'] !== []) {
+		$_POST = $cfwMulti['post'];
+	}
+}
+// Joomla moves an upload with move_uploaded_file() and Stream checks is_uploaded_file(), which only a
+// POST SAPI answers true for; the copies in this interpreter's filesystem are pointed at functions
+// that also take the files parsed above, and only on a request that carries an upload
+if ($GLOBALS['__cfw_uploads'] !== []) {
+	function cfw_is_uploaded_file($path)
+	{
+		return isset($GLOBALS['__cfw_uploads'][$path]) || is_uploaded_file($path);
+	}
+
+	function cfw_move_uploaded_file($from, $to)
+	{
+		if (isset($GLOBALS['__cfw_uploads'][$from])) {
+			return rename($from, $to);
+		}
+		return move_uploaded_file($from, $to);
+	}
+
+	foreach (
+		[
+			'/libraries/vendor/joomla/filesystem/src/File.php' => [
+				'move_uploaded_file(',
+				'cfw_move_uploaded_file(',
+			],
+			'/libraries/vendor/joomla/filesystem/src/Stream.php' => [
+				'is_uploaded_file(',
+				'cfw_is_uploaded_file(',
+			],
+		]
+		as $cfwFile => [$cfwFrom, $cfwTo]
+	) {
+		$cfwSource = (string) file_get_contents($cfwRoot . $cfwFile);
+		if (substr_count($cfwSource, $cfwFrom) === 1) {
+			file_put_contents($cfwRoot . $cfwFile, str_replace($cfwFrom, $cfwTo, $cfwSource));
+		}
+	}
+}
 $_REQUEST = array_merge($_GET, $_POST);
 
 // the bridge driver goes into Composer's own loader, as it does under php -S
 $root = $cfwRoot;
 require $cfwRoot . '/cfw/Joomla/autoload.php';
 
-$cfwOut = [];
 $cfwStart = microtime(true) * 1000;
+$cfwOut = [
+	'untaggable' => 'joomla',
+	'tagReasons' => [],
+	'tagReaders' => [],
+	'cacheTags' => [],
+	'uid' => 0,
+	'entry' => $cfwScript,
+];
+// Joomla ends a request with exit() in places (the API's 401, a redirect); the reply then comes from
+// a shutdown function, with the status, headers and cookies PHP had set and what it printed as the body
+$cfwReply = cfw_reply_arm(function (bool $exited) use (&$cfwOut, $cfwStart) {
+	// the interpreter outlives the request, so PHP's own end-of-request session write never runs
+	if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) {
+		// Joomla's own close puts its registry into $_SESSION first, which a bare write would miss
+		try {
+			if (class_exists(Factory::class, false)) {
+				Factory::getApplication()->getSession()->close();
+			}
+		} catch (Throwable $e) {
+			// the write below still runs
+		}
+		if (session_status() === PHP_SESSION_ACTIVE) {
+			session_write_close();
+		}
+	}
+	if ($exited) {
+		$cfwOut += cfw_exit_fields();
+	}
+	$cfwOut['renderMs'] = round(microtime(true) * 1000 - $cfwStart, 2);
+	// json_encode answers false on invalid UTF-8, which would print an empty reply
+	if (isset($cfwOut['html']) && function_exists('mb_scrub')) {
+		$cfwOut['html'] = mb_scrub((string) $cfwOut['html']);
+	}
+	return $cfwOut;
+});
 $cfwDepth = ob_get_level();
 ob_start();
 chdir($cfwRoot . ($cfwScript === '/index.php' ? '' : dirname($cfwScript)));
@@ -101,6 +186,12 @@ try {
 } catch (Throwable $e) {
 	$cfwOut['error'] = get_class($e) . ': ' . $e->getMessage();
 	$cfwOut['at'] = $e->getFile() . ':' . $e->getLine();
+}
+// Joomla's error page clears every output buffer and then prints to the output itself, so our
+// buffer is gone; what it printed before this point is the body, read from the output as on exit()
+if (ob_get_level() <= $cfwDepth) {
+	$cfwReply(true);
+	return;
 }
 while (ob_get_level() > $cfwDepth + 1) {
 	ob_end_flush();
@@ -139,13 +230,6 @@ $cfwOut['contentType'] = $cfwType;
 $cfwOut['location'] = $cfwLocation;
 $cfwOut['cacheControl'] = $cfwPass['cache-control'] ?? null;
 $cfwOut['vary'] = $cfwPass['vary'] ?? '';
-$cfwOut['untaggable'] = 'joomla';
-$cfwOut['tagReasons'] = [];
-$cfwOut['tagReaders'] = [];
 $cfwOut['passHeaders'] = $cfwPass;
 $cfwOut['setCookie'] = array_values(array_unique($cfwCookies));
-$cfwOut['cacheTags'] = [];
-$cfwOut['uid'] = 0;
-$cfwOut['renderMs'] = round(microtime(true) * 1000 - $cfwStart, 2);
-$cfwOut['entry'] = $cfwScript;
-echo json_encode($cfwOut, JSON_INVALID_UTF8_SUBSTITUTE);
+$cfwReply();

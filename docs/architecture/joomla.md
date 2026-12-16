@@ -51,10 +51,14 @@ The bake runs Joomla's CLI installer through the translator after the five insta
 
 `src/joomla/boot.ts` mounts the tree, mounts the driver under `cfw/`, and writes `configuration.php`. `src/site/php/joomla/request.php` runs one request per interpreter. In `tests/integration/joomla/boot.spec.ts` (workers project, local, n=1), `/` answers 200 with 7,538 bytes and the session cookie, `/administrator/` answers 200 with 11,387 bytes, and the API without a token answers 401. Render time was 782 and 781 ms with the boot included. Live responses carry `private, no-store`. The Joomla serving row refuses to store any page.
 
+## Exit And The Owner
+
+A request that ends in `exit()`, and Joomla's error page, which clears every output buffer and prints to the output itself, answer from the shared exit reply (`cfw_reply_arm`): the status, headers and cookies PHP had set, and what it printed as the body. The API 401 now carries its JSON error document (`tests/integration/joomla/boot.spec.ts`).
+
+`POST /__firstrun` claims the baked super user: it sets the login, the address and a bcrypt hash made by `password_hash`, which Joomla verifies with `password_verify`. The update is one SQL statement, so no Joomla boot is needed. A second claim answers 409, and a password in a query string is refused as for the other CMSs. The owner then signs in through `/administrator/` with a urlencoded form and with a multipart one, follows the 303 and reaches the control panel (`tests/integration/joomla/boot.spec.ts`, local, n=1 each). Joomla keeps its session in `$_SESSION['joomla']` and writes it from a shutdown function, so the request closes the session through Joomla's own `close()` before it replies. The multipart body is read by `cfw_parse_multipart`, the same helper WordPress uses, and Joomla's `File::upload` and `Stream` are pointed at upload-aware functions for a request that carries a file.
+
 ## Not Built
 
-- A response that ends in `exit()` loses its output. The 401 from the API has an empty body.
-- Form posts with multipart bodies, redirects and the administrator login are not exercised from the object.
-- The owner credential: the baked administrator cannot sign in.
+- A file upload through Joomla's own screens (the media manager, the extension installer): the multipart body, the temp file and the `move_uploaded_file()` hook are in place and tested for form fields, and no upload has been driven to its destination.
 - A fresh container per authenticated request, the memory census on a deployed artifact and the registry pins.
 - A request that throws mid-transaction: its open transaction and locks are released when the request ends, which is tested in `tests/integration/shims/mysql-bridge.spec.ts`. A Joomla request has not been driven through a throw from the object.

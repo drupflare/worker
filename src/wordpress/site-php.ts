@@ -1,7 +1,11 @@
 import { bytesToBase64 } from '../db/file-store';
-import { WORDPRESS_IMAGE_SPLIT_PHP, WORDPRESS_REQUEST_PHP } from '../site/generated/assets';
+import {
+	MULTIPART_PHP,
+	WORDPRESS_IMAGE_SPLIT_PHP,
+	WORDPRESS_REQUEST_PHP
+} from '../site/generated/assets';
 import { HOST_HELPERS } from '../site/shims/host-helpers';
-import { phpRender } from '../util/php';
+import { phpRender, phpWhen } from '../util/php';
 import { wpConfigBakeText } from './config';
 
 /** the request-shaped inputs of {@link wordpressRender}; every field is optional */
@@ -58,6 +62,7 @@ export function wordpressRender(path = '/', request: WordpressRequest = {}): str
 	});
 	return phpRender(WORDPRESS_REQUEST_PHP, {
 		HOST_HELPERS,
+		MULTIPART: phpWhen("!function_exists('cfw_parse_multipart')", MULTIPART_PHP),
 		SPLIT: WORDPRESS_IMAGE_SPLIT_PHP,
 		REQUEST: phpQuoted(encoded)
 	});

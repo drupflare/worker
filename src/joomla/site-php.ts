@@ -1,7 +1,7 @@
 import { bytesToBase64 } from '../db/file-store';
-import { JOOMLA_REQUEST_PHP } from '../site/generated/assets';
+import { EXIT_REPLY_PHP, JOOMLA_REQUEST_PHP, MULTIPART_PHP } from '../site/generated/assets';
 import { HOST_HELPERS } from '../site/shims/host-helpers';
-import { phpRender } from '../util/php';
+import { phpRender, phpWhen } from '../util/php';
 import { phpQuoted } from '../wordpress/site-php';
 
 /** the request-shaped inputs of {@link joomlaRender}; every field is optional */
@@ -47,5 +47,10 @@ export function joomlaRender(path = '/', request: JoomlaRequest = {}): string {
 		accept: String(request.accept ?? ''),
 		headers: request.headers ?? {}
 	});
-	return phpRender(JOOMLA_REQUEST_PHP, { HOST_HELPERS, REQUEST: phpQuoted(encoded) });
+	return phpRender(JOOMLA_REQUEST_PHP, {
+		HOST_HELPERS,
+		EXIT_REPLY: phpWhen("!function_exists('cfw_reply_arm')", EXIT_REPLY_PHP),
+		MULTIPART: phpWhen("!function_exists('cfw_parse_multipart')", MULTIPART_PHP),
+		REQUEST: phpQuoted(encoded)
+	});
 }

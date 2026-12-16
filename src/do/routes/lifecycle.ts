@@ -16,6 +16,7 @@ import {
 	packConsistencyRun
 } from '../../drupal/php/site';
 import { strataConfigPhp, strataStorePhp } from '../../drupal/php/strata';
+import { claimJoomla } from '../../joomla/claim';
 import { CRON_CLAIM_GRACE_MS, cronIntervalMs } from '../../ops/cron-drive';
 import { cellOf, type ConsoleCell, readConsole } from '../../ops/db-console';
 import { type DeploymentKv, recordClaimed } from '../../ops/deployment-site';
@@ -714,8 +715,11 @@ export async function firstrun(
 ): Promise<Response> {
 	const doneAt = site.metaGet(FIRST_RUN_KEY);
 	const force = url.searchParams.get('force') === '1';
-	// WordPress takes the same claim, through its own user API; Drupal's steps below are not run
+	// WordPress takes the same claim, through its own user API, and Joomla through its users table;
+	// Drupal's steps below are not run for either
 	const wordpress = cmsOf(site.env) === 'wordpress';
+	const joomla = cmsOf(site.env) === 'joomla';
+	const foreign = wordpress || joomla;
 
 	if (url.searchParams.has('pass')) {
 		return jsonError(
@@ -735,12 +739,12 @@ export async function firstrun(
 		});
 	}
 
-	if (doneAt !== null && (!force || wordpress)) {
+	if (doneAt !== null && (!force || foreign)) {
 		// idempotent by default: a retried request would otherwise reset the admin password
 		return jsonError('already configured', 409, {
 			firstRunAt: Number(doneAt),
-			how: wordpress
-				? 'WordPress has no reconfigure step here; reset a password with its own screens'
+			how: foreign
+				? `${wordpress ? 'WordPress' : 'Joomla'} has no reconfigure step here; reset a password with its own screens`
 				: 'POST /firstrun?force=1 with the owner token to reconfigure anyway'
 		});
 	}
@@ -765,7 +769,7 @@ export async function firstrun(
 	const str = (k: string): string | undefined =>
 		typeof body[k] === 'string' && body[k].length > 0 ? body[k] : undefined;
 	const migrated = body.migrated === true;
-	if (wordpress && migrated) {
+	if (foreign && migrated) {
 		return jsonError('a migrated claim is Drupal only', 400);
 	}
 	if (migrated && (doneAt !== null || str('adminPass') !== undefined)) {
@@ -809,14 +813,17 @@ export async function firstrun(
 
 	// a claim boots the kernel, and the module install it runs reboots that kernel, compiling the
 	// container: the first run's peak, so it runs as the rebuild job when one is owed
-	const held = wordpress ? undefined : await holdForRebuild(site, claimRebuildKind(site));
+	const held = foreign ? undefined : await holdForRebuild(site, claimRebuildKind(site));
 	if (held) return held;
 
 	// the claim's first invocations come from the front worker; the CPU limit is per invocation, so
 	// caches fill and the install runs here
 	const phase = url.searchParams.get('phase');
-	if (wordpress && phase !== null) {
-		return Response.json({ ok: true, skipped: 'WordPress has no preparatory phase' });
+	if (foreign && phase !== null) {
+		return Response.json({
+			ok: true,
+			skipped: `${wordpress ? 'WordPress' : 'Joomla'} has no preparatory phase`
+		});
 	}
 	if (phase === 'warm' || phase === 'consistency') {
 		// a site on a baked module set claims in 5.5-8.4 s of CPU as one invocation and ~25 s
@@ -847,28 +854,37 @@ export async function firstrun(
 	// password is minted here, returned once and stored nowhere (a lost one means password reset)
 	const minted = str('adminPass') === undefined && !migrated ? randomKeyBase64(18) : undefined;
 
-	const applied = wordpress
-		? await claimWordpress(site, url, {
+	const applied = joomla
+		? await claimJoomla(site, {
 				adminPass: str('adminPass') ?? (minted as string),
 				adminName: str('adminName'),
 				adminMail: str('adminMail'),
-				siteName: str('siteName'),
-				siteMail: str('siteMail')
+				adminDisplay: str('adminDisplay')
 			})
-		: await site.runJson(
-				firstRunConfig({
-					siteName: str('siteName'),
-					siteMail: str('siteMail'),
+		: wordpress
+			? await claimWordpress(site, url, {
+					adminPass: str('adminPass') ?? (minted as string),
 					adminName: str('adminName'),
 					adminMail: str('adminMail'),
-					adminPass: str('adminPass') ?? minted,
-					timezone: str('timezone'),
-					// only on a first claim: `force=1` reconfigures an account that has a real birthday
-					claimedAt:
-						doneAt === null && !migrated ? Math.floor(site.nowMs() / 1000) : undefined,
-					migrated
+					siteName: str('siteName'),
+					siteMail: str('siteMail')
 				})
-			);
+			: await site.runJson(
+					firstRunConfig({
+						siteName: str('siteName'),
+						siteMail: str('siteMail'),
+						adminName: str('adminName'),
+						adminMail: str('adminMail'),
+						adminPass: str('adminPass') ?? minted,
+						timezone: str('timezone'),
+						// only on a first claim: `force=1` reconfigures an account that has a real birthday
+						claimedAt:
+							doneAt === null && !migrated
+								? Math.floor(site.nowMs() / 1000)
+								: undefined,
+						migrated
+					})
+				);
 	if (applied?.ok) {
 		// same reason as the drop at the end of `/__migrate`: a claim leaves a heap that puts
 		// the first authenticated render past the isolate limit

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BOOT_KERNEL } from '../../../src/drupal/php/site';
+import { enableToEnd } from '../../helpers/enable';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 /**
@@ -70,8 +71,14 @@ type Payload = Record<string, unknown>;
 
 const migrate = (site: ServeDo, query = '?all=1&prefill=0') => call(site, `/__migrate${query}`);
 
+/**
+ * An enable is a continuation by default: it answers `done: false` and a poll path until it ends.
+ *
+ * Each invocation reports the rows it wrote, and only the last reply's own tally is in the final
+ * answer, so the charged totals are summed over the chain and the final reply carries them.
+ */
 const enable = (site: ServeDo, module: string) =>
-	call(site, `/__enable?module=${encodeURIComponent(module)}`);
+	enableToEnd(site, `/__enable?module=${encodeURIComponent(module)}`);
 
 /** a SQL read, which is the cheapest possible proof the object is still answering */
 const sql = (site: ServeDo, query: string) => call(site, `/__sql?q=${encodeURIComponent(query)}`);
@@ -95,7 +102,10 @@ describe('a module enable in the workers pool lane', () => {
 				out.enabled['ok'],
 				`enable did not succeed: ${JSON.stringify(out.enabled).slice(0, 500)}`
 			).toBe(true);
-			expect(out.enabled['discoverable']).toBe(true);
+			expect(
+				out.enabled['discoverable'],
+				`the reply is not the install's: ${JSON.stringify(out.enabled).slice(0, 500)}`
+			).toBe(true);
 			// the object survived the install and answered a second request
 			expect(out.after['ok'], 'the object stopped answering after the enable').toBe(true);
 			expect(Number(out.enabled['rowsWritten'])).toBeGreaterThan(0);
@@ -123,11 +133,11 @@ describe('a module enable in the workers pool lane', () => {
 					.filter((r: Record<string, unknown>) => r['at'] === 'container-row');
 				expect(typeof out['containerRowsAfterInstall']).toBe('number');
 				expect(out['containerRows']).toBe(out['containerRowsAfterInstall']);
-				expect(rows.map((r: Record<string, unknown>) => r['phase'])).toEqual([
-					'enter',
-					'reply'
-				]);
-				expect(rows[1]).toMatchObject({ module: 'token', rows: out['containerRows'] });
+				// a continuation enters once per slice, and the last slice is the one that replies
+				const phases = rows.map((r: Record<string, unknown>) => r['phase']);
+				expect(phases[0]).toBe('enter');
+				expect(phases.at(-1)).toBe('reply');
+				expect(rows.at(-1)).toMatchObject({ module: 'token', rows: out['containerRows'] });
 			} finally {
 				log.mockRestore();
 			}

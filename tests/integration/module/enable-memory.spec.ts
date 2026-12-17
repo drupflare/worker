@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CEILING_STEP } from '../../../scripts/measure/growth/glue';
 import { INITIAL_BYTES } from '../../../scripts/measure/initial/pages';
 import { renderPage } from '../../../src/drupal/php/site';
+import { enableToEnd } from '../../helpers/enable';
 import { freshSite, inObject, seedPage, type ServeDo } from '../../helpers/serve-do';
 
 /**
@@ -97,14 +98,14 @@ describe('the memory an enable costs', () => {
 			const fresh = heapOf(
 				await inObject(freshSite(), async (site) => {
 					await call(site, '/__migrate?all=1&prefill=0');
-					return call(site, '/__enable?module=token');
+					return enableToEnd(site, '/__enable?module=token');
 				})
 			);
 
 			const out = await inObject(freshSite(), async (site) => {
 				await call(site, '/__migrate?all=1&prefill=0');
 				await warmWithRenders(site);
-				return call(site, '/__enable?module=token');
+				return enableToEnd(site, '/__enable?module=token');
 			});
 
 			const heap = heapOf(out);
@@ -126,7 +127,9 @@ describe('the memory an enable costs', () => {
 		async () => {
 			const out = await inObject(freshSite(), async (site) => {
 				await call(site, '/__migrate?all=1&prefill=0');
-				return call(site, '/__enable?module=token');
+				// the route reports no heap when no interpreter is resident, so measure a warm one
+				await warmWithRenders(site);
+				return enableToEnd(site, '/__enable?module=token');
 			});
 
 			const heap = heapOf(out);
@@ -151,7 +154,10 @@ describe('the memory an enable costs', () => {
 			// the instrument check the growth bound used to provide. A reading of zero from a
 			// BROKEN probe and a reading of zero from a heap that did not grow look identical, so
 			// the heap has to be a real, page-aligned, plausible figure either way
-			expect(heap.before).toBeGreaterThan(64 * 1_048_576);
+			expect(
+				heap.before,
+				`heapBefore ${heap.before}: no resident interpreter was measured`
+			).toBeGreaterThan(64 * 1_048_576);
 			expect(heap.after).toBeGreaterThan(64 * 1_048_576);
 			expect(heap.after % 65_536, 'wasm pages are 64 KiB').toBe(0);
 			expect(heap.after).toBeLessThan(HEAP_CEILING);
@@ -198,7 +204,7 @@ describe('the memory an enable costs', () => {
 		async () => {
 			const out = await inObject(freshSite(), async (site) => {
 				await call(site, '/__migrate?all=1&prefill=0');
-				await call(site, '/__enable?module=token');
+				await enableToEnd(site, '/__enable?module=token');
 				// read after a render rather than from the install's own reply: the container is
 				// rebuilt during the install, so a service resolved in the same breath could be
 				// answered by the one still in memory
@@ -234,7 +240,7 @@ echo json_encode([
 					await site.runJson(renderPage(path, [], false, {}));
 					seedPage(site, path, `<html><title>${path}</title></html>`);
 				}
-				const enabled = await call(site, '/__enable?module=token');
+				const enabled = await enableToEnd(site, '/__enable?module=token');
 				return {
 					enabled,
 					queue: site.queueDepth(),
@@ -250,7 +256,10 @@ echo json_encode([
 				'an install must invalidate; every cached page is stale after it'
 			).not.toBe(null);
 			expect(Number(bump?.['purgedPages'])).toBeGreaterThan(0);
-			expect(Number(bump?.['requeued'])).toBeGreaterThan(0);
+			expect(
+				Number(bump?.['requeued']),
+				`the final answer has no requeue count: ${JSON.stringify(enabled).slice(0, 400)}`
+			).toBeGreaterThan(0);
 			// the rows are there so a later wake has something to do
 			expect(out.queue).toBeGreaterThan(0);
 			// AND NOTHING WAS ARMED FROM INSIDE THE INSTALL'S EVENT. On the edge that alarm fires
@@ -271,14 +280,17 @@ echo json_encode([
 			const out = await inObject(freshSite(), async (site) => {
 				await call(site, '/__migrate?all=1&prefill=0');
 				seedPage(site, '/', '<html><title>/</title></html>');
-				await call(site, '/__enable?module=token');
+				await enableToEnd(site, '/__enable?module=token');
 				const before = await site.ctx.storage.getAlarm();
 				const armed = await call(site, '/__armfill');
 				return { before, armed, after: await site.ctx.storage.getAlarm() };
 			});
 
 			expect(out.before).toBe(null);
-			expect((out.armed as Payload)['armed']).toBe(true);
+			expect(
+				(out.armed as Payload)['armed'],
+				`/__armfill answered ${JSON.stringify(out.armed).slice(0, 300)}`
+			).toBe(true);
 			expect(out.after, '/__armfill did not schedule the chain').not.toBe(null);
 		},
 		REQUEST_TIMEOUT
@@ -293,7 +305,7 @@ echo json_encode([
 					site.env = { ...site.env, BOOT_IMAGE: '0' };
 					await call(site, '/__migrate?all=1&prefill=0');
 					await warmWithRenders(site);
-					return call(site, '/__enable?module=token&keep=1');
+					return enableToEnd(site, '/__enable?module=token&keep=1');
 				})
 			);
 			const dropped = heapOf(
@@ -302,7 +314,7 @@ echo json_encode([
 					site.env = { ...site.env, BOOT_IMAGE: '0' };
 					await call(site, '/__migrate?all=1&prefill=0');
 					await warmWithRenders(site);
-					return call(site, '/__enable?module=token');
+					return enableToEnd(site, '/__enable?module=token');
 				})
 			);
 
@@ -312,7 +324,10 @@ echo json_encode([
 			// the saving was a second heap. The install now boots into the dropped memory, which is
 			// never worse than keeping the warm interpreter and never holds two
 			// warm renders on the plain boot stay at the 64 MiB start (isolated n=5), so 80 MiB no longer holds
-			expect(keep.before).toBeGreaterThanOrEqual(INITIAL_BYTES);
+			expect(
+				keep.before,
+				`keep=1 heapBefore ${keep.before} against INITIAL_BYTES ${INITIAL_BYTES}`
+			).toBeGreaterThanOrEqual(INITIAL_BYTES);
 			expect(dropped.after).toBeLessThanOrEqual(keep.after);
 			// and the fix still lands under the ceiling, which is the half that matters on the edge
 			expect(dropped.after).toBeLessThan(HEAP_CEILING);

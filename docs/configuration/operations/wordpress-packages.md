@@ -180,7 +180,7 @@ Read through the streaming reader on 2026-12-16 (`proxy, node, 2026-12-16`), 51 
 | wp-statistics                          | 14.17.1 | too-many-entries        | 1,740 entries    | 1,500 entries    |
 | wpforms-lite                           | 2.0.5.2 | too-many-entries        | 5,586 entries    | 1,500 entries    |
 
-Contact Form 7 6.2.6, WP Mail SMTP 4.10.5, BuddyPress 14.5.7 and WP Super Cache 3.1.5 pass the caps. Easy Digital Downloads and Yoast SEO are refused, so their probe sets cannot run against a delivered archive. WooCommerce, Elementor and Jetpack are refused too. A refused delivery answers 409 with the rule in the body (`src/do/routes/wordpress-packages.ts:50`), and the drive skips that plugin's activation and probes. No deployed or local run has recorded that answer yet.
+Contact Form 7 6.2.6, WP Mail SMTP 4.10.5, BuddyPress 14.5.7 and WP Super Cache 3.1.5 pass the caps, and so do Easy Digital Downloads and Yoast SEO under the streaming reader (the buffered reader refused both). WooCommerce, Elementor and Jetpack are refused by the streaming reader. A refused delivery answers 409 with the rule in the body (`src/do/routes/wordpress-packages.ts:50`), and the drive skips that plugin's activation and probes. No deployed or local run has recorded that answer yet.
 
 ## What Is Not Built
 

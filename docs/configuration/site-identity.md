@@ -4,9 +4,9 @@ The variable that selects the CMS, and the variables that name a site and fix th
 
 ## CMS
 
-`CMS` selects which CMS the build packs: `drupal`, which `wrangler.jsonc` sets, or `wordpress`, which
-`bun run assets:wordpress` and `bun run dev:wordpress` select. `joomla` is accepted as a name and the
-packer refuses it, because Joomla has no module set. It is read at BUILD time by
+`CMS` selects which CMS the build packs: `drupal`, which `wrangler.jsonc` sets, `wordpress`, which
+`bun run assets:wordpress` and `bun run dev:wordpress` select, or `joomla`, which `bun run assets:joomla`
+selects. Each name has a module set in `CMS_MODULES` (`scripts/gen/driver-assets.ts`). It is read at BUILD time by
 `bun run assets:driver`, from the environment and then from `wrangler.jsonc`. Unlike
 every other var it has no default: a missing or unknown value fails the build instead of packing
 Drupal under another name. At runtime it is only reported, as the fleet row's `cms`.

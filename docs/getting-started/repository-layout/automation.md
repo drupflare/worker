@@ -43,12 +43,12 @@ Thirteen headline claims from the summary in `TECHNICAL_REPORT.md`, classed by w
 
 ## Nightly Automation
 
-| lane                                                                    | asserts                    | cost                                            | verdict                                                                                                                     |
-| ----------------------------------------------------------------------- | -------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| model figures: free envelope, ceiling arithmetic, rows-per-fill classes | every (a) row              | seconds, hermetic                               | already in the gate; a nightly adds nothing a push does not                                                                 |
-| artifact figures: payload manifest, frame sizes, chunk count, Twig keys | the (b) rows               | one payload download plus a dry-run, ~3 minutes | built, in the release lane. Not scheduled; a nightly run against the latest release would catch a deleted or replaced asset |
-| CDN backup intact                                                       | 35 live + 15 archived keys | one HEAD per key, no credentials                | built. `.github/workflows/backup.yml`, daily at 05:20 UTC                                                                   |
-| edge figures: `cpuTime`, cold boot, render cost                         | the (c) rows               | a deploy, a tail and a teardown per run         | no. One nightly sample carries no spread                                                                                    |
+| lane                                                                    | asserts                        | cost                                            | verdict                                                                                                                     |
+| ----------------------------------------------------------------------- | ------------------------------ | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| model figures: free envelope, ceiling arithmetic, rows-per-fill classes | every (a) row                  | seconds, hermetic                               | already in the gate; a nightly adds nothing a push does not                                                                 |
+| artifact figures: payload manifest, frame sizes, chunk count, Twig keys | the (b) rows                   | one payload download plus a dry-run, ~3 minutes | built, in the release lane. Not scheduled; a nightly run against the latest release would catch a deleted or replaced asset |
+| CDN backup intact                                                       | 35 live keys and their mirrors | one HEAD per key, no credentials                | built. `.github/workflows/backup.yml`, daily at 05:20 UTC; archived snapshots are not checked unless `--archived` is passed |
+| edge figures: `cpuTime`, cold boot, render cost                         | the (c) rows                   | a deploy, a tail and a teardown per run         | no. One nightly sample carries no spread                                                                                    |
 
 Push checks the model, and the release checks the artifact. Nothing scheduled checks the edge. The
 release workflow runs on `workflow_dispatch` only.

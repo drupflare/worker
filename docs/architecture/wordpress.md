@@ -95,7 +95,7 @@ A deployed cached run on a free account has not been read, so the render fractio
 
 ## Plugins and Themes
 
-The registry in `config/wp-plugins.yml` pins 64 plugins by archive digest, and each entry's `why` line says what it is expected to exercise. Most carry "to confirm": the lines are expectations read from plugin descriptions, not results. Only Classic Editor, at 1.6.7 and 1.7.0, has been driven: in a local `wrangler dev` run it was installed at 1.7.0, activated in a browser, updated to 1.6.7 and rolled back (n=1). Every rule in `readZipPackage()` has a hostile-archive case in `tests/unit/wordpress/zip.spec.ts`, as do the size limits. The 14 repositories in `config/wp-corpus.yml` are all `pending`, and no lane drives them. No set of real sites or plugins has been run, so this page makes no claim about which plugins work. A plugin that calls `curl_*` directly, or one that sends a statement the translator refuses, will fail; Action Scheduler's claim statement is one that is refused today.
+The registry in `config/wp-plugins.yml` pins 64 plugins by archive digest, and each entry's `why` line says what it is expected to exercise. Most carry "to confirm": the lines are expectations read from plugin descriptions, not results. Only Classic Editor, at 1.6.7 and 1.7.0, has been driven: in a local `wrangler dev` run it was installed at 1.7.0, activated in a browser, updated to 1.6.7 and rolled back (n=1). Every rule in `readZipPackage()` has a hostile-archive case in `tests/unit/wordpress/zip.spec.ts`, as do the size limits. The 14 repositories in `config/wp-corpus.yml` are all `pending` in the config. The local lane has driven one of them, bedrock, which reads verified on 2026-12-17 in [compatibility.md](compatibility.md); the other 13 have no run. No set of real sites or plugins has been run, so this page makes no claim about which plugins work. A plugin that calls `curl_*` directly, or one that sends a statement the translator refuses, will fail; Action Scheduler's claim statement is one that is refused today.
 
 ## Joomla
 
@@ -124,5 +124,5 @@ Not read: the Joomla memory census, the `Image` class against the shim, and the 
 - Deployed publish-to-fresh over a full soak.
 - WordPress under the memory governor.
 - Energy for a WordPress view, and a VPS comparison.
-- A WordPress codebase or plugin corpus run.
+- A WordPress corpus run. One codebase (bedrock) has run locally; the other 13 have not.
 - Plugin sets driven through scripts/wp/plugin-drive.ts

@@ -4,17 +4,17 @@ The controls on the request path, outbound requests, uploads and request parsing
 
 ## Request Path
 
-| Control                                            | Where it is enforced                                                                   | Strength                                                 |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `__` object routes answer 404 from outside         | front worker, `src/site/entry.ts:174`                                                  | route table                                              |
-| Owner routes need the owner token                  | front worker, `src/site/owner.ts`; object check in `src/do/routes/auth.ts`             | policy check, against a stored hash                      |
-| Failed-token budget, 12 per 60 s per IP            | front worker, `src/ops/owner/admin-session.ts`                                         | policy check; in memory, not a brute-force defence       |
-| `?site=` ignored on visitor routes                 | front worker, `src/site.ts`                                                            | policy check                                             |
-| Forged `x-cfw-*` headers stripped                  | `src/ops/forwarded-headers.ts`                                                         | policy check                                             |
-| Request body capped at 2 MiB, multipart at 100 MiB | `src/site/guards.ts`, `src/ops/body-limit.ts`; a chunked body is read under the cap    | policy check                                             |
-| `PLAN` and `CSP_MODE` cannot be written by PHP     | `src/ops/plan.ts`, `src/do/capabilities.ts`                                            | policy check at the writer                               |
-| The outbound guard has no lever                    | `src/ops/outbound-guard.ts`; four spellings tried in `ops/settings-capability.spec.ts` | read from the operator's environment only                |
-| One Durable Object per site, id from host          | `src/ops/site/id.ts`                                                                   | naming convention plus the platform's per-object storage |
+| Control                                            | Where it is enforced                                                                                     | Strength                                                 |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `__` object routes answer 404 from outside         | front worker, `src/site/entry.ts:72`                                                                     | route table                                              |
+| Owner routes need the owner token                  | front worker, `src/site/owner.ts`; object check in `src/do/routes/auth.ts`                               | policy check, against a stored hash                      |
+| Failed-token budget, 12 per 60 s per IP            | front worker, `src/ops/owner/admin-session.ts`                                                           | policy check; in memory, not a brute-force defence       |
+| `?site=` ignored on visitor routes                 | front worker, `src/site.ts`                                                                              | policy check                                             |
+| Forged `x-cfw-*` headers stripped                  | `src/ops/forwarded-headers.ts`                                                                           | policy check                                             |
+| Request body capped at 2 MiB, multipart at 100 MiB | `src/site/guards.ts`, `src/ops/body-limit.ts`; a chunked body is read under the cap                      | policy check                                             |
+| `PLAN` and `CSP_MODE` cannot be written by PHP     | `src/ops/plan.ts`, `src/do/capabilities.ts`                                                              | policy check at the writer                               |
+| The outbound guard has no lever                    | `src/ops/outbound-guard.ts`; four spellings tried in `tests/integration/ops/settings-capability.spec.ts` | read from the operator's environment only                |
+| One Durable Object per site, id from host          | `src/ops/site/id.ts`                                                                                     | naming convention plus the platform's per-object storage |
 
 A hard boundary is one where the host has no such function. A policy check is one where the
 function exists and a list or a flag decides. The distinction matters for an attacker who can

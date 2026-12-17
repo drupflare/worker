@@ -140,7 +140,7 @@ because a repair that runs mid-transaction is worse than the fault it was fixing
 L4 quarantine and L5 rollback act. Three consecutive findings of the same code at `error` or above
 quarantine the site; a different code resets the count, because two unrelated faults are not one
 durable condition. A quarantined site stops writing and stops filling, and keeps serving, so a
-visitor sees a stale page and not an error. Rollback additionally requires ten consecutive failures
+visitor sees a stale page and not an error. Rollback additionally requires 30 minutes in quarantine
 and a restore point that exists; with none it refuses by name, because reverting to nothing is
 worse than the fault. Leaving quarantine is an explicit operator act at `/health?clear=1`, never
 automatic.

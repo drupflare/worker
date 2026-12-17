@@ -77,6 +77,8 @@ Then deploy and drive it on a Cloudflare account:
 bun scripts/e2e/certify.ts --fixture=stock --plan=free --out=<dir>
 ```
 
+The run needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in the environment, and it tears the throwaway worker down when it finishes.
+
 `stock` is not in `config/corpus-certify.yml`, so the schedule does not run it. Its three exempt rows are `outbound http`, `update` and `module workflow`, which need a module or a profile the stock pack does not carry.
 
 ## Run a WordPress or Joomla Codebase

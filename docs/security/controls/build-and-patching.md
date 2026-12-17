@@ -10,7 +10,7 @@ rc file per variant. The Makefile sets `TOTAL_STACK=32MB`. The extension list is
 `long64.rc`; the binary contains no `SoapServer` string, Measured with `grep -a -c`). Every extension
 left out is an extension its bugs cannot reach.
 
-`phasm` now pins the PHP patch release (`src/php-versions.lock`, 8.5.12) and the php-wasm commit.
+`phasm` now pins the PHP patch release (`phasm/src/php-versions.lock`, 8.5.12) and the php-wasm commit.
 php-wasm's Makefile hardcodes 8.5.2, and an rc cannot move it, so the pinned release arrives as make
 variables, `build-variant.sh` refuses a php-src tree that disagrees with the pin, and
 `inspect-build.sh` fails a binary that reports a PHP below the pin. The worker's `interpreter.yml`

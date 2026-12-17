@@ -67,7 +67,7 @@ resolve, and a relative link that does not resolve. `bun run docs:check` reads t
 
 ## `experiments/`
 
-73 files, 112,477 bytes, all committed, per `git ls-files experiments`: **63 wrangler configs** (61
+101 files, 231,749 bytes, all committed, per `git ls-files experiments`: **63 wrangler configs** (61
 under `experiments/wrangler/`, including the old rig and bench configs moved there from the repo
 root, and one each in `arena/` and `duration/`), plus the
 `experiments/wrangler/README.md`, the probe seams those directories pair with their configs, two

@@ -141,7 +141,7 @@ Forward moves go one step at a time. Any stage except `WITHDRAWN` may move to `W
 - **VERIFIED to CATCHING_UP**: a log pull finds the primary ahead of the lane.
 - **CATCHING_UP to ELIGIBLE to SERVING**: `admissionVerdict()` admits the lane, and the loop in `catchUpOnce()` walks both steps in one call. `ELIGIBLE` is never left stored between calls.
 - **To WITHDRAWN**: `catchUpOnce()` withdraws a lane when a record is refused or the stored position is untrusted. The lane can be at `VERIFIED`, `CATCHING_UP` or `SERVING` at that point.
-- **WITHDRAWN to CREATED**: `requestReadmission()` (`src/do/lanes.ts`) clears the copy and asks the primary for a new one.
+- **WITHDRAWN to CREATED**: `requestReadmission()` (`src/do/replica/lane.ts`) clears the copy and asks the primary for a new one.
 
 `admissionVerdict()` admits a lane only when the mandatory state is present, the schema versions match, the applied generation equals the primary's advertised generation, and the fingerprints agree. An unknown on either side refuses.
 

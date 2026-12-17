@@ -147,7 +147,7 @@ Measured properties of the runtime, listed so they are known before they are hit
   host boundary comes back rounded. Cast it to a string first. The database path already does this.
 - **A module install leaves the object with little room to do anything else.** It is the most
   expensive thing a site can do, and a booted interpreter already holds most of the object's
-  ~195 MiB memory budget. `memory.grow` has no inverse, so the heap never shrinks; a further growth
+  memory before a reset. Deployed readings put the reset onset at 195 to 204 MiB. `memory.grow` has no inverse, so the heap never shrinks; a further growth
   is served at a smaller step and not refused. The install queues the pages it invalidated instead
   of re-rendering them, and the cache is cold for one visit.
 - **A cold object rebuilds Drupal, and the heap image does not help.** An evicted Durable Object has

@@ -40,7 +40,7 @@ const ALLOWED_OFF_EDGE = new Map<string, string>([
 	// alias targets, reached through wrangler `alias` rather than through an import
 	[
 		'src/runtime/elastic-binary-call.ts',
-		'the paged interpreter, aliased in by wrangler.paged.jsonc; the default bundle imports the stub'
+		'the Folio-translated call arm, imported by the paged integration specs; no shipped config bundles it'
 	],
 	['src/runtime/php-binary-jspi.ts', 'alias target for the JSPI probe configs'],
 	['src/runtime/php-binary-o2.ts', 'alias target for the -O2 probe configs'],

@@ -723,7 +723,7 @@ async function main(): Promise<void> {
 	}
 
 	const before = await inventory();
-	// `--base=wrangler.paged.jsonc` deploys the build that carries the paged interpreter
+	// `--base=<config>` deploys from another wrangler config, such as the managed one
 	const base = JSON.parse(readFileSync(join(root, flag('base') ?? 'wrangler.jsonc'), 'utf8'));
 	base.name = name;
 	base.d1_databases = [{ binding: 'FLEET_DB', database_name: `${name}-fleet` }];

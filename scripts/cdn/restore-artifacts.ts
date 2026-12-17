@@ -185,7 +185,7 @@ if (import.meta.main) {
 		console.warn(`restore-artifacts: could not emit the folio codec: ${(e as Error).message}`);
 		if (strict) process.exit(1);
 	}
-	// a missing folio checkout is a skip, since only wrangler.paged.jsonc bundles the arm
+	// a missing folio checkout is a skip, since only the paged integration specs use the call arm
 	try {
 		const elastic = await emitElasticCall(ROOT);
 		console.log(

@@ -65,22 +65,10 @@ describe('compareExports', () => {
 	});
 });
 
-describe('wrangler.paged.jsonc', () => {
-	const read = (f: string) =>
-		JSON.parse(readFileSync(join(root, f), 'utf8')) as Record<string, any>;
-
-	it('is wrangler.jsonc with one more alias and nothing else', () => {
-		const { alias: pagedAlias, ...pagedRest } = read('wrangler.paged.jsonc');
-		const { alias: baseAlias, ...baseRest } = read('wrangler.jsonc');
-		expect(pagedRest).toEqual(baseRest);
-		expect(pagedAlias).toEqual({
-			...baseAlias,
-			'./runtime/elastic-binary.js': './src/runtime/elastic-binary-call.ts'
-		});
-	});
-
-	it('is the only config that aliases the call arm', () => {
-		expect(read('wrangler.jsonc').alias['./runtime/elastic-binary.js']).toBeUndefined();
+describe('the shipped config', () => {
+	it('does not alias the call arm, which only the paged specs import', () => {
+		const config = JSON.parse(readFileSync(join(root, 'wrangler.jsonc'), 'utf8'));
+		expect(config.alias['./runtime/elastic-binary.js']).toBeUndefined();
 	});
 });
 

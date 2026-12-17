@@ -269,8 +269,8 @@ export type ElasticEmit =
  * Builds `.interp/php8.5.elastic-call.wasm` and its layout and glue.
  *
  * Absent folio checkout: nothing is written and the emit answers `skipped`, because the pass is not
- * published and a clean clone has no way to run it. Only `wrangler.paged.jsonc` imports the output,
- * so the default bundle does not need it. A pass that runs and produces a module that drops an
+ * published and a clean clone has no way to run it. Only the paged integration specs import the
+ * output, so the default bundle does not need it. A pass that runs and produces a module that drops an
  * export or differs from the lock throws, which the strict restore turns into an exit 1. `pin`
  * rewrites the lock instead of comparing against it.
  */
@@ -283,7 +283,7 @@ export async function emitElasticCall(
 	if (!folio) {
 		return {
 			state: 'skipped',
-			reason: 'skipped: no folio checkout (FOLIO_SRC or ../../js/folio), so wrangler.paged.jsonc cannot bundle'
+			reason: 'skipped: no folio checkout (FOLIO_SRC or ../../js/folio), so the paged integration specs cannot run'
 		};
 	}
 	const built = await buildElasticCall(root, folio);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { STEP_JOB_KEY } from '../../../src/do/keys';
-import { REBUILD_JOB, REBUILD_STEP } from '../../../src/do/rebuild';
+import { holdForRebuild, REBUILD_JOB, REBUILD_STEP } from '../../../src/do/rebuild';
 import { isGatedRoute } from '../../../src/do/route-gates';
 import { ROUTES } from '../../../src/do/routes/index';
 import { rebuildState } from '../../../src/do/routes/rebuild-state';
@@ -49,5 +49,83 @@ describe('the rebuild poll route', () => {
 		expect(ROUTES['/__rebuild-state']).toBe(rebuildState);
 		expect(routeTable().doRoute['/rebuild-state']).toBe('/__rebuild-state');
 		expect(isGatedRoute('/__rebuild-state')).toBe(false);
+	});
+});
+
+/** a site holding one stored rebuild job; each alarm arm is recorded and sets `alarmDueMs` as the object does */
+function holdSite(now: { t: number }, arms: number[]) {
+	const meta = new Map<string, string>([[STEP_JOB_KEY, JSON.stringify(job)]]);
+	const site = {
+		env: { REBUILD_STEPPED: '1' },
+		metaGet: (k: string) => meta.get(k) ?? null,
+		nowMs: () => now.t,
+		alarmDueMs: undefined as number | undefined,
+		setAlarmAt: async (at: number) => {
+			arms.push(at);
+			site.alarmDueMs = at;
+		}
+	};
+	return site;
+}
+
+describe('the rebuild hold arms its alarm once per burst', () => {
+	it('answers 503 and arms one alarm for a burst of holds at one time', async () => {
+		const now = { t: 1_000 };
+		const arms: number[] = [];
+		const site = holdSite(now, arms);
+		const first = await holdForRebuild(site as never, 'claim');
+		expect(first?.status).toBe(503);
+		for (let i = 0; i < 49; i++) await holdForRebuild(site as never, 'claim');
+		expect(arms).toEqual([1_001]);
+	});
+
+	it('leaves an alarm armed at or before the wanted time alone', async () => {
+		const now = { t: 1_000 };
+		const arms: number[] = [];
+		const site = holdSite(now, arms);
+		site.alarmDueMs = 1_001;
+		await holdForRebuild(site as never, 'claim');
+		expect(arms).toEqual([]);
+	});
+
+	it('moves a later alarm in to the wanted time', async () => {
+		const now = { t: 1_000 };
+		const arms: number[] = [];
+		const site = holdSite(now, arms);
+		site.alarmDueMs = 5_000;
+		await holdForRebuild(site as never, 'claim');
+		expect(arms).toEqual([1_001]);
+	});
+
+	it('leaves the alarm alone for a few seconds after the alarm fired, since the job re-arms it', async () => {
+		const now = { t: 1_000 };
+		const arms: number[] = [];
+		const site = holdSite(now, arms);
+		await holdForRebuild(site as never, 'claim');
+		// alarm-body.ts clears alarmDueMs on entry
+		site.alarmDueMs = undefined;
+		now.t = 3_000;
+		await holdForRebuild(site as never, 'claim');
+		expect(arms).toEqual([1_001]);
+	});
+
+	it('arms again once the alarm has fired and the window has passed', async () => {
+		const now = { t: 1_000 };
+		const arms: number[] = [];
+		const site = holdSite(now, arms);
+		await holdForRebuild(site as never, 'claim');
+		site.alarmDueMs = undefined;
+		now.t = 7_000;
+		await holdForRebuild(site as never, 'claim');
+		expect(arms).toEqual([1_001, 7_001]);
+	});
+
+	it('re-arms when the recorded alarm time has passed without a firing', async () => {
+		const now = { t: 1_010 };
+		const arms: number[] = [];
+		const site = holdSite(now, arms);
+		site.alarmDueMs = 1_000;
+		await holdForRebuild(site as never, 'claim');
+		expect(arms).toEqual([1_011]);
 	});
 });

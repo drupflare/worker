@@ -258,6 +258,12 @@ export function startRebuild(
 	return { ok: true, job };
 }
 
+/** when an instance last armed the alarm from a hold, so a burst of holds writes storage once */
+const lastHoldArm = new WeakMap<object, number>();
+
+/** how long after an arm a hold leaves the alarm alone; a hold retries every few seconds */
+const HOLD_REARM_MS = 5_000;
+
 /**
  * The 503 a route that boots a kernel answers while a rebuild job is stored, or right after it
  * starts one because the container is owed, so the compile runs as the job and not inline. Undefined
@@ -285,7 +291,18 @@ export async function holdForRebuild(
 		);
 	if (!rebuildOpen(site) && !(owed !== undefined && startRebuild(site, owed).ok))
 		return undefined;
-	await site.setAlarmAt(site.nowMs() + 1, true);
+	// each arm is a storage write: arm when no alarm is due at or before now + 1, and not again
+	// within a few seconds of this instance's last arm, because an open job's alarm re-arms itself
+	const now = site.nowMs();
+	const due = site.alarmDueMs;
+	const lastArm = lastHoldArm.get(site);
+	if (
+		(due === undefined || due <= now || due > now + 1) &&
+		(lastArm === undefined || now - lastArm >= HOLD_REARM_MS)
+	) {
+		await site.setAlarmAt(now + 1, true);
+		lastHoldArm.set(site, now);
+	}
 	return Response.json(
 		{ ok: false, error: 'rebuilding', how: 'the container is being compiled; retry shortly' },
 		{ status: 503, headers: { 'retry-after': '2', 'x-cfw-rebuild': 'running' } }

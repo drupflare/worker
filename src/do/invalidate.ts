@@ -84,7 +84,7 @@ export function purgeForTags(
 		};
 	}
 	const out = bump
-		? site.bumpGeneration(reason, { scopedTo: paths })
+		? site.bumpGeneration(reason, { scopedTo: paths, invalidatedTags: [...tags] })
 		: // each depends on an invalidated tag, so each is a real re-render
 			purgeScopedPaths(site, paths, true, ROWS_PER_TAGGED_PAGE);
 	// a device holds pages by path, so the paths that depend on these tags are what changed
@@ -155,6 +155,32 @@ export function purgeScopedPaths(
 	};
 }
 
+/** how many recent bumps' tags the object keeps for the front worker's plan fences */
+export const TAG_DELTA_KEPT = 8;
+
+/**
+ * Marks cached pages superseded: every page when `scopedTo` is undefined, otherwise the named ones.
+ * Only `cachetags` may leave a row without a tag checksum alone, because staleness derives from the
+ * checksum and a row without one has nothing else to say it is stale.
+ */
+export function markSuperseded(
+	sql: { exec: (query: string, ...bindings: unknown[]) => unknown },
+	now: number,
+	derivable: boolean,
+	scopedTo: readonly string[] | undefined
+): void {
+	const checksum = derivable ? ' AND tag_checksum IS NULL' : '';
+	if (scopedTo === undefined) {
+		sql.exec(`UPDATE cfw_page SET stale_at = ? WHERE stale_at IS NULL${checksum}`, now);
+		return;
+	}
+	sql.exec(
+		`UPDATE cfw_page SET stale_at = ? WHERE path IN (SELECT value FROM json_each(?)) AND stale_at IS NULL${checksum}`,
+		now,
+		JSON.stringify(scopedTo)
+	);
+}
+
 /**
  * Invalidates the whole site by bumping the counter, which orphans the edge entries.
  *
@@ -194,26 +220,16 @@ export function bumpGeneration(
 	// tag checksum, so only unchecksummed rows are marked, and only on `cachetags`
 	const now = site.nowMs();
 	const derivable = reason === 'cachetags';
-	const wholesale = derivable
-		? 'UPDATE cfw_page SET stale_at = ? WHERE stale_at IS NULL AND tag_checksum IS NULL'
-		: 'UPDATE cfw_page SET stale_at = ? WHERE stale_at IS NULL';
-	const scoped = derivable
-		? 'UPDATE cfw_page SET stale_at = ? WHERE path = ? AND stale_at IS NULL AND tag_checksum IS NULL'
-		: 'UPDATE cfw_page SET stale_at = ? WHERE path = ? AND stale_at IS NULL';
 	let purgedPages: number;
 	if (scopedTo === undefined) {
 		purgedPages = Number(
 			firstRow(site.sql.exec<Row<{ c: number }>>('SELECT COUNT(*) AS c FROM cfw_page'))?.c ??
 				0
 		);
-		site.sql.exec(wholesale, now);
 	} else {
-		purgedPages = 0;
-		for (const path of scopedTo) {
-			site.sql.exec(scoped, now, path);
-			purgedPages++;
-		}
+		purgedPages = scopedTo.length;
 	}
+	markSuperseded(site.sql, now, derivable, scopedTo);
 	// without `cachetags` Drupal is not told, so a refill would re-store identical HTML
 	const purgedDynamic = reason === 'cachetags' ? 0 : site.purgeDynamicPageCache();
 	// a `cachetags` bump fires before the tag set is whole; `flushTagPurge()` purges shells once it
@@ -232,11 +248,17 @@ export function bumpGeneration(
 	}
 	// plans likewise wait for the whole tag set: `stalePlans()` flags at the write and
 	// `settlePlans()` judges at the end; other reasons take the wholesale delete
-	void invalidatedTags;
 	const purgedPlans = reason === 'cachetags' ? 0 : site.purgePlansFor();
 	// content moved, so a path that could not be shelled may be now
 	site.shellSeedFailed.clear();
 	site.metaSet('generation', next);
+	// the front worker fences its plans on this: a bump that names its tags leaves the plans whose
+	// tags it does not touch serving
+	site.tagDeltas.push([
+		next,
+		scopedTo !== undefined && invalidatedTags !== undefined ? invalidatedTags : null
+	]);
+	if (site.tagDeltas.length > TAG_DELTA_KEPT) site.tagDeltas.shift();
 	site.metaSet('last_bump', `${next}:${reason}:${site.nowMs()}`);
 	site.bumps = (site.bumps ?? 0) + 1;
 	// a bump that names no pages changes everything a device may hold

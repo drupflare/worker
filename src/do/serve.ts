@@ -45,6 +45,8 @@ export function pageResponse(
 		'x-cfw-serve-ms': String(serveMs),
 		'x-cfw-php-booted': site.php ? '1' : '0'
 	};
+	// the front worker fences a compiled plan on these; an absent header means it cannot
+	if (typeof row.tags === 'string') headers['x-cfw-page-tags'] = row.tags;
 	if (tier === 'HIT') headers['x-cfw-hit-ms'] = String(serveMs);
 	else headers['x-cfw-inline'] = '1';
 	return new Response(String(row.html), {

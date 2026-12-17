@@ -101,7 +101,7 @@ export async function fetchRequest(
 			return site.replicaHandoff(refusal);
 		}
 		await auditOwnerCall(site, request, res.status);
-		return withKvGrant(site, request, withDegradeHeaders(site, res));
+		return withTagDeltas(site, withKvGrant(site, request, withDegradeHeaders(site, res)));
 	} catch (e) {
 		// the interpreter is already dropped; the front worker repeats a safe method on a fresh one
 		if (e instanceof GrowthRefused) {
@@ -147,6 +147,31 @@ export async function fetchRequest(
  * Marks every response with the degradation band (so `reduced` is visible before the final
  * 503); at `normal` the response passes untouched.
  */
+/** the tags a bump named as more than this many are sent as none, which drops every plan: safe */
+const TAG_DELTA_MAX = 16;
+
+/** past this many header bytes the deltas are sent as none, so the front worker falls back */
+const TAG_DELTA_HEADER_MAX = 4096;
+
+/**
+ * Stamps the recent bumps' tags on a response, for the front worker's plan fences.
+ *
+ * A bump with too many tags, or a header too long, is sent as a null (or not at all), and the front
+ * worker treats either as a bump that drops its plans.
+ */
+function withTagDeltas(site: SitePhpDurableObject, res: Response): Response {
+	if (res.status === 101 || res.webSocket) return res;
+	const deltas = site.tagDeltas.map(([gen, tags]) => [
+		gen,
+		tags !== null && tags.length <= TAG_DELTA_MAX ? tags : null
+	]);
+	let value = JSON.stringify(deltas);
+	if (value.length > TAG_DELTA_HEADER_MAX) value = '[]';
+	const headers = new Headers(res.headers);
+	headers.set('x-cfw-tag-deltas', value);
+	return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
+
 function withDegradeHeaders(site: SitePhpDurableObject, res: Response): Response {
 	let extra: Record<string, string>;
 	try {

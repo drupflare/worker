@@ -173,7 +173,7 @@ export async function serve(
 	const hit = cacheable
 		? firstRow(
 				site.sql.exec<PageRow>(
-					'SELECT status, content_type, html, rendered_at, render_ms, headers FROM cfw_page WHERE path = ?',
+					'SELECT status, content_type, html, rendered_at, render_ms, headers, tags FROM cfw_page WHERE path = ?',
 					path
 				)
 			)
@@ -449,7 +449,7 @@ export async function serve(
 		if (outcome.filled === path) {
 			const fresh = firstRow(
 				site.sql.exec<PageRow>(
-					'SELECT status, content_type, html, rendered_at, render_ms, headers FROM cfw_page WHERE path = ?',
+					'SELECT status, content_type, html, rendered_at, render_ms, headers, tags FROM cfw_page WHERE path = ?',
 					path
 				)
 			);

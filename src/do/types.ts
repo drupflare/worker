@@ -46,6 +46,8 @@ export type PageRow = Row<{
 	render_ms: number | null;
 	/** JSON of the module-set headers; absent from a read that did not select it */
 	headers?: string | null;
+	/** JSON array of the page's cache tags; absent from a read that did not select it */
+	tags?: string | null;
 }>;
 
 /**

@@ -1,0 +1,551 @@
+packages:
+  akeeba-backup:
+    kind: component
+    tier: heavy
+    licence: 'GPLv2 or later'
+    why: 'full-site backup, archive writes, database dumps of every table, long runs'
+    source: 'JED https://extensions.joomla.org/extension/akeeba-backup ; GitHub unknown (search found none; akeeba/akeebabackup returned 404)'
+    versions:
+      '10.4.0':
+        version_date: 'Sep 04 2026 (JED "Last updated")'
+        download_page: 'https://www.akeeba.com (linked from JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J3, J4, J5, J6 (JED compatibility field)'
+
+  admin-tools:
+    kind: component
+    tier: medium
+    licence: 'GPLv2 or later'
+    why: 'security, writes server rule files (.htaccess and similar), firewall tables'
+    source: 'JED https://extensions.joomla.org/extension/admin-tools ; GitHub unknown'
+    versions:
+      '7.9.2':
+        version_date: 'Sep 04 2026 (JED "Last updated")'
+        download_page: 'Akeeba download pages (linked from JED)'
+        digest: unknown
+        php: '7.2'
+        joomla: 'Joomla 4, 5, 6 for Admin Tools 7 (JED text); Admin Tools 6 is J3 and security-only'
+
+  jch-optimize:
+    kind: plugin
+    tier: medium
+    licence: 'GPLv2 or later'
+    why: 'system plugin on onAfterRender; combines and minifies assets, writes cache files'
+    source: 'JED https://extensions.joomla.org/extension/jch-optimize/ ; GitHub unknown (none linked)'
+    versions:
+      '10.1.0':
+        version_date: 'Dec 05 2026 (JED)'
+        download_page: 'vendor site jch-optimize.net (JED links)'
+        digest: unknown
+        php: '8.2'
+        joomla: 'Joomla 5.4 or newer, including Joomla 6 (JED requirements text)'
+
+  fabrik:
+    kind: component
+    tier: negative-control
+    licence: NOASSERTION
+    licenceNote: 'JED says GPLv2 or later; the GitHub repo is Fabrik 3.x code'
+    why: 'CANDIDATE control: application builder that creates user-defined tables and list queries; code not read. Confirm with grep for mysqli, getDbo and MySQL-only SQL.'
+    controlEvidence: inferred
+    source: 'JED https://extensions.joomla.org/extension/fabrik/ ; GitHub https://github.com/Fabrik/fabrik (Fabrik 3.x code; README says it runs only on Joomla 3; licence NOASSERTION)'
+    versions:
+      '5.6':
+        version_date: 'unknown (JED shows "Last updated Dec 10 2026" and "6 days ago", which conflict)'
+        download_page: 'https://fabrikar.com (per GitHub README)'
+        digest: unknown
+        php: unknown
+        joomla: 'J5, J6 (JED compatibility field)'
+
+  convert-forms:
+    kind: component
+    tier: medium
+    licence: 'GPLv2 or later'
+    why: 'form submissions, notification mail, file upload fields'
+    source: 'JED https://extensions.joomla.org/extension/convert-forms/ ; GitHub unknown'
+    versions:
+      '5.2.6':
+        version_date: 'Nov 04 2026 (JED "Last updated")'
+        download_page: 'https://www.tassos.gr (linked from JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J4, J5, J6 (JED compatibility field)'
+
+  falang:
+    kind: component
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'translation tables and per-language content in the database; ordinary JDatabase use expected. Backlink inserted in free version.'
+    source: 'JED https://extensions.joomla.org/extension/falang/ ; GitHub unknown'
+    versions:
+      '6.12':
+        version_date: '2026/12/16 (JED changelog)'
+        download_page: 'https://faboba.com (linked from JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'Falang 6.X for Joomla 6 and 5 (JED changelog text)'
+
+  dpcalendar-lite:
+    kind: component
+    tier: medium
+    licence: 'GPL-3.0'
+    licenceNote: 'JED says GPLv2 or later'
+    why: 'calendar and event tables, recurring rules; scheduled sync is inferred from product type, not read'
+    source: 'JED https://extensions.joomla.org/extension/dpcalendar-lite/ ; GitHub https://github.com/Digital-Peak/DPCalendar-Free'
+    versions:
+      '10.4.3':
+        version_date: 'Oct 03 2025 (JED "Last updated")'
+        download_page: 'https://joomla.digital-peak.com (search result, not opened)'
+        digest: unknown
+        php: unknown
+        joomla: 'J3, J4, J5, J6 in JED compatibility field; JED text says J3 is only in the 8.x series'
+
+  sp-page-builder:
+    kind: component
+    tier: medium
+    licence: 'GPLv2 or later'
+    why: 'page builder, large layout data and generated assets; changelog mentions PHP 8.5 support'
+    source: 'JED https://extensions.joomla.org/extension/sp-page-builder/ ; GitHub https://github.com/JoomShaper/SP-Page-Builder (last push 2020-11-10, does not match the JED release date)'
+    versions:
+      '6.10.0':
+        version_date: 'Nov 04 2026 (JED "Last updated")'
+        download_page: 'JED Free download link'
+        digest: unknown
+        php: unknown
+        joomla: 'J4, J5, J6 (JED compatibility field)'
+
+  gantry5:
+    kind: template
+    tier: medium
+    licence: unknown
+    licenceNote: 'JED says GPLv2 or later; the GitHub licence field is null'
+    why: 'theme framework; style compilation and asset output expected, not read'
+    source: 'JED https://extensions.joomla.org/extension/gantry5/ ; GitHub https://github.com/gantry/gantry5 (release 5.6.8 on 2026-12-07)'
+    versions:
+      '5.6.1':
+        version_date: 'Apr 08 2026 (JED "Last updated")'
+        download_page: 'docs.gantry.org (linked from JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J5 (JED compatibility field; JED text says Joomla 5.0+)'
+
+  acymailing-starter:
+    kind: component
+    tier: medium
+    licence: 'GPLv2 or later'
+    why: 'newsletter sends, outbound mail, subscriber tables and bounce handling'
+    source: 'JED https://extensions.joomla.org/extension/acymailing-starter ; GitHub unknown'
+    versions:
+      '11.2.0':
+        version_date: 'Dec 02 2026 (JED)'
+        download_page: 'https://acymailing.com/pricing (JED download button; check whether a purchase step applies)'
+        digest: unknown
+        php: unknown
+        joomla: 'J3, J4, J5, J6 (JED compatibility field)'
+
+  jevents:
+    kind: component
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'calendar and recurring event tables'
+    source: 'JED https://extensions.joomla.org/extension/jevents ; GitHub unknown'
+    versions:
+      '3.6.94':
+        version_date: 'Nov 16 2025 (JED; page also says 1 year ago)'
+        download_page: 'https://www.jevents.net (JED license link)'
+        digest: unknown
+        php: unknown
+        joomla: 'J3, J4, J5, J6 (JED compatibility field)'
+
+  kunena:
+    kind: component
+    tier: negative-control
+    licence: 'GPL-3.0'
+    licenceNote: 'JED says GPLv2 or later'
+    why: 'CANDIDATE control: forum with a large table set and per-user rows; code not read. Grep for mysqli, getDbo and MySQL-only SQL first.'
+    controlEvidence: inferred
+    source: 'JED https://extensions.joomla.org/extension/kunena/ ; GitHub https://github.com/Kunena/Kunena-Forum (branch K7.1)'
+    versions:
+      '7.1.2':
+        version_date: 'Dec 08 2026 (JED)'
+        download_page: 'JED Free download link'
+        digest: unknown
+        php: unknown
+        joomla: 'J3, J4, J5, J6 (JED); description says production use on Joomla 5.4 and 6.0 to 6.2'
+
+  joomgallery:
+    kind: component
+    tier: negative-control
+    licence: 'GPL-3.0'
+    licenceNote: 'JED says GPLv2 or later; the GitHub repo is a fork, upstream not read'
+    why: 'CANDIDATE control: image processing with a GD or ImageMagick backend (README read); whether ImageMagick runs through exec or proc_open is not read.'
+    controlEvidence: inferred
+    source: 'JED https://extensions.joomla.org/extension/joomgallery/ ; GitHub https://github.com/JoomGalleryfriends/JoomGallery (fork; upstream not read)'
+    versions:
+      '4.5.0':
+        version_date: 'Dec 15 2026 ("Last updated" on JED; release date not shown)'
+        download_page: 'JED Free download link'
+        digest: unknown
+        php: unknown
+        joomla: 'J5, J6 (JED compatibility field)'
+
+  phoca-gallery:
+    kind: component
+    tier: negative-control
+    licence: 'GPL-2.0'
+    licenceNote: 'JED says GPLv2 or later'
+    why: 'CANDIDATE control: image gallery that generates thumbnails; processing path not read. Grep for exec, shell_exec, proc_open and mysqli first.'
+    controlEvidence: inferred
+    source: 'JED https://extensions.joomla.org/extension/phoca-gallery/ ; GitHub https://github.com/PhocaCz/PhocaGallery'
+    versions:
+      '6.1.8':
+        version_date: 'Dec 07 2026 ("Last updated" on JED); JED lists 4.4.3, 4.5.0, 5.1.3, 6.1.8 and does not mark the latest'
+        download_page: 'https://phoca.cz (JED Free download link)'
+        digest: unknown
+        php: unknown
+        joomla: 'J5, J6 (JED text: fully compatible; no backward-compatibility plugin needed)'
+
+  regular-labs-extension-manager:
+    kind: component
+    tier: medium
+    licence: 'GPLv2 or later'
+    why: 'installs and updates other extensions, so it writes extension files and runs installers'
+    source: 'JED https://extensions.joomla.org/extension/regular-labs-extension-manager ; GitHub unknown'
+    versions:
+      '9.3.6':
+        version_date: 'Oct 31 2026 (JED)'
+        download_page: 'https://regularlabs.com (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J4, J5, J6 (JED compatibility field)'
+
+  sourcerer:
+    kind: plugin
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'inserts code into content through a content plugin; runtime behaviour not read'
+    source: 'JED https://extensions.joomla.org/extension/sourcerer ; GitHub unknown'
+    versions:
+      '18.0.0':
+        version_date: 'Nov 23 2026 (JED "Last updated")'
+        download_page: 'https://regularlabs.com (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J4, J5, J6 (JED compatibility field)'
+
+  modules-anywhere:
+    kind: plugin
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'places module output into article content; some features Pro only'
+    source: 'JED https://extensions.joomla.org/extension/modules-anywhere ; GitHub unknown'
+    versions:
+      '10.0.1':
+        version_date: 'Nov 27 2026 (JED)'
+        download_page: 'https://regularlabs.com (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J4, J5, J6 (JED compatibility field)'
+
+  content-templater:
+    kind: plugin
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'template-based article generation; Pro features mentioned by reviewers only'
+    source: 'JED https://extensions.joomla.org/extension/content-templater ; GitHub unknown'
+    versions:
+      '14.2.0':
+        version_date: 'Sep 13 2026 (JED; page also shows a conflicting relative date)'
+        download_page: 'https://regularlabs.com (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J4, J5, J6 (JED compatibility field)'
+
+  cache-cleaner:
+    kind: plugin
+    tier: medium
+    licence: 'GPLv2 or later'
+    why: 'deletes cache folders on disk and clears cache rows; file deletes are the exercise'
+    source: 'JED https://extensions.joomla.org/extension/cache-cleaner ; GitHub unknown'
+    versions:
+      '10.1.0':
+        version_date: 'Oct 31 2026 (JED; relative date conflicts)'
+        download_page: 'https://regularlabs.com (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J4, J5, J6 (JED compatibility field)'
+
+  rereplacer:
+    kind: plugin
+    tier: negative-control
+    licence: 'GPLv2 or later'
+    why: 'CANDIDATE control: search and replace across content and database tables, so wide scans and long LIKE or IN predicates are expected. Code not read.'
+    controlEvidence: inferred
+    source: 'JED https://extensions.joomla.org/extension/rereplacer ; GitHub unknown'
+    versions:
+      '16.4.1':
+        version_date: 'Nov 27 2026 (JED)'
+        download_page: 'https://regularlabs.com (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J4, J5, J6 (JED compatibility field)'
+
+  advanced-module-manager:
+    kind: component
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'module records and menu assignments in the database; Pro features not read'
+    source: 'JED https://extensions.joomla.org/extension/advanced-module-manager ; GitHub unknown'
+    versions:
+      '12.1.0':
+        version_date: 'Sep 13 2026 (JED "Last updated")'
+        download_page: 'https://regularlabs.com/advancedmodulemanager/features (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J4, J5, J6 (JED compatibility field)'
+
+  hikashop:
+    kind: component
+    tier: negative-control
+    licence: 'GPLv2 or later'
+    why: 'CANDIDATE control: e-commerce with order, product and price tables, image handling and payment plugins; code not read. Base download is free; advanced editions are paid.'
+    controlEvidence: inferred
+    source: 'JED https://extensions.joomla.org/extension/hikashop/ ; GitHub unknown'
+    versions:
+      '6.8.5':
+        version_date: 'Dec 15 2026 ("Last updated" on JED)'
+        download_page: 'JED Free download link'
+        digest: unknown
+        php: unknown
+        joomla: 'J3, J4, J5, J6 (JED compatibility field)'
+
+  j2commerce:
+    kind: component
+    tier: medium
+    licence: 'GPLv2 or later'
+    why: 'e-commerce orders, products and payment plugins; add-on apps not read'
+    source: 'JED https://extensions.joomla.org/extension/j2commerce ; GitHub unknown (J2Store4/j2store4 is archived and is the older product)'
+    versions:
+      '6.6.5':
+        version_date: 'unknown (JED shows listing update Nov 03 2026, not a release date)'
+        download_page: 'https://www.j2commerce.com/download (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J6 with no restrictions; 4.1.x for Joomla 5 and 6 with b/c plugin (JED version notes)'
+
+  jce:
+    kind: component
+    tier: medium
+    licence: 'GPLv2 or later'
+    why: 'editor with file manager and uploads'
+    source: 'JED https://extensions.joomla.org/extension/jce ; GitHub unknown'
+    versions:
+      '3.0.8':
+        version_date: 'Dec 14 2026 (JED "Last updated")'
+        download_page: 'https://www.joomlacontenteditor.net (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J5, J6 (JED compatibility field)'
+
+  chronoforms:
+    kind: component
+    tier: medium
+    licence: 'GPLv2 or later'
+    why: 'form builder that stores submissions in its own tables; mail on submit expected'
+    source: 'JED https://extensions.joomla.org/extension/chronoforms ; GitHub unknown'
+    versions:
+      '8.0.51':
+        version_date: 'Feb 04 2026 (JED; page also says 10 months ago, conflicting)'
+        download_page: 'https://www.chronoengine.com (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J3, J4, J5, J6 (JED compatibility field)'
+
+  sigplus:
+    kind: plugin
+    tier: negative-control
+    licence: 'GPLv2 or later'
+    why: 'CANDIDATE control: image gallery with image scaling and a thumbnail cache; processing path not read. Grep for exec, proc_open and shell calls first.'
+    controlEvidence: inferred
+    source: 'JED https://extensions.joomla.org/extension/sigplus ; GitHub unknown'
+    versions:
+      '1.5.0':
+        version_date: 'Dec 06 2026 ("Last updated" on JED; an owner review cites 1.5.0.307, not checked)'
+        download_page: 'https://hunyadi.info.hu (JED)'
+        digest: unknown
+        php: '7.2'
+        joomla: 'J3, J4, J5, J6 (JED technical requirements and compatibility field)'
+
+  simple-image-gallery:
+    kind: plugin
+    tier: heavy
+    licence: 'GPLv2 or later'
+    why: 'image gallery with thumbnail generation; large directory scans expected, not read'
+    source: 'JED https://extensions.joomla.org/extension/simple-image-gallery ; GitHub https://github.com/joomlaworks/simple-image-gallery (linked from JED, not opened)'
+    versions:
+      '4.2':
+        version_date: 'Jan 11 2023 ("Last updated" on JED)'
+        download_page: 'JED Free download link'
+        digest: unknown
+        php: unknown
+        joomla: 'J3, J4 (JED compatibility field); description says 1.5, 2.5, 3.x and 4.x'
+
+  community-builder:
+    kind: component
+    tier: negative-control
+    licence: 'GPLv2 or later'
+    why: 'CANDIDATE control: user profile and custom field tables; JED states MySQL 5.6 to 9.7 support, which hints at MySQL-specific paths. Code not read.'
+    controlEvidence: inferred
+    source: 'JED https://extensions.joomla.org/extension/community-builder ; GitHub unknown'
+    versions:
+      '2.12.0':
+        version_date: 'Aug 28 2026 ("Last updated" on JED)'
+        download_page: 'Joomlapolis member download area (JED)'
+        digest: unknown
+        php: '7.4'
+        joomla: 'J3, J4, J5, J6 (JED compatibility field); text lists Joomla 6.x, 5.x, 4.x, 3.10'
+
+  google-structured-data:
+    kind: plugin
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'JSON-LD output in the page head; reads article data'
+    source: 'JED https://extensions.joomla.org/extension/google-structured-data ; GitHub unknown'
+    versions:
+      '6.2.2':
+        version_date: 'Nov 04 2026 (JED; relative date conflicts)'
+        download_page: 'https://www.tassos.gr (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J4, J5, J6 (JED compatibility field)'
+
+  icagenda:
+    kind: component
+    tier: medium
+    licence: 'GPLv2 or later'
+    why: 'event tables; front-end event editing and PayPal plugin are Pro only'
+    source: 'JED https://extensions.joomla.org/extension/icagenda ; GitHub unknown'
+    versions:
+      '4.0.18':
+        version_date: 'Dec 03 2026 ("Last updated" on JED)'
+        download_page: 'https://www.joomlic.com (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J4, J5, J6 (JED text: 4.x for Joomla 4.x to 6.x)'
+
+  osmap:
+    kind: component
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'sitemap generation, reads menu and content tables'
+    source: 'JED https://extensions.joomla.org/extension/osmap ; GitHub unknown'
+    versions:
+      '5.1.12':
+        version_date: 'Nov 11 2026 ("Last updated" on JED)'
+        download_page: 'Joomlashack (JED)'
+        digest: unknown
+        php: '5.6'
+        joomla: 'J3, J4, J5, J6 (JED compatibility field); FAQ says Joomla 3 and PHP 5.6+ (conflict)'
+
+  attachments:
+    kind: component
+    tier: medium
+    licence: 'GPLv2 or later'
+    licenceNote: 'JED licence link points to GPL v3 text; the GitHub licence field was not read'
+    why: 'uploads files to disk and stores attachment rows'
+    source: 'JED https://extensions.joomla.org/extension/attachments ; GitHub https://github.com/jmcameron/attachments'
+    versions:
+      '6':
+        version_date: 'Nov 09 2025 (JED "Last updated")'
+        download_page: 'GitHub releases https://github.com/jmcameron/attachments/releases (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J3, J4, J5, J6 (JED compatibility field)'
+
+  adminexile:
+    kind: plugin
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'changes the administrator login path; no file or database heavy work expected'
+    source: 'JED https://extensions.joomla.org/extension/adminexile ; GitHub unknown'
+    versions:
+      '5.1.4':
+        version_date: 'Oct 27 2025 (JED)'
+        download_page: 'https://www.richeyweb.com (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J3, J4, J5, J6 (JED compatibility field); description says rewritten for Joomla 5'
+
+  domain-per-language:
+    kind: plugin
+    tier: light
+    licence: 'GPLv2 or later'
+    licenceNote: 'JED description says GPL v3 or later; the JED metadata and description conflict'
+    why: 'routes languages to domains; router and language tables'
+    source: 'JED https://extensions.joomla.org/extension/domain-per-language ; GitHub unknown'
+    versions:
+      '1.0.2':
+        version_date: 'Nov 14 2026 (JED "Last updated")'
+        download_page: 'Joomill (JED)'
+        digest: unknown
+        php: '8.3'
+        joomla: 'J6 (JED compatibility and technical details)'
+
+  n3t-language-filter:
+    kind: plugin
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'language filter on content output'
+    source: 'JED https://extensions.joomla.org/extension/n3t-language-filter ; GitHub unknown'
+    versions:
+      '4.0.0':
+        version_date: 'Jun 24 2025 (JED)'
+        download_page: 'JED Free download link'
+        digest: unknown
+        php: unknown
+        joomla: 'J3, J4, J5 (JED compatibility field); J6 not stated'
+
+  # Legacy candidates: Joomla 3 only. For the 3.10 lane, not the 6.2 baseline.
+
+  jdiction:
+    kind: plugin
+    tier: light
+    licence: 'GPLv2 or later'
+    licenceNote: 'JED text says GPLv3; the JED sidebar says GPLv2 or later'
+    why: 'legacy multilingual tool, last updated 2020; legacy 3.10 candidate'
+    source: 'JED https://extensions.joomla.org/extension/jdiction ; GitHub unknown'
+    versions:
+      '2.2.3':
+        version_date: 'Oct 03 2020 (JED "Last updated")'
+        download_page: 'JED Free download link'
+        digest: unknown
+        php: unknown
+        joomla: 'J3 only (JED compatibility field; text says Joomla 3.9)'
+
+  joomsef:
+    kind: component
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'legacy SEF URL component; JED date conflicts with its version label. Legacy 3.10 candidate.'
+    source: 'JED https://extensions.joomla.org/extension/joomsef ; GitHub unknown'
+    versions:
+      '4.7.5':
+        version_date: 'May 24 2018 (JED; page also says 8 years ago)'
+        download_page: 'https://www.artio.net (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J3 only (JED compatibility field)'
+
+  redj:
+    kind: component
+    tier: light
+    licence: 'GPLv2 or later'
+    why: 'URL redirect component; reviews report breakage on Joomla 3.9 (user claims). Legacy 3.10 candidate.'
+    source: 'JED https://extensions.joomla.org/extension/redj ; GitHub unknown'
+    versions:
+      '1.9.3':
+        version_date: 'Dec 08 2026 ("Last updated" on JED)'
+        download_page: 'https://selfget.com (JED)'
+        digest: unknown
+        php: unknown
+        joomla: 'J3 (JED compatibility field; changelog mentions Joomla 3.x fixes)'

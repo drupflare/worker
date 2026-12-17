@@ -1005,6 +1005,11 @@ not persisted: the counter is keyed per UTC day, so midnight clears it.</p>
 <p><code>/serve-stats</code> reports <code>lastGitPoll</code>, <code>lastMirrorDrain</code> and <code>lastPageMirrorDrain</code>, each with its
 <code>*At</code>. Every alarm unit catches its own error so one failure cannot stop the chain, so these
 timestamps are the way to see a unit that has been failing.</p>
+<p>A poll that only waits for a rebuild job should read <code>/rebuild-state</code> instead of <code>/serve-stats</code>. It
+answers <code>{ &quot;rebuild&quot;: { &quot;job&quot;: ... } }</code> from one stored row and runs no PHP. <code>/serve-stats</code> scans the
+HTML of every cached page on each call, and its park probe and table counts are not free either, so
+a poll repeated every few seconds costs the site more than it reports. An older deploy has no
+<code>/rebuild-state</code>; a caller falls back to <code>/serve-stats</code> when the answer carries no <code>rebuild</code> field.</p>
 <h2 id="the-admin-surface">The Admin Surface</h2>
 <p>The seven <code>/_cfw</code> pages take the same owner token. A browser cannot put a header on its own navigation,
 so <code>/_cfw/login</code> exchanges the token for a cookie: <code>HttpOnly</code>, <code>SameSite=Strict</code>, twelve hours,

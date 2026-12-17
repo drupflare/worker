@@ -676,9 +676,9 @@ synchronous stand-in with the same surface.</li>
 shutdown functions and fires output-buffer callbacks, and the page render prints its reply from a
 shutdown function: the status, headers and cookies PHP had set, and the body it printed. The next
 request runs on the same interpreter. A <code>finally</code> block, a destructor and a <code>catch</code> do not run on
-exit. A page that exits is not stored in the page cache. Only the page render answers this way;
-other internal runs that exit report &quot;no JSON in the output&quot;. WordPress turns the exits it knows
-into stops before they happen.</li>
+exit. A page that exits is not stored in the page cache. The page render and a WordPress request
+answer this way; other internal runs that exit report &quot;no JSON in the output&quot;. WordPress turns the
+exits it knows into stops before they happen, and answers any other exit the same way.</li>
 <li><strong>Shell commands run only through a router.</strong> <code>exec()</code>, <code>shell_exec()</code>, <code>proc_open()</code> and the rest
 serve a fixed set of programs with platform equivalents (<code>echo</code>, <code>date</code>, <code>file</code>, <code>zip</code>, <code>unzip</code>,
 <code>gzip</code>, <code>wget</code>, <code>curl</code>, checksums and a few more). Pipes, redirection and any other program fail

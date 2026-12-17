@@ -1244,6 +1244,11 @@ serving path, and a typo must not take a site down.</p>
 <td><a href="runtime.html#paged-interpreter">Runtime</a></td>
 </tr>
 <tr>
+<td><code>REBUILD_QUIET_MS</code></td>
+<td>20000</td>
+<td><a href="runtime.html#paged-interpreter">Runtime</a></td>
+</tr>
+<tr>
 <td><code>ELASTIC_FRAMES</code></td>
 <td>unset</td>
 <td><a href="runtime.html#paged-interpreter">Runtime</a></td>
@@ -1422,6 +1427,61 @@ serving path, and a typo must not take a site down.</p>
 <td><code>KEEL_RENDER_JOB</code></td>
 <td>off (<code>1</code> on)</td>
 <td><a href="runtime.html#the-streaming-cut">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_MAX_SLICE_POLLS</code></td>
+<td>600,000</td>
+<td><a href="runtime.html#cut-slices-and-long-turns">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_SLICE_DECODES</code></td>
+<td>6,000</td>
+<td><a href="runtime.html#cut-slices-and-long-turns">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_CHAIN_SLICES</code></td>
+<td>on (<code>0</code> cuts once per invocation)</td>
+<td><a href="runtime.html#cut-slices-and-long-turns">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_CHAIN_MAX</code></td>
+<td>8</td>
+<td><a href="runtime.html#cut-slices-and-long-turns">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_CHAIN_POLLS</code></td>
+<td>800,000</td>
+<td><a href="runtime.html#cut-slices-and-long-turns">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_CHAIN_SPAN_POLLS</code></td>
+<td>1,600,000</td>
+<td><a href="runtime.html#cut-slices-and-long-turns">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_CHAIN_WALL_MS</code></td>
+<td>12,000</td>
+<td><a href="runtime.html#cut-slices-and-long-turns">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_CHAIN_REFUSALS</code></td>
+<td>20,000</td>
+<td><a href="runtime.html#cut-slices-and-long-turns">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_INLINE_SLICES</code></td>
+<td>on (<code>0</code> runs a heavy paged render as one call)</td>
+<td><a href="runtime.html#cut-slices-and-long-turns">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_INLINE_MAX_SLICES</code></td>
+<td>60</td>
+<td><a href="runtime.html#cut-slices-and-long-turns">Runtime</a></td>
+</tr>
+<tr>
+<td><code>KEEL_INLINE_MAX_MS</code></td>
+<td>120,000</td>
+<td><a href="runtime.html#cut-slices-and-long-turns">Runtime</a></td>
 </tr>
 <tr>
 <td><code>KEEL_ADMISSION</code></td>
@@ -1646,6 +1706,11 @@ serving path, and a typo must not take a site down.</p>
 <tr>
 <td><code>RECONCILE</code></td>
 <td>on</td>
+<td><a href="operations/index.html">Operations</a></td>
+</tr>
+<tr>
+<td><code>RECONCILE_SKIP</code></td>
+<td>none</td>
 <td><a href="operations/index.html">Operations</a></td>
 </tr>
 <tr>

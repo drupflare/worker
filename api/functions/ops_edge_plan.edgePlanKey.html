@@ -14,9 +14,10 @@
 <section class="tsd-panel">
 <ul class="tsd-signatures">
 <li class="">
-<div class="tsd-signature tsd-anchor-link" id="edgeplankey"><span class="tsd-kind-call-signature">edgePlanKey</span><span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">site</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">generation</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">roles</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">path</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><a href="#edgeplankey" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-signature tsd-anchor-link" id="edgeplankey"><span class="tsd-kind-call-signature">edgePlanKey</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">site</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">roles</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">path</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><a href="#edgeplankey" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
-<div class="tsd-comment tsd-typography"><p>The isolate-local key: site, generation, role set and path.</p>
+<div class="tsd-comment tsd-typography"><p>The isolate-local key: site, role set and path. The generation is not in it, so a plan survives
+a bump it is fenced against (see <a href="ops_edge_plan.lookupEdgePlan.html" class="tsd-kind-function">lookupEdgePlan</a>).</p>
 <p>It is the role set, not the cookie: a cookie key held one plan per session per path (200 users
 over 50 paths is 10,000 keys against about 150) and every first use was a cold KV read (46-140 ms
 against 4-5 warm). The narrower key is safe because of <a href="ops_edge_plan.noteEdgeRender.html" class="tsd-kind-function">noteEdgeRender</a>: two different
@@ -26,12 +27,11 @@ sessions must produce the plan and each session must agree with it before being 
 <h4 class="tsd-parameters-title">Parameters</h4>
 <ul class="tsd-parameter-list">
 <li><span><span class="tsd-kind-parameter">site</span>: <span class="tsd-signature-type">string</span></span></li>
-<li><span><span class="tsd-kind-parameter">generation</span>: <span class="tsd-signature-type">number</span></span></li>
 <li><span><span class="tsd-kind-parameter">roles</span>: <span class="tsd-signature-type">string</span></span></li>
 <li><span><span class="tsd-kind-parameter">path</span>: <span class="tsd-signature-type">string</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">string</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/ops/edge/plan.ts#L165">src/ops/edge/plan.ts:165</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/ops/edge/plan.ts#L183">src/ops/edge/plan.ts:183</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

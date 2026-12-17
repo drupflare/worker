@@ -739,8 +739,12 @@ every provider publishes <code>refs/pull/N/head</code> or <code>refs/merge-reque
 name that provides another installs correctly, and a repository holding several extensions installs
 all of them at their own paths. Modules land in <code>modules/custom/</code>, themes in <code>themes/custom/</code> and
 profiles in <code>profiles/custom/</code>.</p>
-<p>Only mountable files are kept: PHP, YAML, Twig, JavaScript and CSS. <code>tests/</code>, <code>vendor/</code>,
-<code>node_modules/</code>, <code>.github/</code> and dotfiles are dropped. Each kept file is stored as its own row, and
+<p>Only mountable files are kept: PHP, YAML, Twig, JavaScript and CSS, plus the data a module reads at
+runtime. That covers CSV and TSV tables, text, XML, translations (<code>.po</code>, <code>.xlf</code>), SQL, JSON, HTML,
+and office or archive files such as <code>.xlsx</code>, <code>.docx</code>, <code>.pdf</code> and <code>.zip</code>. A file that is not UTF-8
+text is stored as base64. Markdown and documentation files (<code>README</code>, <code>LICENSE</code>, <code>CHANGELOG</code> and
+similar, with any extension) are dropped, and so are <code>tests/</code>, <code>vendor/</code>, <code>node_modules/</code>,
+<code>.github/</code> and dotfiles. Each kept file is stored as its own row and must fit the record cap, and
 the pull reports what it skipped and why.</p>
 <p>PHP costs no bundle bytes. Module source is fetched over the assets binding and not compiled into
 the Worker, so the size ceiling that governs the rest of the runtime does not apply to a custom

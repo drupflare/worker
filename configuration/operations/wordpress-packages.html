@@ -666,7 +666,7 @@
 					<p class="crumbs"><a href="../index.html">Configuration</a> / <a href="index.html">Operations Settings</a></p>
 <h1 id="wordpress-packages">WordPress Packages</h1>
 <p>A WordPress site keeps <code>DISALLOW_FILE_MODS</code> on, so no dashboard screen installs, updates, deletes or uploads a plugin or theme, and none updates core. The code tree is a packed, read-only layer with nowhere for a request to write. A maintainer still adds, updates and rolls back plugins and themes, and none of it needs an engineer on the day: the host does it as a staged operation behind the owner token.</p>
-<nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#what-a-maintainer-does">What a Maintainer Does</a></li><li><a href="#the-registry">The Registry</a></li><li><a href="#staged-operations-and-receipts">Staged Operations and Receipts</a></li><li><a href="#archive-rules">Archive Rules</a></li><li><a href="#core-updates">Core Updates</a></li><li><a href="#multisite-is-refused">Multisite Is Refused</a></li><li><a href="#tested-with-classic-editor">Tested With Classic Editor</a></li><li><a href="#what-is-not-built">What Is Not Built</a></li></ol></nav><h2 id="what-a-maintainer-does">What a Maintainer Does</h2>
+<nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#what-a-maintainer-does">What a Maintainer Does</a></li><li><a href="#the-registry">The Registry</a></li><li><a href="#staged-operations-and-receipts">Staged Operations and Receipts</a></li><li><a href="#archive-rules">Archive Rules</a></li><li><a href="#core-updates">Core Updates</a></li><li><a href="#multisite-is-refused">Multisite Is Refused</a></li><li><a href="#tested-with-classic-editor">Tested With Classic Editor</a></li><li><a href="#driving-a-plugin-set">Driving a Plugin Set</a></li><li><a href="#what-is-not-built">What Is Not Built</a></li></ol></nav><h2 id="what-a-maintainer-does">What a Maintainer Does</h2>
 <div class="table"><table>
 <thead>
 <tr>
@@ -707,7 +707,7 @@
 <h3 id="what-a-mirror-would-change">What a Mirror Would Change</h3>
 <p>The default is this registry reading from wordpress.org, with no mirror built. A mirror under our control would store each archive after review and serve it from a stable address, so an update would no longer wait on wordpress.org being reachable or on a deploy: the pin list could live beside the mirror and change at runtime. It would also remove the dependence on wordpress.org keeping an old version online. It costs a reviewed publishing step per release and a store to keep. Which one ships is Gregory&#39;s decision.</p>
 <h2 id="staged-operations-and-receipts">Staged Operations and Receipts</h2>
-<p>An install runs the download, the digest check, the archive rules and the header checks before it writes anything. The write is one Durable Object transaction: the file rows, their sealed integrity records, the manifest and the receipt commit together. A failure at any earlier step, or inside the transaction, leaves the old version mounted and no row of the new one that anything reads. Rows of a generation the manifest does not name are removed by the next delivery, which cleans up after a crash.</p>
+<p>An install streams the archive and checks it as it arrives. Each file is written as a row under a generation the manifest does not name yet. After the last byte the digest and the package header are checked. A refusal at any point removes those rows, and the version mounted before the call stays mounted. The commit is one Durable Object transaction: the manifest, the sealed integrity records and the receipt. Rows of a generation the manifest does not name are removed by the next delivery, which cleans up after a crash. A second delivery of the same package is refused while one is in progress.</p>
 <p>A package keeps two generations, the active one and the previous one. The next boot mounts the active generation over the base tree, one file at a time on first open, and drops any folder of the same name from the pack first, so a file the new version no longer ships is gone too. Each file is hashed against its sealed record when it is first opened on a claimed site, and a file that does not match reads as empty.</p>
 <p>Every operation leaves a receipt: the operation, the package, the version and archive digest before and after, the file count and a note. Receipts are rows in <code>cfw_wp_receipt</code>, newest first on <code>GET /wp-packages</code>, and <code>POST /wp-packages</code> calls are recorded in the owner audit log.</p>
 <div class="table"><table>
@@ -737,7 +737,7 @@
 <h3 id="uninstall-hooks-are-refused">Uninstall Hooks Are Refused</h3>
 <p>Delete does not run a package&#39;s <code>uninstall.php</code> or its <code>register_uninstall_hook</code> callback. WordPress runs those only when it deletes the files itself, which this site never lets it do, and the host will not run code a package chooses with write access to every table at removal time. The package&#39;s options and tables stay, which also lets <code>rollback</code> restore a working package. The receipt carries the note. Delete refuses a package that WordPress still has active, because the next request would fail on a missing file.</p>
 <h2 id="archive-rules">Archive Rules</h2>
-<p>Every archive is held to these rules before any file is expanded. The directory is read first, so names, types, counts and declared sizes are judged without inflating anything. Each file is then inflated into a buffer one byte over its declared size and compared with it, so a header that understates its data fails instead of growing memory. The limits are chosen values, not measured ones.</p>
+<p>Every archive is held to these rules as it streams. Names, types, sizes and the entry count are judged from each local header before its data is read. A deflated file is fed to the inflater in small slices and stops at its declared size, so a header that understates its data fails within one slice of the limit. The end of the archive must agree with the entries: the central directory is compared with each local header, and the symlink and device rules run there, because only the central directory carries file types. The budgets are chosen values, not measured ones.</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -812,24 +812,29 @@
 <td>the overlapping-entry bomb</td>
 </tr>
 <tr>
-<td><code>archive-too-large</code></td>
-<td>more than 20 MiB compressed</td>
-<td>a plugin that size will not fit the object&#39;s budget</td>
+<td><code>data-descriptor</code></td>
+<td>a file whose sizes follow its data (flag bit 3)</td>
+<td>the sizes cannot be checked before the data; no registry archive uses one</td>
 </tr>
 <tr>
 <td><code>too-many-entries</code></td>
-<td>more than 1,500 entries</td>
-<td>each file is a row written</td>
+<td>more than 10,000 entries</td>
+<td>each file is a row written; 10 percent of the free plan&#39;s daily rows</td>
 </tr>
 <tr>
 <td><code>entry-too-large</code></td>
 <td>a file over 2,000,000 bytes expanded</td>
-<td>a row holds at most 2,199,995 bytes</td>
+<td>a row holds at most 2,199,995 bytes; chunk rows are not built</td>
 </tr>
 <tr>
 <td><code>expanded-too-large</code></td>
-<td>more than 20 MiB expanded in total</td>
-<td>the same budget</td>
+<td>more than 64 MiB expanded in total</td>
+<td>storage; the largest registry package expands to 38.9 MB</td>
+</tr>
+<tr>
+<td><code>delivery-budget</code></td>
+<td>a delivery still running 20 seconds after its first byte</td>
+<td>the invocation&#39;s wall time, which includes the download; a chosen value until a deployed read</td>
 </tr>
 <tr>
 <td><code>ratio</code></td>
@@ -871,6 +876,233 @@
 </ul>
 <h2 id="tested-with-classic-editor">Tested With Classic Editor</h2>
 <p>Classic Editor 1.6.7 and 1.7.0 are pinned in the registry and run through a local <code>wrangler dev</code> site in a browser spec (<code>tests/e2e/browser/wordpress/site.pw.ts</code>). The spec installs 1.7.0 through <code>/wp-packages</code>, activates it from the Plugins screen, and checks that <code>post-new.php</code> shows the classic editor in place of the block editor. It then installs 1.6.7 as an update, rolls back to 1.7.0, and deactivates the plugin to bring the block editor back. The archive is fetched from wordpress.org by the site and is not stored in the repository. After an activation the browser lands on the Plugins list without an <code>activate=true</code> parameter in the address, so the spec reads the row class and the notice instead; the cause is not yet traced.</p>
+<h2 id="driving-a-plugin-set">Driving a Plugin Set</h2>
+<p><code>scripts/wp/plugin-drive.ts</code> delivers a named set to one site, activates each plugin from the Plugins screen, and sends the probes for each one.</p>
+<pre class="shiki shiki-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e" tabindex="0"><code><span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">bun</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> scripts/wp/plugin-drive.ts</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --plugins=woocommerce</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --dry</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">bun</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> scripts/wp/plugin-drive.ts</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --plugins=contact-form-7,wp-mail-smtp</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --local</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0">bun</span><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF"> scripts/wp/plugin-drive.ts</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --plugins=contact-form-7,wp-mail-smtp</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --deployed</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --account=paid</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF"> --name=cfw-wp-0a1b2c3d</span></span></code></pre><p><code>--dry</code> sends HEAD requests to the archive URLs and nothing else. It prints each pinned version and digest, the archive size, and the steps it would send. Delivery streams the archive as it arrives and applies no archive cap, so the size is printed without a verdict. The entry and expanded checks read the streamed delivery&#39;s limits (10,000 entries, 64 MiB expanded, <code>src/wordpress/zip-stream.ts</code>), not the buffered reader&#39;s 1,500 entries and 20 MiB. The expanded size and the entry count need the archive itself, so only a run reads them.</p>
+<p><code>--deployed</code> needs <code>--name=cfw-wp-&lt;8 hex&gt;</code> and <code>--account=paid</code> or <code>--account=student</code>. It deploys a throwaway through <code>runDeployed()</code>, drives it, reads the Observability events, and tears it down with the same inventory diff the WordPress harness makes. <code>--local</code> drives a <code>wrangler dev</code> site and reads no events.</p>
+<p>Each archive is fetched from its pinned URL and refused on a digest mismatch before the site is contacted. The worker downloads the archive again on <code>/wp-packages</code>, so a run fetches each one twice.</p>
+<p>The guards:</p>
+<ul>
+<li><code>--row-ceiling=&lt;n&gt;</code>, default 400000. After each step the drive reads <code>rowsToday</code> from <code>/serve-stats</code>. Past the ceiling it stops and tears the throwaway down.</li>
+<li><code>--max-minutes=&lt;n&gt;</code>, default 45. The same check on the drive&#39;s own wall clock. It does not count the deploy settle or the four-minute Observability wait.</li>
+</ul>
+<p>Every step prints a line with the running <code>rowsToday</code> total.</p>
+<p>Every plugin gets three probes: the front page, the dashboard signed in, and the plugin&#39;s row on the Plugins screen marked active.</p>
+<p>These steps are the plugin drive&#39;s own checks: claim, deliver, login, activate, front, admin, listed, and the plugin-specific probes. They are not the corpus lane&#39;s 13 capability rows (install, container build, anonymous render, authenticated render, entity CRUD, form submit, file read and write, queue cron, outbound HTTP, update, cache rebuild, config import, module workflow). <code>config/wp-corpus.yml</code> lists the same 13 names for WordPress, but no lane drives them yet, so a WordPress result from this script is not a corpus result. The script also has probes for WooCommerce, Elementor, Contact Form 7, WP Mail SMTP, Easy Digital Downloads, Yoast SEO, BuddyPress and WP Super Cache, keyed by slug in a table, each with the line of plugin source that justifies its route. WooCommerce&#39;s Action Scheduler table is <code>&lt;prefix&gt;actionscheduler_actions</code>, so the prefix is part of the name.</p>
+<p>The Contact Form 7 create sends <code>context: save</code>. The plugin stores a form only when the request carries that context (<code>includes/rest-api.php:204-207</code>, <code>includes/contact-form-functions.php:358</code>). Without it the answer carries <code>id: null</code> and nothing is saved, which is what the first deployed run returned. A create that returns no id fails, and the feedback step is skipped with <code>skipped: create-form returned no id</code>.</p>
+<p>The feedback probe posts the submission as <code>multipart/form-data</code>. The route answers 415 to any other payload (<code>includes/rest-api.php:336-345</code>), and the first deployed run got that 415 from a form-encoded body. The probe records the <code>status</code> and <code>message</code> fields of the answer. Any status the plugin reports passes, so <code>mail_sent</code>, <code>validation_failed</code> and <code>mail_failed</code> all do. A non-2xx answer fails with its code, and a 2xx answer with no <code>status</code> fails. <code>mail_sent</code> means the plugin handed the message to the host mail path, which queues it (<code>src/ops/mail/index.ts:4</code>). It does not mean the message arrived.</p>
+<p>The mail readings run twice: <code>mail-before</code> ahead of the feedback POST and <code>mail-record</code> after it. Comparing the two shows whether the outbox counts moved. A refusal before acceptance leaves <code>mailQueue</code> and <code>mailFailed</code> unchanged, and a loss after acceptance moves one of them. Each reading takes three things, with every address cut to its domain. The Site Health info screen&#39;s &quot;Outgoing mail&quot; row gives the transport, the queue depth and the failures after acceptance (<code>src/Wp/mu/drupflare-host/health.php:208</code>). <code>/serve-stats</code> gives <code>mailQueue</code>, the rows in <code>cfw_mail_queue</code>, and <code>mailFailed</code>, the count and last error (<code>src/do/stats.ts:282-284</code>). The WP Mail SMTP debug-events tab holds only what WP Mail SMTP writes from its own mailers (<code>src/MailCatcherTrait.php:345</code>, <code>:471</code>), so it does not hold a host refusal.</p>
+<p>A refusal before acceptance is not stored where the drive can read it. The host raises each one through <code>wp_mail_failed</code> (<code>src/Wp/mu/drupflare-host/mail.php:172-176</code>), with the messages for inline images, a missing Worker, an invalid From, no recipient, an unreadable or oversized attachment, and a relay that does not accept the message. Only the inline-image case also calls <code>Degradation::record</code> (<code>mail.php:209-212</code>). <code>Degradation</code> keeps its entries in memory for one boot and logs them through <code>cfwLog</code> (<code>src/Degradation.php:48</code>). Until the host writes the reason to a ledger, a run can read that the message was refused, but not why.</p>
+<p>The Easy Digital Downloads probes create a download through <code>wp/v2/edd-downloads</code>, add it to the cart with <code>edd_action=add_to_cart</code>, and read the Orders screen for a database error. The Yoast SEO probes check the head marker, the sitemap index and one child sitemap as <code>text/xml</code>, the sitemap line in <code>robots.txt</code>, the <code>yoast/v1</code> REST namespace and the SEO dashboard.</p>
+<p>The BuddyPress probes read two directory pages, <code>/members/</code> and <code>/activity/</code>, by their titles (<code>bp-core/bp-core-functions.php:936-953</code>). Their slugs come from the component names (<code>bp-core/bp-core-functions.php:909</code>). Both answered 200 on the first deployed run, which was one run. The groups page is not probed: groups is not among the default components (<code>bp-core/bp-core-update.php:184-190</code>), so a fresh install never creates <code>/groups/</code>. The REST namespace is <code>buddypress/v1</code>: <code>bp_rest_version()</code> defaults to <code>v1</code> (<code>bp-core/bp-core-rest-api.php:118-130</code>). The probes read <code>/wp-json/buddypress/v1/members</code> and post an activity item to <code>/wp-json/buddypress/v1/activity</code> as the signed-in admin (<code>bp-activity/classes/class-bp-rest-activity-endpoint.php:369-380</code>, <code>:479-520</code>). The create answer is an array with the new item first (<code>:455-460</code>), and the probe reads the id from that item. The Activity admin screen, <code>admin.php?page=bp-activity</code>, lists the <code>bp_activity</code> table from <code>bp-core/admin/bp-core-admin-schema.php:126</code>. BuddyPress schedules one daily hook, <code>bp_activity_akismet_delete_old_metadata</code>, only when an activity post goes through Akismet (<code>bp-activity/classes/class-bp-akismet.php:569-624</code>), so the drive has no cron probe for it.</p>
+<p>The admin probe follows same-site redirects with the cookie jar, up to five hops, and judges the page it lands on. The first admin request after BuddyPress activation is a 302 to <code>options-general.php?page=bp-components&amp;hello=buddypress</code>, set off by a 30-second transient the activation writes (<code>bp-core/bp-core-update.php:1100-1115</code>, <code>bp-core/admin/bp-core-admin-functions.php:376-404</code>). A redirect to another host is refused and the host is named. The step detail records each Location header and never a cookie. The first run did not record Location, so the redirect that Contact Form 7 sends on the same probe is unverified.</p>
+<p>The WP Super Cache probe reads <code>options-general.php?page=wpsupercache</code> for a 200, and it records every line of that page that names a write or permission problem in the step detail (<code>inc/admin-ui.php:34</code>, <code>:151-153</code>). That record is what the rig reports about whether <code>wp-content</code> is writable. Activation writes <code>wp-content/advanced-cache.php</code>, <code>wp-content/wp-cache-config.php</code>, the <code>wp-content/cache/</code> tree and a <code>WP_CACHE</code> line in <code>wp-config.php</code>, and it schedules one <code>wp_cache_add_site_cache_index</code> event ten seconds later (<code>inc/lifecycle.php:89-110</code>, <code>:354-375</code>, <code>:521</code>, <code>:579-620</code>; <code>wp-cache.php:93</code>, <code>:118</code>). The cache-hit markers, <code>&lt;!-- Dynamic page generated in N seconds. --&gt;</code> and <code>&lt;!-- super cache --&gt;</code>, are added only when caching is on (<code>wp-cache-phase2.php:2557-2574</code>, <code>:2640</code>, <code>:2840</code>). The sample config ships with <code>$cache_enabled = false</code> (<code>wp-cache-config-sample.php:12</code>). The drive has no step that turns caching on, so it does not probe the markers. It also does not follow the delete-cache link, which carries a nonce read from the settings page (<code>inc/cache-files.php:294</code>).</p>
+<p>Two things the probes cannot show. Elementor does not register <code>_elementor_data</code> with <code>show_in_rest</code>, so a REST write of that meta may be dropped, and the Elementor probe records whether it was echoed. The harness has no SMTP transport, so WP Mail SMTP sends with its default mailer. The Yoast sitemap routes need permalinks flushed, and the <code>robots.txt</code> line appears only while <code>enable_xml_sitemap</code> is on, which is its default. Whether the Yoast dashboard&#39;s first paint reads the indexable tables is not established from source. Under Easy Digital Downloads the cron probe runs the Action Scheduler queue unless <code>edd_use_action_scheduler</code> returns false. None of the Easy Digital Downloads or Yoast SEO routes has run against a site.</p>
+<p>Before streaming, the buffered reader refused 27 of the 64 plugins pinned in <code>config/wp-plugins.yml</code> on 2026-12-16, under the caps of 1,500 entries, 20 MiB compressed and 20 MiB expanded. The table below is that run. It stopped at the first rule each plugin broke, so a plugin can break more than one.</p>
+<p>Read through the streaming reader on 2026-12-16 (<code>proxy, node, 2026-12-16</code>), 51 of the 64 plugins pass. The other 13 each hold a file over the 2,000,000-byte entry cap: duplicator, elementor, ewww-image-optimizer, fluentform, give, google-analytics-for-wordpress, jetpack, mailpoet, post-smtp, translatepress-multilingual, ultimate-member, woocommerce and wordfence. In the same proxy, the live heap stays near the archive&#39;s size plus the node baseline for every one of ten archives measured, three runs each. The process RSS peak in run 1 is above the buffered reader&#39;s for nine of ten archives, by 7 to 77 MiB, and below it for jetpack. The streaming wall time is about double the buffered one (woocommerce 484 ms against 262 ms). The platform meter has not been read for this change. A deployed read needs one delivery of WooCommerce and Jetpack on a throwaway, reading the meter and the resets per invocation as the WordPress census does.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Plugin</th>
+<th>Version</th>
+<th>Rule that refused first</th>
+<th>Measured</th>
+<th>Cap</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>advanced-custom-fields</td>
+<td>6.8.12</td>
+<td>expanded-too-large</td>
+<td>30,533,769 bytes</td>
+<td>20,971,520 bytes</td>
+</tr>
+<tr>
+<td>backwpup</td>
+<td>5.7.9</td>
+<td>too-many-entries</td>
+<td>5,214 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>duplicator</td>
+<td>5.2.0</td>
+<td>too-many-entries</td>
+<td>2,426 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>easy-digital-downloads</td>
+<td>3.7.3</td>
+<td>too-many-entries</td>
+<td>5,121 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>elementor</td>
+<td>4.4.2</td>
+<td>archive-too-large</td>
+<td>24,825,930 bytes</td>
+<td>20,971,520 bytes</td>
+</tr>
+<tr>
+<td>event-tickets</td>
+<td>5.31.2</td>
+<td>too-many-entries</td>
+<td>5,863 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>ewww-image-optimizer</td>
+<td>8.9.2</td>
+<td>entry-too-large</td>
+<td>3,150,384 bytes</td>
+<td>2,000,000 bytes</td>
+</tr>
+<tr>
+<td>fluentform</td>
+<td>6.2.17</td>
+<td>entry-too-large</td>
+<td>2,322,267 bytes</td>
+<td>2,000,000 bytes</td>
+</tr>
+<tr>
+<td>give</td>
+<td>4.20.0</td>
+<td>archive-too-large</td>
+<td>41,240,030 bytes</td>
+<td>20,971,520 bytes</td>
+</tr>
+<tr>
+<td>google-analytics-for-wordpress</td>
+<td>11.3.0</td>
+<td>entry-too-large</td>
+<td>3,199,737 bytes</td>
+<td>2,000,000 bytes</td>
+</tr>
+<tr>
+<td>google-site-kit</td>
+<td>1.193.0</td>
+<td>too-many-entries</td>
+<td>2,342 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>jetpack</td>
+<td>16.4</td>
+<td>archive-too-large</td>
+<td>33,067,984 bytes</td>
+<td>20,971,520 bytes</td>
+</tr>
+<tr>
+<td>mailpoet</td>
+<td>5.46.0</td>
+<td>too-many-entries</td>
+<td>5,712 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>ninja-forms</td>
+<td>3.16.2</td>
+<td>expanded-too-large</td>
+<td>38,914,236 bytes</td>
+<td>20,971,520 bytes</td>
+</tr>
+<tr>
+<td>post-smtp</td>
+<td>4.0.4</td>
+<td>archive-too-large</td>
+<td>22,091,620 bytes</td>
+<td>20,971,520 bytes</td>
+</tr>
+<tr>
+<td>the-events-calendar</td>
+<td>6.18.5</td>
+<td>too-many-entries</td>
+<td>4,848 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>translatepress-multilingual</td>
+<td>3.4.1</td>
+<td>entry-too-large</td>
+<td>3,541,858 bytes</td>
+<td>2,000,000 bytes</td>
+</tr>
+<tr>
+<td>ultimate-member</td>
+<td>2.14.3</td>
+<td>entry-too-large</td>
+<td>4,356,474 bytes</td>
+<td>2,000,000 bytes</td>
+</tr>
+<tr>
+<td>updraftplus</td>
+<td>1.26.16</td>
+<td>too-many-entries</td>
+<td>1,877 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>w3-total-cache</td>
+<td>2.11.1</td>
+<td>too-many-entries</td>
+<td>6,020 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>woocommerce</td>
+<td>11.3.1</td>
+<td>too-many-entries</td>
+<td>6,351 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>woocommerce-pdf-invoices-packing-slips</td>
+<td>6.0.1</td>
+<td>expanded-too-large</td>
+<td>21,904,893 bytes</td>
+<td>20,971,520 bytes</td>
+</tr>
+<tr>
+<td>wordfence</td>
+<td>9.1.1</td>
+<td>entry-too-large</td>
+<td>3,401,659 bytes</td>
+<td>2,000,000 bytes</td>
+</tr>
+<tr>
+<td>wordpress-seo</td>
+<td>28.9</td>
+<td>too-many-entries</td>
+<td>2,459 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>wp-smushit</td>
+<td>4.3.7</td>
+<td>expanded-too-large</td>
+<td>21,136,811 bytes</td>
+<td>20,971,520 bytes</td>
+</tr>
+<tr>
+<td>wp-statistics</td>
+<td>14.17.1</td>
+<td>too-many-entries</td>
+<td>1,740 entries</td>
+<td>1,500 entries</td>
+</tr>
+<tr>
+<td>wpforms-lite</td>
+<td>2.0.5.2</td>
+<td>too-many-entries</td>
+<td>5,586 entries</td>
+<td>1,500 entries</td>
+</tr>
+</tbody></table></div>
+<p>Contact Form 7 6.2.6, WP Mail SMTP 4.10.5, BuddyPress 14.5.7 and WP Super Cache 3.1.5 pass the caps. Easy Digital Downloads and Yoast SEO are refused, so their probe sets cannot run against a delivered archive. WooCommerce, Elementor and Jetpack are refused too. A refused delivery answers 409 with the rule in the body (<code>src/do/routes/wordpress-packages.ts:50</code>), and the drive skips that plugin&#39;s activation and probes. No deployed or local run has recorded that answer yet.</p>
 <h2 id="what-is-not-built">What Is Not Built</h2>
 <ul>
 <li>A dashboard button for any of this. The operations exist behind the owner route and are tested.</li>

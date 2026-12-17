@@ -18,10 +18,12 @@
 <div class="tsd-description">
 <div class="tsd-comment tsd-typography"><p>Downloads, verifies, hardens and stores one pinned package, then makes it the version the tree
 mounts on the next boot.</p>
-<p>Every step before the commit is read-only on the site, so a failure in the download, the digest,
-the archive rules or the header check leaves what is mounted untouched. The commit is one
-transaction. The archive is fetched through the outbound guard (redirects included) and its
-SHA-256 must equal the registry's pin; nothing the caller passes can waive either.</p>
+<p>The archive is read as it arrives, so its size is not held in memory. Each file is staged as its
+row when it is whole, under a generation the manifest does not name yet. The digest and the
+header are checked after the last byte; a refusal at any point discards the staged rows, and the
+version mounted before the call stays mounted. The commit is one transaction. The archive is
+fetched through the outbound guard (redirects included) and its SHA-256 must equal the registry's
+pin; nothing the caller passes can waive either.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -32,7 +34,7 @@ SHA-256 must equal the registry's pin; nothing the caller passes can waive eithe
 <li><span><span class="tsd-kind-parameter">deps</span>: <a href="../interfaces/wordpress_packages.PackageDeps.html" class="tsd-signature-type tsd-kind-interface">PackageDeps</a><span class="tsd-signature-symbol"> = {}</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="../types/wordpress_packages.PackageOutcome.html" class="tsd-signature-type tsd-kind-type-alias">PackageOutcome</a><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/32c865e102e301169970224b4cefba7b5c7dccc5/src/wordpress/packages.ts#L60">src/wordpress/packages.ts:60</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/wordpress/packages.ts#L134">src/wordpress/packages.ts:134</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

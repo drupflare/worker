@@ -673,8 +673,8 @@ is <code>inline</code> (answered inside the request), <code>parked</code> (answe
 (answered with a recorded degradation); <code>unsupported</code> was refused with a reason, and <code>unknown</code> means
 no run asserted it. The website fixtures page reads the same file by the same rule.
 A row a codebase cannot verify leaves its count and shows as <code>-</code>; the reason is under Notes.</p>
-<p>30 codebases: 2 deployed, 11 verified, 3 partial, 3 unsupported, 7 need an upgrade to Drupal 11, 4 pending.</p>
-<nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#local-runs">Local Runs</a></li><li><a href="#deployed-runs">Deployed Runs</a></li><li><a href="#notes">Notes</a></li><li><a href="#deployed-notes">Deployed Notes</a></li></ol></nav><h2 id="local-runs">Local Runs</h2>
+<p>31 codebases: 2 deployed, 11 verified, 3 partial, 3 unsupported, 7 need an upgrade to Drupal 11, 5 pending. WordPress: 14 codebases, 1 verified, 0 partial, 0 unsupported, 13 pending. Joomla: 13 codebases, 0 verified, 1 partial, 0 unsupported, 12 pending.</p>
+<nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#local-runs">Local Runs</a></li><li><a href="#deployed-runs">Deployed Runs</a></li><li><a href="#wordpress">WordPress</a></li><li><a href="#joomla">Joomla</a></li><li><a href="#notes">Notes</a></li><li><a href="#deployed-notes">Deployed Notes</a></li></ol></nav><h2 id="local-runs">Local Runs</h2>
 <div class="table"><table>
 <thead>
 <tr>
@@ -1267,6 +1267,25 @@ A row a codebase cannot verify leaves its count and shows as <code>-</code>; the
 <td>inline</td>
 <td>inline</td>
 </tr>
+<tr>
+<td>stock</td>
+<td><code>pack</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+</tr>
 </tbody></table></div>
 <h2 id="deployed-runs">Deployed Runs</h2>
 <div class="table"><table>
@@ -1391,6 +1410,567 @@ A row a codebase cannot verify leaves its count and shows as <code>-</code>; the
 <td>inline</td>
 <td>inline</td>
 <td>inline</td>
+</tr>
+</tbody></table></div>
+<h2 id="wordpress">WordPress</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>repository</th>
+<th>commit</th>
+<th>status</th>
+<th>last run</th>
+<th>install</th>
+<th>container build</th>
+<th>anon render</th>
+<th>auth render</th>
+<th>entity crud</th>
+<th>form submit</th>
+<th>file rw</th>
+<th>queue cron</th>
+<th>outbound http</th>
+<th>update</th>
+<th>cache rebuild</th>
+<th>config import</th>
+<th>module workflow</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="https://github.com/roots/bedrock">bedrock</a></td>
+<td><code>c64c80e6</code></td>
+<td>verified</td>
+<td>2026-12-17</td>
+<td>inline</td>
+<td>-</td>
+<td>inline</td>
+<td>inline</td>
+<td>inline</td>
+<td>inline</td>
+<td>inline</td>
+<td>inline</td>
+<td>parked</td>
+<td>inline</td>
+<td>inline</td>
+<td>-</td>
+<td>inline</td>
+</tr>
+<tr>
+<td><a href="https://github.com/pantheon-systems/wordpress-composer">pantheon-wordpress-composer</a></td>
+<td><code>30900e7e</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Automattic/_s">underscores</a></td>
+<td><code>a783f978</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Houston-Public-Media/hpmv4">hpmv4</a></td>
+<td><code>146ee073</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/yardinternet/brave">yardinternet-brave</a></td>
+<td><code>f0dcc0f8</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/smededwards/portfolio">smededwards-portfolio</a></td>
+<td><code>6664afa1</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Toms15/bedwind">bedwind</a></td>
+<td><code>b28e86be</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/sparkbox/sparkpress-wordpress-starter">sparkpress</a></td>
+<td><code>1e55a605</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Automattic/vip-go-skeleton">vip-go-skeleton</a></td>
+<td><code>05eb1b12</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/timber/starter-theme">timber-starter-theme</a></td>
+<td><code>c3977b75</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/webredone/theme-redone">webredone-theme-redone</a></td>
+<td><code>1b016b92</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/WenderHost/themakercity">themakercity</a></td>
+<td><code>dd9e60fc</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/goranstosic/bedrock-demo">bedrock-demo-northwind</a></td>
+<td><code>0b9fa94d</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/HassanNdam/universsensoriel">universsensoriel-store</a></td>
+<td><code>fc5b851b</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+</tbody></table></div>
+<h2 id="joomla">Joomla</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>repository</th>
+<th>commit</th>
+<th>status</th>
+<th>last run</th>
+<th>install</th>
+<th>container build</th>
+<th>anon render</th>
+<th>auth render</th>
+<th>entity crud</th>
+<th>form submit</th>
+<th>file rw</th>
+<th>queue cron</th>
+<th>outbound http</th>
+<th>update</th>
+<th>cache rebuild</th>
+<th>config import</th>
+<th>module workflow</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><a href="https://github.com/joomla/joomla-cms">stock-joomla-cms-6.2.0</a></td>
+<td><code>d7b2268f</code></td>
+<td>6 of 10</td>
+<td>2026-12-17</td>
+<td>inline</td>
+<td>-</td>
+<td>inline</td>
+<td>inline</td>
+<td>unsupported</td>
+<td>inline</td>
+<td>unsupported</td>
+<td>unknown</td>
+<td>unsupported</td>
+<td>-</td>
+<td>degraded</td>
+<td>-</td>
+<td>inline</td>
+</tr>
+<tr>
+<td><a href="https://github.com/joomla/joomla-cms">legacy-joomla-cms-5.4.112</a></td>
+<td><code>b3648130</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/joomla/joomla-cms">legacy-joomla-cms-4.4.14</a></td>
+<td><code>e215057c</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/joomla/joomla-cms">legacy-joomla-cms-3.10.12</a></td>
+<td><code>b0baf82c</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/JoomShaper/helix-ultimate">helix-ultimate</a></td>
+<td><code>7fda9115</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/gantry/gantry5">gantry5-framework</a></td>
+<td><code>68ea512c</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Extly/extension-skeleton-for-joomla">extly-extension-skeleton-for-joomla</a></td>
+<td><code>503cae23</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Fabrik/fabrik">fabrik-3x-legacy</a></td>
+<td><code>4c41f4d9</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/PhocaCz/PhocaGallery">phoca-gallery</a></td>
+<td><code>5465c0b1</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Kunena/Kunena-Forum">kunena-forum-k7.1</a></td>
+<td><code>88f06adb</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/Digital-Peak/DPCalendar-Free">dpcalendar-free</a></td>
+<td><code>04a6110d</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/JoomGalleryfriends/JoomGallery">joomgallery-fork</a></td>
+<td><code>992af512</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+</tr>
+<tr>
+<td><a href="https://github.com/jmcameron/attachments">attachments</a></td>
+<td><code>5b4cee78</code></td>
+<td>pending</td>
+<td>never</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
+<td>-</td>
+<td>unknown</td>
 </tr>
 </tbody></table></div>
 <h2 id="notes">Notes</h2>
@@ -1613,6 +2193,187 @@ A row a codebase cannot verify leaves its count and shows as <code>-</code>; the
 <li>update: prepared run rmun5em03; drained to phase complete</li>
 <li>config import: system.site was imported from YAML and read back</li>
 <li>module workflow: routes from its routing file: /openapi, /swagger-ui, /v2/hello, /v2/info, /v2/motd, /v2/users</li>
+</ul>
+</li>
+<li><strong>stock</strong><ul>
+<li>outbound http: not verifiable; the stock pack enables no module that makes an outbound call, so the parked path has nothing to drive</li>
+<li>update: not verifiable; the stock pack has no installed release to update from, so there is no update to run</li>
+<li>module workflow: not verifiable; the stock pack enables no module, so there is no module workflow to score</li>
+</ul>
+</li>
+<li><strong>bedrock</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>bedrock</strong><ul>
+<li>install: claim answered an owner token (not printed); login 302 with a logged-in cookie; no packages named by bedrock, so none delivered</li>
+<li>anon render: GET / 200 after 0 redirect(s); &lt;meta name=&quot;generator&quot; content=&quot;WordPress 7.1.4&quot;; x-cfw-cache RENDER</li>
+<li>auth render: final /wp-admin/ 200 after 0 redirect(s); dashboard body class index-php</li>
+<li>entity crud: post 6: created 201 and read back the title; updated 200 and read back the new title; deleted (force) and read 404 after</li>
+<li>form submit: anonymous comment on post 1 answered 302 to #comment-2; admin REST read returns it with the text sent (status hold)</li>
+<li>file rw: media upload 201; /wp-content/uploads/2026/12/cfw-rig-ef3a7a98.png read back 68 bytes, equal to the upload</li>
+<li>queue cron: future post 9 scheduled 3 s out; wp-cron.php answered 200; the post reads publish afterwards</li>
+<li>outbound http: dotorg test good, label &quot;Can communicate with WordPress.org&quot;; park installed, 2 park trip(s) in this call; x-cfw-cache RENDER; second check (oEmbed, not decided on): 404, code &quot;oembed_invalid_url&quot;</li>
+<li>update: plugin classic-editor: install 1.7.0, update to 1.6.7, rollback to 1.7.0; each active version read back from GET /wp-packages</li>
+<li>cache rebuild: edit to post 1 answered 200; anonymous read showed the new title after 812 ms (bound 8000 ms); x-cfw-cache RENDER before the edit, RENDER on the fresh answer</li>
+<li>module workflow: classic-editor: active, then deactivated, then active; plugins row class and the options-writing.php field (classic-editor-replace) read at each state</li>
+</ul>
+</li>
+<li><strong>pantheon-wordpress-composer</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>underscores</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>hpmv4</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>yardinternet-brave</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>smededwards-portfolio</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>bedwind</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>sparkpress</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>vip-go-skeleton</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>timber-starter-theme</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>webredone-theme-redone</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>themakercity</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>bedrock-demo-northwind</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>universsensoriel-store</strong><ul>
+<li>container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives</li>
+<li>config import: not verifiable; WordPress has no config sync</li>
+</ul>
+</li>
+<li><strong>stock-joomla-cms-6.2.0</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>stock-joomla-cms-6.2.0</strong><ul>
+<li>install: claim, then login answered 303; no extension to install</li>
+<li>anon render: GET / 200 with the Joomla generator tag; Cache-Control private, no-store; x-cfw-cache RENDER; a guest session cookie</li>
+<li>auth render: login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules</li>
+<li>entity crud: article 1 is listed without the updated title (the list shows &quot;corpus 88afa705&quot;); article.apply answered 303 and the next page says &quot;Article saved.&quot;; the edit form answered 200</li>
+<li>form submit: the site login form posted (303); profile.save answered 303 and the edit form reads the new name back</li>
+<li>file rw: the upload answered 200 and the file is absent on the next request: the media manager writes under the interpreter&#39;s own filesystem, which lasts one request (docs/architecture/joomla.md), and no host file-store seam maps Joomla (src/db/file-store.ts keys only public:// URIs)</li>
+<li>queue cron: no task run is logged; the three default tasks are due 24 hours after install, the administrator has no run-now action, and the webcron needs its key, which this drive does not read</li>
+<li>outbound http: Joomla&#39;s HTTP transport has no path to the host: the Drupal HttpsStreamWrapper is registered only by the Drupal module, and src/joomla and src/site/php/joomla mount no fetch shim</li>
+<li>cache rebuild: before: _media_version 1, language 5 (6 items); deleteAll answered 303 to <a href="http://localhost:8880/administrator/index.php?option=com_cache&amp;view=cache">http://localhost:8880/administrator/index.php?option=com_cache&amp;view=cache</a>, the next page says &quot;All cache group(s) have been cleared.&quot;; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this vi...</li>
+<li>module workflow: quickicon extension update plugin: listed enabled, then disabled, then restored</li>
+</ul>
+</li>
+<li><strong>legacy-joomla-cms-5.4.112</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>legacy-joomla-cms-4.4.14</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>legacy-joomla-cms-3.10.12</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>helix-ultimate</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>gantry5-framework</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>extly-extension-skeleton-for-joomla</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>fabrik-3x-legacy</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>phoca-gallery</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>kunena-forum-k7.1</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>dpcalendar-free</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>joomgallery-fork</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
+</ul>
+</li>
+<li><strong>attachments</strong><ul>
+<li>container build: not verifiable; Joomla has no compiled container</li>
+<li>update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)</li>
+<li>config import: not verifiable; Joomla has no config sync</li>
 </ul>
 </li>
 </ul>

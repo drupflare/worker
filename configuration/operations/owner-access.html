@@ -787,7 +787,7 @@ listing, and a read of a <code>private://</code> file), <code>/migrate</code>, <
 <code>check</code>, <code>branches</code>, <code>prs</code>, <code>diff</code> and <code>status</code>, <code>/queue?action=drop</code>, <code>/ops</code> with an <code>op</code>, the
 <code>/setup/*</code> pages when they write, <code>/health?clear=1</code>, and a <code>/settings</code> write. A token recovery is
 recorded with the actor <code>proof</code>, since it presents no token. Reads and polling (<code>/serve-stats</code>,
-<code>/health</code>, <code>/queue?action=list</code>) are not, and neither is a call with no valid owner token.</p>
+<code>/health</code>, <code>/rebuild-state</code>, <code>/queue?action=list</code>) are not, and neither is a call with no valid owner token.</p>
 <p>An entry is <code>{seq, at, route, method, status, actor, prev, hash}</code>. <code>actor</code> is the first 8 hex
 characters of the SHA-256 of the presented token, and <code>hash</code> is the SHA-256 of <code>prev</code> followed by
 the entry&#39;s JSON without its hash, keys in that order. The route carries only <code>action</code>, <code>force</code>,

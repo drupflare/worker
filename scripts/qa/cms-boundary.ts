@@ -112,6 +112,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/arena.ts': 'host',
 	'src/do/admission.ts': 'host',
 	'src/do/deadline.ts': 'host',
+	'src/do/container-drop.ts': 'cms',
 	'src/do/heavy-routes.ts': 'cms',
 	'src/do/keel-switch.ts': 'host',
 	'src/do/meter-parts.ts': 'host',

@@ -1,0 +1,124 @@
+cms: joomla
+not_verifiable:
+  container build: Joomla has no compiled container
+  update: core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  config import: Joomla has no config sync
+rows:
+  - install
+  - container build
+  - anon render
+  - auth render
+  - entity crud
+  - form submit
+  - file rw
+  - queue cron
+  - outbound http
+  - update
+  - cache rebuild
+  - config import
+  - module workflow
+repos:
+  - id: stock-joomla-cms-6.2.0
+    repo: https://github.com/joomla/joomla-cms
+    sha: d7b2268f9184b67866156afb5446717e0612d169
+    shape: distribution
+    joomla: '6.2.0'
+    install: git
+    assessment: pending
+    licence: GPL-2.0
+  - id: legacy-joomla-cms-5.4.112
+    repo: https://github.com/joomla/joomla-cms
+    sha: b36481307b388ac506363f9e2773ef804831c18c
+    shape: distribution
+    joomla: '5.4.112'
+    install: git
+    assessment: pending
+    licence: GPL-2.0
+  - id: legacy-joomla-cms-4.4.14
+    repo: https://github.com/joomla/joomla-cms
+    sha: e215057c5e76676b7711e603f36cdafaa21fe323
+    shape: distribution
+    joomla: '4.4.14'
+    install: git
+    assessment: pending
+    licence: GPL-2.0
+  - id: legacy-joomla-cms-3.10.12
+    repo: https://github.com/joomla/joomla-cms
+    sha: b0baf82cec2657ec693499ce2f78319e12fe2186
+    shape: distribution
+    joomla: '3.10.12'
+    install: git
+    assessment: pending
+    licence: GPL-2.0
+  - id: helix-ultimate
+    repo: https://github.com/JoomShaper/helix-ultimate
+    sha: 7fda9115055f5fa84eccdd4ec91e4af100fa5f73
+    shape: template
+    joomla: unknown
+    install: git
+    assessment: pending
+    licence: unknown
+  - id: gantry5-framework
+    repo: https://github.com/gantry/gantry5
+    sha: 68ea512c01bdb8369c639bc2765e69e2295a66d6
+    shape: template
+    joomla: '5 (JED compatibility field J5)'
+    install: git
+    assessment: pending
+    licence: unknown
+  - id: extly-extension-skeleton-for-joomla
+    repo: https://github.com/Extly/extension-skeleton-for-joomla
+    sha: 503cae23e5ae60999c12f8c21c8b850bcf634b01
+    shape: extension
+    joomla: unknown
+    install: git
+    assessment: pending
+    licence: GPL-2.0
+  - id: fabrik-3x-legacy
+    repo: https://github.com/Fabrik/fabrik
+    sha: 4c41f4d9c3aab4d3f74c85115128297008626769
+    shape: extension
+    joomla: '3.x only (repo description and opening README notice)'
+    install: git
+    assessment: pending
+    licence: NOASSERTION
+  - id: phoca-gallery
+    repo: https://github.com/PhocaCz/PhocaGallery
+    sha: 5465c0b1e060d91face3fd31d97b7c608651ee94
+    shape: extension
+    joomla: '5 and 6 (JED text; repo version not read)'
+    install: git
+    assessment: pending
+    licence: GPL-2.0
+  - id: kunena-forum-k7.1
+    repo: https://github.com/Kunena/Kunena-Forum
+    sha: 88f06adb90db57a8ce205c16d24950d61e4397cf
+    shape: extension
+    joomla: '6.x and 5.x (repo description)'
+    install: git
+    assessment: pending
+    licence: GPL-3.0
+  - id: dpcalendar-free
+    repo: https://github.com/Digital-Peak/DPCalendar-Free
+    sha: 04a6110d95a47440f798b29437f5268f3484c3cc
+    shape: extension
+    joomla: 'unknown (repo not read for target; JED lists J4 to J6)'
+    install: git
+    assessment: pending
+    licence: GPL-3.0
+  - id: joomgallery-fork
+    repo: https://github.com/JoomGalleryfriends/JoomGallery
+    sha: 992af512179c0d3260358f14e6b1c08557bd797d
+    shape: extension
+    joomla: '5.x and 6.x (JED compatibility field)'
+    install: git
+    assessment: pending
+    licence: GPL-3.0
+  - id: attachments
+    repo: https://github.com/jmcameron/attachments
+    sha: 5b4cee7863addedab63e8d3adc95ba9ef9ebbff9
+    shape: extension
+    joomla: 'J3 to J6 (JED compatibility field)'
+    install: git
+    assessment: pending
+    licence: unknown

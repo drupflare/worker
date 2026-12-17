@@ -10,6 +10,7 @@
  *   CORPUS_ORIGIN=<origin> bun scripts/e2e/corpus/lane.ts --deployed --plan=<free|paid> --repo=<id> --rows=<row>[,<row>] [--resume=<origin|session.json>]
  *   a resumed deployed run reads CORPUS_OWNER_TOKEN and CORPUS_ADMIN_PASS from the environment, or the session a --keep run wrote
  *   bun scripts/e2e/corpus/lane.ts --rows-for=<HEAD~3..HEAD | path,path>   (the rows a change can affect; no run)
+ *   bun scripts/e2e/corpus/lane.ts --cms=<wordpress|joomla> --repo=<id>   (local only; see cms-driver.ts)
  *
  * Every repository is cloned at the commit `config/corpus.yml` pins. A module-shaped one has each
  * of its modules uploaded with `drangler modify upload` and enabled with `/enable`; the site is then
@@ -84,6 +85,15 @@ import {
 	textFields
 } from '../live-deploy';
 import { shaEnv } from '../upstream';
+import {
+	driveRows,
+	loadCorpus,
+	noteOf,
+	parseCms,
+	type CmsName,
+	type RowContext
+} from './cms-driver';
+import { deployedRefusal, driverFor } from './cms-registry';
 import { D7_INSTALL, prepareD7, rowAfterEnables } from './d7';
 import {
 	configIdMismatches,
@@ -166,6 +176,8 @@ export type RepoResult = {
 	deployed?: DeployedRun;
 	/** the fixture's `not_verifiable` from `config/corpus.yml`, so a reader sees why a row is missing */
 	not_verifiable?: Record<string, string>;
+	/** the CMS of a WordPress or Joomla fixture; a Drupal record leaves it out */
+	cms?: string;
 	/** the rows the latest partial run refreshed; `from` is the sha every other row was run at */
 	partial?: { rows: string[]; at: string; run: string; from: string };
 };
@@ -268,7 +280,10 @@ export function recordDeployed(
 }
 
 /** copies each fixture's exemptions onto its record, so the JSON carries each reason beside the rows */
-export function withExemptions(file: Compatibility, repos: readonly RepoEntry[]): Compatibility {
+export function withExemptions(
+	file: Compatibility,
+	repos: readonly Pick<RepoEntry, 'id' | 'not_verifiable'>[]
+): Compatibility {
 	const out = { ...file.repos };
 	for (const repo of repos) {
 		const result = out[repo.id];
@@ -680,7 +695,14 @@ export function blastRadius(
 export function lanePlan(
 	args: readonly string[],
 	env: Record<string, string | undefined> = {}
-): { repos?: string[]; rows?: string; resume?: string; rowsFor?: string; plan?: string } {
+): {
+	repos?: string[];
+	rows?: string;
+	resume?: string;
+	rowsFor?: string;
+	plan?: string;
+	cms?: string;
+} {
 	const value = (name: string) =>
 		args.find((a) => a.startsWith(`${name}=`))?.slice(name.length + 1);
 	const repos = value('--repo');
@@ -689,7 +711,8 @@ export function lanePlan(
 		rows: value('--rows') ?? env['CORPUS_ROWS'],
 		resume: value('--resume'),
 		rowsFor: value('--rows-for'),
-		plan: value('--plan')
+		plan: value('--plan'),
+		cms: value('--cms')
 	};
 }
 
@@ -795,7 +818,7 @@ function noteLines(
 }
 
 /** one line per fixture that exempts rows, naming each row and its reason */
-function exemptLines(repo: RepoEntry): string[] {
+function exemptLines(repo: Pick<RepoEntry, 'id' | 'not_verifiable'>): string[] {
 	const exempt = Object.entries(repo.not_verifiable ?? {});
 	if (exempt.length === 0) return [];
 	return [
@@ -804,12 +827,47 @@ function exemptLines(repo: RepoEntry): string[] {
 	];
 }
 
+/** the rows and fixtures one table reads; a Drupal corpus and a WordPress or Joomla one both fit */
+export type RenderCorpus = {
+	rows: string[];
+	repos: Pick<RepoEntry, 'id' | 'repo' | 'sha' | 'core' | 'not_verifiable' | 'rows'>[];
+};
+
+/** a non-Drupal corpus, rendered in its own table after the Drupal ones */
+export type CmsSection = { label: string; corpus: RenderCorpus };
+
+/** a fixture's name, linked to its repository when it has one (the stock pack has none) */
+const fixtureLink = (repo: { id: string; repo: string }) =>
+	/^https?:\/\//.test(repo.repo) ? `[${repo.id}](${repo.repo})` : repo.id;
+
 /** the matrix as Markdown, rendered from the JSON and nothing else */
-export function renderMatrix(file: Compatibility, corpus: Corpus): string {
-	const listOf = (repo: RepoEntry) => rowsFor(corpus.rows, repo);
+export function renderMatrix(
+	file: Compatibility,
+	corpus: RenderCorpus,
+	others: readonly CmsSection[] = []
+): string {
+	const listOf = (repo: RenderCorpus['repos'][number]) => rowsFor(corpus.rows, repo);
 	const statuses = corpus.repos.map((repo) =>
 		fixtureStatus(file.repos[repo.id], repo.sha, listOf(repo))
 	);
+	// a CMS table appears once one of its fixtures has a result, so a Drupal-only file renders as before
+	const sections = others
+		.filter((s) => s.corpus.repos.some((r) => file.repos[r.id] !== undefined))
+		.map((s) => ({
+			...s,
+			statuses: s.corpus.repos.map((repo) =>
+				fixtureStatus(file.repos[repo.id], repo.sha, rowsFor(s.corpus.rows, repo))
+			)
+		}));
+	const sectionTally = sections.map((s) => {
+		const count = (test: (x: string) => boolean) => s.statuses.filter(test).length;
+		return (
+			`${s.label}: ${s.corpus.repos.length} codebases, ` +
+			`${count((x) => x === 'verified' || x === 'deployed')} verified, ` +
+			`${count((x) => / of /.test(x))} partial, ${count((x) => x === 'unsupported')} unsupported, ` +
+			`${count((x) => x === 'pending')} pending.`
+		);
+	});
 	const tally = (s: string) => statuses.filter((x) => x === s).length;
 	const partial = statuses.filter((s) => / of /.test(s)).length;
 	const lines = [
@@ -826,7 +884,8 @@ export function renderMatrix(file: Compatibility, corpus: Corpus): string {
 		'',
 		`${corpus.repos.length} codebases: ${tally('deployed')} deployed, ${tally('verified')} verified, ` +
 			`${partial} partial, ${tally('unsupported')} unsupported, ${tally('needs upgrade')} need an ` +
-			`upgrade to Drupal 11, ${tally('pending')} pending.`,
+			`upgrade to Drupal 11, ${tally('pending')} pending.` +
+			sectionTally.map((t) => ` ${t}`).join(''),
 		'',
 		'## Local Runs',
 		'',
@@ -841,7 +900,7 @@ export function renderMatrix(file: Compatibility, corpus: Corpus): string {
 		);
 		const ranAt = result && result.sha === repo.sha ? result.date : 'never';
 		lines.push(
-			`| [${repo.id}](${repo.repo}) | \`${repo.sha.slice(0, 8)}\` | ${statuses[i]} | ${ranAt} | ${cells.join(' | ')} |`
+			`| ${fixtureLink(repo)} | \`${repo.sha.slice(0, 8)}\` | ${statuses[i]} | ${ranAt} | ${cells.join(' | ')} |`
 		);
 	});
 	const deployed = corpus.repos.filter((repo) => file.repos[repo.id]?.deployed);
@@ -861,9 +920,29 @@ export function renderMatrix(file: Compatibility, corpus: Corpus): string {
 				own.includes(row) ? MARK[d.rows[row]?.state ?? 'unknown'] : '-'
 			);
 			lines.push(
-				`| [${repo.id}](${repo.repo}) | \`${d.sha.slice(0, 8)}\` | ${d.date} | ${d.plan} | ${passed} of ${own.length} | ${cells.join(' | ')} |`
+				`| ${fixtureLink(repo)} | \`${d.sha.slice(0, 8)}\` | ${d.date} | ${d.plan} | ${passed} of ${own.length} | ${cells.join(' | ')} |`
 			);
 		}
+	}
+	for (const section of sections) {
+		lines.push(
+			'',
+			`## ${section.label}`,
+			'',
+			`| repository | commit | status | last run | ${file.rows.join(' | ')} |`,
+			`| --- | --- | --- | --- | ${file.rows.map(() => '---').join(' | ')} |`
+		);
+		section.corpus.repos.forEach((repo, i) => {
+			const result = file.repos[repo.id];
+			const own = rowsFor(section.corpus.rows, repo);
+			const cells = file.rows.map((row) =>
+				own.includes(row) ? MARK[result?.rows[row]?.state ?? 'unknown'] : '-'
+			);
+			const ranAt = result && result.sha === repo.sha ? result.date : 'never';
+			lines.push(
+				`| ${fixtureLink(repo)} | \`${repo.sha.slice(0, 8)}\` | ${section.statuses[i]} | ${ranAt} | ${cells.join(' | ')} |`
+			);
+		});
 	}
 	const notes: string[] = [];
 	corpus.repos.forEach((repo, i) => {
@@ -874,6 +953,13 @@ export function renderMatrix(file: Compatibility, corpus: Corpus): string {
 			statuses[i] === 'needs upgrade' ? (upgradeNote(repo.core) ?? undefined) : undefined;
 		notes.push(...noteLines(repo.id, result.rows, listOf(repo), upgrade));
 	});
+	for (const section of sections)
+		for (const repo of section.corpus.repos) {
+			notes.push(...exemptLines(repo));
+			const result = file.repos[repo.id];
+			if (result)
+				notes.push(...noteLines(repo.id, result.rows, rowsFor(section.corpus.rows, repo)));
+		}
 	if (notes.length > 0) lines.push('', '## Notes', '', ...notes);
 	const failedDeployed = deployed.flatMap((repo) => {
 		const d = file.repos[repo.id]!.deployed!;
@@ -1680,6 +1766,20 @@ class Local {
 					'content-type': 'application/x-www-form-urlencoded'
 				},
 				body: encodeForm(fields)
+			},
+			300_000
+		);
+		return trace('POST', path, res, await res.text());
+	}
+
+	async json(path: string, body: unknown, headers: Record<string, string> = {}) {
+		const res = await this.send(
+			path,
+			{
+				method: 'POST',
+				redirect: 'manual',
+				headers: { cookie: this.cookie, 'content-type': 'application/json', ...headers },
+				body: JSON.stringify(body)
 			},
 			300_000
 		);
@@ -4704,6 +4804,18 @@ async function driveCapabilities(
 const nativeDir = () => join(import.meta.dir, 'native');
 const NATIVE_IMAGE = 'corpus-native';
 
+/** the administrator password native/install.sh sets, which a landed database keeps */
+export const NATIVE_ADMIN_PASS = 'corpus';
+
+/**
+ * The claim body for a database landed on a deployed worker. It keeps the native administrator,
+ * so the claim saves no user: that save loads every field config in the database, and a module
+ * whose code the pre-claim install never got in (it answered 503 during a rebuild) throws there.
+ */
+export function landedClaimBody(siteName: string): Record<string, unknown> {
+	return { migrated: true, siteName };
+}
+
 /** the shared box is being timed while this directory exists; heavy steps wait it out */
 export function waitForTimingLock(lock = '/tmp/paisley-timing.lock'): void {
 	while (existsSync(lock)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15_000);
@@ -5114,7 +5226,8 @@ async function driveRepo(
 				: undefined;
 			if (preuploaded) await revive();
 			if (preinstalled) await revive();
-			pass = `corpus-${crypto.randomUUID()}`;
+			const keepsAdmin = migrated !== undefined && remote !== undefined;
+			pass = keepsAdmin ? NATIVE_ADMIN_PASS : `corpus-${crypto.randomUUID()}`;
 			// a large migrated database is still replaying after the polls above, and the claim answers
 			// 503 until it is done; an empty token was then passed on silently and every upload refused
 			const phases = stock ? await prepareDirect(dev.origin) : [];
@@ -5137,12 +5250,16 @@ async function driveRepo(
 							fetch(new URL('/firstrun', dev.origin), {
 								method: 'POST',
 								headers: { 'content-type': 'application/json' },
-								body: JSON.stringify({
-									adminName: 'admin',
-									// a stock claim leaves the password to the object, which the lane reads from the answer
-									adminPass: stock ? undefined : pass,
-									siteName: `corpus ${repo.id}`
-								})
+								body: JSON.stringify(
+									keepsAdmin
+										? landedClaimBody(`corpus ${repo.id}`)
+										: {
+												adminName: 'admin',
+												// a stock claim leaves the password to the object, which the lane reads from the answer
+												adminPass: stock ? undefined : pass,
+												siteName: `corpus ${repo.id}`
+											}
+								)
 							})
 					);
 					claimStatus = claim.status;
@@ -5607,9 +5724,118 @@ async function driveRepo(
 
 // #endregion
 
+/** the CMS tables a Drupal run renders beside its own, from the two corpus files that list them */
+function cmsSections(root: string): CmsSection[] {
+	return [
+		{ label: 'WordPress', corpus: loadCorpus('wordpress', root) },
+		{ label: 'Joomla', corpus: loadCorpus('joomla', root) }
+	];
+}
+
+/** a WordPress or Joomla run: local only, one or more `--repo` fixtures, each driven by its CMS row driver */
+async function runCms(
+	cms: Exclude<CmsName, 'drupal'>,
+	args: readonly string[],
+	root: string
+): Promise<void> {
+	if (args.includes('--deployed')) {
+		const refusal = deployedRefusal(cms);
+		if (refusal !== undefined) throw new Error(refusal);
+	}
+	const lane = lanePlan(args, process.env);
+	if (lane.rows !== undefined)
+		throw new Error(`--rows is not supported with --cms=${cms}; the run drives every row`);
+	if (lane.repos === undefined) throw new Error(`--cms=${cms} needs --repo=<id>`);
+	const corpus = loadCorpus(cms, root);
+	for (const repo of corpus.repos) repo.sha = process.env[shaEnv(repo.id)] ?? repo.sha;
+	checkNotVerifiable(corpus);
+	const unknown = lane.repos.filter((id) => !corpus.repos.some((r) => r.id === id));
+	if (unknown.length > 0) throw new Error(`no ${cms} fixture ${unknown.join(', ')}`);
+	const driver = driverFor(cms);
+	const drupal = loadCorpus('drupal', root);
+	const { json: jsonPath, matrix: matrixPath } = resultPaths(root, false);
+	const file: Compatibility = existsSync(jsonPath)
+		? (JSON.parse(readFileSync(jsonPath, 'utf8')) as Compatibility)
+		: { rows: drupal.rows, repos: {} };
+	const run = stampRun(
+		process.env.GITHUB_RUN_ID
+			? `github:${process.env.GITHUB_RUN_ID}`
+			: `local:${new Date().toISOString()}`,
+		undefined
+	);
+	const ran: Record<string, RepoResult> = {};
+	let port = Number(process.env.CORPUS_PORT ?? 8840);
+	for (const repo of corpus.repos) {
+		if (!lane.repos.includes(repo.id)) continue;
+		const date = new Date().toISOString().slice(0, 10);
+		const started = Date.now();
+		const dev = await startDevServer({
+			label: `corpus-${cms}-${repo.id}`,
+			port,
+			// the CMS's own baked database; without it the object replays the Drupal chunks
+			vars: {
+				CMS: cms,
+				PW_DIAGNOSTICS: '1',
+				SQL_CHUNK_PREFIX: `${cms}/sql`,
+				// a site that canonicalises its URL redirects every page to a bare localhost otherwise
+				SITE_ORIGIN: `http://localhost:${port}`,
+				...parseCorpusVars(process.env.CORPUS_VARS)
+			}
+		});
+		try {
+			const ctx: RowContext = {
+				origin: dev.origin,
+				owner: '',
+				admin: { name: 'admin', pass: `corpus-${crypto.randomUUID()}` },
+				http: new Local(dev.origin, ''),
+				step: (line) => console.log(`${repo.id}: ${line}`),
+				elapsed: () => Date.now() - started,
+				fixture: repo,
+				plan: 'local'
+			};
+			const rows = await driveRows(driver, ctx, corpus.rows, repo.not_verifiable ?? {});
+			ran[repo.id] = { sha: repo.sha, lane: 'fixture', run, date, cms, rows };
+		} catch (e) {
+			ran[repo.id] = {
+				sha: repo.sha,
+				lane: 'fixture',
+				run,
+				date,
+				cms,
+				rows: unknownRows(rowsFor(corpus.rows, repo), `the lane failed: ${noteOf(e)}`)
+			};
+		} finally {
+			// the scratch directory goes with the server, and the server's log is what explains a row
+			try {
+				const kept = join(
+					process.env.CORPUS_LOG_DIR ?? tmpdir(),
+					`corpus-${cms}-${repo.id}.dev.log`
+				);
+				copyFileSync(dev.logFile, kept);
+				console.error(`[lane] dev server log kept at ${kept}`);
+			} catch {
+				// a missing log is not worth failing a finished run
+			}
+			await dev.stop();
+		}
+		console.log(`${repo.id}: ${JSON.stringify(ran[repo.id]?.rows)}`);
+		port++;
+	}
+	// read again here: a parallel run of another CMS may have written its entry while this one ran
+	const latest = existsSync(jsonPath)
+		? (JSON.parse(readFileSync(jsonPath, 'utf8')) as Compatibility)
+		: file;
+	const merged = withExemptions(mergeResults(latest, latest.rows, ran), corpus.repos);
+	writeFileSync(jsonPath, `${JSON.stringify(merged, null, '\t')}\n`);
+	if (matrixPath !== undefined)
+		writeFileSync(matrixPath, renderMatrix(merged, drupal, cmsSections(root)));
+}
+
 async function main(): Promise<void> {
 	const root = join(import.meta.dir, '..', '..', '..');
 	const args = process.argv.slice(2);
+	const cms = parseCms(lanePlan(args, process.env).cms);
+	if (cms !== 'drupal') return runCms(cms, args, root);
 	const only = args
 		.find((a) => a.startsWith('--repo='))
 		?.slice(7)
@@ -5910,7 +6136,8 @@ async function main(): Promise<void> {
 		corpus.repos
 	);
 	writeFileSync(jsonPath, `${JSON.stringify(merged, null, '\t')}\n`);
-	if (matrixPath !== undefined) writeFileSync(matrixPath, renderMatrix(merged, corpus));
+	if (matrixPath !== undefined)
+		writeFileSync(matrixPath, renderMatrix(merged, corpus, cmsSections(root)));
 }
 
 if (import.meta.main) await main();

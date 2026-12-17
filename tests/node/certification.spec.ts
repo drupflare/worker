@@ -39,6 +39,7 @@ import {
 	type Comment,
 	type CommentApi
 } from '../../scripts/e2e/certify-notify';
+import { loadCorpus } from '../../scripts/e2e/corpus/cms-driver';
 import {
 	rotationPeriodDays,
 	runCost,
@@ -1192,5 +1193,24 @@ describe('certification takes only a full deployed block', () => {
 		expect(certifyVars('paid', ['PLAN=free'])).toEqual(['PLAN=free']);
 		expect(certifyVars('free', ['KEEL_CODEC=1'])).toEqual(['KEEL_CODEC=1']);
 		expect(certifyVars('free', [])).toEqual([]);
+	});
+});
+
+describe('the rows a WordPress or Joomla fixture is judged on', () => {
+	it('requires 11 WordPress rows, leaving out the container build and the config import', () => {
+		const wp = loadCorpus('wordpress');
+		const bedrock = wp.repos.find((r) => r.id === 'bedrock')!;
+		const own = rowsFor(wp.rows, bedrock);
+		expect(own).toHaveLength(11);
+		expect(own).not.toContain('container build');
+		expect(own).not.toContain('config import');
+	});
+
+	it('requires 10 Joomla rows, leaving out the container build, the update and the config import', () => {
+		const jm = loadCorpus('joomla');
+		const stock = jm.repos.find((r) => r.id === 'stock-joomla-cms-6.2.0')!;
+		const own = rowsFor(jm.rows, stock);
+		expect(own).toHaveLength(10);
+		expect(own).not.toContain('update');
 	});
 });

@@ -16,6 +16,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { checkNotVerifiable, rowsFor } from '../../scripts/e2e/certification';
+import { loadCorpus } from '../../scripts/e2e/corpus/cms-driver';
 import { deployArgs } from '../../scripts/e2e/corpus/deploy';
 import {
 	accessFileBody,
@@ -67,6 +68,7 @@ import {
 	installUrl,
 	isMemoryFailure,
 	isRecordable,
+	landedClaimBody,
 	lanePlan,
 	LIBRARY_PATHS_SQL,
 	libraryDirs,
@@ -87,6 +89,7 @@ import {
 	missingDependency,
 	moduleDir,
 	moduleNamesOf,
+	NATIVE_ADMIN_PASS,
 	nativeCause,
 	nativeLibraries,
 	nextChunkSize,
@@ -446,6 +449,76 @@ describe('the isolate a serve-stats answer names', () => {
 			alarmFirings: 5
 		});
 		expect(sensedStats({}).isolateId).toBeUndefined();
+	});
+});
+
+describe('the --cms flag and the WordPress and Joomla tables', () => {
+	// the real Drupal corpus, not the two-row fixture above
+	const corpus = loadCorpus('drupal');
+	const wordpress = loadCorpus('wordpress');
+	const joomla = loadCorpus('joomla');
+
+	it('reads --cms from the arguments and leaves it out when the flag is absent', () => {
+		expect(lanePlan(['--cms=joomla', '--repo=x'], {}).cms).toBe('joomla');
+		expect(lanePlan(['--repo=x'], {}).cms).toBeUndefined();
+	});
+
+	it('leaves the Drupal matrix byte-identical when no CMS fixture has a result', () => {
+		const file = { rows: corpus.rows, repos: {} };
+		expect(renderMatrix(file, corpus, [{ label: 'WordPress', corpus: wordpress }])).toBe(
+			renderMatrix(file, corpus)
+		);
+	});
+
+	it('adds a WordPress table with the Drupal columns, a dash for an exempt row, and a count line', () => {
+		const file = {
+			rows: corpus.rows,
+			repos: {
+				bedrock: {
+					sha: wordpress.repos.find((r) => r.id === 'bedrock')!.sha,
+					lane: 'fixture',
+					run: 'local:test',
+					date: '2026-12-16',
+					rows: { install: { state: 'inline' as const } }
+				}
+			}
+		};
+		const md = renderMatrix(file, corpus, [{ label: 'WordPress', corpus: wordpress }]);
+		expect(md).toContain('## WordPress\n');
+		expect(md).toContain(
+			`${wordpress.repos.length} codebases, 0 verified, 1 partial, 0 unsupported, ${wordpress.repos.length - 1} pending.`
+		);
+		const row = md.split('\n').find((l) => l.startsWith('| [bedrock]'))!;
+		const cells = row.split('|').map((c) => c.trim());
+		expect(cells[5]).toBe('inline');
+		expect(cells[6]).toBe('-');
+		expect(md).toContain(
+			'- **bedrock**\n  - container build: not verifiable; WordPress has no compiled container'
+		);
+	});
+
+	it('renders a Joomla table after the WordPress one when both have results', () => {
+		const file = {
+			rows: corpus.rows,
+			repos: {
+				'stock-joomla-cms-6.2.0': {
+					sha: joomla.repos[0]!.sha,
+					lane: 'fixture',
+					run: 'local:test',
+					date: '2026-12-16',
+					rows: { install: { state: 'unknown' as const } }
+				}
+			}
+		};
+		const md = renderMatrix(file, corpus, [
+			{ label: 'WordPress', corpus: wordpress },
+			{ label: 'Joomla', corpus: joomla }
+		]);
+		expect(md).not.toContain('## WordPress');
+		expect(md).toContain('## Joomla\n');
+		expect(md).toContain(
+			`Joomla: ${joomla.repos.length} codebases, 0 verified, 0 partial, 1 unsupported, ${joomla.repos.length - 1} pending.`
+		);
 	});
 });
 
@@ -4320,5 +4393,21 @@ describe('the lock install route in the corpus lane', () => {
 			note: 'patches: 42 applied, 6 failed, 23 skipped (core ships in the pack: 23); failed: a/p0 (sha256 mismatch), a/p1 (sha256 mismatch), a/p2 (sha256 mismatch), a/p3 (sha256 mismatch) and 2 more',
 			degraded: true
 		});
+	});
+});
+
+describe('the claim for a landed database', () => {
+	it('keeps the native administrator: it says migrated and sends no password', () => {
+		const body = landedClaimBody('corpus varbase');
+		expect(body).toEqual({ migrated: true, siteName: 'corpus varbase' });
+		expect(body).not.toHaveProperty('adminPass');
+	});
+
+	it('logs in with the password native/install.sh set', () => {
+		const script = readFileSync(
+			resolve(import.meta.dirname, '../../scripts/e2e/corpus/native/install.sh'),
+			'utf8'
+		);
+		expect(script).toContain(`--account-pass=${NATIVE_ADMIN_PASS}`);
 	});
 });

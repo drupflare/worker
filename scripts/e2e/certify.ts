@@ -54,6 +54,7 @@ import {
 	type CertRow,
 	type Standing
 } from './certification';
+import { cmsOfFixture } from './corpus/cms-driver';
 import { deployArgs } from './corpus/deploy';
 import { anachronDir, type Compatibility, type Corpus } from './corpus/lane';
 import { nativeNotes, nativeRoot } from './corpus/project';
@@ -261,6 +262,8 @@ async function certify(args: string[]): Promise<number> {
 	const plan = flag(args, 'plan') ?? 'free';
 	if (!fixture || !out) throw new Error('--fixture=<id> and --out=<dir> are required');
 	if (plan !== 'free' && plan !== 'paid') throw new Error('--plan is free or paid');
+	const cms = cmsOfFixture(fixture, ROOT) ?? 'drupal';
+	if (cms !== 'drupal') throw new Error(`no deployed row driver for ${cms} yet`);
 	const corpus = corpusOf();
 	const repo = corpus.repos.find((r) => r.id === fixture);
 	if (!repo) throw new Error(`no fixture ${fixture} in config/corpus.yml`);
@@ -376,7 +379,7 @@ async function certify(args: string[]): Promise<number> {
 			: []
 	)!;
 	const record: CertRecord = {
-		cms: 'drupal',
+		cms,
 		fixture,
 		sha,
 		release: releaseId(),

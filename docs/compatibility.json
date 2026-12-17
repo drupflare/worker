@@ -5685,6 +5685,117 @@
 					"note": "needs upgrade: core 7.x does not accept Drupal 11; drangler upgrades from Drupal 10 only, so move it from Drupal 7 to 10 first"
 				}
 			}
+		},
+		"bedrock": {
+			"sha": "c64c80e6c95eedfb5b2ab4c5fd88c82653c70566",
+			"lane": "fixture",
+			"run": "local:2026-12-17T03:34:39.884Z",
+			"date": "2026-12-17",
+			"cms": "wordpress",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim answered an owner token (not printed); login 302 with a logged-in cookie; no packages named by bedrock, so none delivered"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 after 0 redirect(s); <meta name=\"generator\" content=\"WordPress 7.1.4\"; x-cfw-cache RENDER"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "final /wp-admin/ 200 after 0 redirect(s); dashboard body class index-php"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "post 6: created 201 and read back the title; updated 200 and read back the new title; deleted (force) and read 404 after"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "anonymous comment on post 1 answered 302 to #comment-2; admin REST read returns it with the text sent (status hold)"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "media upload 201; /wp-content/uploads/2026/12/cfw-rig-ef3a7a98.png read back 68 bytes, equal to the upload"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "future post 9 scheduled 3 s out; wp-cron.php answered 200; the post reads publish afterwards"
+				},
+				"outbound http": {
+					"state": "parked",
+					"note": "dotorg test good, label \"Can communicate with WordPress.org\"; park installed, 2 park trip(s) in this call; x-cfw-cache RENDER; second check (oEmbed, not decided on): 404, code \"oembed_invalid_url\""
+				},
+				"update": {
+					"state": "inline",
+					"note": "plugin classic-editor: install 1.7.0, update to 1.6.7, rollback to 1.7.0; each active version read back from GET /wp-packages"
+				},
+				"cache rebuild": {
+					"state": "inline",
+					"note": "edit to post 1 answered 200; anonymous read showed the new title after 812 ms (bound 8000 ms); x-cfw-cache RENDER before the edit, RENDER on the fresh answer"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "classic-editor: active, then deactivated, then active; plugins row class and the options-writing.php field (classic-editor-replace) read at each state"
+				}
+			},
+			"not_verifiable": {
+				"container build": "WordPress has no compiled container; the pack and the boot image are not a build step the lane drives",
+				"config import": "WordPress has no config sync"
+			}
+		},
+		"stock-joomla-cms-6.2.0": {
+			"sha": "d7b2268f9184b67866156afb5446717e0612d169",
+			"lane": "fixture",
+			"run": "local:2026-12-17T03:36:53.061Z",
+			"date": "2026-12-17",
+			"cms": "joomla",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim, then login answered 303; no extension to install"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 with the Joomla generator tag; Cache-Control private, no-store; x-cfw-cache RENDER; a guest session cookie"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules"
+				},
+				"entity crud": {
+					"state": "unsupported",
+					"note": "article 1 is listed without the updated title (the list shows \"corpus 88afa705\"); article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "the site login form posted (303); profile.save answered 303 and the edit form reads the new name back"
+				},
+				"file rw": {
+					"state": "unsupported",
+					"note": "the upload answered 200 and the file is absent on the next request: the media manager writes under the interpreter's own filesystem, which lasts one request (docs/architecture/joomla.md), and no host file-store seam maps Joomla (src/db/file-store.ts keys only public:// URIs)"
+				},
+				"queue cron": {
+					"state": "unknown",
+					"note": "no task run is logged; the three default tasks are due 24 hours after install, the administrator has no run-now action, and the webcron needs its key, which this drive does not read"
+				},
+				"outbound http": {
+					"state": "unsupported",
+					"note": "Joomla's HTTP transport has no path to the host: the Drupal HttpsStreamWrapper is registered only by the Drupal module, and src/joomla and src/site/php/joomla mount no fetch shim"
+				},
+				"cache rebuild": {
+					"state": "degraded",
+					"note": "before: _media_version 1, language 5 (6 items); deleteAll answered 303 to http://localhost:8880/administrator/index.php?option=com_cache&view=cache, the next page says \"All cache group(s) have been cleared.\"; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this view cannot separate them"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "quickicon extension update plugin: listed enabled, then disabled, then restored"
+				}
+			},
+			"not_verifiable": {
+				"container build": "Joomla has no compiled container",
+				"update": "core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)",
+				"config import": "Joomla has no config sync"
+			}
 		}
 	}
 }

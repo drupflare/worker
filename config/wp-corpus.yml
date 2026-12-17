@@ -1,3 +1,7 @@
+cms: wordpress
+not_verifiable:
+  container build: WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  config import: WordPress has no config sync
 rows:
   - install
   - container build

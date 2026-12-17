@@ -9,7 +9,7 @@ is `inline` (answered inside the request), `parked` (answered through the park) 
 no run asserted it. The website fixtures page reads the same file by the same rule.
 A row a codebase cannot verify leaves its count and shows as `-`; the reason is under Notes.
 
-30 codebases: 2 deployed, 11 verified, 3 partial, 3 unsupported, 7 need an upgrade to Drupal 11, 4 pending.
+31 codebases: 2 deployed, 11 verified, 3 partial, 3 unsupported, 7 need an upgrade to Drupal 11, 5 pending. WordPress: 14 codebases, 1 verified, 0 partial, 0 unsupported, 13 pending. Joomla: 13 codebases, 0 verified, 1 partial, 0 unsupported, 12 pending.
 
 ## Local Runs
 
@@ -45,6 +45,7 @@ A row a codebase cannot verify leaves its count and shows as `-`; the reason is 
 | [drupalx](https://github.com/nextagencyio/drupalx-project) | `d665d327` | verified | 2026-09-29 | inline | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
 | [varbase_patches](https://github.com/Vardot/varbase-patches) | `6f1d782c` | unsupported | 2026-09-29 | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported | unsupported |
 | [mantle2](https://github.com/earth-app/mantle2) | `8d10eff7` | verified | 2026-09-29 | inline | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
+| stock | `pack` | pending | never | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | - | unknown | unknown | - |
 
 ## Deployed Runs
 
@@ -55,6 +56,43 @@ A row a codebase cannot verify leaves its count and shows as `-`; the reason is 
 | [govcms](https://github.com/govCMS/GovCMS) | `8fbe9c74` | 2026-09-30 | paid | 13 of 13 | degraded | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
 | [simple_oauth_21](https://github.com/e0ipso/simple_oauth_21) | `f2b73148` | 2026-11-23 | free | 13 of 13 | inline | inline | inline | inline | inline | inline | inline | inline | parked | inline | inline | inline | inline |
 | [lagoon_cachebackend](https://github.com/lagoon-examples/drupal-cachebackend) | `dc070ad6` | 2026-11-23 | free | 12 of 13 | inline | inline | inline | inline | inline | inline | inline | unsupported | parked | inline | inline | inline | inline |
+
+## WordPress
+
+| repository | commit | status | last run | install | container build | anon render | auth render | entity crud | form submit | file rw | queue cron | outbound http | update | cache rebuild | config import | module workflow |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [bedrock](https://github.com/roots/bedrock) | `c64c80e6` | verified | 2026-12-17 | inline | - | inline | inline | inline | inline | inline | inline | parked | inline | inline | - | inline |
+| [pantheon-wordpress-composer](https://github.com/pantheon-systems/wordpress-composer) | `30900e7e` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [underscores](https://github.com/Automattic/_s) | `a783f978` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [hpmv4](https://github.com/Houston-Public-Media/hpmv4) | `146ee073` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [yardinternet-brave](https://github.com/yardinternet/brave) | `f0dcc0f8` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [smededwards-portfolio](https://github.com/smededwards/portfolio) | `6664afa1` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [bedwind](https://github.com/Toms15/bedwind) | `b28e86be` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [sparkpress](https://github.com/sparkbox/sparkpress-wordpress-starter) | `1e55a605` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [vip-go-skeleton](https://github.com/Automattic/vip-go-skeleton) | `05eb1b12` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [timber-starter-theme](https://github.com/timber/starter-theme) | `c3977b75` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [webredone-theme-redone](https://github.com/webredone/theme-redone) | `1b016b92` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [themakercity](https://github.com/WenderHost/themakercity) | `dd9e60fc` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [bedrock-demo-northwind](https://github.com/goranstosic/bedrock-demo) | `0b9fa94d` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+| [universsensoriel-store](https://github.com/HassanNdam/universsensoriel) | `fc5b851b` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown |
+
+## Joomla
+
+| repository | commit | status | last run | install | container build | anon render | auth render | entity crud | form submit | file rw | queue cron | outbound http | update | cache rebuild | config import | module workflow |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [stock-joomla-cms-6.2.0](https://github.com/joomla/joomla-cms) | `d7b2268f` | 6 of 10 | 2026-12-17 | inline | - | inline | inline | unsupported | inline | unsupported | unknown | unsupported | - | degraded | - | inline |
+| [legacy-joomla-cms-5.4.112](https://github.com/joomla/joomla-cms) | `b3648130` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
+| [legacy-joomla-cms-4.4.14](https://github.com/joomla/joomla-cms) | `e215057c` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
+| [legacy-joomla-cms-3.10.12](https://github.com/joomla/joomla-cms) | `b0baf82c` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
+| [helix-ultimate](https://github.com/JoomShaper/helix-ultimate) | `7fda9115` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
+| [gantry5-framework](https://github.com/gantry/gantry5) | `68ea512c` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
+| [extly-extension-skeleton-for-joomla](https://github.com/Extly/extension-skeleton-for-joomla) | `503cae23` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
+| [fabrik-3x-legacy](https://github.com/Fabrik/fabrik) | `4c41f4d9` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
+| [phoca-gallery](https://github.com/PhocaCz/PhocaGallery) | `5465c0b1` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
+| [kunena-forum-k7.1](https://github.com/Kunena/Kunena-Forum) | `88f06adb` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
+| [dpcalendar-free](https://github.com/Digital-Peak/DPCalendar-Free) | `04a6110d` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
+| [joomgallery-fork](https://github.com/JoomGalleryfriends/JoomGallery) | `992af512` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
+| [attachments](https://github.com/jmcameron/attachments) | `5b4cee78` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
 
 ## Notes
 
@@ -238,6 +276,127 @@ A row a codebase cannot verify leaves its count and shows as `-`; the reason is 
   - update: prepared run rmun5em03; drained to phase complete
   - config import: system.site was imported from YAML and read back
   - module workflow: routes from its routing file: /openapi, /swagger-ui, /v2/hello, /v2/info, /v2/motd, /v2/users
+- **stock**
+  - outbound http: not verifiable; the stock pack enables no module that makes an outbound call, so the parked path has nothing to drive
+  - update: not verifiable; the stock pack has no installed release to update from, so there is no update to run
+  - module workflow: not verifiable; the stock pack enables no module, so there is no module workflow to score
+- **bedrock**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **bedrock**
+  - install: claim answered an owner token (not printed); login 302 with a logged-in cookie; no packages named by bedrock, so none delivered
+  - anon render: GET / 200 after 0 redirect(s); <meta name="generator" content="WordPress 7.1.4"; x-cfw-cache RENDER
+  - auth render: final /wp-admin/ 200 after 0 redirect(s); dashboard body class index-php
+  - entity crud: post 6: created 201 and read back the title; updated 200 and read back the new title; deleted (force) and read 404 after
+  - form submit: anonymous comment on post 1 answered 302 to #comment-2; admin REST read returns it with the text sent (status hold)
+  - file rw: media upload 201; /wp-content/uploads/2026/12/cfw-rig-ef3a7a98.png read back 68 bytes, equal to the upload
+  - queue cron: future post 9 scheduled 3 s out; wp-cron.php answered 200; the post reads publish afterwards
+  - outbound http: dotorg test good, label "Can communicate with WordPress.org"; park installed, 2 park trip(s) in this call; x-cfw-cache RENDER; second check (oEmbed, not decided on): 404, code "oembed_invalid_url"
+  - update: plugin classic-editor: install 1.7.0, update to 1.6.7, rollback to 1.7.0; each active version read back from GET /wp-packages
+  - cache rebuild: edit to post 1 answered 200; anonymous read showed the new title after 812 ms (bound 8000 ms); x-cfw-cache RENDER before the edit, RENDER on the fresh answer
+  - module workflow: classic-editor: active, then deactivated, then active; plugins row class and the options-writing.php field (classic-editor-replace) read at each state
+- **pantheon-wordpress-composer**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **underscores**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **hpmv4**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **yardinternet-brave**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **smededwards-portfolio**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **bedwind**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **sparkpress**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **vip-go-skeleton**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **timber-starter-theme**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **webredone-theme-redone**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **themakercity**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **bedrock-demo-northwind**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **universsensoriel-store**
+  - container build: not verifiable; WordPress has no compiled container; the pack and the boot image are not a build step the lane drives
+  - config import: not verifiable; WordPress has no config sync
+- **stock-joomla-cms-6.2.0**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **stock-joomla-cms-6.2.0**
+  - install: claim, then login answered 303; no extension to install
+  - anon render: GET / 200 with the Joomla generator tag; Cache-Control private, no-store; x-cfw-cache RENDER; a guest session cookie
+  - auth render: login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules
+  - entity crud: article 1 is listed without the updated title (the list shows "corpus 88afa705"); article.apply answered 303 and the next page says "Article saved."; the edit form answered 200
+  - form submit: the site login form posted (303); profile.save answered 303 and the edit form reads the new name back
+  - file rw: the upload answered 200 and the file is absent on the next request: the media manager writes under the interpreter's own filesystem, which lasts one request (docs/architecture/joomla.md), and no host file-store seam maps Joomla (src/db/file-store.ts keys only public:// URIs)
+  - queue cron: no task run is logged; the three default tasks are due 24 hours after install, the administrator has no run-now action, and the webcron needs its key, which this drive does not read
+  - outbound http: Joomla's HTTP transport has no path to the host: the Drupal HttpsStreamWrapper is registered only by the Drupal module, and src/joomla and src/site/php/joomla mount no fetch shim
+  - cache rebuild: before: _media_version 1, language 5 (6 items); deleteAll answered 303 to http://localhost:8880/administrator/index.php?option=com_cache&view=cache, the next page says "All cache group(s) have been cleared."; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this vi...
+  - module workflow: quickicon extension update plugin: listed enabled, then disabled, then restored
+- **legacy-joomla-cms-5.4.112**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **legacy-joomla-cms-4.4.14**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **legacy-joomla-cms-3.10.12**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **helix-ultimate**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **gantry5-framework**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **extly-extension-skeleton-for-joomla**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **fabrik-3x-legacy**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **phoca-gallery**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **kunena-forum-k7.1**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **dpcalendar-free**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **joomgallery-fork**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
+- **attachments**
+  - container build: not verifiable; Joomla has no compiled container
+  - update: not verifiable; core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)
+  - config import: not verifiable; Joomla has no config sync
 
 ## Deployed Notes
 

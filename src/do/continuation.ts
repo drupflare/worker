@@ -49,6 +49,7 @@ import {
 	withCancellingDeadline,
 	withDeadline
 } from './deadline';
+import { capsuleSpaceOf } from './durabledb-switch';
 import { startPaged, type ElasticConfig, type PagedSession } from './elastic';
 import { INTERPRETER_IDENTITY, spareMemoryBytes } from './isolate';
 import { keelStats } from './keel-stats';
@@ -628,12 +629,7 @@ export async function runContinued(
 		);
 	const stream = streamCutOn(site.env, step.cont);
 	const space =
-		stream &&
-		spaceCutOn(
-			site.env,
-			step.cont,
-			Boolean((site.fragment as unknown as { space?: unknown } | undefined)?.space)
-		);
+		stream && spaceCutOn(site.env, step.cont, capsuleSpaceOf(site.env, site.fragment));
 	if (stream && !step.cont) clearStream(site);
 	await prewarmPaged(site, step.paged, site.elasticArm);
 	const session = startPaged(site, step.paged, undefined, {

@@ -150,7 +150,7 @@ export interface SiteEnv extends BaseSiteEnv {
 	CONTINUATION_STORE?: string;
 	/** `1` logs a `cont:` line at each phase boundary of a continuation slice; default off */
 	CONTINUATION_TRACE?: string;
-	/** frames of 64 KiB the paged interpreter keeps resident, 64 or more; unset is off. Needs a `wrangler.paged.jsonc` bundle */
+	/** frames of 64 KiB the paged interpreter keeps resident, 64 or more; Keel sets 800, unset with `KEEL=0` is off */
 	ELASTIC_FRAMES?: string | number;
 	/** the paged interpreter; only `call` exists, and it is the default */
 	ELASTIC_ARM?: string;

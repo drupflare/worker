@@ -114,6 +114,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/deadline.ts': 'host',
 	'src/do/container-drop.ts': 'cms',
 	'src/do/heavy-routes.ts': 'cms',
+	'src/do/durabledb-switch.ts': 'host',
 	'src/do/keel-switch.ts': 'host',
 	'src/do/meter-parts.ts': 'host',
 	'src/do/retire.ts': 'host',
@@ -266,6 +267,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	// Drupal's own cookie names are not sessions
 	'src/ops/meters/auth-budget.ts': 'mixed',
 	'src/ops/body-limit.ts': 'host',
+	'src/ops/host-record.ts': 'host',
 	// keys an image on Drupal's `config` rows
 	'src/ops/boot-image.ts': 'mixed',
 	'src/ops/cache/api.ts': 'host',

@@ -34,6 +34,7 @@ import {
 import { bootPhp, type PhpStatic } from './do/boot/php';
 import { installCapabilities } from './do/capabilities';
 import type { ContinuationTotals } from './do/continuation';
+import { durabledbEnv } from './do/durabledb-switch';
 import { fetchRequest } from './do/fetch';
 import {
 	chargeR2,
@@ -381,7 +382,7 @@ import type { TagStats } from './wordpress/tags/bridge';
 // the `.js` is load-bearing: wrangler.jsonc aliases the specifier `./runtime/php-binary.js`, and
 // without it esbuild resolves the default seam and bundles an 11 MB probe build over the ceiling
 import { PHPFactory, wasmModule } from './runtime/php-binary.js';
-// same rule: wrangler.paged.jsonc aliases this specifier, and only it
+// same rule: a build config can alias this specifier, and a spelling with no `.js` bypasses it
 import { elasticArm } from './runtime/elastic-binary.js';
 import { isMissingTable } from './util/errors';
 import { firstRow } from './util/sql';
@@ -462,7 +463,7 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	lastReuse?: { at: number; bytes: number };
 	/** linear memory when the current interpreter finished booting; a reused memory starts large */
 	bootLinear = 0;
-	/** the paged interpreter this bundle carries; undefined unless built from `wrangler.paged.jsonc` */
+	/** the paged interpreter this bundle carries; undefined when it has none */
 	readonly elasticArm = elasticArm;
 	/** the binary the next boot uses in place of the shipped one; set only while a paged step runs */
 	seamOverride?: import('./do/boot/php').PhpSeam;
@@ -1010,7 +1011,7 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	// #endregion
 
 	constructor(ctx: DurableObjectState, env: SiteEnv) {
-		super(ctx, env);
+		super(ctx, durabledbEnv(env));
 		this.env = keelEnv(this.env);
 		this.out = [];
 		this.bootDiag = [];

@@ -155,7 +155,7 @@ export function elasticConfig(env: SiteEnv | undefined): ElasticConfig | undefin
 	};
 }
 
-/** whether this bundle carries the translated interpreter; only `wrangler.paged.jsonc` does */
+/** whether this bundle carries the paged interpreter */
 export function elasticAvailable(site: SitePhpDurableObject): boolean {
 	return site.elasticArm !== undefined;
 }

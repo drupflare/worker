@@ -25,6 +25,7 @@ import { ORIGINS } from '../cdn/backup';
 import { devKeyBase, devLabel, payloadBaseUrl, readSums, releaseKeyBase } from '../cdn/payload';
 import { PAYLOAD_ROOTS, payloadName, sha256, type PayloadManifest } from '../release/payload';
 import { REENTRY_VAR, reentered } from './flag';
+import { packPinMismatch } from './pack-pin';
 
 /** where a payload is published, so the default path needs no argument */
 const REPO = process.env.DRUPFLARE_REPO ?? 'drupflare/worker';
@@ -376,6 +377,11 @@ async function main(): Promise<number> {
 
 	const missing = missingMarkers(root);
 	if (missing.length === 0 && !force && !fromSource) {
+		const mismatch = packPinMismatch(root);
+		if (mismatch) {
+			console.error(mismatch);
+			return 1;
+		}
 		console.log('the tree is already hydrated; nothing to do.');
 		console.log('pass --force to replace it with the published payload anyway.');
 		return 0;
@@ -423,6 +429,11 @@ async function main(): Promise<number> {
 	}
 
 	await hydrateFrom(root, tag, source);
+	const mismatch = packPinMismatch(root);
+	if (mismatch) {
+		console.error(mismatch);
+		return 1;
+	}
 	return 0;
 }
 

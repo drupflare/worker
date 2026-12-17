@@ -1,17 +1,30 @@
+import { sha256 } from '@noble/hashes/sha2.js';
 import { fetchGuarded, outboundGuardEnabled, refuseOutbound } from '../ops/outbound-guard';
 import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
 import { bytesToHex } from '../util/hex';
 import {
-	commitDelivery,
+	beginStaging,
+	commitStaged,
+	discardStaged,
 	overlayKey,
 	readOverlay,
 	retireDelivery,
 	rollbackDelivery,
+	type StagedDelivery,
+	stageFile,
 	type WpReceipt
 } from './overlay';
-import { phpSatisfies, readHeader, type Registry, resolvePinned, type WpKind } from './registry';
-import { readZipPackage, ZIP_LIMITS, ZipRefused, type ZipRule } from './zip';
+import {
+	phpSatisfies,
+	type PinnedPackage,
+	readHeader,
+	type Registry,
+	resolvePinned,
+	type WpKind
+} from './registry';
+import { type ZipFile, ZipRefused, type ZipRule } from './zip';
+import { DELIVERY_LIMITS, readZipStream } from './zip-stream';
 
 /** what an operation answers: the receipt it left, or the reason nothing changed */
 export type PackageOutcome =
@@ -32,16 +45,17 @@ const refuse = (
 
 const decoder = new TextDecoder();
 
-/** the main file's header text: the plugin file at the top of the folder, or a theme's style.css */
+/** the file that carries a package's header: the plugin file at the top of the folder, or style.css */
+const isMainFile = (kind: WpKind, path: string): boolean =>
+	kind === 'plugin' ? /^[^/]+\.php$/.test(path) : path === 'style.css';
+
+/** the main file's header text, from the candidates the stream kept the head of */
 function mainHeader(
 	kind: WpKind,
 	files: readonly { path: string; bytes: Uint8Array }[]
 ): { name: string; source: string } | undefined {
 	const label = kind === 'plugin' ? 'Plugin Name' : 'Theme Name';
-	const candidates = files.filter((f) =>
-		kind === 'plugin' ? /^[^/]+\.php$/.test(f.path) : f.path === 'style.css'
-	);
-	for (const file of candidates) {
+	for (const file of files.filter((f) => isMainFile(kind, f.path))) {
 		const source = decoder.decode(file.bytes.subarray(0, 8192));
 		if (readHeader(source, label) !== undefined) return { name: file.path, source };
 	}
@@ -49,13 +63,73 @@ function mainHeader(
 }
 
 /**
+ * Checks what the stream left staged: the digest of the whole archive, then the package header.
+ * Returns the refusal, or undefined when the package may be committed.
+ */
+function judge(
+	slug: string,
+	pinned: PinnedPackage,
+	actual: string,
+	heads: readonly ZipFile[]
+): { error: string; rule: 'digest' | 'header' } | undefined {
+	if (actual !== pinned.digest) {
+		return {
+			error: `${slug} ${pinned.version} does not match its pinned digest (expected ${pinned.digest}, got ${actual})`,
+			rule: 'digest'
+		};
+	}
+	const main = mainHeader(pinned.kind, heads);
+	if (main === undefined) {
+		return {
+			error: `${slug} has no ${pinned.kind === 'plugin' ? 'plugin' : 'theme'} header`,
+			rule: 'header'
+		};
+	}
+	const declaredVersion = readHeader(main.source, 'Version');
+	if (declaredVersion !== pinned.version) {
+		return {
+			error: `${main.name} says version ${declaredVersion ?? 'none'}, the pin is ${pinned.version}`,
+			rule: 'header'
+		};
+	}
+	const declaredPhp = readHeader(main.source, 'Requires PHP');
+	if (declaredPhp !== undefined && declaredPhp !== pinned.php) {
+		return {
+			error: `${main.name} requires PHP ${declaredPhp}, the pin says ${pinned.php}`,
+			rule: 'header'
+		};
+	}
+	return undefined;
+}
+
+/** the archive's bytes in order; each chunk passes through the digest as it is read */
+async function* archiveChunks(
+	body: ReadableStream<Uint8Array>,
+	hash: { update(data: Uint8Array): unknown }
+): AsyncGenerator<Uint8Array> {
+	const reader = body.getReader();
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) return;
+			hash.update(value);
+			yield value;
+		}
+	} finally {
+		reader.cancel().catch(() => undefined);
+	}
+}
+
+/**
  * Downloads, verifies, hardens and stores one pinned package, then makes it the version the tree
  * mounts on the next boot.
  *
- * Every step before the commit is read-only on the site, so a failure in the download, the digest,
- * the archive rules or the header check leaves what is mounted untouched. The commit is one
- * transaction. The archive is fetched through the outbound guard (redirects included) and its
- * SHA-256 must equal the registry's pin; nothing the caller passes can waive either.
+ * The archive is read as it arrives, so its size is not held in memory. Each file is staged as its
+ * row when it is whole, under a generation the manifest does not name yet. The digest and the
+ * header are checked after the last byte; a refusal at any point discards the staged rows, and the
+ * version mounted before the call stays mounted. The commit is one transaction. The archive is
+ * fetched through the outbound guard (redirects included) and its SHA-256 must equal the registry's
+ * pin; nothing the caller passes can waive either.
  */
 export async function deliverPackage(
 	site: SitePhpDurableObject,
@@ -73,7 +147,7 @@ export async function deliverPackage(
 		return { ok: true, unchanged: true, version: held.version };
 	}
 
-	let archive: Uint8Array;
+	let body: ReadableStream<Uint8Array>;
 	try {
 		const guard = outboundGuardEnabled(site.env) ? refuseOutbound : () => undefined;
 		const refusal = guard(pinned.url);
@@ -85,70 +159,71 @@ export async function deliverPackage(
 			guard
 		);
 		if (!res.ok) return refuse(`${pinned.url} answered ${res.status}`, 'fetch');
-		const declared = Number(res.headers.get('content-length') ?? 0);
-		if (declared > ZIP_LIMITS.archiveBytes) {
-			return refuse(`${declared} bytes is over the archive cap`, 'archive-too-large');
-		}
-		archive = new Uint8Array(await res.arrayBuffer());
+		if (res.body === null) return refuse(`${pinned.url} sent no body`, 'fetch');
+		body = res.body;
 	} catch (e) {
 		return refuse(`download failed: ${errorMessage(e)}`, 'fetch');
 	}
 
-	const actual = `sha256:${bytesToHex(await crypto.subtle.digest('SHA-256', archive as Uint8Array<ArrayBuffer>))}`;
-	if (actual !== pinned.digest) {
-		return refuse(
-			`${slug} ${pinned.version} does not match its pinned digest (expected ${pinned.digest}, got ${actual})`,
-			'digest'
-		);
-	}
-
-	let files;
-	let skipped;
+	let staged: StagedDelivery;
 	try {
-		const pkg = readZipPackage(archive, slug);
-		files = pkg.files;
+		staged = beginStaging(site, pinned.kind, slug);
+	} catch (e) {
+		return refuse(errorMessage(e));
+	}
+	const hash = sha256.create();
+	const heads: ZipFile[] = [];
+	let storeFailure: unknown;
+	let skipped: number;
+	try {
+		const pkg = await readZipStream(
+			archiveChunks(body, hash),
+			slug,
+			(file) => {
+				if (isMainFile(pinned.kind, file.path)) {
+					heads.push({ path: file.path, bytes: file.bytes.slice(0, 8192) });
+				}
+				try {
+					stageFile(site, staged, file);
+				} catch (e) {
+					storeFailure = e;
+					throw e;
+				}
+			},
+			DELIVERY_LIMITS
+		);
 		skipped = pkg.skipped.length;
 	} catch (e) {
+		discardStaged(site, staged);
+		if (storeFailure !== undefined) {
+			return refuse(`the store refused the package: ${errorMessage(storeFailure)}`);
+		}
 		if (e instanceof ZipRefused) return refuse(e.message, e.rule);
-		throw e;
+		return refuse(`download failed: ${errorMessage(e)}`, 'fetch');
 	}
 
-	const main = mainHeader(pinned.kind, files);
-	if (main === undefined) {
-		return refuse(
-			`${slug} has no ${pinned.kind === 'plugin' ? 'plugin' : 'theme'} header`,
-			'header'
-		);
-	}
-	const declaredVersion = readHeader(main.source, 'Version');
-	if (declaredVersion !== pinned.version) {
-		return refuse(
-			`${main.name} says version ${declaredVersion ?? 'none'}, the pin is ${pinned.version}`,
-			'header'
-		);
-	}
-	const declaredPhp = readHeader(main.source, 'Requires PHP');
-	if (declaredPhp !== undefined && declaredPhp !== pinned.php) {
-		return refuse(
-			`${main.name} requires PHP ${declaredPhp}, the pin says ${pinned.php}`,
-			'header'
-		);
+	const actual = `sha256:${bytesToHex(hash.digest().buffer as ArrayBuffer)}`;
+	const problem = judge(slug, pinned, actual, heads);
+	if (problem !== undefined) {
+		discardStaged(site, staged);
+		return refuse(problem.error, problem.rule);
 	}
 
+	let receipt: WpReceipt;
 	try {
-		const receipt = commitDelivery(site, {
-			kind: pinned.kind,
-			slug,
-			version: pinned.version,
-			digest: pinned.digest,
-			files,
-			now: site.nowMs()
-		});
-		afterChange(site);
-		return { ok: true, receipt, skipped };
+		receipt = site.storage.transactionSync(() =>
+			commitStaged(site, staged, {
+				version: pinned.version,
+				digest: pinned.digest,
+				now: site.nowMs()
+			})
+		);
 	} catch (e) {
+		discardStaged(site, staged);
 		return refuse(`the store refused the package: ${errorMessage(e)}`);
 	}
+	afterChange(site);
+	return { ok: true, receipt, skipped };
 }
 
 /** a changed tree needs a fresh interpreter and no page rendered from the old code */

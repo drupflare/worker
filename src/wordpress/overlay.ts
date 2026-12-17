@@ -168,7 +168,7 @@ function sealGenerations(
 	kind: WpKind,
 	slug: string,
 	held: readonly WpGeneration[],
-	added?: { gen: number; files: readonly ZipFile[] }
+	added?: { gen: number; digests: readonly [path: string, digest: string][] }
 ): void {
 	const store = site.secretStore().sealed;
 	const keep = new Set(held.map((g) => `${g.gen}/`));
@@ -176,8 +176,8 @@ function sealGenerations(
 	for (const [path, hash] of readPackageRecords(store, recordName(kind, slug))) {
 		if (keep.has(`${path.split('/')[0]}/`)) records.set(path, hash);
 	}
-	for (const file of added?.files ?? []) {
-		records.set(`${added?.gen}/${file.path}`, digestBytes(file.bytes));
+	for (const [path, digest] of added?.digests ?? []) {
+		records.set(`${added?.gen}/${path}`, digest);
 	}
 	writePackageRecords(store, recordName(kind, slug), records);
 }
@@ -186,79 +186,118 @@ function sealGenerations(
 const heldGenerations = (state: WpPackageState): WpGeneration[] =>
 	[state.active, state.previous].filter((g): g is WpGeneration => g !== undefined);
 
-/** what a delivery needs to commit: the verified files and where they came from */
-export interface Delivery {
+/** a generation whose rows are written while the manifest does not name it yet */
+export interface StagedDelivery {
 	kind: WpKind;
 	slug: string;
-	version: string;
-	digest: string;
-	files: readonly ZipFile[];
-	now: number;
+	gen: number;
+	files: [path: string, bytes: number, digest: string][];
+}
+
+/** packages with a delivery between staging and commit in this object; a second one is refused */
+const staging = new Set<string>();
+
+/**
+ * Opens the generation the next delivery writes to. Rows of that generation left by a crashed
+ * attempt are removed here. Nothing reads them, since the manifest does not name the generation.
+ */
+export function beginStaging(
+	site: SitePhpDurableObject,
+	kind: WpKind,
+	slug: string
+): StagedDelivery {
+	const key = overlayKey(kind, slug);
+	if (staging.has(key)) throw new Error(`${key} is already being delivered`);
+	ensureTables(site);
+	const gen = readOverlay(site).packages[key]?.next ?? 1;
+	site.sql.exec(
+		'DELETE FROM cfw_wp_file WHERE kind = ? AND slug = ? AND gen = ?',
+		kind,
+		slug,
+		gen
+	);
+	staging.add(key);
+	return { kind, slug, gen, files: [] };
+}
+
+/** writes one verified file under a staged generation and keeps its digest for the sealed record */
+export function stageFile(site: SitePhpDurableObject, staged: StagedDelivery, file: ZipFile): void {
+	site.sql.exec(
+		'INSERT INTO cfw_wp_file (kind, slug, gen, path, bytes) VALUES (?, ?, ?, ?, ?)',
+		staged.kind,
+		staged.slug,
+		staged.gen,
+		file.path,
+		buffer(file.bytes)
+	);
+	staged.files.push([file.path, file.bytes.length, digestBytes(file.bytes)]);
+}
+
+/** removes a staged generation's rows and releases the package; a failed commit needs this too */
+export function discardStaged(site: SitePhpDurableObject, staged: StagedDelivery): void {
+	site.sql.exec(
+		'DELETE FROM cfw_wp_file WHERE kind = ? AND slug = ? AND gen = ?',
+		staged.kind,
+		staged.slug,
+		staged.gen
+	);
+	staging.delete(overlayKey(staged.kind, staged.slug));
 }
 
 /**
- * Stores a verified package as a new generation and makes it the active one, in one transaction.
- *
- * The rows, the sealed records, the manifest and the receipt commit together or not at all, so a
- * failure at any point leaves the old version mounted and no row of the new one that anything
- * reads. The generation that was active becomes the previous one, and the one before that is
- * dropped. Rows of a generation the manifest does not name are removed first, which is how a
- * crashed earlier attempt is cleaned up.
+ * Makes a staged generation the active one: the manifest, the sealed records and the receipt. The
+ * caller runs it inside one transaction, so a failure leaves the old version mounted. The generation
+ * that was active becomes the previous one, and the one before that is dropped.
  */
-export function commitDelivery(site: SitePhpDurableObject, d: Delivery): WpReceipt {
-	return site.storage.transactionSync(() => {
-		ensureTables(site);
-		const manifest = readOverlay(site);
-		const key = overlayKey(d.kind, d.slug);
-		const state = manifest.packages[key] ?? { next: 1 };
-		const live = heldGenerations(state).map((g) => g.gen);
+export function commitStaged(
+	site: SitePhpDurableObject,
+	staged: StagedDelivery,
+	d: { version: string; digest: string; now: number }
+): WpReceipt {
+	const key = overlayKey(staged.kind, staged.slug);
+	const manifest = readOverlay(site);
+	const state = manifest.packages[key] ?? { next: 1 };
+	if (state.next !== staged.gen) throw new Error(`${key} changed while it was being delivered`);
+	const live = heldGenerations(state).map((g) => g.gen);
+	site.sql.exec(
+		`DELETE FROM cfw_wp_file WHERE kind = ? AND slug = ? AND gen NOT IN (${['-1', String(staged.gen), ...live].join(',')})`,
+		staged.kind,
+		staged.slug
+	);
+	if (state.previous !== undefined) {
 		site.sql.exec(
-			`DELETE FROM cfw_wp_file WHERE kind = ? AND slug = ? AND gen NOT IN (${['-1', ...live].join(',')})`,
-			d.kind,
-			d.slug
+			'DELETE FROM cfw_wp_file WHERE kind = ? AND slug = ? AND gen = ?',
+			staged.kind,
+			staged.slug,
+			state.previous.gen
 		);
-		const gen = state.next;
-		for (const file of d.files) {
-			site.sql.exec(
-				'INSERT INTO cfw_wp_file (kind, slug, gen, path, bytes) VALUES (?, ?, ?, ?, ?)',
-				d.kind,
-				d.slug,
-				gen,
-				file.path,
-				buffer(file.bytes)
-			);
-		}
-		const fresh: WpGeneration = {
-			gen,
-			version: d.version,
-			digest: d.digest,
-			at: d.now,
-			files: d.files.map((f) => [f.path, f.bytes.length])
-		};
-		if (state.previous !== undefined) {
-			site.sql.exec(
-				'DELETE FROM cfw_wp_file WHERE kind = ? AND slug = ? AND gen = ?',
-				d.kind,
-				d.slug,
-				state.previous.gen
-			);
-		}
-		const after: WpPackageState = { active: fresh, previous: state.active, next: gen + 1 };
-		sealGenerations(site, d.kind, d.slug, heldGenerations(after), { gen, files: d.files });
-		manifest.packages[key] = after;
-		site.metaRowSet(OVERLAY_KEY, JSON.stringify(manifest));
-		return writeReceipt(site, {
-			at: d.now,
-			op: state.active === undefined ? 'install' : 'update',
-			kind: d.kind,
-			slug: d.slug,
-			fromVersion: state.active?.version ?? null,
-			fromDigest: state.active?.digest ?? null,
-			toVersion: d.version,
-			toDigest: d.digest,
-			files: d.files.length,
-			detail: ''
-		});
+	}
+	const fresh: WpGeneration = {
+		gen: staged.gen,
+		version: d.version,
+		digest: d.digest,
+		at: d.now,
+		files: staged.files.map(([path, bytes]) => [path, bytes])
+	};
+	const after: WpPackageState = { active: fresh, previous: state.active, next: staged.gen + 1 };
+	sealGenerations(site, staged.kind, staged.slug, heldGenerations(after), {
+		gen: staged.gen,
+		digests: staged.files.map(([path, , digest]) => [path, digest])
+	});
+	manifest.packages[key] = after;
+	site.metaRowSet(OVERLAY_KEY, JSON.stringify(manifest));
+	staging.delete(key);
+	return writeReceipt(site, {
+		at: d.now,
+		op: state.active === undefined ? 'install' : 'update',
+		kind: staged.kind,
+		slug: staged.slug,
+		fromVersion: state.active?.version ?? null,
+		fromDigest: state.active?.digest ?? null,
+		toVersion: d.version,
+		toDigest: d.digest,
+		files: staged.files.length,
+		detail: ''
 	});
 }
 

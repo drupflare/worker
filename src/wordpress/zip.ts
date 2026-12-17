@@ -23,7 +23,9 @@ export type ZipRule =
 	| 'ratio'
 	| 'size-mismatch'
 	| 'layout'
-	| 'php-outside-folder';
+	| 'php-outside-folder'
+	| 'data-descriptor'
+	| 'delivery-budget';
 
 /** the caps an archive is held to; chosen values, not measured */
 export interface ZipLimits {
@@ -91,13 +93,13 @@ const CENTRAL_BYTES = 46;
 const LOCAL_BYTES = 30;
 
 /** unix file types in the high half of the external attributes, when the entry was made on unix */
-const UNIX_HOST = 3;
-const S_IFMT = 0o170000;
-const S_IFLNK = 0o120000;
-const DEVICE_TYPES = new Set([0o020000, 0o060000, 0o010000, 0o140000]);
+export const UNIX_HOST = 3;
+export const S_IFMT = 0o170000;
+export const S_IFLNK = 0o120000;
+export const DEVICE_TYPES = new Set([0o020000, 0o060000, 0o010000, 0o140000]);
 
-const PHP_EXTENSION = /\.(php[0-9]?|phtml|pht|phps|phar)$/i;
-const HIDDEN_OR_VENDORED = /(^|\/)(\.[^/]+|node_modules)(\/|$)/;
+export const PHP_EXTENSION = /\.(php[0-9]?|phtml|pht|phps|phar)$/i;
+export const HIDDEN_OR_VENDORED = /(^|\/)(\.[^/]+|node_modules)(\/|$)/;
 
 interface Entry {
 	name: string;
@@ -126,7 +128,7 @@ function endRecord(view: DataView): number {
 }
 
 /** the entry's name checked against the path rules; throws the first one it breaks */
-function checkName(name: string): void {
+export function checkName(name: string): void {
 	if (name === '' || /[\u0000-\u001f\u007f]/.test(name)) {
 		throw new ZipRefused(
 			'invalid-name',

@@ -4,7 +4,7 @@ WordPress 7.1.4 runs the same way Drupal does: PHP 8.5 as WebAssembly inside a D
 
 ## What Runs
 
-A WordPress site answers its front page, `/wp-admin/`, login, the REST API, `admin-ajax.php` and cron from the object, with `wpdb` ending at `ctx.storage.sql`. The build selects it with `CMS=wordpress`; see [Site Identity](../configuration/site-identity.md#cms).
+A WordPress site answers its front page, `/wp-admin/`, login, the REST API, `admin-ajax.php` and cron from the object, with `wpdb` ending at `ctx.storage.sql`. A plugin page that ends in a bare `exit()` answers with the output it printed and the status PHP set. The build selects it with `CMS=wordpress`; see [Site Identity](../configuration/site-identity.md#cms).
 
 | piece              | what it is                                                                                                                                                      |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -89,13 +89,13 @@ The contract is one second per route a write names plus two seconds: 8 s for a p
 The free plan runs WordPress. Two deployed runs on a student free account answered the front page, login, admin and REST routes, and a cached hit cost the object no CPU. The 10 ms CPU cap does not fail a Durable Object invocation, and an uncached render of 1 to 2 s completed in both runs. Two limits shape the plan:
 
 - Regeneration is bound by duration at about 45,138 renders a day, against 50,916 for Drupal, which is bound by rows. Both are `derived`.
-- `COLD_PACK` is off for WordPress on free, because every WordPress request mounts a fresh interpreter and a staged pack adds 147 to 281 row reads to each one. See [Runtime](../configuration/runtime.md).
+- `COLD_PACK` is off for WordPress on free, because every WordPress request mounts a fresh interpreter and a staged pack adds 147 to 281 row reads to each one. With the pack staged, the free read bound would be about 14,100 renders a day against 26,500 (`notes/memory-and-isolates.md`, local, 2026-11-23). That figure is the staged-pack case, so it does not conflict with the 45,138 above. See [Runtime](../configuration/runtime.md).
 
 A deployed cached run on a free account has not been read, so the render fraction that prices the page store is not known for WordPress.
 
 ## Plugins and Themes
 
-The registry in `config/wp-plugins.yml` holds one plugin, Classic Editor, at 1.6.7 and 1.7.0. In a local `wrangler dev` run it was installed at 1.7.0, activated in a browser, updated to 1.6.7 and rolled back (n=1). Thirty-five ZIP rule cases refuse hostile archives. No set of real sites or plugins has been run, so this page makes no claim about which plugins work. A plugin that calls `curl_*` directly, or one that sends a statement the translator refuses, will fail; Action Scheduler's claim statement is one that is refused today.
+The registry in `config/wp-plugins.yml` pins 64 plugins by archive digest, and each entry's `why` line says what it is expected to exercise. Most carry "to confirm": the lines are expectations read from plugin descriptions, not results. Only Classic Editor, at 1.6.7 and 1.7.0, has been driven: in a local `wrangler dev` run it was installed at 1.7.0, activated in a browser, updated to 1.6.7 and rolled back (n=1). Every rule in `readZipPackage()` has a hostile-archive case in `tests/unit/wordpress/zip.spec.ts`, as do the size limits. The 14 repositories in `config/wp-corpus.yml` are all `pending`, and no lane drives them. No set of real sites or plugins has been run, so this page makes no claim about which plugins work. A plugin that calls `curl_*` directly, or one that sends a statement the translator refuses, will fail; Action Scheduler's claim statement is one that is refused today.
 
 ## Joomla
 
@@ -116,7 +116,7 @@ The five rewrites are in `scripts/joomla/bake/rewrites.ts`, each with the number
 
 The translator now takes `LOCK TABLES`, `UNLOCK TABLES`, transactions and savepoints. `LOCK TABLES` is held per request. A request is one PHP run, or one chain of runs across an outbound park, and its lock survives that park. A continuation cut is not part of the request's park: a slice that reaches a cut while its request holds a lock or an open transaction is refused by name (`lock-held` or `tx-held`), and a later slice then ends the job failed while a first slice runs the step plain. While another request holds a `WRITE` lock or has a transaction open, this request's statements are refused with error 1205, and a `LOCK TABLES` that conflicts with another request's lock is refused the same way. The lock ends at `UNLOCK TABLES`, at `START TRANSACTION`, when its request ends, or when it is older than `MYSQL_LOCK_LEASE_MS` (60,000 ms by default). `LOCK TABLES` still commits the open transaction, as MySQL requires. Access to a table that was not locked is not refused with 1100, and a write to a `READ` lock is not refused with 1099, because the translator does not yet return the tables a statement touches. A transaction holds its writes in the session and replays them at `COMMIT`; a read after a held write replays them inside a host transaction that is rolled back, so it costs their rows, and a transaction holds at most 100 writes. DDL, `LOCK TABLES` and a second `START TRANSACTION` commit the open one, as MySQL does. `COMMIT AND CHAIN`, `RELEASE` and `WITH CONSISTENT SNAPSHOT` are refused by name.
 
-Not read: the Joomla memory census, the `Image` class against the shim, the 10,000-request isolation soak, and the API routes under a real web server.
+Not read: the Joomla memory census, the `Image` class against the shim, and the API routes under a real web server. A Joomla request runs in a fresh interpreter, so no state carries from one request to the next; an isolation soak only applies if a retained interpreter is ever added.
 
 ## Not Yet Read
 
@@ -125,3 +125,4 @@ Not read: the Joomla memory census, the `Image` class against the shim, the 10,0
 - WordPress under the memory governor.
 - Energy for a WordPress view, and a VPS comparison.
 - A WordPress codebase or plugin corpus run.
+- Plugin sets driven through scripts/wp/plugin-drive.ts

@@ -635,9 +635,15 @@ export async function enable(
 			};
 		} else {
 			const pollUrl = `/__enable?module=${encodeURIComponent(name)}`;
+			// what this invocation wrote and held; the final answer reports only its own, so a chain sums these
+			const charged = {
+				heapBefore,
+				rowsWritten: site.writeTally?.rowsWritten ?? 0,
+				routerStatements: site.writeTally?.statementsByTable['router'] ?? 0
+			};
 			if (stepped.state === 'busy') {
 				return Response.json(
-					{ ok: true, done: false, busy: true, job: name, poll: pollUrl },
+					{ ok: true, done: false, busy: true, job: name, poll: pollUrl, ...charged },
 					{ status: 202, headers: { 'retry-after': '2' } }
 				);
 			}
@@ -652,6 +658,7 @@ export async function enable(
 						total: stepped.job.plan.length,
 						why: stepped.why,
 						...(stepped.slice ?? {}),
+						...charged,
 						poll: pollUrl
 					},
 					{ status: 202, headers: { 'retry-after': '1' } }

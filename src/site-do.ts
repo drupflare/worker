@@ -338,6 +338,7 @@ import {
 import { type Advertisement, type SmartRemote } from './ops/git/smart';
 import { type PollState } from './ops/git/sync';
 import { type HeapIntegrityStats } from './ops/heap-integrity';
+import { hostTape, recordSqlHandle, recordTransactions, type HostTape } from './ops/host-record';
 import { type DeriveTransport } from './ops/image/render-lane';
 import { type MailEnv } from './ops/mail';
 import { type AuthSpend } from './ops/meters/auth-budget';
@@ -1002,6 +1003,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	txnSpeculativeNoRead?: number;
 	/** the counted handle; `storage-metered.spec.ts` fails on a direct `ctx.storage` write */
 	storage: DurableObjectStorage;
+	/** the replay recorder's tape; set only under `WEFT_RECORD_HOST` */
+	hostTape?: HostTape;
 	/** settles once a legacy plaintext owner token has been moved into sealed storage */
 	ownerAdoption: Promise<void>;
 	// #endregion
@@ -1018,8 +1021,12 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 			this.rowsSinceFlush = (this.rowsSinceFlush ?? 0) + rows;
 			noteRowsByTable(this, table, rows);
 		};
+		// under the schema hook, so a trigger write the hook makes keeps its place around the statement
+		this.hostTape = hostTape(this.env as unknown as { WEFT_RECORD_HOST?: string });
+		recordTransactions(this.ctx.storage, this.hostTape);
+		const recorded = recordSqlHandle(this.sql, this.hostTape, 'site');
 		this.sql = countingSql(
-			this.sql,
+			recorded,
 			() => this.writeTally,
 			charge,
 			markSchemaHook(() => this.sql, this.markState)
@@ -2419,6 +2426,9 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	heapNow(): number {
 		return heapNow(this);
 	}
+
+	/** the tags each of the last bumps named, oldest first; see `TAG_DELTA_KEPT` */
+	tagDeltas: [number, string[] | null][] = [];
 
 	/** the last requests' effect on linear memory */
 	demandLog: {

@@ -7,6 +7,7 @@ import { tallyBootImage } from '../../ops/boot-image';
 import { SHIPPED_CAPABILITIES } from '../../ops/catalog';
 import { recordEncounter } from '../../ops/cold/encounter';
 import { emptyCrossings, wrapCrossings } from '../../ops/crossings';
+import { recordHostCalls } from '../../ops/host-record';
 import { packOutput, type PhpOutputBuffer } from '../../ops/packed-output';
 import { parkEnabled } from '../../ops/park';
 import { enforceReadOnly } from '../../ops/replica/policy';
@@ -384,6 +385,8 @@ export async function bootPhp(
 		SHIPPED_CAPABILITIES.blockingOutbound &&
 		parkEnabled(site.env) &&
 		backendNeedsPark(selectBackend(site.env as unknown as BackendEnv));
+	// outside the SQL bridges and inside the tally; a no-op unless `WEFT_RECORD_HOST` is set
+	recordHostCalls(binary as unknown as Record<string, unknown>, site.hostTape, 'site');
 	// last, after every installer (an earlier wrapper is overwritten and the tally reads 0)
 	site.crossings = emptyCrossings();
 	site.crossings.bytes = { in: 0, out: 0, maxIn: 0, maxOut: 0, maxName: '' };

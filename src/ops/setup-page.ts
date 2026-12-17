@@ -16,7 +16,7 @@ import { wantsHtml } from './warm/page';
 export const FIRST_RUN_KEY = 'first_run_at';
 
 /** the CMSs whose first administrator is created by `/firstrun`, so an unclaimed site has no way in */
-const CLAIMED_BY_FIRSTRUN = new Set(['drupal', 'wordpress']);
+const CLAIMED_BY_FIRSTRUN = new Set(['drupal', 'wordpress', 'joomla']);
 
 /**
  * Whether the setup page is out of the way: the owner has claimed the site, or the CMS has no claim

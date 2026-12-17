@@ -135,7 +135,8 @@ describe('which sites wait on a claim', () => {
 		}
 	});
 
-	it('does not hold a CMS that has no claim step', () => {
-		expect(claimed(site('joomla', false))).toBe(true);
+	it('holds Joomla behind the claim, since its baked administrator has no usable password', () => {
+		expect(claimed(site('joomla', false))).toBe(false);
+		expect(claimed(site('joomla', true))).toBe(true);
 	});
 });

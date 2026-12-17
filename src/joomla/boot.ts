@@ -55,7 +55,13 @@ export async function bootJoomlaTree(
 	const res = await mountEnv.ASSETS.fetch(new URL(`https://a.local/${PREFIX.driver}`));
 	if (!res.ok) throw new Error(`${PREFIX.driver} not reachable: ${res.status}`);
 	mountRecord(binary.FS, await res.json<Record<string, string>>(), JOOMLA_ROOT);
-	for (const dir of ['/tmp/joomla-log']) {
+	// the media manager's local adapter throws on a missing root, and the pack carries no images
+	for (const dir of [
+		'/tmp/joomla-log',
+		'/tmp/joomla-cache',
+		`${JOOMLA_ROOT}/images`,
+		`${JOOMLA_ROOT}/files`
+	]) {
 		try {
 			FS.mkdir(dir);
 		} catch {

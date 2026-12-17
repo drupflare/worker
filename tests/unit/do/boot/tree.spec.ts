@@ -43,9 +43,11 @@ describe('phasesFor', () => {
 		});
 	});
 
+	it('drives Joomla cron through its webcron and runs no Drupal phase for Joomla', () => {
+		expect(phasesFor('joomla')).toEqual({ reconcile: false, prefill: false, cron: 'joomla' });
+	});
+
 	it('runs nothing for a CMS the table lacks', () => {
-		for (const cms of ['joomla', 'typo3']) {
-			expect(phasesFor(cms)).toEqual({ reconcile: false, prefill: false, cron: 'none' });
-		}
+		expect(phasesFor('typo3')).toEqual({ reconcile: false, prefill: false, cron: 'none' });
 	});
 });

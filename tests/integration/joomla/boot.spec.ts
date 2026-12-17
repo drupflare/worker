@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import type { AlarmContext } from '../../../src/do/alarm/context';
+import { planBootImage } from '../../../src/do/boot/image';
+import { joomlaCronPhase, joomlaWebcronKey } from '../../../src/joomla/cron';
 import { joomlaRender } from '../../../src/joomla/site-php';
+import type { SitePhpDurableObject } from '../../../src/site-do';
 import { phpQuoted } from '../../../src/wordpress/site-php';
 import { freshSite, inObject, type FillOutcome, type ServeDo } from '../../helpers/serve-do';
 import { multipartBody } from '../../helpers/wordpress-php';
@@ -151,6 +155,36 @@ describe('joomla in a durable object', () => {
 		expect(out.second).toBe(409);
 	}, 180_000);
 
+	it('drives the Joomla webcron only after a claim, and keeps its key out of the trace', async () => {
+		const out = await inObject(freshSite(), async (site: ServeDo) => {
+			const joomla = configure(site);
+			await joomla.migrator().runAll();
+			const real = site as unknown as SitePhpDurableObject;
+			const ctx = {
+				site: real,
+				outcomes: [],
+				maxPages: 1,
+				held: false
+			} as unknown as AlarmContext;
+			await joomlaCronPhase(ctx);
+			const beforeClaim = real.lastCron;
+			await site.fetch(
+				new Request('https://do.local/__firstrun', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ adminPass: 'drive-Passw0rd', adminName: 'owner' })
+				})
+			);
+			await real.storage.put('cronLastRunMs', real.nowMs() - 60 * 60 * 1000);
+			await joomlaCronPhase(ctx);
+			return { beforeClaim, fired: real.lastCron, key: joomlaWebcronKey(real.sql) };
+		});
+		expect(out.beforeClaim).toBeUndefined();
+		expect(out.key).toMatch(/^[0-9a-f]{32}$/);
+		expect(out.fired?.value).toMatchObject({ status: 200 });
+		expect(JSON.stringify(out.fired)).not.toContain(out.key ?? '');
+	}, 180_000);
+
 	it('signs the claimed owner in through the administrator form and reaches the control panel', async () => {
 		const PASSWORD = 'Owner-Passw0rd-1';
 		const out = await inObject(freshSite(), async (site: ServeDo) => {
@@ -225,4 +259,22 @@ describe('joomla in a durable object', () => {
 			expect(String(run.panel.html)).not.toContain('name="passwd"');
 		}
 	}, 180_000);
+});
+
+describe('the Joomla boot plan', () => {
+	it('plans a plain boot and says what an image would need', async () => {
+		const plan = await inObject(freshSite(), async (site: ServeDo) => {
+			configure(site);
+			return planBootImage(site as any);
+		});
+		expect(plan.reason).toContain('configuration.php');
+		expect(plan.index).toBeUndefined();
+	});
+
+	it('defines the Joomla cache root before the bootstrap can define its own', () => {
+		const php = joomlaRender('/');
+		const define = php.indexOf("define('JPATH_CACHE', '/tmp/joomla-cache')");
+		expect(define).toBeGreaterThan(-1);
+		expect(define).toBeLessThan(php.indexOf('require $cfwRoot . $cfwScript'));
+	});
 });

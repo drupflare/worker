@@ -32,6 +32,13 @@ import { replayChunks } from '../../scripts/wp/planner/stats';
 import { executeMysql } from '../../src/db/sql/exec';
 import { splitStatements } from '../../src/db/sql/lexer';
 import { createState, translate } from '../../src/db/sql/translate';
+import type { AlarmContext } from '../../src/do/alarm/context';
+import { phasesFor } from '../../src/do/boot/tree';
+import { claimJoomla } from '../../src/joomla/claim';
+import { joomlaConfigText } from '../../src/joomla/config';
+import { joomlaCronPhase } from '../../src/joomla/cron';
+import { servingFor, storesPath, type StoreInput } from '../../src/ops/store-rule';
+import type { SitePhpDurableObject } from '../../src/site-do';
 
 /**
  * Joomla 6.2.0 over the bridge: the installer SQL through the translator, the CLI installer
@@ -459,4 +466,245 @@ describe('the Joomla pack', () => {
 		},
 		120_000
 	);
+});
+
+describe('the Joomla page store', () => {
+	const env = {};
+	const page: StoreInput = {
+		method: 'GET',
+		status: 200,
+		hasCookie: false,
+		hasAuthorization: false,
+		setsCookie: false,
+		cacheControl: null,
+		html: '<!DOCTYPE html><html><body>hello</body></html>\n',
+		path: '/'
+	};
+	const refuse = (input: Partial<StoreInput>) =>
+		servingFor('joomla').refuse({ ...page, ...input }, env);
+
+	it('judges a clean anonymous guest page storable', () => {
+		expect(refuse({})).toBeUndefined();
+	});
+
+	it.each<[string, Partial<StoreInput>, string]>([
+		['a cookie on the request', { hasCookie: true }, 'cookie'],
+		['an Authorization header', { hasAuthorization: true }, 'authorization'],
+		['a Set-Cookie on the response', { setsCookie: true }, 'set-cookie'],
+		[
+			'the no-store Joomla sends on live responses',
+			{ cacheControl: 'no-store, no-cache, must-revalidate, post-check=0, pre-check=0' },
+			'cache-control'
+		],
+		['a POST', { method: 'POST' }, 'method'],
+		['a redirect', { status: 303 }, 'status'],
+		[
+			'a form token in the body',
+			{
+				html: '<form><input type="hidden" name="0123456789abcdef0123456789abcdef" value="1"></form></html>'
+			},
+			'form-token'
+		],
+		['a body the caller did not hold', { html: undefined }, 'body-unknown'],
+		['a path the caller did not hold', { path: undefined }, 'path-unknown'],
+		['the administrator', { path: '/administrator/index.php' }, 'private-path'],
+		['the API', { path: '/api/index.php/v1/banners' }, 'private-path'],
+		['a query string', { path: '/index.php?option=com_users&view=login' }, 'query'],
+		['a task parameter', { path: '/index.php?task=user.login' }, 'query']
+	])('refuses %s with a named reason', (_, input, reason) => {
+		expect(refuse(input)).toBe(reason);
+	});
+
+	it('reads nothing while Joomla cannot store a page', () => {
+		expect(storesPath('joomla', env, '/')).toBe(false);
+	});
+});
+
+describe('the joomla cron drive', () => {
+	const KEY = 'a1B2c3D4e5F6a7B8c9D0e1F2a3B4c5D6';
+	const NOW = 100_000_000;
+	const INTERVAL = 15 * 60 * 1000;
+	const webcron = (enabled: number, key: string | undefined) =>
+		JSON.stringify({ webcron: { enabled, key } });
+
+	/** a Durable Object stand-in with only what the drive reads and writes */
+	function driveSite(
+		params: string | undefined,
+		opts: { claimed?: boolean; lastRun?: number } = {}
+	) {
+		const store = new Map<string, unknown>();
+		if (opts.lastRun !== undefined) store.set('cronLastRunMs', opts.lastRun);
+		const ran: string[] = [];
+		const site = {
+			env: {},
+			metaGet: () => (opts.claimed === false ? null : '1700000000000'),
+			storage: {
+				get: async (k: string) => store.get(k),
+				put: async (k: string, v: unknown) => void store.set(k, v)
+			},
+			nowMs: () => NOW,
+			degradation: () => ({ cron: true }),
+			queueDepth: () => 0,
+			sql: { exec: () => ({ toArray: () => (params === undefined ? [] : [{ params }]) }) },
+			canonicalOrigin: () => 'https://site.example',
+			gate: { run: <T>(fn: () => Promise<T>) => fn() },
+			runJsonMaybeParked: async (code: string) => {
+				ran.push(code);
+				return { status: 200, stop: 'done', entry: 'index.php', body: '{"success":true}' };
+			},
+			resetPhp: () => {},
+			lastCron: undefined as unknown
+		};
+		return { site, store, ran, ctx: { site, held: false } as unknown as AlarmContext };
+	}
+
+	it('is the drive the phase table names for joomla', () => {
+		expect(phasesFor('joomla').cron).toBe('joomla');
+		expect(phasesFor('typo3').cron).toBe('none');
+	});
+
+	it('requests the webcron path with the stored key once the interval has passed', async () => {
+		const { ctx, ran, site } = driveSite(webcron(1, KEY), { lastRun: NOW - INTERVAL });
+		await joomlaCronPhase(ctx);
+		expect(ran).toHaveLength(1);
+		expect(ran[0]).toContain(
+			`/index.php?option=com_ajax&plugin=RunSchedulerWebcron&group=system&format=json&hash=${KEY}`
+		);
+		expect(ran[0]).toContain('"origin":"https://site.example"');
+		expect(site.lastCron).toEqual({
+			at: expect.any(Number),
+			value: { status: 200, stop: 'done', entry: 'index.php' }
+		});
+	});
+
+	it('keeps the key out of the trace and out of the stored clock', async () => {
+		const { ctx, site, store } = driveSite(webcron(1, KEY), { lastRun: NOW - INTERVAL });
+		await joomlaCronPhase(ctx);
+		expect(JSON.stringify(site.lastCron)).not.toContain(KEY);
+		expect(JSON.stringify([...store.entries()])).not.toContain(KEY);
+	});
+
+	it('does nothing before a claim', async () => {
+		const { ctx, ran, store } = driveSite(webcron(1, KEY), {
+			claimed: false,
+			lastRun: NOW - INTERVAL
+		});
+		await joomlaCronPhase(ctx);
+		expect(ran).toEqual([]);
+		expect(store.get('cronLastRunMs')).toBe(NOW - INTERVAL);
+	});
+
+	it('starts the clock on the first pass without running', async () => {
+		const { ctx, ran, store } = driveSite(webcron(1, KEY));
+		await joomlaCronPhase(ctx);
+		expect(ran).toEqual([]);
+		expect(store.get('cronLastRunMs')).toBe(NOW);
+	});
+
+	it('waits out the interval', async () => {
+		const { ctx, ran } = driveSite(webcron(1, KEY), { lastRun: NOW - INTERVAL + 1 });
+		await joomlaCronPhase(ctx);
+		expect(ran).toEqual([]);
+	});
+
+	it('runs nothing without a usable key or with the switch off', async () => {
+		for (const params of [
+			webcron(0, KEY),
+			webcron(1, undefined),
+			webcron(1, 'bad-key!'),
+			'{}',
+			'{not json',
+			undefined
+		]) {
+			const { ctx, ran } = driveSite(params, { lastRun: NOW - INTERVAL });
+			await joomlaCronPhase(ctx);
+			expect(ran).toEqual([]);
+		}
+	});
+
+	it('yields to a held object, a queue and the quota ladder', async () => {
+		const held = driveSite(webcron(1, KEY), { lastRun: NOW - INTERVAL });
+		held.ctx.hold = NOW + 1;
+		await joomlaCronPhase(held.ctx);
+		expect(held.ctx.held).toBe(true);
+		expect(held.ran).toEqual([]);
+
+		const queued = driveSite(webcron(1, KEY), { lastRun: NOW - INTERVAL });
+		queued.site.queueDepth = () => 2;
+		await joomlaCronPhase(queued.ctx);
+		expect(queued.ran).toEqual([]);
+
+		const ladder = driveSite(webcron(1, KEY), { lastRun: NOW - INTERVAL });
+		ladder.site.degradation = () => ({ cron: false });
+		await joomlaCronPhase(ladder.ctx);
+		expect(ladder.ran).toEqual([]);
+	});
+});
+
+describe('the joomla claim and the webcron switch', () => {
+	const claimSite = (params: string, password: string = UNUSABLE_PASSWORD) => {
+		const updates: Array<{ query: string; args: unknown[] }> = [];
+		const site = {
+			sql: {
+				exec: (query: string, ...args: unknown[]) => {
+					if (query.startsWith('UPDATE')) {
+						updates.push({ query, args });
+						return { toArray: () => [] };
+					}
+					if (query.includes('jos_users'))
+						return { toArray: () => [{ id: ADMIN_ID, password }] };
+					return { toArray: () => [{ id: 90, params }] };
+				}
+			},
+			runJson: async () => ({
+				hash: '$2y$10$abcdefghijklmnopqrstuuvwxyzABCDEFGHIJKLMNOPQRSTUV'
+			}),
+			resetPhp: () => {}
+		};
+		return { site: site as unknown as SitePhpDurableObject, updates };
+	};
+
+	it('turns the webcron switch on with a fresh key and returns neither the key nor the password', async () => {
+		const { site, updates } = claimSite('{"foo":"bar"}');
+		const out = await claimJoomla(site, { adminPass: 'correct horse battery' });
+		expect(out).toMatchObject({ ok: true, login: 'admin' });
+		const write = updates.find((u) => u.query.includes('jos_extensions'));
+		const params = JSON.parse(String(write?.args[0]));
+		expect(params).toEqual({
+			foo: 'bar',
+			webcron: { enabled: 1, key: expect.stringMatching(/^[0-9a-f]{32}$/) }
+		});
+		expect(JSON.stringify(out)).not.toContain(params.webcron.key);
+		expect(JSON.stringify(out)).not.toContain('correct horse');
+	});
+
+	it('refuses a second claim before it writes anything', async () => {
+		const { site, updates } = claimSite(
+			'{}',
+			'$2y$10$abcdefghijklmnopqrstuuvwxyzABCDEFGHIJKLMNOPQRSTUV'
+		);
+		const out = await claimJoomla(site, { adminPass: 'correct horse battery' });
+		expect(out).toEqual({ ok: false, error: 'administrator_already_claimed' });
+		expect(updates).toEqual([]);
+	});
+
+	it('refuses unreadable scheduler params before it writes anything', async () => {
+		const { site, updates } = claimSite('{not json');
+		const out = await claimJoomla(site, { adminPass: 'correct horse battery' });
+		expect(out).toEqual({ ok: false, error: 'scheduler_params' });
+		expect(updates).toEqual([]);
+	});
+});
+
+describe('the configuration.php values', () => {
+	const text = joomlaConfigText({ origin: 'https://joomla.example', secret: 'k' });
+
+	it('turns mail off through mailonline and picks no smtp or sendmail transport', () => {
+		expect(text).toContain('\tpublic $mailonline = false;');
+		expect(text).not.toMatch(/\$mailer = '(smtp|sendmail)'/);
+	});
+
+	it('keeps Joomla page caching off', () => {
+		expect(text).toContain('\tpublic $caching = 0;');
+	});
 });

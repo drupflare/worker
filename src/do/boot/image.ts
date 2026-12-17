@@ -177,7 +177,9 @@ export async function planBootImage(site: SitePhpDurableObject): Promise<BootIma
 	if (!bootImageEnabled(site.env)) return { reason: 'off' };
 	const cms = cmsOf(site.env);
 	if (cms !== 'drupal' && cms !== 'wordpress')
-		return { reason: 'only a Drupal or a WordPress site has an image' };
+		return {
+			reason: 'joomla has no boot image: no context keys its driver or tree, and no rekey resets configuration.php'
+		};
 	if (site.isReplica()) return { reason: 'a replica boots plain' };
 	const assets = assetsOf(site);
 	if (!assets) return { reason: 'no ASSETS binding' };

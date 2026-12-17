@@ -21,14 +21,14 @@ export type CmsPhases = {
 	reconcile: boolean;
 	/** loading `prefill.json`, whose pages are Drupal's */
 	prefill: boolean;
-	/** the cron drive: Drupal's cron units, WordPress's `wp-cron.php`, or none */
-	cron: 'drupal' | 'wordpress' | 'none';
+	/** the cron drive: Drupal's cron units, WordPress's `wp-cron.php`, Joomla's webcron, or none */
+	cron: 'drupal' | 'wordpress' | 'joomla' | 'none';
 };
 
 const PHASES: Record<string, CmsPhases> = {
 	drupal: { reconcile: true, prefill: true, cron: 'drupal' },
 	wordpress: { reconcile: false, prefill: false, cron: 'wordpress' },
-	joomla: { reconcile: false, prefill: false, cron: 'none' }
+	joomla: { reconcile: false, prefill: false, cron: 'joomla' }
 };
 
 /** a CMS the table lacks takes no phase, so none of Drupal's PHP can run on its tree */

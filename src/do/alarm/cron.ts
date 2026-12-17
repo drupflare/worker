@@ -1,3 +1,4 @@
+import { joomlaCronPhase } from '../../joomla/cron';
 import { cronOptions, writeCursor } from '../../ops/cron';
 import {
 	cronBudget,
@@ -123,6 +124,7 @@ export async function cronPhase(ctx: AlarmContext): Promise<void> {
 	// each CMS has its own drive, and one with none must not run Drupal's on its tree
 	const drive = phasesFor(cmsOf(site.env)).cron;
 	if (drive === 'wordpress') return wordpressCronPhase(ctx);
+	if (drive === 'joomla') return joomlaCronPhase(ctx);
 	if (drive === 'none') return;
 	// a firing an earlier object left running is replayed or reported before anything new starts
 	if ((site.countOrNull('cfw_outbox_cron') ?? 0) > 0) {

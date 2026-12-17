@@ -12,6 +12,9 @@ if (defined('JPATH_BASE')) {
 	return;
 }
 
+// set before defines.php, which keeps a constant that is already defined
+define('JPATH_CACHE', '/tmp/joomla-cache');
+
 $cfwReq = json_decode(__CFW_REQUEST__, true);
 $cfwRoot = '/joomla';
 $cfwOrigin = (string) $cfwReq['origin'];
@@ -81,6 +84,8 @@ foreach (explode(';', (string) $cfwReq['cookie']) as $cfwPair) {
 	$_COOKIE[urldecode($cfwKv[0])] = urldecode($cfwKv[1]);
 }
 $cfwBody = base64_decode((string) $cfwReq['bodyBase64']);
+// php://input holds nothing here; Joomla's JSON input reads this global as its fallback
+$GLOBALS['HTTP_RAW_POST_DATA'] = $cfwBody;
 if (
 	$cfwMethod !== 'GET' &&
 	$cfwMethod !== 'HEAD' &&

@@ -31,6 +31,7 @@ import { extensionFingerprint, PACKED_CONTAINER_TABLE } from '../../src/ops/pack
 import { markHydrating } from '../hydrate/flag';
 import { PACK_BIN, packVersionsHash } from '../pack/hash';
 import { bakeIsCurrent } from './container-current';
+import { postFirstrun } from './firstrun';
 
 /** the exact bytes of `src/ops/container-digest.ts` for a bake against `digest` */
 export function serialiseContainerDigest(digest: string): string {
@@ -176,25 +177,7 @@ async function claim(base: string): Promise<void> {
 	await postFirstrun(base, HOST, { adminPass: 'cfw-Bake-Container-7713', siteName: 'Bake' });
 }
 
-/** the container compiles on the first request, so the object answers 503 "rebuilding" until it is done */
-export async function postFirstrun(
-	base: string,
-	headers: Record<string, string>,
-	body: Record<string, string>
-): Promise<void> {
-	for (let attempt = 0; ; attempt++) {
-		const claimed = await fetch(`${base}/firstrun`, {
-			method: 'POST',
-			headers: { ...headers, 'content-type': 'application/json' },
-			body: JSON.stringify(body)
-		});
-		if (claimed.ok) return;
-		const text = await claimed.text();
-		if (claimed.status !== 503 || !text.includes('rebuilding') || attempt >= 30)
-			throw new Error(`firstrun answered ${claimed.status}: ${text}`);
-		await new Promise((r) => setTimeout(r, 2_000));
-	}
-}
+export { postFirstrun };
 
 /**
  * The claimed site's row, in a THIRD process. The claim drops its interpreter and the site's next

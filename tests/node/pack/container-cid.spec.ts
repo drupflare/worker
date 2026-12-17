@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { bakeIsCurrent, type BakeState } from '../../../scripts/bake/container-current';
+import { postFirstrun } from '../../../scripts/bake/firstrun';
 import { packVersionsHash } from '../../../scripts/pack/hash';
 import { artifactGate } from '../helpers/artifact-gate';
 
@@ -111,5 +113,45 @@ describe('the bake leaves a row alone only when the database says it is current'
 		expect(bakeIsCurrent({ ...base, cid: cid.replace(':Linux:', ':Darwin:') })).toBe(false);
 		expect(bakeIsCurrent({ ...base, wanted: 'ffffffffffffffff' })).toBe(false);
 		expect(bakeIsCurrent({ ...base, cid: null })).toBe(false);
+	});
+});
+
+describe('the bake claim waits out a held answer', () => {
+	const serve = async (answers: { status: number; body: string }[]) => {
+		const seen: number[] = [];
+		const server = createServer((req, res) => {
+			const next = answers[Math.min(seen.length, answers.length - 1)]!;
+			seen.push(next.status);
+			req.resume();
+			res.writeHead(next.status, { 'content-type': 'application/json' });
+			res.end(next.body);
+		});
+		await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+		const port = (server.address() as { port: number }).port;
+		return { base: `http://127.0.0.1:${port}`, seen, close: () => server.close() };
+	};
+
+	it('retries a busy and a rebuilding 503 and then returns on a 200', async () => {
+		const site = await serve([
+			{ status: 503, body: '{"error":"busy"}' },
+			{ status: 503, body: '{"error":"rebuilding"}' },
+			{ status: 200, body: '{"ok":true}' }
+		]);
+		try {
+			await postFirstrun(site.base, {}, {});
+			expect(site.seen).toEqual([503, 503, 200]);
+		} finally {
+			site.close();
+		}
+	}, 15_000);
+
+	it('refuses any other answer at once', async () => {
+		const site = await serve([{ status: 503, body: '{"error":"migrating"}' }]);
+		try {
+			await expect(postFirstrun(site.base, {}, {})).rejects.toThrow(/firstrun answered 503/);
+			expect(site.seen).toEqual([503]);
+		} finally {
+			site.close();
+		}
 	});
 });

@@ -12,7 +12,7 @@ vi.mock('../../../src/do/stepper', async (original) => ({
 	...stepper
 }));
 
-const { RenderPending, renderViaJob } = await import('../../../src/do/render-job');
+const { RenderPending, renderJobStats, renderViaJob } = await import('../../../src/do/render-job');
 
 const NOW = 1_000_000;
 
@@ -56,5 +56,17 @@ describe('renderViaJob while the slot is held', () => {
 		const site = fakeSite({ name: 'cfw_rebuild', startedAt: NOW - 1_000 });
 		await expect(renderViaJob(site as never, visitor, () => '', refusal)).rejects.toBe(refusal);
 		expect(stepper.advanceStepJob).not.toHaveBeenCalled();
+	});
+});
+
+describe('renderViaJob when the job throws', () => {
+	it('records the thrown message as the abandon detail, not only the reason', async () => {
+		stepper.advanceStepJob.mockRejectedValueOnce(new Error('boom in the render'));
+		const site = fakeSite(undefined);
+		await expect(renderViaJob(site as never, visitor, () => '', refusal)).rejects.toThrow(
+			'boom in the render'
+		);
+		expect(stepper.abandonStepJob).toHaveBeenCalledWith(site, 'render-job-threw');
+		expect(renderJobStats().lastDetail).toBe('boom in the render');
 	});
 });

@@ -230,7 +230,7 @@ export async function renderViaJob(
 			{ kind: 'render', acceptAny: true, startPaged: true }
 		);
 	} catch (e) {
-		abandon(site, 'render-job-threw');
+		abandon(site, 'render-job-threw', String(e instanceof Error ? e.message : e).slice(0, 200));
 		throw e;
 	}
 	if (outcome.state === 'done' && outcome.reply !== undefined) {

@@ -170,6 +170,8 @@ export async function fillOne(
 		targetPath !== undefined &&
 		(isHeavyRoute(site.env, request.method ?? 'GET', path) || learnedHeavy(site, path));
 	const direct = heavy || (viaJob && (ledger !== undefined || pagedWorkLive(site)));
+	if (killed !== undefined)
+		keelTrace(site, direct ? 'flat-death-routed' : 'flat-death-retried', { path: killed });
 	try {
 		if (direct) throw heavy ? heavyRefusal(path) : ledgerRefusal(path, ledger);
 		// durable before the PHP runs: the boot's mount fetch waits on the output gate for it
@@ -393,6 +395,11 @@ export async function fillOne(
 		}
 	}
 
+	keelTrace(site, 'page-store', {
+		path,
+		htmlChars: typeof result.html === 'string' ? result.html.length : -1,
+		cacheable
+	});
 	// never elided for an unchanged body: a stale `rendered_at` would age the page out and
 	// re-render it every alarm
 	if (cacheable) {

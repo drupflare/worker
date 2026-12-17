@@ -97,6 +97,17 @@ describe('the flat render marker', () => {
 		expect(ledger.deadFlatRender(site as never)).toBeUndefined();
 	});
 
+	it('sends the next request for the killed path to the job, and the cooldown ends before the ledger does', () => {
+		const site = fakeSite();
+		site.metaSet(ledger.FLAT_RENDER_KEY, `${'0'.repeat(36)}/admin/modules`);
+		ledger.noteKilledRender(site as never, ledger.deadFlatRender(site as never)!);
+		expect(ledger.routeLedger(site as never, '/admin/modules')).toBeDefined();
+		expect(ledger.pagedWorkLive(site as never)).toBe(true);
+		site.clock += ledger.FLAT_COOLDOWN_MS + 1;
+		expect(ledger.pagedWorkLive(site as never)).toBe(false);
+		expect(ledger.routeLedger(site as never, '/admin/modules')).toBeDefined();
+	});
+
 	it('does not clear a marker another instance left', () => {
 		const site = fakeSite();
 		const foreign = `${'0'.repeat(36)}/node/9`;

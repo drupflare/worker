@@ -22,7 +22,7 @@ import {
 } from '../../../src/do/stepper';
 import { elasticArm } from '../../../src/runtime/elastic-binary-call';
 import { differing, digestTables } from '../../helpers/db-digest';
-import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
+import { freshSite, inObject, markProvisioned, type ServeDo } from '../../helpers/serve-do';
 
 const REQUEST_TIMEOUT = 600_000;
 
@@ -801,10 +801,18 @@ describe('the container rebuild after a drop waits out a quiet window', () => {
 		async () => {
 			const out = await inObject(freshSite(), async (site: ServeDo) => {
 				dropped(site, 5_000);
-				const answer = await site.fetch(new Request('https://do.local/'));
-				return { status: answer.status, job: rebuildJob(asSite(site)) !== undefined };
+				markProvisioned(site);
+				// a bare path is not the render route; the render is `/__serve`
+				const answer = await site.fetch(
+					new Request('https://do.local/__serve?path=/&edge=0')
+				);
+				return {
+					status: answer.status,
+					body: (await answer.text()).slice(0, 300),
+					job: rebuildJob(asSite(site)) !== undefined
+				};
 			});
-			expect(out.job).toBe(true);
+			expect(out.job, `status ${out.status}: ${out.body}`).toBe(true);
 			expect(out.status).toBe(503);
 		},
 		REQUEST_TIMEOUT

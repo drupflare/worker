@@ -37,8 +37,10 @@ function cfw_parse_multipart(string $body, string $contentType): array
 			$pairs[] = urlencode($name[1]) . '=' . urlencode($value);
 			continue;
 		}
+		// php hands a script only the base name of the client's filename, with no NUL
+		$base = basename(str_replace(['\\', "\0"], ['/', ''], $file[1]));
 		// a file field left empty arrives as filename="" and is no upload
-		if ($file[1] === '') {
+		if ($base === '' || $base === '.' || $base === '..') {
 			$out['files'][$name[1]] = [
 				'name' => '',
 				'type' => '',
@@ -52,7 +54,7 @@ function cfw_parse_multipart(string $body, string $contentType): array
 			? trim($kind[1])
 			: 'application/octet-stream';
 		$entry = [
-			'name' => $file[1],
+			'name' => $base,
 			'type' => $type,
 			'tmp_name' => '',
 			'error' => UPLOAD_ERR_OK,

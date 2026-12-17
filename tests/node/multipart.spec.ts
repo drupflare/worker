@@ -71,4 +71,16 @@ describe('cfw_parse_multipart', () => {
 		expect(out['files']['f']).toMatchObject({ error: 1, size: 0, tmp_name: '' });
 		expect(out['uploadCount']).toBe(0);
 	});
+
+	it('hands a script the base name of a path in the client filename, as php does', () => {
+		const names = (filename: string) =>
+			parse(
+				part(`name="f"; filename="${filename}"\r\nContent-Type: text/plain`, 'x') +
+					`--${BOUNDARY}--\r\n`
+			)['files']['f'];
+		expect(names('../../etc/x.php').name).toBe('x.php');
+		expect(names('C:\\dir\\y.txt').name).toBe('y.txt');
+		expect(names('a\0b.txt').name).toBe('ab.txt');
+		expect(names('..')).toMatchObject({ name: '', error: 4, tmp_name: '' });
+	});
 });

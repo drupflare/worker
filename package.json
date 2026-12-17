@@ -22,6 +22,7 @@
 		"test": "vitest run --project=workers --project=node",
 		"test:watch": "vitest",
 		"test:packed": "vitest run --project=workers-packed",
+		"certify:cost": "bun scripts/e2e/certify-cost.ts",
 		"test:workers": "vitest run --project=workers",
 		"test:node": "vitest run --project=node",
 		"test:e2e": "vitest run --project=e2e",

@@ -103,8 +103,8 @@ describe('the plan key', () => {
 	beforeEach(() => resetEdgePlans());
 
 	it('separates two sessions, which is the whole safety argument', () => {
-		const a = edgePlanKey(SITE, 3, COOKIE_A, PATH);
-		const b = edgePlanKey(SITE, 3, COOKIE_B, PATH);
+		const a = edgePlanKey(SITE, COOKIE_A, PATH);
+		const b = edgePlanKey(SITE, COOKIE_B, PATH);
 		expect(a).not.toBe(b);
 
 		const plan = compilePlan(staticPage(), staticPage(), PATH);
@@ -115,10 +115,9 @@ describe('the plan key', () => {
 	});
 
 	it('separates two generations, two sites and two paths', () => {
-		const base = edgePlanKey(SITE, 3, COOKIE_A, PATH);
-		expect(edgePlanKey(SITE, 4, COOKIE_A, PATH)).not.toBe(base);
-		expect(edgePlanKey('other.test', 3, COOKIE_A, PATH)).not.toBe(base);
-		expect(edgePlanKey(SITE, 3, COOKIE_A, '/admin/content?page=1')).not.toBe(base);
+		const base = edgePlanKey(SITE, COOKIE_A, PATH);
+		expect(edgePlanKey('other.test', COOKIE_A, PATH)).not.toBe(base);
+		expect(edgePlanKey(SITE, COOKIE_A, '/admin/content?page=1')).not.toBe(base);
 	});
 
 	it('hashes the cookie for KV, so the credential is not the key an operator lists', async () => {
@@ -204,7 +203,7 @@ describe('compiling from renders', () => {
 	beforeEach(() => resetEdgePlans());
 
 	it('needs three renders and discards the first', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		// the shape the asset-library warm-up produces: render 1 differs from every later one
 		expect(noteEdgeRender(key, PATH, staticPage(0), Date.now(), COOKIE_A)).toBeUndefined();
 		expect(noteEdgeRender(key, PATH, staticPage(1), Date.now(), COOKIE_A)).toBeUndefined();
@@ -225,7 +224,7 @@ describe('compiling from renders', () => {
 	};
 
 	it('refuses a page whose variation nothing recognises, and gives up after a bound', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		for (let attempt = 0; attempt < PLAN_COMPILE_ATTEMPTS; attempt++) {
 			feedOneCompile(key, opaquePage, attempt * 10);
 			expect(lookupEdgePlan(key)).toBeUndefined();
@@ -238,7 +237,7 @@ describe('compiling from renders', () => {
 	});
 
 	it('lets a spent key try again once the proof window has passed', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		for (let attempt = 0; attempt < PLAN_COMPILE_ATTEMPTS; attempt++) {
 			feedOneCompile(key, opaquePage, attempt * 10);
 		}
@@ -255,7 +254,7 @@ describe('compiling from renders', () => {
 	});
 
 	it('lets a page recover from a refusal one unlucky pair produced', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		// one bad pair, which is all a ticking timestamp or a queued message costs
 		feedOneCompile(key, opaquePage, 0);
 		expect(edgePlanRefused(key)).toBe(false);
@@ -268,7 +267,7 @@ describe('compiling from renders', () => {
 	});
 
 	it('records nothing more once a plan is held', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		noteEdgeRender(key, PATH, staticPage(0), Date.now(), COOKIE_A);
 		noteEdgeRender(key, PATH, staticPage(1), Date.now(), COOKIE_A);
 		expect(noteEdgeRender(key, PATH, staticPage(1), Date.now(), COOKIE_B)).not.toBeUndefined();
@@ -277,16 +276,16 @@ describe('compiling from renders', () => {
 	});
 
 	it('consults the cold-isolate tier at most once per key', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		expect(shouldCheckKv(key)).toBe(true);
 		expect(shouldCheckKv(key)).toBe(false);
 	});
 
 	it('evicts the oldest key rather than growing without bound', () => {
 		const plan = compilePlan(staticPage(), staticPage(), PATH);
-		const first = edgePlanKey(SITE, 1, ROLES, '/p0');
+		const first = edgePlanKey(SITE, ROLES, '/p0');
 		for (let i = 0; i <= EDGE_PLAN_ENTRIES; i++) {
-			storeEdgePlan(edgePlanKey(SITE, 1, ROLES, `/p${i}`), plan);
+			storeEdgePlan(edgePlanKey(SITE, ROLES, `/p${i}`), plan);
 		}
 		expect(edgePlanStats().entries).toBeLessThanOrEqual(EDGE_PLAN_ENTRIES);
 		expect(lookupEdgePlan(first)).toBeUndefined();
@@ -319,7 +318,7 @@ describe("the session's csrf token", () => {
 describe('the private fallback', () => {
 	beforeEach(() => resetEdgePlans());
 
-	const shared = edgePlanKey(SITE, 1, ROLES, PATH);
+	const shared = edgePlanKey(SITE, ROLES, PATH);
 	const mine = privatePlanKey(shared, COOKIE_A);
 
 	/** three renders from ONE session, which is all a single-editor site ever produces */
@@ -385,7 +384,7 @@ describe('the private fallback', () => {
 
 	it('gives up its entry before a shared plan does', () => {
 		const plan = compilePlan(staticPage(), staticPage(), PATH);
-		const keep = edgePlanKey(SITE, 1, ROLES, '/kept');
+		const keep = edgePlanKey(SITE, ROLES, '/kept');
 		storeEdgePlan(keep, plan);
 		for (let i = 0; i <= EDGE_PLAN_ENTRIES; i++) {
 			storeEdgePlan(privatePlanKey(keep, `session-${i}`), plan, Date.now(), true);
@@ -423,14 +422,14 @@ describe('the proof expires and is renewed against a live render', () => {
 	};
 
 	it('stops serving a plan nothing has re-proved', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		expect(compiled(key)).not.toBeUndefined();
 		expect(lookupEdgePlan(key, at + PLAN_TTL_MS - 1)).not.toBeUndefined();
 		expect(lookupEdgePlan(key, at + PLAN_TTL_MS)).toBeUndefined();
 	});
 
 	it('renews on ONE render that agrees, rather than recompiling from three', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		compiled(key);
 		const later = at + PLAN_TTL_MS;
 		// the render the visitor paid for when the plan stopped serving
@@ -446,7 +445,7 @@ describe('the proof expires and is renewed against a live render', () => {
 	 * holds, so the re-diff finds a region it cannot name and the plan goes.
 	 */
 	it('drops a plan the live render no longer agrees with', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		compiled(key);
 		const later = at + PLAN_TTL_MS;
 		expect(
@@ -460,7 +459,7 @@ describe('the proof expires and is renewed against a live render', () => {
 	});
 
 	it('spends nothing on a render that arrives while the proof still holds', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		compiled(key);
 		// a render inside the window is not a re-proof and must not extend the window either
 		expect(noteEdgeRender(key, PATH, staticPage(1), at + 1, COOKIE_A)).toBeUndefined();
@@ -502,7 +501,7 @@ describe('the cold-isolate tier', () => {
 		const { env } = fakeKv();
 		const plan = compilePlan(staticPage(), staticPage(), PATH);
 		await writeEdgePlan(env, SITE, 5, COOKIE_A, PATH, plan);
-		const key = edgePlanKey(SITE, 5, COOKIE_A, PATH);
+		const key = edgePlanKey(SITE, COOKIE_A, PATH);
 		const slow = { ...env, PAGE_KV: { ...env.PAGE_KV } } as EdgePlanEnv;
 		const inner = env.PAGE_KV as NonNullable<EdgePlanEnv['PAGE_KV']>;
 		// a colo that has never seen this key: measured at 46-140 ms, so it loses the race
@@ -614,7 +613,7 @@ describe('a redirect as a plan', () => {
 	});
 
 	it('compiles for one session and serves that session its own target', () => {
-		const key = privatePlanKey(edgePlanKey(SITE, 1, ROLES, '/user'), COOKIE_A);
+		const key = privatePlanKey(edgePlanKey(SITE, ROLES, '/user'), COOKIE_A);
 		const body = redirectPlanBody(302, '/user/1');
 		for (let i = 0; i < SAMPLES_PER_COMPILE; i++) {
 			noteEdgeRender(key, '/user', body, Date.now(), COOKIE_A, true);
@@ -628,7 +627,7 @@ describe('a redirect as a plan', () => {
 	});
 
 	it('refuses a SHARED plan when two sessions redirect to different users', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, '/user');
+		const key = edgePlanKey(SITE, ROLES, '/user');
 		noteEdgeRender(key, '/user', redirectPlanBody(302, '/user/1'), Date.now(), COOKIE_A);
 		noteEdgeRender(key, '/user', redirectPlanBody(302, '/user/1'), Date.now(), COOKIE_A);
 		// the second session's target differs, which is the whole hazard; the compiler must name it
@@ -654,34 +653,34 @@ describe('module-set headers on a plan', () => {
 	};
 
 	it('keeps the headers two witnesses agree on, and replays them from the stored plan', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		const plan = compiledWith(key, { ...FRAME, ...POLICY });
 		expect(plan?.headers).toEqual({ ...FRAME, ...POLICY });
 		expect(lookupEdgePlan(key, at, COOKIE_A)?.headers).toEqual({ ...FRAME, ...POLICY });
 	});
 
 	it('stores no headers field for a page that carried none', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		const plan = compiledWith(key, {});
 		expect(plan).not.toBeUndefined();
 		expect(plan).not.toHaveProperty('headers');
 	});
 
 	it('refuses to compile when the two witnesses disagree on a header', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		expect(compiledWith(key, FRAME, { 'x-frame-options': 'SAMEORIGIN' })).toBeUndefined();
 		expect(lookupEdgePlan(key, at, COOKIE_B)).toBeUndefined();
 		expect(edgePlanStats().plans).toBe(0);
 	});
 
 	it('refuses when only one witness carried a header', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		expect(compiledWith(key, FRAME, {})).toBeUndefined();
 		expect(edgePlanStats().plans).toBe(0);
 	});
 
 	it('counts a header disagreement as a refusal, so the key gives up after the bound', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		for (let i = 0; i < PLAN_COMPILE_ATTEMPTS; i++) {
 			compiledWith(key, FRAME, { 'x-frame-options': 'SAMEORIGIN' });
 		}
@@ -689,7 +688,7 @@ describe('module-set headers on a plan', () => {
 	});
 
 	it('drops a plan when a live render carries other headers, and recompiles with them', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		compiledWith(key, FRAME);
 		const later = at + PLAN_TTL_MS;
 		const changed = { 'x-frame-options': 'SAMEORIGIN' };
@@ -703,7 +702,7 @@ describe('module-set headers on a plan', () => {
 	});
 
 	it('renews on a live render whose headers match', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		compiledWith(key, FRAME);
 		const later = at + PLAN_TTL_MS;
 		expect(
@@ -713,7 +712,7 @@ describe('module-set headers on a plan', () => {
 	});
 
 	it('replaces a plan stored before headers existed once a render carries them', () => {
-		const key = edgePlanKey(SITE, 1, ROLES, PATH);
+		const key = edgePlanKey(SITE, ROLES, PATH);
 		storeEdgePlan(key, compilePlan(staticPage(1), staticPage(1), PATH), at);
 		const later = at + PLAN_TTL_MS;
 		expect(

@@ -10,6 +10,7 @@ import {
 	isRedirectStatus,
 	lookupEdgePlan,
 	noteEdgeRender,
+	pageTagsOf,
 	planEligibility,
 	privatePlanKey,
 	readEdgePlan,
@@ -60,13 +61,13 @@ export async function readPlanTier(f: FrontContext, auth: AuthState): Promise<Re
 		} else if (planRoles === undefined) {
 			planTier = 'skip:roles-unknown';
 		} else {
-			const planKey = edgePlanKey(site, planGeneration, planRoles, path);
-			let held = lookupEdgePlan(planKey, Date.now(), planCookie);
+			const planKey = edgePlanKey(site, planRoles, path);
+			let held = lookupEdgePlan(planKey, Date.now(), planCookie, planGeneration);
 			let from: PlanTier = 'mem';
 			// the private plan is consulted second so the shared key still sees a second witness
 			if (held === undefined) {
 				const own = privatePlanKey(planKey, planCookie);
-				held = lookupEdgePlan(own, Date.now(), planCookie);
+				held = lookupEdgePlan(own, Date.now(), planCookie, planGeneration);
 				if (held !== undefined) from = 'private';
 			}
 			// kv read at most once per key, bounded by `COLD_READ_DEADLINE_MS` (a cold key costs
@@ -75,14 +76,26 @@ export async function readPlanTier(f: FrontContext, auth: AuthState): Promise<Re
 				const read = readEdgePlan(env, site, planGeneration, planRoles, path);
 				const arrived = await withDeadline(read);
 				if (arrived !== undefined) {
-					storeEdgePlan(planKey, arrived);
+					storeEdgePlan(planKey, arrived, Date.now(), false, {
+						site,
+						gen: planGeneration
+					});
 					// not yet agreed with by this visitor, so store it and still hop (serving it
 					// would defeat the per-session proof)
 					from = 'kv';
 				} else {
 					// a read that missed the deadline still warms this isolate for the next request
 					const key = planKey;
-					defer(read.then((late) => late && storeEdgePlan(key, late)));
+					defer(
+						read.then(
+							(late) =>
+								late &&
+								storeEdgePlan(key, late, Date.now(), false, {
+									site,
+									gen: planGeneration
+								})
+						)
+					);
 				}
 			}
 			const html =
@@ -154,7 +167,13 @@ export function compilePlan(
 	if (planWanted && !eligible.ok) planTier = eligible.reason as PlanTier;
 	if (planWanted && eligible.ok && doGeneration !== undefined && reportedRoles !== '') {
 		// keyed on what the object reported (the beliefs above may be a window behind)
-		const key = edgePlanKey(site, doGeneration, reportedRoles, path);
+		const key = edgePlanKey(site, reportedRoles, path);
+		// the tags the render carried fence the plan; without them it serves only at this generation
+		const fence = {
+			site,
+			gen: doGeneration,
+			tags: pageTagsOf(res.headers.get('x-cfw-page-tags'))
+		};
 		// cloned now, read later: the body below is returned to the caller and a clone taken after
 		// that has been consumed is empty
 		const copy = res.clone();
@@ -183,7 +202,8 @@ export function compilePlan(
 						Date.now(),
 						witness,
 						false,
-						moduleHeaders
+						moduleHeaders,
+						fence
 					);
 					if (compiled === undefined) {
 						// a lone session gets a private plan (skipped once a shared one serves)
@@ -195,7 +215,8 @@ export function compilePlan(
 								Date.now(),
 								witness,
 								true,
-								moduleHeaders
+								moduleHeaders,
+								fence
 							);
 						}
 						return undefined;

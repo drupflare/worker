@@ -13,7 +13,8 @@
  *    is unconditional: the two-session proof cannot see a third user whose shared region differs.
  * 2. The plan must reproduce both renders byte for byte ({@link planExplainsBoth}), hold no slot it
  *    cannot generate and survive {@link generatorAgrees}.
- * 3. The generation is in the key, so a content invalidation drops every plan at once.
+ * 3. A plan is fenced by the cache tags its render carried: a bump whose tags are disjoint from them
+    leaves it serving, and any other bump (or one the isolate cannot account for) drops it.
  * 4. The structural refusals mirror `putPage()`: GET, 200, HTML, a real render, and no changed
  *    session cookie.
  *
@@ -124,13 +125,28 @@ type Entry = {
 	kvChecked?: boolean;
 	/** when the plan stops serving until a live render agrees with it again */
 	provenUntil?: number;
+	/** the site, the generation the plan is proven current at, and the tags it is fenced by */
+	site?: string;
+	gen?: number;
+	tags?: string[];
+	/** the generation and tags the held samples were rendered under; a change restarts sampling */
+	sampleKey?: string;
 };
+
+/** the cache tags a plan is fenced by: what its render carried, and the generation it was rendered at */
+export type PlanFence = { site: string; gen: number; tags?: string[] };
 
 const store = new Map<string, Entry>();
 let heldBytes = 0;
 
 /** what this isolate last learned about a site's generation, and when */
 const genSeen = new Map<string, { gen: number; at: number }>();
+
+/** per site, the tags each recent bump named; null when it named none (a site-wide flush) */
+const tagDeltas = new Map<string, Map<number, string[] | null>>();
+
+/** how many generations of tag deltas an isolate keeps per site */
+const DELTA_GENERATIONS = 32;
 
 /** the role set this isolate last saw a Durable Object report for a session, and when */
 const roleSeen = new Map<string, { roles: string; at: number }>();
@@ -142,6 +158,7 @@ const csrfSeen = new Map<string, { token: string; at: number }>();
 export function resetEdgePlans(): void {
 	store.clear();
 	genSeen.clear();
+	tagDeltas.clear();
 	roleSeen.clear();
 	csrfSeen.clear();
 	heldBytes = 0;
@@ -155,15 +172,111 @@ export function edgePlanStats(): { entries: number; bytes: number; plans: number
 }
 
 /**
- * The isolate-local key: site, generation, role set and path.
+ * The isolate-local key: site, role set and path. The generation is not in it, so a plan survives
+ * a bump it is fenced against (see {@link lookupEdgePlan}).
  *
  * It is the role set, not the cookie: a cookie key held one plan per session per path (200 users
  * over 50 paths is 10,000 keys against about 150) and every first use was a cold KV read (46-140 ms
  * against 4-5 warm). The narrower key is safe because of {@link noteEdgeRender}: two different
  * sessions must produce the plan and each session must agree with it before being served.
  */
-export function edgePlanKey(site: string, generation: number, roles: string, path: string): string {
-	return `${site} ${generation} ${roles} ${path}`;
+export function edgePlanKey(site: string, roles: string, path: string): string {
+	return `${site} ${roles} ${path}`;
+}
+
+/**
+ * Records what each generation bumped, as the object reported it on a response.
+ *
+ * A null entry names no tags, so it drops every plan a fence checks. Missing generations are not
+ * recorded: a fence that needs one fails, which is the generation rule.
+ */
+export function rememberTagDeltas(
+	site: string,
+	deltas: readonly [number, string[] | null][]
+): void {
+	if (deltas.length === 0) return;
+	let held = tagDeltas.get(site);
+	if (!held) {
+		if (tagDeltas.size > 64) tagDeltas.clear();
+		held = new Map();
+		tagDeltas.set(site, held);
+	}
+	for (const [gen, tags] of deltas) held.set(gen, tags);
+	if (held.size > DELTA_GENERATIONS) {
+		const oldest = [...held.keys()]
+			.sort((a, b) => a - b)
+			.slice(0, held.size - DELTA_GENERATIONS);
+		for (const gen of oldest) held.delete(gen);
+	}
+}
+
+/**
+ * The `x-cfw-tag-deltas` header as {@link rememberTagDeltas} takes it, or none when it is absent or
+ * malformed (a malformed header is a missing delta, so the fence falls back).
+ */
+export function parseTagDeltas(header: string | null): [number, string[] | null][] {
+	if (header === null || header === '') return [];
+	try {
+		const parsed: unknown = JSON.parse(header);
+		if (!Array.isArray(parsed)) return [];
+		const out: [number, string[] | null][] = [];
+		for (const entry of parsed) {
+			if (!Array.isArray(entry) || entry.length !== 2) return [];
+			const [gen, tags] = entry as [unknown, unknown];
+			if (!Number.isSafeInteger(gen)) return [];
+			if (
+				tags !== null &&
+				!(Array.isArray(tags) && tags.every((t) => typeof t === 'string'))
+			) {
+				return [];
+			}
+			out.push([gen as number, tags as string[] | null]);
+		}
+		return out;
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * The cache tags a rendered page carried, from the `x-cfw-page-tags` header, or undefined when the
+ * response did not carry them. Undefined is not an empty fence: a plan without tags serves only at
+ * the generation it was rendered at.
+ */
+export function pageTagsOf(header: string | null): string[] | undefined {
+	if (header === null) return undefined;
+	try {
+		const parsed: unknown = JSON.parse(header);
+		if (!Array.isArray(parsed) || !parsed.every((t) => typeof t === 'string')) return undefined;
+		return parsed as string[];
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Whether every bump after `from` up to and including `to` is known and none of them named one of
+ * `tags`. A bump with no recorded delta fails, so an unknown generation drops the plan.
+ */
+function fenceHolds(site: string, from: number, to: number, tags: readonly string[]): boolean {
+	const held = tagDeltas.get(site);
+	if (!held || to - from > DELTA_GENERATIONS) return false;
+	for (let gen = from + 1; gen <= to; gen++) {
+		const bumped = held.get(gen);
+		if (bumped === undefined || bumped === null) return false;
+		if (bumped.some((t) => tags.includes(t))) return false;
+	}
+	return true;
+}
+
+/** drops a held plan, and lets the key consult KV again for the generation that replaces it */
+function dropPlan(entry: Entry): void {
+	heldBytes -= entry.bytes;
+	entry.plan = undefined;
+	entry.bytes = 0;
+	entry.provenUntil = 0;
+	entry.agreed.clear();
+	entry.kvChecked = false;
 }
 
 /**
@@ -318,11 +431,27 @@ function entryFor(key: string, owned = false): Entry {
 export function lookupEdgePlan(
 	key: string,
 	nowMs: number = Date.now(),
-	witness?: string
+	witness?: string,
+	generation?: number
 ): RenderPlan | undefined {
 	const entry = store.get(key);
 	if (!entry?.plan) return undefined;
 	if (nowMs >= (entry.provenUntil ?? 0)) return undefined;
+	// a bump the plan's tags are disjoint from keeps it serving; the generation moves to the bump
+	// it was checked through, so the next check starts there
+	if (generation !== undefined && entry.gen !== generation) {
+		const holds =
+			entry.site !== undefined &&
+			entry.tags !== undefined &&
+			entry.gen !== undefined &&
+			entry.gen < generation &&
+			fenceHolds(entry.site, entry.gen, generation, entry.tags);
+		if (!holds) {
+			dropPlan(entry);
+			return undefined;
+		}
+		entry.gen = generation;
+	}
 	// per-session proof, unconditional: the two-session agreement cannot see a third user whose
 	// shared region differs (an unread count, a per-user block that is not a placeholder)
 	if (witness !== undefined && !entry.agreed.has(witness)) return undefined;
@@ -380,7 +509,8 @@ export function storeEdgePlan(
 	key: string,
 	plan: RenderPlan,
 	nowMs: number = Date.now(),
-	owned = false
+	owned = false,
+	fence?: PlanFence
 ): void {
 	const entry = entryFor(key, owned);
 	heldBytes -= entry.bytes;
@@ -389,6 +519,9 @@ export function storeEdgePlan(
 	entry.witnesses = [];
 	entry.sampleHeaders = [];
 	entry.agreed.clear();
+	entry.site = fence?.site;
+	entry.gen = fence?.gen;
+	entry.tags = fence?.tags;
 	entry.bytes = planBytes(plan);
 	entry.provenUntil = nowMs + PLAN_TTL_MS;
 	heldBytes += entry.bytes;
@@ -444,6 +577,10 @@ function stillAgrees(plan: RenderPlan, html: string): boolean {
  * two witnesses must agree on them like on the markup, and a live render whose headers differ from
  * the plan's drops it (a plan stored before headers existed re-proves into one that has them).
  *
+ * `fence` is the generation and tags this render ran under. Samples taken under another fence are
+ * discarded, so a compile never mixes renders the fence cannot tell apart. Without one the plan
+ * is checked against no generation, so only a lookup that passes none will serve it.
+ *
  * @returns the plan when this render completed a compile, so the caller can mirror it to KV;
  *   undefined for a re-proof (KV already holds it) and for a private plan (never mirrored)
  */
@@ -454,7 +591,8 @@ export function noteEdgeRender(
 	nowMs: number = Date.now(),
 	witness = '',
 	owned = false,
-	headers: Record<string, string> = {}
+	headers: Record<string, string> = {},
+	fence?: PlanFence
 ): RenderPlan | undefined {
 	const entry = entryFor(key, owned);
 	if (entry.plan) {
@@ -478,6 +616,13 @@ export function noteEdgeRender(
 	if ((entry.refusals ?? 0) >= PLAN_COMPILE_ATTEMPTS) {
 		if (nowMs - (entry.refusedAt ?? 0) < PLAN_TTL_MS) return undefined;
 		entry.refusals = 0;
+	}
+	const sampleKey = JSON.stringify([fence?.gen ?? null, fence?.tags ?? null]);
+	if (entry.sampleKey !== sampleKey) {
+		entry.samples = [];
+		entry.witnesses = [];
+		entry.sampleHeaders = [];
+		entry.sampleKey = sampleKey;
 	}
 	entry.samples.push(html);
 	entry.witnesses.push(witness);
@@ -514,7 +659,7 @@ export function noteEdgeRender(
 		entry.refusedAt = nowMs;
 		return undefined;
 	}
-	storeEdgePlan(key, plan, nowMs, owned);
+	storeEdgePlan(key, plan, nowMs, owned, fence);
 	// both sessions that produced it have agreed with it by construction
 	entry.agreed.add(wa);
 	entry.agreed.add(wb);

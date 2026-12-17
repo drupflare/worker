@@ -1,5 +1,5 @@
 import { isCacheTier } from '../ops/cache/tiers';
-import { rememberEdgeGeneration } from '../ops/edge/plan';
+import { parseTagDeltas, rememberEdgeGeneration, rememberTagDeltas } from '../ops/edge/plan';
 import { parseAuthSpend } from '../ops/meters/auth-budget';
 import { LANES_EPOCH_HEADER, LANES_HEADER, rememberLanes } from '../ops/replica/routing';
 import { asGeneration, writeGeneration } from './edge/cache';
@@ -48,6 +48,7 @@ export async function learnFromReply(
 	}
 	// the plan tier fences on the generation this isolate last learned, which is this one
 	if (doGeneration !== undefined) rememberEdgeGeneration(site, doGeneration, Date.now());
+	rememberTagDeltas(site, parseTagDeltas(res.headers.get('x-cfw-tag-deltas')));
 	// the pool the primary has built, so an autoscaled lane receives traffic
 	const reportedLanes = Number(res.headers.get(LANES_HEADER) ?? '');
 	if (Number.isFinite(reportedLanes) && reportedLanes > 0) {

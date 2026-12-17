@@ -541,4 +541,33 @@ describe('bringing an already-provisioned site up to the shipping pack', () => {
 		},
 		TIMEOUT
 	);
+
+	it(
+		'drops the parsed pack container once a reconcile pass ends',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await site.fetch(new Request(`${ORIGIN}/__migrate?all=1&prefill=0`));
+				site.sql.exec(
+					'INSERT INTO cfw_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v',
+					'first_run_at',
+					String(Date.now())
+				);
+				regressToOldPack(site);
+				const host = site as unknown as { loadPackedContainer(): Promise<void> };
+				await host.loadPackedContainer();
+				// a loaded row before the pass keeps the answer below from passing vacuously
+				const before = resident(site);
+				await reconcileToDone(site);
+				return { before, after: resident(site) };
+			});
+			expect(out.before, 'the pack container row was not loaded').toBe(true);
+			expect(out.after).toBe(false);
+		},
+		TIMEOUT
+	);
 });
+
+/** whether the object holds the parsed pack container; ServeDo names only the routes the harness drives */
+function resident(site: ServeDo): boolean {
+	return (site as unknown as { packedContainer?: unknown }).packedContainer !== undefined;
+}

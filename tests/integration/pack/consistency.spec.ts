@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { STEP_JOB_KEY } from '../../../src/do/keys';
 import { drupalOp } from '../../../src/drupal/php/site';
-import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
+import { driveAlarms, freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 /**
  * The three repairs first-run makes to the shipped pack, asserted on their own report.
@@ -32,6 +33,29 @@ function firstrun(): Promise<Record<string, unknown>> {
 		return (await res.json()) as Record<string, unknown>;
 	});
 	return onceCached;
+}
+
+// a claim owed an install answers 503 while its stepped job is stored; the alarm is what runs that job
+async function claimThroughHold(
+	stub: DurableObjectStub,
+	body: Record<string, string>
+): Promise<{ status: number; text: string }> {
+	let answer = { status: 0, text: '' };
+	for (let i = 0; i < 25; i++) {
+		answer = await inObject(stub, async (site: ServeDo) => {
+			const res = await site.fetch(
+				new Request('https://do.local/__firstrun', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify(body)
+				})
+			);
+			return { status: res.status, text: await res.text() };
+		});
+		if (answer.status !== 503) return answer;
+		await driveAlarms(stub, (site) => (site.metaGet(STEP_JOB_KEY) ?? null) === null);
+	}
+	return answer;
 }
 
 describe('first-run pack consistency', () => {
@@ -207,25 +231,50 @@ describe('first-run pack consistency', () => {
 	);
 
 	it(
+		'answers the phase skip before the stepped claim job holds the route',
+		async () => {
+			// the claim install is owed on the pack's own set, so a stepped claim opens a job; the
+			// skip reads no container and must not wait behind it
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+				(site.env as unknown as Record<string, string>)['REBUILD_STEPPED'] = '1';
+				const phases: Record<string, unknown>[] = [];
+				for (const phase of ['warm', 'consistency']) {
+					const res = await site.fetch(
+						new Request(`https://do.local/__firstrun?phase=${phase}`, {
+							method: 'POST',
+							body: '{}'
+						})
+					);
+					phases.push({ status: res.status, ...((await res.json()) as object) });
+				}
+				return phases;
+			});
+			for (const p of out) {
+				expect(p['status'], JSON.stringify(p).slice(0, 400)).toBe(200);
+				expect(p['skipped']).toBe('pack module set');
+			}
+		},
+		TIMEOUT
+	);
+
+	it(
 		'leaves the driver module enabled in core.extension, which is what the status page reads',
 		async () => {
 			await firstrun();
 			// the OBSERVABLE rather than the repair's own report: `system_requirements()` calls
 			// `moduleExists()`, so the config row is what decides whether a site owner is told to
 			// install a module by hand
-			const enabled = await inObject(freshSite(), async (site: ServeDo) => {
-				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
-				const res = await site.fetch(
-					new Request('https://do.local/__firstrun', {
-						method: 'POST',
-						headers: { 'content-type': 'application/json' },
-						body: JSON.stringify({
-							adminPass: 'cfw-Pack-6613-pass',
-							siteName: 'PackTwo'
-						})
-					})
-				);
-				expect(res.status, await res.clone().text()).toBe(200);
+			const stub = freshSite();
+			await inObject(stub, (site: ServeDo) =>
+				site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'))
+			);
+			const claim = await claimThroughHold(stub, {
+				adminPass: 'cfw-Pack-6613-pass',
+				siteName: 'PackTwo'
+			});
+			expect(claim.status, claim.text).toBe(200);
+			const enabled = await inObject(stub, async (site: ServeDo) => {
 				// `drupalOp` rather than a bare fragment: provisioning drops the interpreter, so
 				// there is no resident container to reach `\Drupal::` through
 				const probe = (await site.runJson(
@@ -251,20 +300,19 @@ describe('first-run pack consistency', () => {
 			// that is defined and never AVAILABLE. `ImageFactory` then holds a null id and the user
 			// picture widget raises `PluginNotFoundException` on it -- which takes out
 			// `/user/register` and `/user/*/edit` for every visitor. Found in a browser, not here
-			const out = await inObject(freshSite(), async (site: ServeDo) => {
-				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
-				const res = await site.fetch(
-					new Request('https://do.local/__firstrun', {
-						method: 'POST',
-						headers: { 'content-type': 'application/json' },
-						body: JSON.stringify({
-							adminPass: 'cfw-Pack-6614-pass',
-							siteName: 'PackThree'
-						})
-					})
-				);
-				expect(res.status, await res.clone().text()).toBe(200);
-				const fixed = ((await res.json()) as Record<string, unknown>)['packConsistency'];
+			const stub = freshSite();
+			await inObject(stub, (site: ServeDo) =>
+				site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'))
+			);
+			const claim = await claimThroughHold(stub, {
+				adminPass: 'cfw-Pack-6614-pass',
+				siteName: 'PackThree'
+			});
+			expect(claim.status, claim.text).toBe(200);
+			const out = await inObject(stub, async (site: ServeDo) => {
+				const fixed = (JSON.parse(claim.text) as Record<string, unknown>)[
+					'packConsistency'
+				];
 				const probe = (await site.runJson(
 					drupalOp(`$m = \\Drupal::service('image.toolkit.manager');
 						$f = \\Drupal::service('image.factory');

@@ -81,40 +81,53 @@ export async function reconcileStepOnce(site: SitePhpDurableObject): Promise<Pay
 		return undefined;
 	}
 	await site.loadPackedContainer();
-	// drain marks (site already matches) in a loop; a `run` gets its own firing
-	const satisfied: string[] = [];
-	for (;;) {
-		const planned = planReconcile(state, site.sql, host);
-		if (planned.action === 'mark') {
-			state = recordStep(state, planned.step, { state: 'satisfied' });
-			satisfied.push(planned.step.id);
-			continue;
+	try {
+		// drain marks (site already matches) in a loop; a `run` gets its own firing
+		const satisfied: string[] = [];
+		for (;;) {
+			const planned = planReconcile(state, site.sql, host);
+			if (planned.action === 'mark') {
+				state = recordStep(state, planned.step, { state: 'satisfied' });
+				satisfied.push(planned.step.id);
+				continue;
+			}
+			if (planned.action === 'done') {
+				state = { ...state, version: planned.version };
+				site.metaSet(RECONCILE_KEY, serialiseReconcileState(state));
+				return { reconcile: { done: true, version: planned.version, satisfied } };
+			}
+			if (planned.action === 'wait') {
+				// a deferred step must not own the chain (`bake-clock` may wait forever)
+				if (satisfied.length > 0)
+					site.metaSet(RECONCILE_KEY, serialiseReconcileState(state));
+				site.lastReconcile = {
+					reconcile: {
+						waiting: planned.step.id,
+						reason: planned.reason,
+						version: state.version,
+						satisfied
+					}
+				};
+				return undefined;
+			}
+			// the same young-interpreter hold as the fill batch: a step runs PHP beside a visitor
+			const hold = site.backgroundHold();
+			if (hold !== undefined) {
+				if (satisfied.length > 0)
+					site.metaSet(RECONCILE_KEY, serialiseReconcileState(state));
+				return { reconcile: { held: hold, step: planned.step.id, satisfied } };
+			}
+			return await site.applyReconcileStep(
+				state,
+				planned.step,
+				planned.detail,
+				host,
+				satisfied
+			);
 		}
-		if (planned.action === 'done') {
-			state = { ...state, version: planned.version };
-			site.metaSet(RECONCILE_KEY, serialiseReconcileState(state));
-			return { reconcile: { done: true, version: planned.version, satisfied } };
-		}
-		if (planned.action === 'wait') {
-			// a deferred step must not own the chain (`bake-clock` may wait forever)
-			if (satisfied.length > 0) site.metaSet(RECONCILE_KEY, serialiseReconcileState(state));
-			site.lastReconcile = {
-				reconcile: {
-					waiting: planned.step.id,
-					reason: planned.reason,
-					version: state.version,
-					satisfied
-				}
-			};
-			return undefined;
-		}
-		// the same young-interpreter hold as the fill batch: a step runs PHP beside a visitor
-		const hold = site.backgroundHold();
-		if (hold !== undefined) {
-			if (satisfied.length > 0) site.metaSet(RECONCILE_KEY, serialiseReconcileState(state));
-			return { reconcile: { held: hold, step: planned.step.id, satisfied } };
-		}
-		return await site.applyReconcileStep(state, planned.step, planned.detail, host, satisfied);
+	} finally {
+		// only the driver-digest step reads the rows; keeping them resident between firings is the cost
+		site.packedContainer = undefined;
 	}
 }
 

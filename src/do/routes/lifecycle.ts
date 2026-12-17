@@ -702,6 +702,22 @@ async function claimWordpress(
 	}
 }
 
+const packedSets = new WeakMap<object, readonly string[]>();
+
+/**
+ * The module sets the pack bakes a container for. The parsed container is over a megabyte on a
+ * large site and a claim polls this on every phase and hold, so only the list is kept.
+ */
+async function packedModuleSets(site: SitePhpDurableObject): Promise<readonly string[]> {
+	const known = packedSets.get(site);
+	if (known !== undefined) return known;
+	await site.loadPackedContainer();
+	const sets = site.packedContainer?.variants.map((v) => v.modules) ?? [];
+	site.packedContainer = undefined;
+	packedSets.set(site, sets);
+	return sets;
+}
+
 /**
  * First-run configuration.
  *
@@ -811,11 +827,6 @@ export async function firstrun(
 		);
 	}
 
-	// a claim boots the kernel, and the module install it runs reboots that kernel, compiling the
-	// container: the first run's peak, so it runs as the rebuild job when one is owed
-	const held = foreign ? undefined : await holdForRebuild(site, claimRebuildKind(site));
-	if (held) return held;
-
 	// the claim's first invocations come from the front worker; the CPU limit is per invocation, so
 	// caches fill and the install runs here
 	const phase = url.searchParams.get('phase');
@@ -825,14 +836,24 @@ export async function firstrun(
 			skipped: `${wordpress ? 'WordPress' : 'Joomla'} has no preparatory phase`
 		});
 	}
-	if (phase === 'warm' || phase === 'consistency') {
+	const prepare = phase === 'warm' || phase === 'consistency';
+	let modules = '';
+	if (prepare) {
 		// a site on a baked module set claims in 5.5-8.4 s of CPU as one invocation and ~25 s
-		// split, so only a migrated one splits
-		await site.loadPackedContainer();
-		const modules = site.enabledModulesFingerprint();
-		if (site.packedContainer?.variants.some((v) => v.modules === modules)) {
+		// split, so only a migrated one splits; the answer reads no container, so it comes before
+		// the rebuild hold that a stock pack's claim install owes
+		modules = site.enabledModulesFingerprint();
+		if ((await packedModuleSets(site)).includes(modules)) {
 			return Response.json({ ok: true, skipped: 'pack module set' });
 		}
+	}
+
+	// a claim boots the kernel, and the module install it runs reboots that kernel, compiling the
+	// container: the first run's peak, so it runs as the rebuild job when one is owed
+	const held = foreign ? undefined : await holdForRebuild(site, claimRebuildKind(site));
+	if (held) return held;
+
+	if (prepare) {
 		if (phase === 'warm' && site.env.CLAIM_WARM_STEPS === '1') {
 			const progress = await claimWarmStep({
 				context: `${site.packGeneration() ?? ''}/${modules}`,

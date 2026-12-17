@@ -2,6 +2,7 @@
 
 // __CFW_HOST_HELPERS__
 // __CFW_MULTIPART__
+// __CFW_EXIT_REPLY__
 
 // __CFW_SPLIT__
 
@@ -327,6 +328,32 @@ $GLOBALS['cfwWp'] = ['redirect' => null];
 
 $cfwOut = [];
 $cfwStart = microtime(true) * 1000;
+// a plugin page can end in a bare exit() that no stop covers (the WP Mail SMTP wizard does);
+// the reply then comes from a shutdown function, with the page PHP printed as the body
+cfw_reply_arm(function () use (&$cfwOut, $cfwStart, $cfwImaged, $cfwScript) {
+	// only an exit no stop caught reaches here; a normal end disarms the hook before it prints
+	$cfwOut += cfw_exit_fields();
+	// an un-imaged run's shutdown list already holds WordPress's hook (wp-settings.php); an image
+	// has lost it, so the image alone calls it here
+	if ($cfwImaged && function_exists('shutdown_action_hook')) {
+		try {
+			remove_action('shutdown', 'wp_ob_end_flush_all', 1);
+			shutdown_action_hook();
+		} catch (Throwable $e) {
+			$cfwOut['shutdownError'] = get_class($e) . ': ' . $e->getMessage();
+		}
+	}
+	// writes are not judged on an exit and the page names no tags, so nothing is stored
+	$cfwOut['untaggable'] = 'exit';
+	$cfwOut['vary'] = trim($cfwOut['vary'] . ', X-Cfw-Untaggable', ', ');
+	$cfwOut['tagReasons'] = [];
+	$cfwOut['tagReaders'] = [];
+	$cfwOut['cacheTags'] = [];
+	$cfwOut['uid'] = function_exists('get_current_user_id') ? (int) get_current_user_id() : 0;
+	$cfwOut['renderMs'] = round(microtime(true) * 1000 - $cfwStart, 2);
+	$cfwOut['entry'] = $cfwScript;
+	return $cfwOut;
+});
 $cfwDepth = ob_get_level();
 ob_start();
 chdir($cfwRoot);
@@ -485,4 +512,5 @@ if ($cfwBake) {
 	unset($e, $cfwSplit);
 	header_remove();
 }
+unset($GLOBALS['__cfw_reply']);
 echo json_encode($cfwOut, JSON_INVALID_UTF8_SUBSTITUTE);

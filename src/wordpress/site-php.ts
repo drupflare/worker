@@ -1,5 +1,6 @@
 import { bytesToBase64 } from '../db/file-store';
 import {
+	EXIT_REPLY_PHP,
 	MULTIPART_PHP,
 	WORDPRESS_IMAGE_SPLIT_PHP,
 	WORDPRESS_REQUEST_PHP
@@ -62,6 +63,7 @@ export function wordpressRender(path = '/', request: WordpressRequest = {}): str
 	});
 	return phpRender(WORDPRESS_REQUEST_PHP, {
 		HOST_HELPERS,
+		EXIT_REPLY: phpWhen("!function_exists('cfw_reply_arm')", EXIT_REPLY_PHP),
 		MULTIPART: phpWhen("!function_exists('cfw_parse_multipart')", MULTIPART_PHP),
 		SPLIT: WORDPRESS_IMAGE_SPLIT_PHP,
 		REQUEST: phpQuoted(encoded)

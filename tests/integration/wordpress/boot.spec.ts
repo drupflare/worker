@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { wordpressRender } from '../../../src/wordpress/site-php';
 import { freshSite, inObject, type FillOutcome, type ServeDo } from '../../helpers/serve-do';
 
 /**
@@ -14,6 +15,8 @@ type WordpressSite = ServeDo & {
 	migrator(): { runAll(): Promise<{ done: boolean; chunks: number }> };
 	php?: unknown;
 	heapsReused?: number;
+	resetPhp(): void;
+	runJsonMaybeParked(code: string): Promise<Record<string, unknown>>;
 };
 
 const configure = (site: ServeDo): WordpressSite => {
@@ -228,6 +231,27 @@ describe('wordpress in a durable object', () => {
 		expect(out.indexSheet.page?.html).toContain('xsl:stylesheet');
 		expect(out.missing.failed).toBeUndefined();
 		expect(out.missing.page?.status).toBe(404);
+	}, 120_000);
+
+	it('answers a plugin page that ends in a bare exit with the output it printed', async () => {
+		// the mu-plugin exits on init for one query string, so no login stands in the way of the page
+		const plugin =
+			"<?php\nadd_action('init', static function () {\n\tif (($_GET['cfw_bare'] ?? '') === '1') {\n\t\techo '<h1>Setup wizard</h1>';\n\t\texit;\n\t}\n});\n";
+		const out = await inObject(freshSite(), async (site: ServeDo) => {
+			const wp = configure(site);
+			await wp.migrator().runAll();
+			// the file goes into the run that loads WordPress: a fresh interpreter has its own filesystem
+			const write = `@mkdir('/wordpress/wp-content/mu-plugins', 0777, true); file_put_contents('/wordpress/wp-content/mu-plugins/cfw-bare-exit.php', base64_decode('${btoa(plugin)}'));`;
+			const render = wordpressRender('/?cfw_bare=1', { origin: ORIGIN }).replace(
+				/^<\?php\s*/,
+				''
+			);
+			return wp.runJsonMaybeParked(`<?php ${write}\n${render}`);
+		});
+		expect(out, `reply: ${JSON.stringify(out).slice(0, 400)}`).not.toHaveProperty('error');
+		expect(out['phpExit'], `keys: ${Object.keys(out).join(',')}`).toBe(true);
+		expect(out['status']).toBe(200);
+		expect(out['html']).toBe('<h1>Setup wizard</h1>');
 	}, 120_000);
 
 	it('points siteurl and home at the origin, once', async () => {

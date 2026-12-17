@@ -8,7 +8,7 @@ import {
 	writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
 	countFiles,
@@ -20,6 +20,9 @@ import {
 	verifyDigest,
 	type WordpressLock
 } from '../../../scripts/fetch/wordpress-tree';
+import { runPhp } from '../../../scripts/wp/harness';
+import { parseJsonReply } from '../../../src/ops/json-reply';
+import { phpQuoted, wordpressRender } from '../../../src/wordpress/site-php';
 
 /**
  * `wordpress-src/` is the WordPress tree the WordPress artifact is built from, pinned the way
@@ -287,6 +290,88 @@ describe('what the request fragment relies on in the pinned tree', () => {
 		expect(read('wrangler.jsonc')).not.toContain('WORDPRESS_PAGE_CACHE');
 		expect(read('package.json')).not.toContain('WORDPRESS_PAGE_CACHE');
 		expect(KV_OVERRIDABLE as readonly string[]).not.toContain('WORDPRESS_PAGE_CACHE');
+	});
+});
+
+// runs the request fragment in the CLI against a fixture tree; the shutdown functions it arms run
+// at a bare exit here as they do under the pinned interpreter
+describe('a WordPress page that ends in a bare exit still answers with what it printed', () => {
+	const root = mkdtempSync(join(tmpdir(), 'cfw-wp-exit-'));
+	afterAll(() => rmSync(root, { recursive: true, force: true }));
+	const file = (rel: string, text: string) => {
+		mkdirSync(dirname(join(root, rel)), { recursive: true });
+		writeFileSync(join(root, rel), text);
+	};
+	file(
+		'index.php',
+		"<?php\ndefine('ABSPATH', __DIR__ . '/');\nfunction wp_create_nonce($action) { return 'n0nce'; }\n" +
+			"if (($_GET['case'] ?? '') === 'redirect') {\n" +
+			"\tcall_user_func($GLOBALS['wp_filter']['x_redirect_by'][0][0]['function'], 'canonical', 302, '/elsewhere');\n" +
+			'}\n' +
+			"if (($_GET['case'] ?? '') === 'nonce') {\n" +
+			"\tcall_user_func($GLOBALS['wp_filter']['wp_ajax_rest-nonce'][0][0]['function']);\n" +
+			'}\n' +
+			"echo 'front';\n"
+	);
+	// the footer branch has the exact text the fragment rewrites into a stop
+	file(
+		'wp-admin/admin.php',
+		"<?php\ndefine('ABSPATH', dirname(__DIR__) . '/');\n" +
+			"if (($_GET['page'] ?? '') === 'wizard') {\n" +
+			"\techo '<h1>Setup wizard</h1>';\n" +
+			'\texit;\n' +
+			"} elseif (($_GET['page'] ?? '') === 'footer') {\n" +
+			"\trequire_once ABSPATH . 'wp-admin/admin-footer.php';\n\n\texit;\n" +
+			"} elseif ( isset( $_GET['import'] ) ) {\n" +
+			"\techo 'import';\n" +
+			'}\n'
+	);
+	file('wp-admin/admin-footer.php', "<?php echo '<footer>f</footer>';\n");
+
+	const run = (path: string) => {
+		const code = wordpressRender(path, { origin: 'https://wp.example' });
+		expect(code.split("$cfwRoot = '/wordpress';").length - 1).toBe(1);
+		const script = join(root, 'fragment.php');
+		writeFileSync(
+			script,
+			code.replace("$cfwRoot = '/wordpress';", `$cfwRoot = ${phpQuoted(root)};`)
+		);
+		return runPhp(undefined, [script], {}, false).then((r) => r.stdout);
+	};
+
+	// the CLI drops header(), so the headers are not checked here
+	it('answers a plugin page that exits without a stop, with its output and status', async () => {
+		const stdout = await run('/wp-admin/admin.php?page=wizard');
+		const reply = parseJsonReply(stdout);
+		expect(reply).not.toHaveProperty('error');
+		expect(reply['phpExit']).toBe(true);
+		expect(reply['status']).toBe(200);
+		expect(reply['html']).toBe('<h1>Setup wizard</h1>');
+	});
+
+	it('leaves the footer exit a stop, with no exit flag and the page in the reply', async () => {
+		const stdout = await run('/wp-admin/admin.php?page=footer');
+		expect(stdout).not.toContain('\x1ecfw-reply\x1e');
+		const reply = parseJsonReply(stdout);
+		expect(reply['stop']).toBe('exit');
+		expect(reply).not.toHaveProperty('phpExit');
+		expect(reply['html']).toContain('<footer>f</footer>');
+	});
+
+	it('leaves the redirect stop as it was, with the status and the Location', async () => {
+		const stdout = await run('/?case=redirect');
+		expect(stdout).not.toContain('\x1ecfw-reply\x1e');
+		const reply = parseJsonReply(stdout);
+		expect(reply).toMatchObject({ stop: 'redirect', status: 302, location: '/elsewhere' });
+		expect(reply).not.toHaveProperty('phpExit');
+	});
+
+	it('leaves the rest-nonce stop as it was, with the nonce as the body', async () => {
+		const stdout = await run('/?case=nonce');
+		expect(stdout).not.toContain('\x1ecfw-reply\x1e');
+		const reply = parseJsonReply(stdout);
+		expect(reply).toMatchObject({ stop: 'exit', html: 'n0nce' });
+		expect(reply).not.toHaveProperty('phpExit');
 	});
 });
 

@@ -62,4 +62,11 @@ describe('the WordPress request fragment', () => {
 		expect(code).toContain("defined('ABSPATH')");
 		expect(code).toContain("remove_action('shutdown', 'wp_ob_end_flush_all', 1)");
 	});
+
+	it('arms the exit reply once, behind the stops, and disarms it before the normal reply', () => {
+		const code = wordpressRender('/');
+		expect(code.split('cfw_reply_arm(function').length - 1).toBe(1);
+		expect(code).toContain('function cfw_reply_arm(');
+		expect(code).toMatch(/unset\(\$GLOBALS\['__cfw_reply'\]\);\necho json_encode\(\$cfwOut,/);
+	});
 });

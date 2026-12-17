@@ -13,9 +13,9 @@ Measured properties of the runtime, listed so they are known before they are hit
   shutdown functions and fires output-buffer callbacks, and the page render prints its reply from a
   shutdown function: the status, headers and cookies PHP had set, and the body it printed. The next
   request runs on the same interpreter. A `finally` block, a destructor and a `catch` do not run on
-  exit. A page that exits is not stored in the page cache. Only the page render answers this way;
-  other internal runs that exit report "no JSON in the output". WordPress turns the exits it knows
-  into stops before they happen.
+  exit. A page that exits is not stored in the page cache. The page render and a WordPress request
+  answer this way; other internal runs that exit report "no JSON in the output". WordPress turns the
+  exits it knows into stops before they happen, and answers any other exit the same way.
 - **Shell commands run only through a router.** `exec()`, `shell_exec()`, `proc_open()` and the rest
   serve a fixed set of programs with platform equivalents (`echo`, `date`, `file`, `zip`, `unzip`,
   `gzip`, `wget`, `curl`, checksums and a few more). Pipes, redirection and any other program fail

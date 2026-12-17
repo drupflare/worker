@@ -3002,19 +3002,23 @@ describe('the memory readings kept around a failing row', () => {
 			isolate: { interpreters: 1 },
 			demand: [],
 			demandByPath: {},
+			fragment: { mode: '1' },
+			rowsByTable: { cfw_page: 4 },
 			other: 'x'
 		});
 		expect(Object.keys(stats).sort()).toEqual([
 			'alarmFirings',
 			'demand',
 			'demandByPath',
+			'fragment',
 			'freshFirst',
 			'growthRefusalLog',
 			'growthRefusals',
 			'incarnation',
 			'isolate',
 			'isolateBytes',
-			'recycles'
+			'recycles',
+			'rowsByTable'
 		]);
 	});
 });

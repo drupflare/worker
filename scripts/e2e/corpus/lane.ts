@@ -32,8 +32,7 @@
  *
  * `CORPUS_VARS` adds dev-server vars after the project's own, as `NAME:value` pairs split on commas,
  * with `+` standing for a comma inside a value: `CORPUS_VARS=DURABLEDB_FRAGMENT:1,DURABLEDB_PACK:cfw_page+cfw_plan`.
- * `CORPUS_CONFIG` names the wrangler config the dev server runs (default `wrangler.jsonc`); the paged
- * interpreter is in the bundle only under `wrangler.paged.jsonc`.
+ * `CORPUS_CONFIG` names the wrangler config the dev server runs (default `wrangler.jsonc`).
  */
 
 import { spawnSync } from 'node:child_process';
@@ -1493,7 +1492,9 @@ export function pickStats(stats: Record<string, unknown>): Record<string, unknow
 		'incarnation',
 		'isolate',
 		'demand',
-		'demandByPath'
+		'demandByPath',
+		'fragment',
+		'rowsByTable'
 	];
 	return Object.fromEntries(keys.filter((k) => k in stats).map((k) => [k, stats[k]]));
 }

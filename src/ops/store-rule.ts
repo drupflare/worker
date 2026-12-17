@@ -1,3 +1,4 @@
+import { JOOMLA_SERVING } from '../joomla/store-rule';
 import type { Cms } from '../util/cms';
 import { WORDPRESS_SERVING } from '../wordpress/store-rule';
 
@@ -50,12 +51,7 @@ export type ServingRow = {
 const SERVING_BY_CMS: Record<Cms, ServingRow> = {
 	drupal: { compiledPlans: true, needsTags: true, readable: () => true, refuse: () => undefined },
 	wordpress: WORDPRESS_SERVING,
-	joomla: {
-		compiledPlans: false,
-		needsTags: true,
-		readable: () => false,
-		refuse: () => 'joomla-store-off'
-	}
+	joomla: JOOMLA_SERVING
 };
 
 const NOTHING: ServingRow = {

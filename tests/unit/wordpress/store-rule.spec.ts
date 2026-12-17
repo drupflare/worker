@@ -62,8 +62,9 @@ describe('the serving table', () => {
 		for (const cms of ['plone', 'joomla']) {
 			const row = servingFor(cms);
 			expect(row.readable(ON), cms).toBe(false);
+			// joomla's judge passes a clean page; the store stays off through readable
 			expect(row.refuse(anonymous, ON), cms).toBe(
-				cms === 'joomla' ? 'joomla-store-off' : 'unknown-cms'
+				cms === 'joomla' ? undefined : 'unknown-cms'
 			);
 			expect(row.compiledPlans, cms).toBe(false);
 			expect(storesPath(cms, ON, '/'), cms).toBe(false);

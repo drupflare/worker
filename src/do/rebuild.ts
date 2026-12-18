@@ -15,7 +15,7 @@ import { cmsOf } from '../util/cms';
 import { errorMessage } from '../util/errors';
 import { phpRender } from '../util/php';
 import { firstRow } from '../util/sql';
-import { clearContainerDrop } from './container-drop';
+import { clearContainerDrop, containerDropPending } from './container-drop';
 import { GROWTH_REFUSED_HEADER } from './growth/cap';
 import { heavyRoutesOn } from './heavy-routes';
 import { REBUILD_LAST_KEY, REBUILD_STREAK_KEY, STEP_JOB_KEY } from './keys';
@@ -155,16 +155,38 @@ export function lastRebuild(site: SitePhpDurableObject): Payload | undefined {
 }
 
 /**
- * Whether the site has no compiled container and a rebuild job should compile it, instead of a
- * request doing it inline. After a failed rebuild this stays false, so a site that cannot page
- * keeps the behaviour it had; `/__rebuild` clears the failure.
+ * Whether the stored container is owed a rebuild job: none is stored, or a drop is recorded that no
+ * job has started for. A stored container still serves while it is owed (see `renderHeld`). After
+ * a failed rebuild this stays false, so a site that cannot page keeps the behaviour it had;
+ * `/__rebuild` clears the failure.
  */
 export function containerOwed(site: SitePhpDurableObject): boolean {
 	if (!rebuildStepped(site.env) || cmsOf(site.env) !== 'drupal') return false;
 	const last = lastRebuild(site);
 	if (last && last['state'] !== 'done') return false;
 	if (restartsExhausted(site)) return false;
-	return site.containerMissing();
+	return site.containerMissing() || containerDropPending(site);
+}
+
+/** whether the stored rebuild job compiles the container alone, so a stored container can serve beside it */
+export function rebuildCompilesOnly(job: StepJob | undefined): boolean {
+	return job !== undefined && job.plan.length === 1 && job.plan[0] === REBUILD_STEP;
+}
+
+/**
+ * Whether a render answers 503 now. A claim or a flush holds renders for its whole run. A container
+ * job holds them only while no container is stored, since a stored one serves while the job
+ * replaces it. A stored container whose recorded driver digest is another driver's is held until
+ * reconcile rewrites the digest; an unrecorded digest is not held, because a site that predates the
+ * record compiled its row on the driver it runs. Reads no PHP.
+ */
+export function renderHeld(site: SitePhpDurableObject): boolean {
+	if (!rebuildStepped(site.env) || cmsOf(site.env) !== 'drupal') return false;
+	const job = rebuildJob(site);
+	if (job !== undefined && !rebuildCompilesOnly(job)) return true;
+	if (site.containerMissing()) return job !== undefined;
+	const recorded = site.metaGet(DRIVER_DIGEST_KEY);
+	return recorded !== null && recorded !== DRIVER_DIGEST;
 }
 
 /** the rebuild jobs in a row that finished with the container still missing */
@@ -265,6 +287,24 @@ const lastHoldArm = new WeakMap<object, number>();
 const HOLD_REARM_MS = 5_000;
 
 /**
+ * Arms the alarm so a rebuild job the request started, or found owed, runs. Each arm is a storage
+ * write, so it arms when no alarm is due within a second and not again within a few seconds of this
+ * instance's last arm; an open job's alarm re-arms itself.
+ */
+export async function armRebuildAlarm(site: SitePhpDurableObject): Promise<void> {
+	const now = site.nowMs();
+	const due = site.alarmDueMs;
+	const lastArm = lastHoldArm.get(site);
+	if (
+		(due === undefined || due <= now || due > now + 1) &&
+		(lastArm === undefined || now - lastArm >= HOLD_REARM_MS)
+	) {
+		await site.setAlarmAt(now + 1, true);
+		lastHoldArm.set(site, now);
+	}
+}
+
+/**
  * The 503 a route that boots a kernel answers while a rebuild job is stored, or right after it
  * starts one because the container is owed, so the compile runs as the job and not inline. Undefined
  * when the route may boot. `owed` is the kind the caller already worked out (a claim's install).
@@ -291,18 +331,7 @@ export async function holdForRebuild(
 		);
 	if (!rebuildOpen(site) && !(owed !== undefined && startRebuild(site, owed).ok))
 		return undefined;
-	// each arm is a storage write: arm when no alarm is due at or before now + 1, and not again
-	// within a few seconds of this instance's last arm, because an open job's alarm re-arms itself
-	const now = site.nowMs();
-	const due = site.alarmDueMs;
-	const lastArm = lastHoldArm.get(site);
-	if (
-		(due === undefined || due <= now || due > now + 1) &&
-		(lastArm === undefined || now - lastArm >= HOLD_REARM_MS)
-	) {
-		await site.setAlarmAt(now + 1, true);
-		lastHoldArm.set(site, now);
-	}
+	await armRebuildAlarm(site);
 	return Response.json(
 		{ ok: false, error: 'rebuilding', how: 'the container is being compiled; retry shortly' },
 		{ status: 503, headers: { 'retry-after': '2', 'x-cfw-rebuild': 'running' } }

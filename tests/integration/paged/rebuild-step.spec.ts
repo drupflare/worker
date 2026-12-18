@@ -510,48 +510,61 @@ describe('the container rebuild as a stepped job', () => {
 });
 
 describe('requests while a rebuild is stored', () => {
+	/** a stored container job and the request that arrives during it; `row` keeps the container row */
+	async function duringStoredJob(row: boolean) {
+		return inObject(freshSite(), async (site: ServeDo) => {
+			await install(site);
+			Object.assign(vars(site), { REBUILD_STEPPED: '1', STEP_FLOOR_MS: '1' });
+			host(site).dropInterpreter();
+			site.sql.exec('DELETE FROM cfw_page');
+			const started = await site.fetch(new Request('https://do.local/__rebuild?status=1'));
+			const idle = (await started.json()) as Record<string, any>;
+			// the first poll starts the job and runs it; a held job is what a cut leaves between polls
+			host(site).metaSet(
+				'step_job',
+				JSON.stringify({
+					name: REBUILD_JOB,
+					plan: ['rebuild_container'],
+					next: 0,
+					startedAt: Date.now()
+				})
+			);
+			if (!row) site.sql.exec('DELETE FROM cache_container');
+			const during = await site.fetch(new Request('https://do.local/__serve?path=/&edge=0'));
+			const duringText = await during.text();
+			const done = await drive(site, 'container');
+			const after = await site.fetch(new Request('https://do.local/__serve?path=/&edge=0'));
+			return {
+				idle,
+				during: {
+					status: during.status,
+					retryAfter: during.headers.get('retry-after'),
+					rebuild: during.headers.get('x-cfw-rebuild'),
+					text: duringText
+				},
+				done: done.map((d) => d.status),
+				after: { status: after.status, text: (await after.text()).slice(0, 400) }
+			};
+		});
+	}
+
 	it(
-		'answers 503 with Retry-After during the job and renders after it',
+		'renders during a stored job while a container row is stored, and after it',
 		async () => {
-			const out = await inObject(freshSite(), async (site: ServeDo) => {
-				await install(site);
-				Object.assign(vars(site), { REBUILD_STEPPED: '1', STEP_FLOOR_MS: '1' });
-				host(site).dropInterpreter();
-				site.sql.exec('DELETE FROM cfw_page');
-				const started = await site.fetch(
-					new Request('https://do.local/__rebuild?status=1')
-				);
-				const idle = (await started.json()) as Record<string, any>;
-				// the first poll starts the job and runs it; a held job is what a cut leaves between polls
-				host(site).metaSet(
-					'step_job',
-					JSON.stringify({
-						name: REBUILD_JOB,
-						plan: ['rebuild_container'],
-						next: 0,
-						startedAt: Date.now()
-					})
-				);
-				const during = await site.fetch(
-					new Request('https://do.local/__serve?path=/&edge=0')
-				);
-				const duringText = await during.text();
-				const done = await drive(site, 'container');
-				const after = await site.fetch(
-					new Request('https://do.local/__serve?path=/&edge=0')
-				);
-				return {
-					idle,
-					during: {
-						status: during.status,
-						retryAfter: during.headers.get('retry-after'),
-						rebuild: during.headers.get('x-cfw-rebuild'),
-						text: duringText
-					},
-					done: done.map((d) => d.status),
-					after: { status: after.status, text: (await after.text()).slice(0, 400) }
-				};
-			});
+			const out = await duringStoredJob(true);
+			expect(out.idle.job).toBeNull();
+			expect(out.during.status, out.during.text).toBe(200);
+			expect(out.during.text).not.toContain('rebuilding');
+			expect(out.done).toEqual([200]);
+			expect(out.after.status, out.after.text).toBe(200);
+		},
+		TIMEOUT
+	);
+
+	it(
+		'answers 503 with Retry-After during the job when no container row is stored',
+		async () => {
+			const out = await duringStoredJob(false);
 			expect(out.idle.job).toBeNull();
 			expect(out.during.status).toBe(503);
 			expect(Number(out.during.retryAfter)).toBeGreaterThanOrEqual(1);
@@ -866,7 +879,9 @@ describe("the first run's module install as a stepped job", () => {
 		async () => {
 			const stub = freshSite();
 			const held = await heldClaim(stub, {});
-			expect(held.phased).toEqual({ status: 503, rebuild: 'running' });
+			// the pack bakes a container for the stock module set, so the preparatory phase reads no
+			// container and answers before the hold; the claim itself is what the job holds
+			expect(held.phased).toEqual({ status: 200, rebuild: null });
 			expect(held.status).toBe(503);
 			expect(Number(held.retryAfter)).toBeGreaterThanOrEqual(1);
 			expect(held.rebuild).toBe('running');

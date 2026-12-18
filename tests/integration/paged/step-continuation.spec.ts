@@ -10,7 +10,9 @@ import {
 	continuationOpen,
 	readStepJob
 } from '../../../src/do/stepper';
+import { DRIVER_DIGEST_KEY } from '../../../src/ops/reconcile';
 import { differing, digestTables } from '../../helpers/db-digest';
+import { claimSite, loginJar } from '../../helpers/drupal-forms';
 import { freshSite, inObject, markProvisioned, type ServeDo } from '../../helpers/serve-do';
 
 const REQUEST_TIMEOUT = 600_000;
@@ -936,7 +938,7 @@ describe('visitors while a step is cut', () => {
 				await site.ensurePhp();
 				const first = await advanceStepJob(
 					asSite(site),
-					'op',
+					'cfw_rebuild',
 					async () => ['a'],
 					() => LOOP()
 				);
@@ -971,6 +973,106 @@ describe('visitors while a step is cut', () => {
 			expect(out.queued).toEqual([{ path: '/queued', attempts: 0 }]);
 			expect(out.booted).toBe(false);
 			expect(out.open).toBe(false);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+describe('a container rebuild that a drop owes', () => {
+	const rebuild = (site: ServeDo) =>
+		site.fetch(new Request('https://do.local/__rebuild', { method: 'POST' }));
+	const visit = (site: ServeDo) => {
+		site.sql.exec("DELETE FROM cfw_page WHERE path = '/'");
+		return site.fetch(new Request('https://do.local/__serve?path=/&edge=0'));
+	};
+	const containers = (site: ServeDo) =>
+		site.sql.exec('SELECT cid FROM cache_container').toArray() as { cid: string }[];
+	/** turns stepping on for one run; the call it returns puts back what was set, since the env object is shared */
+	const steppingOn = (site: ServeDo) => {
+		const target = env_(site);
+		const prior = target['REBUILD_STEPPED'];
+		target['REBUILD_STEPPED'] = '1';
+		return () => {
+			if (prior === undefined) delete target['REBUILD_STEPPED'];
+			else target['REBUILD_STEPPED'] = prior;
+		};
+	};
+
+	it(
+		'renders the stored container while the dropped one is rebuilt, and replaces the row without a gap',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+				markProvisioned(site);
+				await site.ensurePhp();
+				const restore = steppingOn(site);
+				setEnv(site, { CONTINUATION_POLLS: '3000000' });
+				const baseline = await visit(site);
+				const baselineBody = await baseline.text();
+				const before = containers(site);
+				(site as unknown as { dropCompiledContainer(): void }).dropCompiledContainer();
+				const during = await visit(site);
+				const duringBody = await during.text();
+				const slices: { rows: number; cid: boolean; render: number; same: boolean }[] = [];
+				let rebuilt = await rebuild(site);
+				for (let i = 0; i < 12 && rebuilt.status === 202; i++) {
+					const rows = containers(site);
+					const render = await visit(site);
+					slices.push({
+						rows: rows.length,
+						cid: rows[0]?.cid === before[0]?.cid,
+						render: render.status,
+						same: (await render.text()) === baselineBody
+					});
+					rebuilt = await rebuild(site);
+				}
+				restore();
+				return {
+					baseline: { status: baseline.status, body: baselineBody, rows: before.length },
+					during: { status: during.status, same: duringBody === baselineBody },
+					slices,
+					final: {
+						status: rebuilt.status,
+						body: (await rebuilt.json()) as Record<string, any>
+					},
+					after: containers(site),
+					cidBefore: before[0]?.cid
+				};
+			});
+			expect(out.baseline.status).toBe(200);
+			expect(out.baseline.rows).toBe(1);
+			expect(out.during).toEqual({ status: 200, same: true });
+			expect(
+				out.slices.every((s) => s.render === 200 && s.same && s.rows === 1 && s.cid)
+			).toBe(true);
+			expect(out.final.status).toBe(200);
+			expect(out.final.body['done']).toBe(true);
+			expect(out.after.map((r) => r.cid)).toEqual([out.cidBefore]);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'holds a render while the stored container was compiled for another driver',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+				markProvisioned(site);
+				await site.ensurePhp();
+				const restore = steppingOn(site);
+				const baseline = await visit(site);
+				site.metaSet(DRIVER_DIGEST_KEY, 'an-older-driver');
+				const held = await visit(site);
+				restore();
+				return {
+					baseline: baseline.status,
+					held: { status: held.status, header: held.headers.get('x-cfw-rebuild') },
+					rows: containers(site).length
+				};
+			});
+			expect(out.baseline).toBe(200);
+			expect(out.held).toEqual({ status: 503, header: 'running' });
+			expect(out.rows).toBe(1);
 		},
 		REQUEST_TIMEOUT
 	);
@@ -1024,6 +1126,143 @@ describe('a module enable that is cut', () => {
 			expect(Object.keys(last).sort()).toEqual(Object.keys(single.r.body).sort());
 			expect(differing(cut.digest, single.digest)).toEqual([]);
 			expect(cut.after).toBe(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'renders the previous container and module set between the steps of a cut enable',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+				markProvisioned(site);
+				await site.ensurePhp();
+				setEnv(site, { CONTINUATION_POLLS: '3000000' });
+				const visit = () =>
+					site.fetch(new Request('https://do.local/__serve?path=/&edge=0'));
+				const row = () => site.sql.exec('SELECT cid, data FROM cache_container').toArray();
+				const baseline = await visit();
+				const baselineBody = await baseline.text();
+				const rowBefore = row();
+				site.sql.exec("DELETE FROM cfw_page WHERE path = '/'");
+				const first = await enable(site);
+				site.sql.exec("DELETE FROM cfw_page WHERE path = '/'");
+				const during = await visit();
+				const duringBody = await during.text();
+				const rowDuring = row();
+				let last = first;
+				for (let i = 0; i < 12 && last.status === 202; i++) {
+					last = await enable(site);
+				}
+				return {
+					baseline: {
+						status: baseline.status,
+						body: baselineBody,
+						rows: rowBefore.length
+					},
+					first: first.status,
+					during: { status: during.status, body: duringBody },
+					rowUnchanged: JSON.stringify(rowDuring) === JSON.stringify(rowBefore),
+					last: last.status,
+					enabled: (
+						site.sql
+							.exec("SELECT data FROM config WHERE name = 'core.extension'")
+							.toArray()[0] as { data: string } | undefined
+					)?.data.includes('s:5:"token"')
+				};
+			});
+			expect(out.baseline.status).toBe(200);
+			expect(out.baseline.rows).toBeGreaterThan(0);
+			expect(out.first).toBe(202);
+			expect(out.during.status).toBe(200);
+			expect(out.during.body).toBe(out.baseline.body);
+			expect(out.rowUnchanged).toBe(true);
+			expect(out.last).toBe(200);
+			expect(out.enabled).toBe(true);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'renders an anonymous and an admin page between every cut slice, with the row unchanged until the rewrite',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await claimSite(site, 'proof-pass-1');
+				await site.ensurePhp();
+				setEnv(site, { CONTINUATION_POLLS: '3000000' });
+				const jar = await loginJar(site, 'admin', 'proof-pass-1', 'https://do.local');
+				const get = (path: string, cookie?: string) =>
+					site.fetch(
+						new Request(`https://do.local/__serve?path=${path}&edge=0`, {
+							headers: cookie === undefined ? {} : { cookie }
+						})
+					);
+				const pages = async () => {
+					site.sql.exec('DELETE FROM cfw_page');
+					const a = await get('/');
+					const aBody = await a.text();
+					const d = await get('/admin/reports/status', jar);
+					const dBody = await d.text();
+					// live values (cron age, counters, BigPipe tokens) differ between renders, so the
+					// admin page is compared by status and by its structure, not byte for byte
+					return {
+						anon: { status: a.status, body: aBody },
+						admin: {
+							status: d.status,
+							structure: dBody.includes('system-status-report-counters')
+						}
+					};
+				};
+				const row = () =>
+					JSON.stringify(
+						site.sql.exec('SELECT cid, data FROM cache_container').toArray()
+					);
+				const rowDesc = () =>
+					site.sql
+						.exec('SELECT cid, length(data) AS bytes FROM cache_container')
+						.toArray();
+				const baseline = await pages();
+				const rowAtStart = row();
+				const answers: {
+					status: number;
+					rowSame: boolean;
+					desc: unknown;
+					pages?: {
+						anon: { status: number; body: string };
+						admin: { status: number; structure: boolean };
+					};
+				}[] = [];
+				let r = await enable(site);
+				for (let i = 0; i < 12; i++) {
+					const rowSame = row() === rowAtStart;
+					answers.push({
+						status: r.status,
+						rowSame,
+						desc: rowDesc(),
+						pages: r.status === 202 ? await pages() : undefined
+					});
+					if (r.status !== 202) break;
+					r = await enable(site);
+				}
+				return { baseline, answers, enabled: r.body['ok'] === true };
+			});
+			const cut = out.answers.slice(0, -1);
+			expect(cut.length).toBeGreaterThanOrEqual(3);
+			for (const a of cut) {
+				expect(a.status).toBe(202);
+				// the admin baseline is the cold first render, which can 500 on a timed-out advisory fetch;
+				// each slice must render it, and the anonymous page must not move
+				expect(a.pages?.anon).toEqual(out.baseline.anon);
+				expect(a.pages?.admin).toEqual({ status: 200, structure: true });
+			}
+			// the row is rewritten in place (same cid, new bytes) once, at the step after the first cut
+			expect(out.answers.map((a) => a.rowSame)).toEqual([
+				true,
+				...Array(out.answers.length - 1).fill(false)
+			]);
+			expect(new Set(out.answers.slice(1).map((a) => JSON.stringify(a.desc))).size).toBe(1);
+			expect(out.answers.at(-1)!.status).toBe(200);
+			expect(out.enabled).toBe(true);
 		},
 		REQUEST_TIMEOUT
 	);

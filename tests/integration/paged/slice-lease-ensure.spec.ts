@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { runContinued, type ContinuedStep } from '../../../src/do/continuation';
 import {
 	acquireLease,
+	awaitLeaseFree,
 	bindLease,
 	busyIfSliceRunning,
 	LEASE_MAX_MS,
@@ -145,6 +146,26 @@ describe('only the lease holder drops the interpreter', () => {
 			obj.php = undefined;
 			expect(obj.php).toBeUndefined();
 		});
+	});
+});
+
+describe('a route waits for a held slice up to its bound', () => {
+	it('returns at once when no lease is held', async () => {
+		expect(await awaitLeaseFree({}, 1_000)).toBe(true);
+	});
+
+	it('returns true once the lease is released inside the bound', async () => {
+		const host: LeaseHost = {};
+		acquireLease(host);
+		setTimeout(() => releaseLease(host, host.sliceLease!), 20);
+		expect(await awaitLeaseFree(host, 1_000)).toBe(true);
+	});
+
+	it('returns false when the lease is still held at the bound', async () => {
+		const host: LeaseHost = {};
+		acquireLease(host);
+		expect(await awaitLeaseFree(host, 30)).toBe(false);
+		expect(host.sliceLease).toBeDefined();
 	});
 });
 

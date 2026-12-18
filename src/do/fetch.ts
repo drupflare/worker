@@ -23,7 +23,8 @@ import { adoptRetained } from './retention';
 import { isGatedRoute } from './route-gates';
 import { auditOwnerCall } from './routes/audit';
 import { route as routeImpl, withKvGrant } from './serve';
-import { busyIfSliceRunning } from './slice-lease';
+import { sliceWallMs } from './slice-budget';
+import { awaitLeaseFree, busyResponse } from './slice-lease';
 import { busyGates } from './stats';
 
 /** serves one request: routes it, hands refusals to the primary, classifies platform limits */
@@ -33,11 +34,11 @@ export async function fetchRequest(
 ): Promise<Response> {
 	if (site.retired) return jsonError('this site was retired', 410);
 	// before any bookkeeping below, so a refusal leaves the in-flight count and arming untouched
+	// a slice holds the lease for at most its wall budget, so a gated route waits that long for it
 	if (isGatedRoute(new URL(request.url).pathname)) {
-		const busy = busyIfSliceRunning(site);
-		if (busy) {
+		if (!(await awaitLeaseFree(site, sliceWallMs(site.env)))) {
 			busyGates.lease += 1;
-			return busy;
+			return busyResponse();
 		}
 	}
 	adoptRetained(site);

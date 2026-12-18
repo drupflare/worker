@@ -35,11 +35,20 @@ import { runFreshFirst } from '../fresh/first-run';
 import { incarnation, isolateResidency, retainInterpreterEnabled } from '../isolate';
 import { alarmDelayMs, alarmShape, fillSettleMs, shellAssemblyEnabled } from '../levers';
 import { CFW_HEADER_VERSION, FILL_QUEUE_MAX, SERVE_REQUESTS_FLUSH } from '../limits';
-import { containerOwed, rebuildOpen, startRebuild } from '../rebuild';
+import {
+	armRebuildAlarm,
+	containerOwed,
+	REBUILD_JOB,
+	rebuildCompilesOnly,
+	rebuildJob,
+	renderHeld,
+	startRebuild
+} from '../rebuild';
 import { renderJobCut, RenderPending, renderPendingResponse } from '../render-job';
 import { handsBackSession } from '../replica/role';
-import { leaseHeld } from '../slice-lease';
-import { continuationOpen } from '../stepper';
+import { sliceWallMs } from '../slice-budget';
+import { awaitLeaseFree, busyResponse, leaseHeld } from '../slice-lease';
+import { continuationOpen, cutJobName } from '../stepper';
 import type { PageRow } from '../types';
 
 /** the values of `x-cfw-phase` a WordPress request may carry, sent by the owner token only */
@@ -67,6 +76,8 @@ export async function serve(
 	site.ensureServeTables();
 	const path = url.searchParams.get('path') ?? '/';
 	const t0 = Date.now();
+	// a slice holds the interpreter for at most its wall budget; a visitor waits for it, then renders
+	if (!(await awaitLeaseFree(site, sliceWallMs(site.env)))) return busyResponse();
 
 	// a lane refuses until it is `SERVING`, so the router needs no readiness cache
 	if (site.isPoolLane() && site.replicaStage() !== 'SERVING') {
@@ -132,9 +143,16 @@ export async function serve(
 			}
 		});
 	}
-	// a module install cut across invocations has committed part of what it writes: a render now
-	// would compile a container around half a module, and the owner's polls are other routes
-	if (continuationOpen(site) && !renderJobCut(site)) {
+	// a claim or a flush cut across invocations holds the site: the claim and a first install are not
+	// renderable until they finish. A cut container rebuild and a cut module enable are not held: a
+	// render reads the stored container, which the job replaces in one step (`renderHeld` answers
+	// when none is stored)
+	if (
+		continuationOpen(site) &&
+		!renderJobCut(site) &&
+		cutJobName(site) === REBUILD_JOB &&
+		!rebuildCompilesOnly(rebuildJob(site))
+	) {
 		return warmingResponse({
 			stage: 'installing',
 			retryAfterSeconds: 2,
@@ -186,8 +204,12 @@ export async function serve(
 		});
 	}
 
-	// a render needs the container, and compiling it inline is what a rebuild job exists to avoid
-	if (rebuildOpen(site) || (containerOwed(site) && startRebuild(site, 'container').ok)) {
+	// a render needs the container, and compiling it inline is what a rebuild job exists to avoid. A
+	// missing container starts its job here; a stored one serves while a drop's job replaces it
+	if (
+		renderHeld(site) ||
+		(containerOwed(site) && site.containerMissing() && startRebuild(site, 'container').ok)
+	) {
 		await site.setAlarmAt(site.nowMs() + 1, true);
 		return warmingResponse({
 			stage: 'rebuilding',
@@ -196,6 +218,7 @@ export async function serve(
 			headers: { 'x-cfw-rebuild': 'running' }
 		});
 	}
+	if (containerOwed(site)) await armRebuildAlarm(site);
 
 	// queued before the inline attempt as the safety net; never for a session (the chain would
 	// publish an admin's 403) or a path observed unstorable (each queue entry costs a boot);

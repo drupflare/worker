@@ -34,15 +34,17 @@ import { loadedWeightsOf, plannerOn } from './growth/weights';
 import { laneTimingSummary } from './helpers';
 import { isolateAboveBytes, shimGlobals, spareMemoryBytes } from './isolate';
 import { keelStats } from './keel-stats';
-import { DEMAND_WINDOWS_KEY, MAIL_FAILURES_KEY } from './keys';
+import { DEMAND_WINDOWS_KEY, MAIL_FAILURES_KEY, STEP_JOB_KEY } from './keys';
 import { lazyMountBytes } from './lazy-mount';
 import { alarmShape } from './levers';
 import { LANE_TIMING_RING, RECENT_ERROR_STACK_CHARS, RECENT_ERRORS_MAX } from './limits';
+import { pagedBootOf, pagedImageStateOf } from './paged-image-boot';
 import { lastRebuild, rebuildJob, rebuildStreak } from './rebuild';
 import { updbActive } from './reconcile';
 import { renderJobStats } from './render-job';
 import { laneOf, roleName } from './replica/role';
 import { rowsByTableStats } from './row-attribution';
+import type { StepJob } from './stepper';
 import type { ErrorNote, Payload } from './types';
 
 /** owner routes refused per isolate: `lease` by a held slice, `admission` by the isolate's slot */
@@ -51,6 +53,31 @@ export const busyGates = { lease: 0, admission: 0 };
 function admissionView() {
 	const stats = admissionStats();
 	return { ...stats, heldBy: stats.heldBy === undefined ? null : ownerHash(stats.heldBy) };
+}
+
+/** the step slot's job as the serve path reads it; `null` when the slot is empty */
+export function stepSlotView(raw: string | null): Payload | null {
+	if (raw === null) return null;
+	try {
+		const job = JSON.parse(raw) as StepJob;
+		return {
+			name: job.name,
+			next: job.next,
+			steps: job.plan.length,
+			startedAt: job.startedAt,
+			failure: job.failure?.reason ?? null,
+			cont: job.cont
+				? {
+						slices: job.cont.slices,
+						polls: job.cont.polls,
+						idle: job.cont.idle ?? 0,
+						escalated: job.cont.escalated === true
+					}
+				: null
+		};
+	} catch {
+		return { unreadable: true };
+	}
 }
 
 /**
@@ -106,6 +133,17 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		bootImage: site.bootImage ?? null,
 		// every cold boot of this incarnation by outcome: restored, plain by reason, refused by reason
 		bootImageTally: site.bootImageTally ?? null,
+		// the paged image: the last import check, and what the last paged boot's restore cost
+		pagedImage: pagedImageStateOf(site)
+			? {
+					ready: pagedImageStateOf(site)!.ready,
+					reason: pagedImageStateOf(site)!.reason,
+					rows: pagedImageStateOf(site)!.rows ?? 0,
+					pages: pagedImageStateOf(site)!.pages ?? 0,
+					importMs: pagedImageStateOf(site)!.importMs ?? 0
+				}
+			: null,
+		pagedBoot: pagedBootOf(site) ?? null,
 		lastOpsJob: site.lastOpsJob ?? null,
 		rangeErrors: site.rangeErrors,
 		recentErrors: site.recentErrors,
@@ -155,6 +193,9 @@ export function serveStatsSync(site: SitePhpDurableObject): Payload {
 		serveRetry: site.serveRetry ?? null,
 		// the stored rebuild job and how the last one ended; null while there is none
 		rebuild: { job: rebuildJob(site) ?? null, last: lastRebuild(site) ?? null },
+		// whatever holds the step slot, whatever its name: the serve path holds every non-render
+		// request while a cut job is in it, and `rebuild.job` reads only the container rebuild
+		stepSlot: stepSlotView(site.metaGet(STEP_JOB_KEY)),
 		// the Keel parts' own counters; each field stays at its start value while its part is off
 		keel: {
 			...keelStats,

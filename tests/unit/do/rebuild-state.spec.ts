@@ -1,27 +1,47 @@
 import { describe, expect, it } from 'vitest';
 import { STEP_JOB_KEY } from '../../../src/do/keys';
-import { holdForRebuild, REBUILD_JOB, REBUILD_STEP } from '../../../src/do/rebuild';
+import {
+	CLAIM_STEP,
+	holdForRebuild,
+	REBUILD_JOB,
+	REBUILD_STEP,
+	renderHeld
+} from '../../../src/do/rebuild';
+import { RENDER_JOB_NAME } from '../../../src/do/render-job';
 import { isGatedRoute } from '../../../src/do/route-gates';
 import { ROUTES } from '../../../src/do/routes/index';
 import { rebuildState } from '../../../src/do/routes/rebuild-state';
+import { DRIVER_DIGEST } from '../../../src/ops/driver-digest';
+import { DRIVER_DIGEST_KEY } from '../../../src/ops/reconcile';
 import { routeTable } from '../../../src/site';
 import type { SitePhpDurableObject } from '../../../src/site-do';
 
 const job = { name: REBUILD_JOB, plan: [REBUILD_STEP], next: 0, startedAt: 1 };
 
 /**
- * A site whose only working read is `cfw_meta`. Every other member records its use and throws, so a
- * poll that reaches the park probe, a table scan or the full stats fails in the spec.
+ * A site whose only working reads are `cfw_meta` and the container row count. Every other member
+ * records its use and throws, so a poll that reaches the park probe, a table scan or the full stats
+ * fails in the spec. `stored` says whether a compiled container row exists.
  */
-function siteWith(meta: Record<string, string>, touched: string[]): SitePhpDurableObject {
+function siteWith(
+	meta: Record<string, string>,
+	touched: string[],
+	env: Record<string, string> = { REBUILD_STEPPED: '1' },
+	stored = false
+): SitePhpDurableObject {
 	const refuse = (what: string) => () => {
 		touched.push(what);
 		throw new Error(`${what} is not part of the rebuild poll`);
 	};
 	return {
+		env,
 		metaGet: (key: string) => {
 			touched.push(`metaGet:${key}`);
 			return meta[key] ?? null;
+		},
+		containerMissing: () => {
+			touched.push('containerMissing');
+			return !stored;
 		},
 		parkState: refuse('parkState'),
 		runJson: refuse('runJson'),
@@ -31,18 +51,91 @@ function siteWith(meta: Record<string, string>, touched: string[]): SitePhpDurab
 }
 
 describe('the rebuild poll route', () => {
-	it('answers the stored job and reads nothing but its cfw_meta row', async () => {
+	it('answers the stored job from its cfw_meta row, and holds while no container is stored', async () => {
 		const touched: string[] = [];
 		const res = await rebuildState(siteWith({ [STEP_JOB_KEY]: JSON.stringify(job) }, touched));
-		expect(await res.json()).toEqual({ rebuild: { job } });
-		expect(touched).toEqual([`metaGet:${STEP_JOB_KEY}`]);
+		expect(await res.json()).toEqual({
+			rebuild: { job },
+			stepSlot: {
+				name: REBUILD_JOB,
+				next: 0,
+				steps: 1,
+				startedAt: 1,
+				failure: null,
+				cont: null
+			},
+			held: true
+		});
+		expect(touched).toEqual([
+			`metaGet:${STEP_JOB_KEY}`,
+			`metaGet:${STEP_JOB_KEY}`,
+			`metaGet:${STEP_JOB_KEY}`,
+			'containerMissing'
+		]);
 	});
 
 	it('answers a null job when no rebuild is stored', async () => {
 		const touched: string[] = [];
 		const res = await rebuildState(siteWith({}, touched));
-		expect(await res.json()).toEqual({ rebuild: { job: null } });
-		expect(touched).toEqual([`metaGet:${STEP_JOB_KEY}`]);
+		expect(await res.json()).toEqual({ rebuild: { job: null }, stepSlot: null, held: false });
+		expect(touched).toEqual([
+			`metaGet:${STEP_JOB_KEY}`,
+			`metaGet:${STEP_JOB_KEY}`,
+			`metaGet:${STEP_JOB_KEY}`,
+			'containerMissing'
+		]);
+	});
+
+	it('does not hold for a cut module enable: a render reads the stored container, as the serve path lets it', async () => {
+		const enable = { name: 'cfw_enable_module', plan: ['lagoon_logs'], next: 0, startedAt: 1 };
+		const cut = { ...enable, cont: { slices: 2, polls: 9, idle: 0, escalated: false } };
+		const touched: string[] = [];
+		const body = await (
+			await rebuildState(siteWith({ [STEP_JOB_KEY]: JSON.stringify(cut) }, touched))
+		).json();
+		expect(body).toMatchObject({ rebuild: { job: null }, held: false });
+		expect(body).toMatchObject({ stepSlot: { name: 'cfw_enable_module' } });
+	});
+
+	it('serves while a container job replaces a stored container', () => {
+		const site = siteWith({ [STEP_JOB_KEY]: JSON.stringify(job) }, [], undefined, true);
+		expect(renderHeld(site)).toBe(false);
+	});
+
+	it('holds a claim while a container is stored, since the claim installs the modules', () => {
+		const claim = { name: REBUILD_JOB, plan: [CLAIM_STEP], next: 0, startedAt: 1 };
+		const site = siteWith({ [STEP_JOB_KEY]: JSON.stringify(claim) }, [], undefined, true);
+		expect(renderHeld(site)).toBe(true);
+	});
+
+	it('holds a stored container compiled for another driver', () => {
+		const site = siteWith({ [DRIVER_DIGEST_KEY]: 'an-older-driver' }, [], undefined, true);
+		expect(renderHeld(site)).toBe(true);
+	});
+
+	it('serves a stored container whose recorded digest is this driver, or that has none recorded', () => {
+		const current = siteWith({ [DRIVER_DIGEST_KEY]: DRIVER_DIGEST }, [], undefined, true);
+		const unrecorded = siteWith({}, [], undefined, true);
+		expect(renderHeld(current)).toBe(false);
+		expect(renderHeld(unrecorded)).toBe(false);
+	});
+
+	it('does not hold for a render job, which the serve path lets through', async () => {
+		const render = { name: RENDER_JOB_NAME, plan: ['render'], next: 0, startedAt: 1, cont: {} };
+		const body = await (
+			await rebuildState(
+				siteWith({ [STEP_JOB_KEY]: JSON.stringify(render) }, [], { REBUILD_STEPPED: '1' })
+			)
+		).json();
+		expect(body).toMatchObject({ held: false });
+	});
+
+	it('does not hold for an uncut job that is not a rebuild, which a serve does not see', async () => {
+		const enable = { name: 'cfw_enable_module', plan: ['lagoon_logs'], next: 0, startedAt: 1 };
+		const body = await (
+			await rebuildState(siteWith({ [STEP_JOB_KEY]: JSON.stringify(enable) }, []))
+		).json();
+		expect(body).toMatchObject({ held: false });
 	});
 
 	it('is the object route the front forwards to, and it answers under a lease', () => {

@@ -404,9 +404,10 @@ describe('owner routes and alarms wait for a held lease', () => {
 		vi.restoreAllMocks();
 	});
 
-	it('answers a route that may run PHP busy under a lease, and runs nothing', async () => {
+	it('answers a route that may run PHP busy once the slice bound passes, and runs nothing', async () => {
 		await inObject(freshSite(), async (site: ServeDo) => {
 			setUp(site);
+			vars(site).KEEL_SLICE_WALL_MS = '40';
 			const lease = acquireLease(site as never)!;
 			const sentinel = {};
 			host(site).php = sentinel;
@@ -420,6 +421,48 @@ describe('owner routes and alarms wait for a held lease', () => {
 			} finally {
 				releaseLease(site as never, lease);
 				host(site).php = undefined;
+			}
+		});
+	});
+
+	it('queues a route that may run PHP behind a slice, then serves it when the slice ends', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			setUp(site);
+			const lease = acquireLease(site as never)!;
+			const runJson = vi
+				.spyOn(phpish(site), 'runJson')
+				.mockResolvedValue({ v: '8.5', e: [] } as never);
+			setTimeout(() => releaseLease(site as never, lease), 30);
+			const res = await site.fetch(new Request('https://do.local/__php'));
+			expect(res.status).toBe(200);
+			expect(res.headers.get('x-cfw-busy')).toBeNull();
+			expect(runJson).toHaveBeenCalledTimes(1);
+		});
+	});
+
+	it('queues a visitor render behind a slice that ends inside the bound', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			setUp(site);
+			const lease = acquireLease(site as never)!;
+			setTimeout(() => releaseLease(site as never, lease), 30);
+			const t0 = Date.now();
+			const res = await site.fetch(new Request('https://do.local/__serve?path=/&edge=0'));
+			expect(Date.now() - t0).toBeGreaterThanOrEqual(25);
+			expect(res.headers.get('x-cfw-busy')).toBeNull();
+		});
+	});
+
+	it('answers a visitor render busy once a held slice passes its bound', async () => {
+		await inObject(freshSite(), async (site: ServeDo) => {
+			setUp(site);
+			vars(site).KEEL_SLICE_WALL_MS = '40';
+			const lease = acquireLease(site as never)!;
+			try {
+				const res = await site.fetch(new Request('https://do.local/__serve?path=/&edge=0'));
+				expect(res.status).toBe(503);
+				expect(res.headers.get('x-cfw-busy')).toBe('slice');
+			} finally {
+				releaseLease(site as never, lease);
 			}
 		});
 	});

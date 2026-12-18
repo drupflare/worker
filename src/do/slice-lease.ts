@@ -55,11 +55,28 @@ export function deferDrop(host: LeaseHost, caller: string): boolean {
 
 /** the 503 a route answers while a stepped slice holds the interpreter; undefined when none does */
 export function busyIfSliceRunning(host: LeaseHost): Response | undefined {
-	if (!leaseHeld(host)) return undefined;
+	return leaseHeld(host) ? busyResponse() : undefined;
+}
+
+/** the 503 for a route that waited out the slice bound on a held lease */
+export function busyResponse(): Response {
 	return Response.json(
 		{ ok: false, error: 'busy', how: 'a stepped job slice holds the interpreter; retry' },
 		{ status: 503, headers: { 'retry-after': '5', 'x-cfw-busy': 'slice' } }
 	);
+}
+
+/** polls between checks of a held lease */
+const LEASE_POLL_MS = 20;
+
+/** waits up to `maxMs` for a live lease to end; false when it is still held at the bound */
+export async function awaitLeaseFree(host: LeaseHost, maxMs: number): Promise<boolean> {
+	const until = Date.now() + maxMs;
+	while (leaseHeld(host)) {
+		if (Date.now() >= until) return false;
+		await new Promise<void>((resolve) => setTimeout(resolve, LEASE_POLL_MS));
+	}
+	return true;
 }
 
 /** takes the lease, or answers undefined when another invocation holds a live one */

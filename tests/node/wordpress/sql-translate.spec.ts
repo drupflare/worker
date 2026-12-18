@@ -891,6 +891,13 @@ const CASES: Record<string, () => void> = {
 		expect(refusedBy('SELECT ROUND(1.5, 1 + 1)')).toBe('function-form');
 		expect(refusedBy('SELECT ROUND()')).toBe('function-form');
 	},
+	'fn-soundex': () => {
+		const r = rig();
+		expect(r.rows("SELECT SOUNDEX('abc'), SOUNDEX(NULL)")).toEqual([[null, null]]);
+		expect(r.rows("SELECT 'x' = SOUNDEX('abc')")).toEqual([[null]]);
+		expect(refusedBy('SELECT SOUNDEX()')).toBe('function-form');
+		expect(refusedBy("SELECT SOUNDEX('a', 'b')")).toBe('function-form');
+	},
 	'fn-window': () => {
 		const r = rig();
 		r.ok(

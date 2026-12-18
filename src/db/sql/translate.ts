@@ -989,6 +989,13 @@ class Rewriter {
 				out.push('round(', ...trimmed(arg(0)), `, ${digits})`);
 				return close + 1;
 			}
+			case 'SOUNDEX': {
+				if (args.length !== 1) throw new Refusal('function-form', 'SOUNDEX arguments');
+				this.note('fn-soundex');
+				// no phonetic code in SQLite; the argument stays so bound parameters keep their order
+				out.push('NULLIF(NULL, (', ...trimmed(arg(0)), '))');
+				return close + 1;
+			}
 			case 'CHAR_LENGTH':
 			case 'CHARACTER_LENGTH': {
 				if (args.length !== 1) throw new Refusal('function-form', `${name} arguments`);

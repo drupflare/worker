@@ -542,6 +542,14 @@ row(
 	'SQLite answers a real where MySQL answers a DECIMAL for an exact argument, and rounds an approximate tie away from zero where MySQL rounds it to even; SQLite also ignores a negative d, which is why one is refused'
 );
 row(
+	'fn-soundex',
+	'semantics-changed',
+	'SOUNDEX(x) with one argument',
+	"SELECT a FROM t WHERE b = SOUNDEX('abc')",
+	"SELECT a FROM t WHERE b = NULLIF(NULL, ('abc')); a call with any other argument count is refused (function-form)",
+	'SQLite has no phonetic code and none is written, so a phonetic lookup matches nothing where MySQL matches similar terms. The answer is NULL, not a code, so a stored value cannot be wrong; a column that is NOT NULL refuses the insert instead'
+);
+row(
 	'fn-window',
 	'supported',
 	'ROW_NUMBER(), RANK() and DENSE_RANK() with an OVER clause',

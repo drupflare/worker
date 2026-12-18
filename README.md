@@ -225,8 +225,8 @@ labels each one; [Energy](docs/impact/energy/index.md), [Economics](docs/impact/
 | [Testing](docs/getting-started/testing.md)                                 | the test lanes and how to add a test                          |
 
 [`TECHNICAL_REPORT.md`](TECHNICAL_REPORT.md) is the engineering record: every measurement, the
-instrument behind it, and why each conclusion changed. It states the rule the project runs on: an
-absolute CPU figure comes only from `cpuTime` on a deployed worker, because in-PHP `microtime()` is
+instrument behind it, and the measurement that replaced each superseded conclusion. It states the
+rule the project runs on: an absolute CPU figure comes only from `cpuTime` on a deployed worker, because in-PHP `microtime()` is
 frozen between I/O on the edge, so a duration taken by subtracting two of its readings is 0. The
 report was written by Claude (Anthropic) while doing the work. Where a number is a local ratio and
 not an edge absolute, it says so.

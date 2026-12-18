@@ -74,3 +74,4 @@ Topic files moved out of the project CLAUDE.md. Each section is verbatim. This t
 | `/big_pipe/no-js` answering 400 is core, and the transport is what to guard                      | platform-facts.md      |
 | The boundary sweep walks SERVICES now, not only class statics                                    | platform-facts.md      |
 | PHP's clock holds still inside one run, and two of core's time bounds depend on it               | platform-facts.md      |
+| Design records: the reasoning behind source comments cut in the v1.0.3 comment pass, by file     | design-records.md      |

@@ -666,7 +666,7 @@
 					<p class="crumbs"><a href="index.html">Architecture</a></p>
 <h1 id="joomla">Joomla</h1>
 <p><code>CMS=joomla</code> runs Joomla 6.2.0 in a Durable Object. It is off by default. Every figure below is one local run unless it says otherwise.</p>
-<nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#database-driver">Database Driver</a></li><li><a href="#traffic">Traffic</a></li><li><a href="#left-refused">Left Refused</a></li><li><a href="#api">API</a></li><li><a href="#pack">Pack</a></li><li><a href="#durable-object">Durable Object</a></li><li><a href="#exit-and-the-owner">Exit And The Owner</a></li><li><a href="#page-cache">Page Cache</a></li><li><a href="#extensions-and-codebases">Extensions And Codebases</a></li><li><a href="#not-built">Not Built</a></li></ol></nav><h2 id="database-driver">Database Driver</h2>
+<nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#database-driver">Database Driver</a></li><li><a href="#traffic">Traffic</a></li><li><a href="#left-refused">Left Refused</a></li><li><a href="#api">API</a></li><li><a href="#pack">Pack</a></li><li><a href="#durable-object">Durable Object</a></li><li><a href="#exit-and-the-owner">Exit And The Owner</a></li><li><a href="#page-cache">Page Cache</a></li><li><a href="#uploads">Uploads</a></li><li><a href="#extensions-and-codebases">Extensions And Codebases</a></li><li><a href="#not-built">Not Built</a></li></ol></nav><h2 id="database-driver">Database Driver</h2>
 <p>Joomla&#39;s <code>mysqli</code> class is replaced, with no change to Joomla&#39;s files, by <code>Joomla\Database\Cfw\CfwDriver</code> from the <code>drupflare</code> sibling. <code>autoload.php</code> adds a PSR-4 root and a class map entry to Composer&#39;s own loader, because Composer registers its loader with prepend and a second prepended loader lost to it. The driver talks to the same bridge and translator as WordPress. The statement classes are in <code>docs/architecture/wordpress.md</code>.</p>
 <h2 id="traffic">Traffic</h2>
 <p><code>scripts/joomla/traffic.ts</code> drives <code>/administrator/</code> over <code>php -S</code> (log in, save two categories, save and edit an article, reorder, rebuild, trash, save workflow stage positions) and records each statement. The recording is <code>tests/fixtures/joomla/admin-traffic.json.gz</code>: 2,300 statements, replayed through the translator with each outcome pinned in <code>tests/node/joomla.spec.ts</code>.</p>
@@ -706,7 +706,8 @@
 </tr>
 </tbody></table></div>
 <h2 id="left-refused">Left Refused</h2>
-<p>Smart Search indexes on every save. It sends <code>SOUNDEX()</code>, which SQLite does not have, and <code>SHOW VARIABLES LIKE &#39;max_heap_table_size&#39;</code>, which Joomla catches. A listener exception makes <code>save()</code> return false after the row is written: the article exists with no workflow association and the list cannot show it. The bake disables <code>plg_content_finder</code> (<code>scripts/joomla/bake/unsupported.ts</code>). Smart Search does not index on save.</p>
+<p>The bake disables the Smart Search content plugin, <code>plg_content_finder</code> (<code>scripts/joomla/bake/unsupported.ts</code>). The shipped database carries it with <code>enabled</code> 0 (<code>assets/joomla/sql/0008.json</code>), so a save does not run Smart Search. The stock row&#39;s failed article edit has no known cause; see <code>entity crud</code> in <code>docs/compatibility.json</code>.</p>
+<p>Smart Search still sends <code>SOUNDEX()</code> from its indexer (<code>administrator/components/com_finder/src/Indexer/Indexer.php:531</code>) and from the front-end similar-term lookup (<code>Query.php:1321</code>). SQLite has no phonetic code, so the translator answers <code>SOUNDEX(x)</code> with NULL. The lookup then finds no similar terms. The indexer&#39;s insert fails with <code>Column &#39;soundex&#39; cannot be null</code> (errno 1048), because the column is <code>NOT NULL</code> in <code>install.mysql.sql</code>. No phonetic code is written. <code>SHOW VARIABLES LIKE &#39;max_heap_table_size&#39;</code> stays refused.</p>
 <p>The 13 refused statements in the core update scripts are 7 <code>JSON_*</code> statements, 5 <code>ALTER TABLE ... ADD COLUMN</code> and 1 <code>LIKE</code> over 50 bytes. <code>JSON_SEARCH</code> and <code>JSON_ARRAY_APPEND</code> have no SQLite form. <code>ADD COLUMN</code> needs a rewrite of the stored MySQL definition and cannot honor <code>AFTER</code>. A deployed site does not run these scripts, so they stay refused.</p>
 <h2 id="api">API</h2>
 <p><code>/api/index.php/v1/*</code> answered 404 because <code>php -S</code> reports the <code>cli-server</code> interface, and <code>Uri::base()</code> treats any interface containing <code>cli</code> as a command line: the base path becomes the whole request path. Setting <code>live_site</code> fixes it. With a bearer token, <code>v1/banners</code>, <code>v1/content/articles</code> and <code>v1/config/application</code> answer 200 with JSON; without one, 401. The generated <code>configuration.php</code> sets <code>live_site</code> to the site origin.</p>
@@ -721,7 +722,7 @@
 </thead>
 <tbody><tr>
 <td><code>assets/joomla/driver.json</code></td>
-<td>12 files, 114,001 bytes</td>
+<td>20 files, 186,060 source bytes</td>
 </tr>
 <tr>
 <td><code>assets/joomla/pf/</code></td>
@@ -736,7 +737,10 @@
 <h2 id="durable-object">Durable Object</h2>
 <p><code>src/joomla/boot.ts</code> mounts the tree, mounts the driver under <code>cfw/</code>, and writes <code>configuration.php</code>. <code>src/site/php/joomla/request.php</code> runs one request per interpreter. In <code>tests/integration/joomla/boot.spec.ts</code> (workers project, local, n=1), <code>/</code> answers 200 with 7,538 bytes and the session cookie, <code>/administrator/</code> answers 200 with 11,387 bytes, and the API without a token answers 401. Render time was 782 and 781 ms with the boot included. Live responses carry <code>private, no-store</code>. The Joomla serving row refuses to store any page.</p>
 <p>The alarm runs Joomla&#39;s Scheduler (<code>src/joomla/cron.ts</code>). Joomla 6 runs its tasks through the <code>RunSchedulerWebcron</code> system plugin, so the object requests <code>index.php?option=com_ajax&amp;plugin=RunSchedulerWebcron&amp;group=system&amp;format=json&amp;hash=...</code> through the same request path as a page. The drive runs only after a claim, at most once per <code>CRON_INTERVAL_MS</code> (15 minutes by default), and never while a gate phase holds the object. The claim turns on the webcron switch in the <code>com_scheduler</code> row of <code>#__extensions</code> and writes a fresh 32-character key into its params. The drive reads that key from the row on each firing, so the database holds the only copy and the key stays out of the trace. Scheduler task registration for extensions and mail from cron are outside this drive. The request has not been run against a deployed site.</p>
-<p>Joomla&#39;s mail is off. <code>configuration.php</code> sets <code>mailonline</code> to false, so <code>Mail::Send()</code> throws <code>MailDisabledException</code> before any transport runs. Joomla has no transport in this worker for <code>smtp</code> or <code>mail()</code>, so <code>mailer</code> stays <code>mail</code> and nothing is sent. <code>tests/node/joomla.spec.ts</code> pins the values.</p>
+<p>Joomla&#39;s mail goes through PHPMailer&#39;s <code>mail()</code>. <code>configuration.php</code> sets <code>mailonline</code> to true and <code>mailer</code> to <code>mail</code>. <code>src/site/php/joomla/mail.php</code> (written to <code>cfw/mail.php</code> at boot) declares <code>PHPMailer\PHPMailer\mail()</code> in its own namespace, so PHPMailer&#39;s unqualified call resolves to it. The shim hands each message to the host&#39;s <code>cfwMail</code> capability, the same queue Drupal and WordPress use, so the domain check, the outbox and the drain apply unchanged. Text and HTML parts go through; an attachment, a multipart type other than <code>multipart/alternative</code>, or a part that does not decode is refused by name and logged on channel <code>mail</code>.</p>
+<p><code>mailfrom</code> takes the host&#39;s fallback sender (<code>resolveMailTransport</code> then <code>senderFor</code>, the value Drupal and WordPress fall back to). An empty <code>mailfrom</code> does not stop Joomla before PHPMailer runs: <code>MailerFactory</code> and <code>MailTemplate</code> both skip <code>setFrom</code> unless the address is valid. <code>Mail::Send()</code> checks <code>function_exists(&#39;mail&#39;)</code> before PHPMailer runs, so <code>mail.php</code> also declares a global <code>mail()</code> where the build has none; a build with its own keeps it. The shipping build&#39;s own <code>mail</code> is not verified, so a deployed run must show a message reach <code>cfwMail</code> before this is called working.</p>
+<p>Verified in node: the shim&#39;s own cases, and a PHPMailer <code>send()</code> through the real <code>PHPMailer.php</code> from <code>joomla-src</code>, which reaches <code>cfwMail</code> with the <code>to</code>, <code>from</code>, <code>subject</code> and <code>html</code> the message carried (<code>tests/node/joomla.spec.ts</code>, &quot;the Joomla mail shim&quot;). Not run in the shipping interpreter, and no message has left a deployed site.</p>
+<p>Outbound HTTP goes through Joomla&#39;s curl transport. <code>HttpFactory</code> tries curl first and <code>curl_version()</code> always answers, so a request does not fall through to the stream or socket transport. Each <code>curl_*</code> call reaches <code>CurlShim</code>, which parks the request through <code>ParkFetchHandler</code>. A refused park falls back to <code>CachedFetchHandler</code>, which reads through the host&#39;s <code>cfwFetch</code>. The pack carries those classes (<code>JOOMLA_CURL_CLASSES</code> in <code>scripts/gen/driver-assets.ts</code>, and stream-http under <code>cfw/stream-http</code>), and <code>request.php</code> registers their namespaces. Two gaps. <code>CURLOPT_PROXYUSERPWD</code> is not mapped; Joomla sets it only with a proxy on, and <code>configuration.php</code> leaves the proxy off. And Joomla&#39;s vendor has no <code>guzzlehttp/guzzle</code>, so the fallback&#39;s connect-failure branch throws a class-not-found error where the host&#39;s reason should be. That is loud rather than silent. The fix belongs in the sibling&#39;s <code>CachedFetchHandler</code> and is not made here. Verified in node: &quot;the Joomla curl transport&quot; in <code>tests/node/joomla.spec.ts</code> drives <code>HttpFactory::getHttp()-&gt;get()</code> through the shim into a stubbed park. Not run in the shipping interpreter.</p>
 <p>Joomla writes its language cache and its media-version cache even with <code>caching</code> set to 0. Both use <code>JPATH_CACHE</code>, which <code>src/site/php/joomla/request.php</code> sets to <code>/tmp/joomla-cache</code> before Joomla&#39;s <code>defines.php</code> runs, and <code>src/joomla/boot.ts</code> creates that directory. The interpreter serves one request, so these files do not outlive it; this is inferred from that rule and not measured.</p>
 <p>A Joomla site has no boot image. <code>planBootImage</code> in <code>src/do/boot/image.ts</code> plans a plain boot and gives the reason. An image needs a context that keys the Joomla driver and tree, and a rekey that resets <code>configuration.php</code>. Neither exists.</p>
 <p>An unclaimed Joomla site shows the setup page until <code>/__firstrun</code> runs (<code>src/ops/setup-page.ts</code>), as Drupal and WordPress do. The baked administrator has an unusable password, so nothing else gets anyone in.</p>
@@ -757,11 +761,56 @@
 </ul>
 <p>This tree has no Joomla tag source. <code>needsTags</code> therefore refuses every page that arrives untagged (<code>src/do/fill.ts</code>). Nothing in the serve route calls <code>bumpGeneration()</code> (<code>src/do/invalidate.ts</code>), so a Joomla write does not purge what the store holds. Both gaps must close before <code>readable</code> changes: a tag source or a wholesale purge on write, and a guest response that is cookie-free and cacheable.</p>
 <p>The rules are tested in <code>tests/node/joomla.spec.ts</code> under &quot;the Joomla page store&quot;.</p>
+<h2 id="uploads">Uploads</h2>
+<p>Each Joomla request runs in a fresh interpreter, so a write to the request&#39;s disk is gone when the request ends. <code>src/site/php/joomla/uploads.php</code> (<code>CfwJoomlaFiles</code>, written to <code>cfw/uploads.php</code> at boot) copies the parts of the media roots a request names to the file store and the parts it changed back out.</p>
+<p>Persisted roots are <code>images/</code> and <code>files/</code>. Anything else Joomla writes (<code>tmp_path</code>, <code>log_path</code>, <code>JPATH_CACHE</code>) stays on the request&#39;s disk and is lost, which is intended: the cache is off and logs are not kept. A new folder with no files does not survive a request, because the store has no folder rows; this is a known gap.</p>
+<p>Each uri is <code>public://&lt;path under the Joomla root&gt;</code>, so <code>images/a.jpg</code> is <code>public://images/a.jpg</code>. The front worker serves <code>/images/</code> from <code>public://images/</code> (<code>src/site/files.ts</code>). It serves no <code>/files/</code> route, so a file under <code>files/</code> is stored but not served to visitors yet.</p>
+<p>Cost rules:</p>
+<ul>
+<li><strong>Restore only what the request names.</strong> Joomla&#39;s media manager names its target in the <code>path</code> field as <code>local-images:/&lt;path&gt;</code> or <code>local-files:/&lt;path&gt;</code>. A named file is restored alone. A named folder restores its immediate files and creates its immediate subfolders empty. A request that names no persisted path makes no store call. A path with <code>..</code>, an empty segment or another adapter is ignored.</li>
+<li><strong>Write only what changed.</strong> The request keeps an md5 of each restored or stored file. At the end it walks the two roots on the request&#39;s disk, which holds only restored and new files, and writes a file whose md5 differs or is new. It deletes a restored file that is gone. A request with no change makes no write.</li>
+<li><strong>Count through the normal write path.</strong> Writes go through <code>cfwFileWrite</code> and deletes through <code>cfwFileDelete</code>, so the rows they cost land on the daily meter like any other write. Restores are reads through <code>cfwFileRead</code> and <code>cfwFileStat</code>.</li>
+<li><strong>Never walk the whole tree.</strong> The store is read by name and by a folder listing with a limit, never by a full list of <code>cfw_file</code>.</li>
+</ul>
+<p>Bounds and named refusals (constants on <code>CfwJoomlaFiles</code>):</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>bound</th>
+<th>value</th>
+<th>when it trips</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>file size</td>
+<td>10,485,760 bytes</td>
+<td>a changed file over the cap; the multipart parser already refuses an upload over the same figure</td>
+</tr>
+<tr>
+<td>restored files per request</td>
+<td>200</td>
+<td>a folder with more entries is not restored at all</td>
+</tr>
+<tr>
+<td>restored bytes per request</td>
+<td>16,777,216</td>
+<td>a file that would pass the cap is not restored</td>
+</tr>
+<tr>
+<td>changed files per request</td>
+<td>50</td>
+<td>writes and deletes past the cap stop, and the rest are named</td>
+</tr>
+</tbody></table></div>
+<p>The file cap matches the upload cap the multipart parser already applies, and the other three are judgment calls, not measured. A refusal turns the reply into a 500 whose body names each file and the reason. An upload the store cannot keep is answered 503 before Joomla sees it, with the reason that the file store is not installed.</p>
+<p>A file offloaded to R2 cannot be read from PHP, so the restore is refused by name and a restore is queued for the next request.</p>
+<p>Verified in node: the restore decision, the bounds and the refusals, the write and delete diff, and a round trip through a fake store in which one request&#39;s write is read back by the next (<code>tests/node/joomla.spec.ts</code>, &quot;the Joomla upload sync&quot;). Not verified: a real upload through the media manager on a deployed site, and the rows and bytes it costs.</p>
 <h2 id="extensions-and-codebases">Extensions And Codebases</h2>
 <p><code>config/joomla-extensions.yml</code> lists 38 extensions: 24 components, 13 plugins and one template, in four tiers (14 light, 14 medium, 2 heavy, 8 negative-control). Helix Ultimate is not listed because GitHub gives no licence and its JED page was not read. Three entries are Joomla 3 only and are kept for the 3.10 lane. Each negative-control entry carries <code>controlEvidence: inferred</code>: the trait it is listed for comes from a listing or README, and no code was read. Most <code>why</code> lines are expectations of what an extension does, not observations. No extension has been installed or driven. Every digest is <code>unknown</code>, so every version is marked <code>digest unpinned</code> in <code>scripts/generated/joomla-extensions.ts</code>. Nothing in <code>src/</code> reads that module; <code>tests/node/module/config-generated.spec.ts</code> checks it against the config. <code>config/joomla-corpus.yml</code> lists 13 codebases, all <code>assessment: pending</code> in the config. The local lane has run the stock row on 2026-12-17 (6 of 10 capabilities; see <a href="compatibility.html">compatibility.md</a>). Its stock row is Joomla 6.2.0 at commit <code>d7b2268f9184b67866156afb5446717e0612d169</code>, the commit that tag 6.2.0 points to.</p>
 <h2 id="not-built">Not Built</h2>
 <ul>
-<li>A file upload through Joomla&#39;s own screens (the media manager, the extension installer): the multipart body, the temp file and the <code>move_uploaded_file()</code> hook are in place and tested for form fields, and no upload has been driven to its destination.</li>
+<li>An upload through Joomla&#39;s media manager on a deployed site. The persistence path is built and tested in node (see Uploads); no upload has been driven and read back on a deployed worker.</li>
+<li>Outbound HTTP on a deployed site. The curl path is built and node-tested (see the outbound paragraph under Durable Object); no Joomla request has been parked and answered on a deployed worker. See the <code>outbound http</code> row in <code>docs/compatibility.json</code>.</li>
 <li>A fresh container per authenticated request, the memory census on a deployed artifact and the registry pins.</li>
 <li>A request that throws mid-transaction: its open transaction and locks are released when the request ends, which is tested in <code>tests/integration/shims/mysql-bridge.spec.ts</code>. A Joomla request has not been driven through a throw from the object.</li>
 </ul>

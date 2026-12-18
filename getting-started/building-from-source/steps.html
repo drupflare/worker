@@ -893,6 +893,9 @@ a presence check would skip the repack and ship a pack missing every template th
 materialised when PHP opens it instead of inflating 11,447 files at boot. It then scrubs the pack:
 <code>core.pf.bin</code> carries <code>settings.php</code> with a real <code>hash_salt</code>, Workers assets are served publicly, and
 a packed-but-unscrubbed pack is the state <code>release/payload.ts</code> refuses to publish.</p>
+<p><code>pin</code> runs after <code>pack</code> on every build and rewrites <code>src/ops/generated/core-pack.ts</code> with the length and
+sha256 of whatever pack is on disk. It is not part of <code>pack</code> because a pack restored from the CI cache
+skips that step, and a pin left at the committed value would then refuse the restored tree at deploy.</p>
 <p><code>static</code> copies the browser-fetchable half of the tree (<code>css</code>, <code>js</code>, fonts and images under
 <code>core/</code>) into <code>assets/core/</code>, where the Workers Assets layer serves it at the <code>/core/**</code> URLs
 Drupal already emits. Every pack skips those extensions because PHP never opens them, and nothing

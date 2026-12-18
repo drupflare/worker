@@ -895,7 +895,7 @@
 <td>Publish-to-fresh meets its bound locally</td>
 <td>local 3.7 to 5.6 s (median 4.5, n=10)</td>
 <td>local and paid, 2026-11-22 and 2026-11-23</td>
-<td>deployed is 13.9 to 21.1 s against an 8 s bound, so the deployed bound is not met</td>
+<td>deployed 13.9, 15.3 and 21.1 s on 2026-11-23, median 12.1 s and max 17.4 s on 2026-11-30 (the later soak), against an 8 s project bound that is not met</td>
 <td><a href="#wordpress-measurements">WordPress Measurements</a></td>
 </tr>
 <tr>
@@ -2196,7 +2196,7 @@
 <h3 id="the-elastic-interpreter-tier-2">The Elastic Interpreter (Tier 2)</h3>
 <p>Tier 2 replays a refused page request on an interpreter whose memory is paged, so a request that needs more than the cap completes at a higher CPU cost. The objective stays open: a route that needs more linear memory than the platform allows must finish. The mechanism was closed for a structural reason. The memory limit and the wall limit are one budget on this platform, and the translation spends the second to buy the first. The translated build adds 30.4 MB of module and costs 2.2 to 4.4 times the CPU. One invocation ends at about 30 s of wall time whatever <code>limits.cpu_ms</code> says. No byte of one isolate can be shared with another, so paging to SQLite is the only elasticity there is.</p>
 <p>The translated-interpreter seam is absent from <code>src/</code>. <code>ELASTIC_EXECUTOR</code>, <code>x-cfw-escalated</code> and <code>x-cfw-tier</code> have no references there. The build and probe live in <code>experiments/elastic-tier/</code>. <code>notes/elastic-interpreter.md</code> holds the deployed runs, the five structural reasons, and what would reopen the mechanism.</p>
-<p>Open: the Tier 2 closure and the code disagree. <code>src/do/elastic.ts</code> still exists, and four live modules import it (<code>src/do/fill.ts</code>, <code>src/do/heavy-routes.ts</code>, <code>src/do/continuation.ts</code>, <code>src/do/render-job.ts</code>). Keel&#39;s defaults set <code>ELASTIC_TRIGGER=refusal</code>, <code>ELASTIC_STORE=packed:6</code> and <code>ELASTIC_FRAMES=800</code> (<code>KEEL_DEFAULTS</code> in <code>src/do/keel-switch.ts</code>). With those defaults, a refused step reruns on the paged interpreter through <code>rerunPagedAfterRefusal</code> (<code>src/do/elastic.ts</code>). Whether the closure still holds is not settled by this section.</p>
+<p>Open: the Tier 2 closure and the code disagree. <code>src/do/elastic.ts</code> still exists, and four live modules import it (<code>src/do/fill.ts</code>, <code>src/do/heavy-routes.ts</code>, <code>src/do/continuation.ts</code>, <code>src/do/render-job.ts</code>). Keel&#39;s defaults set <code>ELASTIC_TRIGGER=refusal</code>, <code>ELASTIC_STORE=packed:6</code> and <code>ELASTIC_FRAMES=800</code> (<code>KEEL_DEFAULTS</code> in <code>src/do/keel-switch.ts</code>). With those defaults, a refused step reruns on the paged interpreter through <code>rerunPagedAfterRefusal</code> (<code>src/do/elastic.ts</code>). The translated seam stays closed. The paged tier that replays a refusal runs by default, so &quot;Tier 2 closed&quot; must not be read as &quot;no elastic code runs&quot; (<code>KEEL_DEFAULTS</code>, <code>src/do/keel-switch.ts</code>).</p>
 <p>What handles the over-cap case today: the governor, the slice rollback, the stepped enable, the repeat on a fresh interpreter, and the abort that starts one.</p>
 <p><strong>The mechanism, built and measured once.</strong> A Binaryen pass rewrites an existing wasm so that each non-exempt load and store goes through a 64 KiB page table, with a host pager that owns the table. The pass ran over the shipped <code>php8.5.tuned.wasm</code> (14,216,041 bytes), so no PHP rebuild is needed. It lives in folio&#39;s research scripts, which the published package does not carry. The module has 1,245,222 memory accesses (842,508 loads and 402,714 stores). Of these, 62.1% are exempt (stack and constant low addresses), and 472,522 are checked.</p>
 <div class="table"><table>
@@ -2650,7 +2650,7 @@
 </tr>
 <tr>
 <td>PHP 8.5, <code>long64</code> variant</td>
-<td><strong>2,671,745</strong> bytes as a zstd frame; 12,234,575 raw</td>
+<td><strong>2,671,745</strong> bytes as a zstd frame; 12,234,575 raw (2026-08-30, line 819; <code>interp.lock.json</code> holds 14,046,743 raw and 2,894,570 packed for the current pin)</td>
 <td><code>interp.lock.json</code></td>
 <td>Not stated</td>
 <td>Not stated</td>
@@ -3978,7 +3978,7 @@
 </tr>
 </tbody></table></div>
 <p><strong>The producer always writes the cold shape.</strong> <code>snapshotStep()</code> fires on an alarm that arrives with no resident interpreter, boots <code>BOOT_KERNEL</code> and images. It does not need the site to have been configured or served, so a fresh site captures the cold shape. The gate also requires <code>HEAP_IMAGE=1</code> (default <code>0</code>), no deployment env, and a pack generation (<code>src/do/boot/heap-image.ts</code>). A deployed probe on 2026-09-09 read 37,158,912 restored bytes. That is the 36,175,872-byte cold row, not the 9,699,328-byte one. <code>linearMemoryBytes</code> read 113,770,496 before the cold pass.</p>
-<p><strong>Restoring the cold shape costs more than booting.</strong> The 2026-09-09 arms measured 1,912 ms against 1,264 ms unimaged (n=5 and n=4, ranges not overlapping) on the 36 MB cold shape, so the restore costs about 648 ms more. That is why <code>HEAP_IMAGE</code> is off by default.</p>
+<p><strong>Restoring the cold shape costs more than booting.</strong> The 2026-09-09 arms measured 1,912 ms against 1,264 ms unimaged (n=5 and n=4, ranges not overlapping) on the 36 MB cold shape, so the restore costs about 648 ms more. That is why <code>HEAP_IMAGE</code> is off by default. The extra time was the JavaScript inflate (810 ms of <code>cpuTime</code> for fflate against 199.5 ms native at 37 MB, n=10 per path, 2026-12-17), and the codec inflates natively now. A deployed run on 2026-12-18 read the cold image at 2,810 ms against 4,523 ms plain (n=6 each, object <code>fetch</code> plus <code>alarm</code>, 1,713 ms below plain against a plain spread of 1,708 ms) with 14.6 percent more rows per cold round, and the shared boot image at 1,201 ms with no extra rows. The cold heap image stays off until its <code>/node</code> bodies are diffed against plain&#39;s, which that run did not keep. See <a href="configuration/runtime.html">the runtime configuration</a>.</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -5032,7 +5032,7 @@
 <p>These rows are the render path. They are not the median authenticated response. The table filters to <code>RENDER</code>, which removes the compiled-plan tier. That tier answers an authenticated page in the front worker with no object hop, measured at 0 ms median and 0 ms max, n=57, deployed. A visitor&#39;s median authenticated response on a site whose plan has compiled is therefore a plan hit, and 208 ms is the p50 of the requests that missed it. Quote the figures as &quot;the authenticated render path,&quot; not &quot;an authenticated page.&quot; The plan-hit share is unmeasured until a deployed site reports one through <code>coldOfTraffic</code> (see Cold Boot Share). A plan-tier share of 429 of 600 authenticated samples has no instrument in this repository behind it.</p>
 <p>The measured figures are faster than the 467 ms service time used for sizing, which was derived across instruments and is pessimistic. Per-lane throughput runs from 2.9 req/s on a heavy admin page to 6.2 req/s on a light authenticated one, against the 2.14 the sizing table used. Pool sizes derived from 2.14 are therefore upper bounds. Latency and throughput both move; the sizing rule does not.</p>
 <p>These figures assume a quiet object. A serveable object is not necessarily quiet. A fill batch can hold a Durable Object for 5,000 ms on free. Requests queued behind it wait that long. The name <code>fillBatchWallMs</code> is not in <code>src/</code>, and the 5,000 ms default belongs to <code>ALARM_DELAY_MS</code> (<code>src/do/levers.ts</code>), which may not be the same quantity. On the same site, data and build, <code>/admin/content</code> sequential n=12 read p50 2,742 ms while the alarm chain drained and p50 214 ms after it stopped. A fresh site read 305 ms on the same path in the same minute, which rules out accumulated state. The two databases differ by 10 sessions and 26 cache rows.</p>
-<p>An arm read through a draining object measures the object&#39;s housekeeping and reports it as service time. The first curve run was taken that way: 1.38 req/s at N=1 against 3.91 and 4.17 per site at N=2 and N=4. A single object cannot be three times slower per site than the same object running beside three others, so the baseline was contaminated and the superlinear &quot;12.08x of 4.00x&quot; came from it. <code>perf-curve.mjs</code> settles each object to zero queued pages and a stationary alarm count before each arm, and reports any alarm firings that happen during an arm.</p>
+<p>An arm read through a draining object measures the object&#39;s housekeeping and reports it as service time. The first curve run was taken that way: 1.38 req/s at N=1 against 3.91 and 4.17 per site at N=2 and N=4. A single object cannot be three times slower per site than the same object running beside three others, so the baseline was contaminated and the superlinear &quot;12.08x of 4.00x&quot; came from it. <code>perf-curve.mjs (no longer in the tree)</code> settles each object to zero queued pages and a stationary alarm count before each arm, and reports any alarm firings that happen during an arm.</p>
 <p>A cold authenticated render throws Worker exception 1101 on this plan. It reproduced twice immediately after login, then returned 200 on every request once the object was warm. Eighty warm renders across four paths had zero failures. The anonymous path never reproduced it: it answered 403, then <code>HIT</code>, throughout. The failure is specific to the cold authenticated render, which pays 1,398 ms of boot before it renders anything. That is an argument for warming on by default. The exception text was not captured, so &quot;exceeds a limit&quot; is inference until a tail records it.</p>
 <h4 id="replica-safe-share-of-authenticated-traffic">Replica-Safe Share of Authenticated Traffic</h4>
 <p>Ten authenticated admin paths were measured with every effect class instrumented: SQL, sequences, session, security state, files, mail, outbound HTTP, queues and alarms. A request that writes no row and sends one mail is not replica-safe, and a row count alone calls it clean.</p>
@@ -6107,7 +6107,7 @@
 <td>last-run column, latest 2026-12-17</td>
 </tr>
 <tr>
-<td>Joomla: 13 codebases, 0 verified, 1 partial, 0 unsupported, 12 pending</td>
+<td>Joomla: 13 codebases, 0 verified, 1 partial, 0 unsupported codebases, 12 pending (the partial one is the stock row, 6 of 10 applicable capabilities passing, with 3 capabilities unsupported)</td>
 <td>same rollup</td>
 <td>local lane</td>
 <td>one run per codebase</td>
@@ -6304,7 +6304,7 @@
 </tr>
 </tbody></table></div>
 <h4 id="schedule-and-rotation">Schedule and Rotation</h4>
-<p><code>.github/workflows/certify.yml</code> runs daily at 03:23 UTC (<code>23 3 * * *</code>) and on manual dispatch. It leaves the pack suites workflow alone. Each day <code>scripts/e2e/rotation.ts</code> picks the fixtures to run from the pool, within a row budget of <code>rowsPerDay</code> (100000 in <code>config/corpus-certify.yml</code>) times one minus <code>reserve</code> (0.3), and within a rotation window of <code>CERTIFY_WINDOW_DAYS</code> (7 in the workflow). A fixture Certified at its upstream HEAD is left out. Demoted fixtures run first, then fixtures not yet certified, then Certified fixtures with a newer commit, newest push first. Within the first two tiers, a fixture that failed its last run once goes first so it is retried the next day, then one never run, then the one run longest ago. A fixture that failed twice in a row is a defect and not a blip, so it goes back to rotating by its last run and cannot hold a slot every day.</p>
+<p><code>.github/workflows/certify.yml</code> runs daily at 03:23 UTC (<code>23 3 * * *</code>) and on manual dispatch. It leaves the pack suites workflow alone. Each day <code>scripts/e2e/rotation.ts</code> picks the fixtures to run from the pool, within a row budget of <code>rowsPerDay</code> (100000 in <code>config/corpus-certify.yml</code>) times one minus <code>reserve</code> (0.3), and within a rotation window of <code>CERTIFY_WINDOW_DAYS</code> (7 in the workflow). A fixture Certified at its upstream HEAD is left out. Demoted fixtures run first, then fixtures not yet certified, then Certified fixtures with a newer commit. Within a tier, a fixture that failed its last run once goes first so it is retried the next day, then one never run, then the one run longest ago, then the newest push. Ordering the third tier by push alone let the two most often pushed upstreams take both daily slots and left the others uncertified for weeks. A run is priced at the median rows of its fixture&#39;s runs in the last 14 days when there are two or more, and at the model otherwise; a fixture in <code>paidFixtures</code> does not count against the free row budget. A fixture that failed twice in a row is a defect and not a blip, so it goes back to rotating by its last run and cannot hold a slot every day.</p>
 <p>The pool is six fixtures: farmOS, Thunder, GovCMS, LocalGov Microsites, Simple OAuth 21 and Lagoon Cache Backend. They are the fixtures that earned Certified in a local pass on 2026-11-24, and a fixture joins the pool once a local pass certifies it. The first status and history were published from that pass on 2026-11-24. The status and history are published at <code>cdn.drupflare.com/certified/</code>. The job reads <code>history.json</code> from there, writes <code>history.json</code> and <code>status.json</code> to the <code>certified/</code> prefix of the <code>drupflare-cdn</code> R2 bucket, and folds its own records into the history.</p>
 <h4 id="free-plan-first-then-paid">Free Plan First, Then Paid</h4>
 <p>Each fixture runs on the free account first. When that run fails on a limit the paid plan raises (a subrequest limit, a CPU limit, or the daily row quota that turns a site read-only), the run exits 4 after writing its record, marked with the limit it hit in <code>limited</code>. The same job then runs the fixture on the paid account with the CPU ceiling at 300,000 ms (<code>--cpu-ms=300000</code> in <code>.github/workflows/certify.yml</code>). A free pass skips paid. A memory kill does not trigger the fallback, because the isolate has the same memory on both plans. A fixture listed under <code>paidFixtures</code> goes straight to paid. That list is empty in <code>config/corpus-certify.yml</code>. Both records reach the history, so the status reports Certified on paid when the free runs keep hitting a limit and the paid runs pass three in a row, and free before paid when free passes. <code>--paid=false</code> (the <code>CERTIFY_PAID</code> variable or the dispatch input) turns the fallback off. The default is on.</p>
@@ -6448,11 +6448,11 @@
 </tr>
 <tr>
 <td>WordPress publish until fresh</td>
-<td>local 3.7 to 5.6 s (median 4.5, n=10); deployed 13.9 to 21.1 s against an 8 s bound, so deployed is not met</td>
+<td>local 3.7 to 5.6 s (median 4.5, n=10); deployed 13.9 to 21.1 s on 2026-11-23 and median 12.1 s on 2026-11-30 against an 8 s project bound, so deployed is not met</td>
 <td>Local and paid</td>
 <td>Local and paid</td>
-<td>Local n=10; deployed not stated</td>
-<td>2026-11-22 and 2026-11-23</td>
+<td>Local n=10; deployed n=3 (2026-11-23), n=18 (2026-11-30)</td>
+<td>2026-11-22 to 2026-11-30</td>
 </tr>
 <tr>
 <td>WordPress regeneration ceiling, free</td>
@@ -6742,7 +6742,7 @@
 </tr>
 <tr>
 <td>Spec stubs the layer the defect lives in</td>
-<td><code>ops-drive.spec.ts</code> stubs PHP, so the config import step never imported an entity on a real kernel. The first deployed run died on <code>Undefined constant ...SAVED_UPDATED</code>, and the second died on a call to a function in a <code>.module</code> file nothing had loaded.</td>
+<td><code>ops-drive.spec.ts</code> (since removed) stubs PHP, so the config import step never imported an entity on a real kernel. The first deployed run died on <code>Undefined constant ...SAVED_UPDATED</code>, and the second died on a call to a function in a <code>.module</code> file nothing had loaded.</td>
 <td>The stubbed layer hid the missing legacy includes and the missing module load.</td>
 <td><code>ops-config-import.spec.ts</code> imports all 87 labelled entities of a migrated site on the real interpreter. Each missing call fails with <code>phase: failed</code>.</td>
 <td>A kernel op that reports the module enabled runs first, so a fatal inside an op does not read as an op that never ran.</td>
@@ -6809,7 +6809,7 @@
 </li>
 <li><p><strong>An ascending arm order is a warming ramp.</strong> Running 1, 2, 4 in sequence puts later arms on objects that have served more, so a per-site figure that rises with N is partly drift. It read 5.16 then 6.57 req/s per site at N=1 and N=2, where offered load per site is identical by construction. Run the arms in both orders and compare.</p>
 </li>
-<li><p><strong>Serveable is not quiet, and quiet is not idle.</strong> A Durable Object is single-threaded and a fill batch holds it for up to <code>fillBatchWallMs</code>, so an arm read through a draining alarm chain reports housekeeping as service time: 2,742 ms against 214 ms on the same site in the same minute. The settle must watch the fill queue. An idle object re-arms forever by design, so <code>alarmFirings</code> never goes stationary and a settle keyed on it waits out its deadline and reports the object busy.</p>
+<li><p><strong>Serveable is not quiet, and quiet is not idle.</strong> A Durable Object is single-threaded and a fill batch holds it for the whole batch (<code>fillBatchSize</code> pages; there is no separate wall-time lever), so an arm read through a draining alarm chain reports housekeeping as service time: 2,742 ms against 214 ms on the same site in the same minute. The settle must watch the fill queue. An idle object re-arms forever by design, so <code>alarmFirings</code> never goes stationary and a settle keyed on it waits out its deadline and reports the object busy.</p>
 </li>
 <li><p><strong>A true mechanism is not automatically the mechanism in front of you.</strong> A replica arm came back with lanes 1 to 3 answering nothing (2026-09-14), and the symptom was attributed to affinity: an anonymous one-machine generator keys on its own address and cannot spread across a pool. That mechanism is real, reachable by reading the router, and explained the symptom well enough to stop the search. It was not what happened. The arm drives authenticated requests, which key on the path, and the router&#39;s own FNV-1a over its eight paths covers 4 of 4 buckets at 3 lanes. The cause was admission: a lane lists <code>state:system.private_key</code> as mandatory state, Drupal mints it lazily on the first render carrying a CSRF token, and a site migrated with <code>/firstrun</code> run has none. On a local rig the same three lanes sat at <code>CREATED</code> through 40 provision steps each, then reached <code>VERIFIED</code> in 1 step each once a single <code>/user/login</code> render had minted the key. A plausible cause that fits the symptom ends the investigation, which makes it the most expensive kind of wrong. Where the question is arithmetic, such as whether N keys can cover M buckets, compute it against the real hash; that took twenty lines.</p>
 </li>
@@ -7001,7 +7001,7 @@
 </tr>
 <tr>
 <td>Deployed WordPress publish-to-fresh bound</td>
-<td>deployed readings (13.9 to 21.1 s) miss the 8 s bound; cause open</td>
+<td>deployed readings miss the 8 s project bound (13.9 to 21.1 s on 2026-11-23; median 12.1 s on 2026-11-30, the later soak); cause open, see the render-cost question in wordpress.md</td>
 <td><a href="#wordpress-measurements">WordPress Measurements</a></td>
 </tr>
 <tr>
@@ -7126,7 +7126,7 @@
 </thead>
 <tbody><tr>
 <td>Whole-render wasm to native gap</td>
-<td>4.4x (23 ms against 5.20 ms) and 5.64x (22.58 ms against 4.003 ms with the memo disabled)</td>
+<td>4.4x (23 ms against 5.20 ms) and 5.64x (22.58 ms against 4.003 ms with the memo disabled); open, both 2026-08-30 with different native denominators (5.20 ms and 4.003 ms)</td>
 <td><a href="#where-render-cpu-goes">Where Render CPU Goes</a></td>
 </tr>
 <tr>
@@ -7146,7 +7146,7 @@
 </tr>
 <tr>
 <td>wasm64 blended CPU against wasm32</td>
-<td>1.030x and 1.027x</td>
+<td>1.030x (undated table, line 2365) and 1.027x (re-measured 2026-09-07, line 2371); open</td>
 <td><a href="#the-interpreter-build">The Interpreter Build</a></td>
 </tr>
 </tbody></table></div>

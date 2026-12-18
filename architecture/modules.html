@@ -803,8 +803,8 @@ The mount must sit under <code>vendor/</code> or <code>libraries/</code>. The si
 before it boots the kernel, and puts the previous row back if the boot refuses. <code>/install</code> does not
 fetch a package that is already registered.</p>
 <p>A revision may also carry paths under <code>core/</code>, which shadow the packed files at the next boot. A
-changed <code>core/**/*.yml</code> drops <code>cache_container</code> and <code>cache_discovery</code> first, so the verifying boot
-rebuilds them.</p>
+changed <code>core/**/*.yml</code> marks <code>cache_container</code> and <code>cache_discovery</code> owed a rebuild. Renders keep the
+stored pair until the rebuild job replaces both.</p>
 <p>A requirement on a virtual package such as <code>psr/log-implementation</code> is met by the shipped lock&#39;s
 <code>provide</code> and <code>replace</code> entries, and is not fetched.</p>
 <hr>

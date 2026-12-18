@@ -1738,7 +1738,7 @@ A row a codebase cannot verify leaves its count and shows as <code>-</code>; the
 <td>inline</td>
 <td>unsupported</td>
 <td>unknown</td>
-<td>unsupported</td>
+<td>unknown</td>
 <td>-</td>
 <td>degraded</td>
 <td>-</td>
@@ -2297,9 +2297,9 @@ A row a codebase cannot verify leaves its count and shows as <code>-</code>; the
 <li>auth render: login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules</li>
 <li>entity crud: article 1 is listed without the updated title (the list shows &quot;corpus 88afa705&quot;); article.apply answered 303 and the next page says &quot;Article saved.&quot;; the edit form answered 200</li>
 <li>form submit: the site login form posted (303); profile.save answered 303 and the edit form reads the new name back</li>
-<li>file rw: the upload answered 200 and the file is absent on the next request: the media manager writes under the interpreter&#39;s own filesystem, which lasts one request (docs/architecture/joomla.md), and no host file-store seam maps Joomla (src/db/file-store.ts keys only public:// URIs)</li>
+<li>file rw: built, not run: a per-request sync copies the named images/ and files/ paths to the file store and the changed files back (src/site/php/joomla/uploads.php, docs/architecture/joomla.md Uploads). Node tests drive the PHP against a fake store; no upload has been read back on a deployed site</li>
 <li>queue cron: no task run is logged; the three default tasks are due 24 hours after install, the administrator has no run-now action, and the webcron needs its key, which this drive does not read</li>
-<li>outbound http: Joomla&#39;s HTTP transport has no path to the host: the Drupal HttpsStreamWrapper is registered only by the Drupal module, and src/joomla and src/site/php/joomla mount no fetch shim</li>
+<li>outbound http: Joomla selects the curl transport (curl_version answers), and every curl_* call reaches CurlShim, which the Joomla pack does not carry: scripts/gen/driver-assets.ts SHIM_CLASSES has no Shim/CurlShim.php, Http/ParkFetchHandler.php, ShimRegistry.php or Queue/CfwDeferredHttp.php, so curl_exec answers false. Read from code, not run</li>
 <li>cache rebuild: before: _media_version 1, language 5 (6 items); deleteAll answered 303 to <a href="http://localhost:8880/administrator/index.php?option=com_cache&amp;view=cache">http://localhost:8880/administrator/index.php?option=com_cache&amp;view=cache</a>, the next page says &quot;All cache group(s) have been cleared.&quot;; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this vi...</li>
 <li>module workflow: quickicon extension update plugin: listed enabled, then disabled, then restored</li>
 </ul>

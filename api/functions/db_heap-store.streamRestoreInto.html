@@ -20,7 +20,7 @@
 <p>Nothing larger than one chunk is allocated: the isolate memory ceiling is non-monotone (128 MiB
 failed where 160 MiB succeeded), so materialising the image passes repeatedly, then fails in
 production. Each digest is checked before its chunk is applied. <code>DecompressionStream</code> is not
-used (15.7 ms per MB of output on the edge); fflate inflates synchronously.</p>
+used (15.7 ms per MB of output on the edge); <code>inflateRawSync</code> is synchronous.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -38,7 +38,7 @@ checked against it as it is read, so rows rewritten after the verify cannot land
 </div></li></ul></div>
 <h4 class="tsd-returns-title">Returns <a href="../types/db_heap-store.StreamRestoreResult.html" class="tsd-signature-type tsd-kind-type-alias">StreamRestoreResult</a></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/heap-store.ts#L1166">src/db/heap-store.ts:1166</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/7ff137ee0c05678d0f449181d8fe4ef3212d195a/src/db/heap-store.ts#L1180">src/db/heap-store.ts:1180</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

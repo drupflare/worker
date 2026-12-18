@@ -702,7 +702,7 @@ survives the pool.</li>
 carrying <code>affectedRows</code>. The adapter reduces both to the one shape the host&#39;s own SQL seam uses.</p>
 <p><code>cfwSqlExec</code> is synchronous, the same property that puts KV, R2, D1 and <code>env.ASSETS.fetch()</code> out of
 reach of a read, and a <code>pg</code> query is not. So the driver yields the statement instead: <code>rom</code>&#39;s
-<code>CfwSqlClient</code> opens a <code>cfwpark+sql://</code> pseudo-socket, <code>ext/cfwpark</code> freezes the continuation, the
+<code>CfwSqlClient</code> opens a <code>cfwpark+sql://</code> pseudo-socket, the <code>cfwpark</code> extension (<code>src/ops/park.ts</code>) freezes the continuation, the
 Worker runs the query, and the chain resumes inside the same invocation. The HTTP transport rides the
 same trap under a different scheme.</p>
 <p><strong>A refused yield is an error and not a fallback.</strong> A refused fetch falls back to the deferred one,

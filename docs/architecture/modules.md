@@ -108,8 +108,8 @@ before it boots the kernel, and puts the previous row back if the boot refuses. 
 fetch a package that is already registered.
 
 A revision may also carry paths under `core/`, which shadow the packed files at the next boot. A
-changed `core/**/*.yml` drops `cache_container` and `cache_discovery` first, so the verifying boot
-rebuilds them.
+changed `core/**/*.yml` marks `cache_container` and `cache_discovery` owed a rebuild. Renders keep the
+stored pair until the rebuild job replaces both.
 
 A requirement on a virtual package such as `psr/log-implementation` is met by the shipped lock's
 `provide` and `replace` entries, and is not fetched.

@@ -44,7 +44,7 @@ carrying `affectedRows`. The adapter reduces both to the one shape the host's ow
 
 `cfwSqlExec` is synchronous, the same property that puts KV, R2, D1 and `env.ASSETS.fetch()` out of
 reach of a read, and a `pg` query is not. So the driver yields the statement instead: `rom`'s
-`CfwSqlClient` opens a `cfwpark+sql://` pseudo-socket, `ext/cfwpark` freezes the continuation, the
+`CfwSqlClient` opens a `cfwpark+sql://` pseudo-socket, the `cfwpark` extension (`src/ops/park.ts`) freezes the continuation, the
 Worker runs the query, and the chain resumes inside the same invocation. The HTTP transport rides the
 same trap under a different scheme.
 

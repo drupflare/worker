@@ -19,7 +19,7 @@ configs kept for reproduction and excluded from prettier.
 
 ## Test Coverage of Headline Claims
 
-Thirteen headline claims from the summary in `TECHNICAL_REPORT.md`, classed by what can check them:
+Thirteen headline claims from `TECHNICAL_REPORT.md`, listed in the table below and classed by what can check them:
 
 - **(a) arithmetic or model**: hermetic, free, in the gate.
 - **(b) artifact**: needs bytes on disk; runs in the release lane, which hydrates the payload.

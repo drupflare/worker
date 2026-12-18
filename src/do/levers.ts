@@ -4,7 +4,7 @@ import { planFlag } from '../ops/plan';
 import { cmsOf } from '../util/cms';
 import { leverInt } from '../util/lever';
 
-/** how many pages one alarm firing may fill before re-arming; 5 on free, 25 on paid */
+/** how many pages one alarm firing may fill before re-arming; 8 on paid, 5 on free, capped at 50 */
 export function fillBatchSize(env?: SiteEnv): number {
 	return Math.max(1, resolvePlanNumber(env?.FILL_BATCH_SIZE, 'fillBatchSize', 50, env));
 }

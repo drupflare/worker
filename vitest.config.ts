@@ -383,6 +383,8 @@ export default defineConfig({
 								// Keel is on by default; a spec that is not about it runs the flat path, and the specs
 								// that are name every flag they want
 								KEEL: 'explicit',
+								// the flat engine: these specs assert its physical row accounting; packed runs in workers-packed
+								DURABLEDB_FRAGMENT: '0',
 								// specs boot and fill in one breath; the hold's own case sets it back
 								FILL_SETTLE_MS: '0',
 								DRUPFLARE_MEASURE: process.env.DRUPFLARE_MEASURE ?? '0',

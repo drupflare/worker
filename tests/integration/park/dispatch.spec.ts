@@ -162,8 +162,8 @@ describe('the park under Drupal own dispatch', () => {
 			`Drupal's dispatch refuses a park on this interpreter, and blockingOutbound is ` +
 				`${SHIPPED_CAPABILITIES.blockingOutbound}. Frames: ${JSON.stringify(form?.frames)}`
 		).toBe(SHIPPED_CAPABILITIES.blockingOutbound ? 0 : 1);
-		// and the frame is still THERE; what changed is whether the park can splice it, so a reading
-		// of 0 from an empty chain would not pass this
-		expect(form?.frames).toContain('I:call_user_func_array');
+		// patch.mjs qualifies the dispatch, so a patched pack has no internal frame here;
+		// the user frame it sat under shows the chain reached the form callback in both builds
+		expect(form?.frames).toContain('U:Drupal\\Core\\Form\\FormBuilder->retrieveForm');
 	});
 });

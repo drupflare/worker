@@ -14,7 +14,8 @@ const PUBLIC_FILES: Record<Cms, { root: string; reserved?: string; prefix?: stri
 	drupal: { root: '/sites/default/files/', reserved: 'styles/' },
 	// the uri keeps the path WordPress writes to, `public://wp-content/uploads/`
 	wordpress: { root: '/wp-content/uploads/', prefix: 'wp-content/uploads/' },
-	joomla: { root: '/images/' }
+	// the Joomla tree keeps its uploads under images/, so the uri is public://images/<path>
+	joomla: { root: '/images/', prefix: 'images/' }
 };
 const INLINE_FILE_TYPES = new Set([
 	'image/png',

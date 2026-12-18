@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -39,6 +39,7 @@ import { joomlaConfigText } from '../../src/joomla/config';
 import { joomlaCronPhase } from '../../src/joomla/cron';
 import { servingFor, storesPath, type StoreInput } from '../../src/ops/store-rule';
 import type { SitePhpDurableObject } from '../../src/site-do';
+import { CURL_FIX } from '../../src/site/shims/curl-fix';
 
 /**
  * Joomla 6.2.0 over the bridge: the installer SQL through the translator, the CLI installer
@@ -113,6 +114,33 @@ describe('the update scripts', () => {
 			});
 		}
 	);
+});
+
+describe('the Smart Search similar-term lookup', () => {
+	it('runs the statement Query.php sends when no term matches, and finds nothing', () => {
+		const { run, atomic } = memoryDatabase();
+		const state = createState({ database: 'joomla' });
+		executeMysql(
+			"CREATE TABLE jos_finder_terms (term_id INT NOT NULL, term VARCHAR(75) NOT NULL, soundex VARCHAR(75) NOT NULL DEFAULT '', phrase TINYINT NOT NULL)",
+			run,
+			state,
+			{ atomic }
+		);
+		const reply = executeMysql(
+			"SELECT DISTINCT t.term_id AS id, t.term AS term FROM jos_finder_terms AS t WHERE t.soundex = SOUNDEX('pizzza') AND t.phrase = 0",
+			run,
+			state,
+			{ atomic }
+		);
+		expect(reply).toMatchObject({ ok: true, kind: 'rows', rows: [] });
+		const insert = executeMysql(
+			"INSERT INTO jos_finder_terms (term_id, term, soundex, phrase) VALUES (1, 'pizza', SOUNDEX('pizza'), 0)",
+			run,
+			state,
+			{ atomic }
+		);
+		expect(insert).toMatchObject({ ok: false, errno: 1048 });
+	});
 });
 
 describe('the bridge driver', () => {
@@ -355,7 +383,7 @@ describe('recorded administrator traffic', () => {
 		]);
 	});
 
-	it('records the two statements Smart Search sends that the translator refuses, and the plugin the bake disables', () => {
+	it('records the Smart Search statement the translator refuses, and the plugin the bake disables', () => {
 		const state = createState({ database: 'joomla' });
 		const refusedBy = (sql: string) => {
 			const p = translate(sql, state).plan;
@@ -366,12 +394,495 @@ describe('recorded administrator traffic', () => {
 			refusedBy(
 				'INSERT INTO `jos_finder_terms` (`term`, `soundex`) SELECT ta.term, SOUNDEX(ta.term) FROM `jos_finder_tokens_aggregate` AS ta'
 			)
-		).toBe('function-unknown');
+		).toBeUndefined();
 		expect(DISABLED_PLUGINS.map((p) => `${p.folder}/${p.element}`)).toEqual(['content/finder']);
 		expect(disableStatements()).toEqual([
 			"UPDATE jos_extensions SET enabled = 0 WHERE type = 'plugin' AND folder = 'content' AND element = 'finder' AND enabled = 1"
 		]);
 		expect(all.some((s) => s.sql === (disableStatements()[0] as string))).toBe(true);
+	});
+});
+
+describe('the Joomla mail shim', () => {
+	const RUNNER = `<?php
+$GLOBALS['calls'] = [];
+$GLOBALS['reply'] = ['ok' => true];
+function vrzno_env($name) {
+	return function ($json) use ($name) {
+		$GLOBALS['calls'][] = [$name, json_decode($json)];
+		return json_encode($GLOBALS['reply']);
+	};
+}
+require __DIR__ . '/mail.php';
+$out = [];
+foreach (json_decode(file_get_contents(__DIR__ . '/cases.json'), true) as $c) {
+	$GLOBALS['calls'] = [];
+	$GLOBALS['reply'] = $c['reply'];
+	$result = \\PHPMailer\\PHPMailer\\mail($c['to'], $c['subject'], $c['body'], $c['headers']);
+	$out[] = ['result' => $result, 'calls' => $GLOBALS['calls']];
+}
+echo json_encode($out);
+`;
+	const run = (cases: unknown[]) => {
+		const dir = mkdtempSync(join(tmpdir(), 'joomla-mail-'));
+		try {
+			writeFileSync(join(dir, 'mail.php'), readFileSync('src/site/php/joomla/mail.php'));
+			writeFileSync(join(dir, 'cases.json'), JSON.stringify(cases));
+			writeFileSync(join(dir, 'runner.php'), RUNNER);
+			const res = spawnSync('php', [join(dir, 'runner.php')], { encoding: 'utf8' });
+			if (res.status !== 0) throw new Error(res.stderr || res.stdout);
+			return JSON.parse(res.stdout) as {
+				result: boolean;
+				calls: [string, Record<string, unknown>][];
+			}[];
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	};
+	const OK = { ok: true };
+
+	it('sends a plain message through the cfwMail queue, decoding its transfer encoding', () => {
+		const [out] = run([
+			{
+				to: 'ada@example.com',
+				subject: 'Reset',
+				body: 'Your link=20is ready.',
+				headers:
+					'From: Site <site@example.org>\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n',
+				reply: OK
+			}
+		]);
+		expect(out).toEqual({
+			result: true,
+			calls: [
+				[
+					'cfwMail',
+					{
+						to: 'ada@example.com',
+						from: 'Site <site@example.org>',
+						replyTo: '',
+						subject: 'Reset',
+						text: 'Your link is ready.',
+						html: null,
+						headers: {}
+					}
+				]
+			]
+		});
+	});
+
+	it('takes the text and html parts of a multipart/alternative message', () => {
+		const body =
+			'--BND\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n' +
+			Buffer.from('Hi there').toString('base64') +
+			'\r\n--BND\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>Hi</p>\r\n--BND--\r\n';
+		const [out] = run([
+			{
+				to: 'ada@example.com',
+				subject: '=?UTF-8?B?UmVzZXQ=?=',
+				body,
+				headers:
+					'From: a@example.org\r\nContent-Type: multipart/alternative; boundary="BND"\r\n',
+				reply: OK
+			}
+		]);
+		expect(out?.result).toBe(true);
+		expect(out?.calls[0]?.[1]).toMatchObject({
+			subject: 'Reset',
+			text: 'Hi there',
+			html: '<p>Hi</p>'
+		});
+	});
+
+	it('refuses an attachment by name and sends nothing', () => {
+		const [out] = run([
+			{
+				to: 'ada@example.com',
+				subject: 'Report',
+				body: '--M\r\nContent-Type: text/plain\r\n\r\nSee attached.\r\n--M--\r\n',
+				headers: 'Content-Type: multipart/mixed; boundary="M"\r\n',
+				reply: OK
+			}
+		]);
+		expect(out?.result).toBe(false);
+		expect(out?.calls.map(([name]) => name)).toEqual(['cfwLog']);
+		expect(String(out?.calls[0]?.[1]?.['message'])).toContain('multipart');
+	});
+
+	it('answers false and names the host reason when the queue refuses the message', () => {
+		const [out] = run([
+			{
+				to: 'ada@example.com',
+				subject: 'Reset',
+				body: 'hi',
+				headers: 'Content-Type: text/plain\r\n',
+				reply: { ok: false, error: 'no sender address; set MAIL_FROM' }
+			}
+		]);
+		expect(out?.result).toBe(false);
+		expect(out?.calls.map(([name]) => name)).toEqual(['cfwMail', 'cfwLog']);
+		expect(String(out?.calls[1]?.[1]?.['message'])).toContain('set MAIL_FROM');
+	});
+
+	it.skipIf(!have)('carries a PHPMailer send through the shim into cfwMail', () => {
+		const phpmailer = join(JOOMLA_SRC, 'libraries/vendor/phpmailer/phpmailer/src');
+		const dir = mkdtempSync(join(tmpdir(), 'joomla-mail-e2e-'));
+		try {
+			writeFileSync(join(dir, 'mail.php'), readFileSync('src/site/php/joomla/mail.php'));
+			writeFileSync(
+				join(dir, 'runner.php'),
+				`<?php
+require ${JSON.stringify(join(phpmailer, 'Exception.php'))};
+require ${JSON.stringify(join(phpmailer, 'PHPMailer.php'))};
+$GLOBALS['calls'] = [];
+function vrzno_env($name) {
+	return function ($json) use ($name) {
+		$GLOBALS['calls'][] = [$name, json_decode($json)];
+		return json_encode(['ok' => true]);
+	};
+}
+require __DIR__ . '/mail.php';
+$m = new PHPMailer\\PHPMailer\\PHPMailer(true);
+$m->isMail();
+$m->CharSet = 'UTF-8';
+$m->setFrom('site@example.org', 'Site');
+$m->addAddress('ada@example.com');
+$m->Subject = 'Reset';
+$m->isHTML(true);
+$m->Body = '<p>Your link is ready.</p>';
+$m->AltBody = 'Your link is ready.';
+$sent = $m->send();
+echo json_encode(['sent' => $sent, 'calls' => $GLOBALS['calls']]);
+`
+			);
+			const res = spawnSync('php', [join(dir, 'runner.php')], { encoding: 'utf8' });
+			if (res.status !== 0) throw new Error(res.stderr || res.stdout);
+			const out = JSON.parse(res.stdout) as {
+				sent: boolean;
+				calls: [string, Record<string, unknown>][];
+			};
+			expect(out.sent).toBe(true);
+			expect(out.calls.map(([name]) => name)).toEqual(['cfwMail']);
+			// PHPMailer ends its html part with a line break of its own
+			expect(out.calls[0]?.[1]).toMatchObject({
+				to: 'ada@example.com',
+				from: 'Site <site@example.org>',
+				subject: 'Reset'
+			});
+			expect(String(out.calls[0]?.[1]?.['html']).trim()).toBe('<p>Your link is ready.</p>');
+			expect(String(out.calls[0]?.[1]?.['text'])).toContain('Your link is ready.');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('defines the global mail() that Mail::Send() checks for, where the build has none', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'joomla-mail-global-'));
+		try {
+			writeFileSync(join(dir, 'mail.php'), readFileSync('src/site/php/joomla/mail.php'));
+			writeFileSync(
+				join(dir, 'runner.php'),
+				`<?php
+$GLOBALS['calls'] = [];
+function vrzno_env($name) {
+	return function ($json) use ($name) {
+		$GLOBALS['calls'][] = [$name, json_decode($json)];
+		return json_encode(['ok' => true]);
+	};
+}
+require __DIR__ . '/mail.php';
+$exists = function_exists('mail');
+$sent = mail('ada@example.com', 'Reset', 'Your link is ready.', "Content-Type: text/plain\\r\\n");
+echo json_encode(['exists' => $exists, 'sent' => $sent, 'calls' => $GLOBALS['calls']]);
+`
+			);
+			// the CLI has mail() compiled in; disable_functions removes it, standing in for a build
+			// without one
+			const res = spawnSync(
+				'php',
+				['-d', 'disable_functions=mail', join(dir, 'runner.php')],
+				{
+					encoding: 'utf8'
+				}
+			);
+			if (res.status !== 0) throw new Error(res.stderr || res.stdout);
+			const out = JSON.parse(res.stdout) as {
+				exists: boolean;
+				sent: boolean;
+				calls: [string, Record<string, unknown>][];
+			};
+			expect(out.exists).toBe(true);
+			expect(out.sent).toBe(true);
+			expect(out.calls.map(([name]) => name)).toEqual(['cfwMail']);
+			expect(out.calls[0]?.[1]).toMatchObject({
+				to: 'ada@example.com',
+				text: 'Your link is ready.'
+			});
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe('the Joomla upload sync', () => {
+	const RUNNER = `<?php
+$dir = __DIR__;
+$case = json_decode(file_get_contents("$dir/case.json"), true);
+$GLOBALS['case'] = $case;
+$GLOBALS['store'] = $case['store'];
+$GLOBALS['calls'] = [];
+$GLOBALS['probe'] = null;
+function vrzno_env($name)
+{
+	if (!$GLOBALS['case']['installed']) {
+		return null;
+	}
+	return function ($json) use ($name) {
+		$payload = json_decode($json, true);
+		$GLOBALS['calls'][] = [$name, $payload];
+		return json_encode(fake_store($name, $payload));
+	};
+}
+function fake_store($name, $p)
+{
+	$store = &$GLOBALS['store'];
+	$uri = $p['uri'] ?? '';
+	switch ($name) {
+		case 'cfwFileStat':
+			return isset($store[$uri])
+				? ['ok' => true, 'size' => strlen(base64_decode($store[$uri]))]
+				: ['ok' => false, 'error' => 'no such file'];
+		case 'cfwFileRead':
+			if (in_array($uri, $GLOBALS['case']['offloaded'], true)) {
+				return ['ok' => false, 'offloaded' => true, 'error' => "$uri is offloaded"];
+			}
+			return isset($store[$uri])
+				? ['ok' => true, 'b64' => $store[$uri]]
+				: ['ok' => false, 'error' => 'no such file'];
+		case 'cfwFileList':
+			$files = [];
+			foreach ($store as $key => $b64) {
+				if (str_starts_with($key, $p['prefix'])) {
+					$files[] = ['uri' => $key, 'size' => strlen(base64_decode($b64))];
+				}
+			}
+			usort($files, fn($a, $b) => strcmp($a['uri'], $b['uri']));
+			return ['ok' => true, 'files' => array_slice($files, 0, $p['limit'])];
+		case 'cfwFileWrite':
+			if (in_array($uri, $GLOBALS['case']['refuseWrites'], true)) {
+				return ['ok' => false, 'error' => 'disk full'];
+			}
+			$store[$uri] = $p['b64'];
+			return ['ok' => true, 'uri' => $uri];
+		case 'cfwFileDelete':
+			$had = isset($store[$uri]);
+			unset($store[$uri]);
+			return ['ok' => $had];
+	}
+	return ['ok' => false, 'error' => 'unknown capability'];
+}
+require "$dir/uploads.php";
+$root = "$dir/root";
+mkdir("$root/images", 0777, true);
+mkdir("$root/files", 0777, true);
+CfwJoomlaFiles::$root = $root;
+CfwJoomlaFiles::restore($case['request']);
+require "$dir/act.php";
+$out = [];
+CfwJoomlaFiles::sync($out);
+$local = [];
+$walk = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS));
+foreach ($walk as $file) {
+	if ($file->isFile()) {
+		$local[substr($file->getPathname(), strlen($root) + 1)] = base64_encode(file_get_contents($file->getPathname()));
+	}
+}
+ksort($local);
+echo json_encode([
+	'out' => (object) $out,
+	'calls' => $GLOBALS['calls'],
+	'store' => (object) $GLOBALS['store'],
+	'local' => (object) $local,
+	'refused' => CfwJoomlaFiles::$refused,
+	'probe' => $GLOBALS['probe'],
+]);
+`;
+	type Store = Record<string, string>;
+	type Run = {
+		out: { status?: number; html?: string };
+		calls: [string, Record<string, unknown>][];
+		store: Store;
+		local: Record<string, string>;
+		refused: string[];
+		probe: string | null;
+	};
+	const b64 = (text: string) => Buffer.from(text).toString('base64');
+
+	const upload = (
+		input: {
+			store?: Store;
+			request?: Record<string, string>;
+			installed?: boolean;
+			offloaded?: string[];
+			refuseWrites?: string[];
+		},
+		act: string
+	): Run => {
+		const dir = mkdtempSync(join(tmpdir(), 'joomla-uploads-'));
+		try {
+			writeFileSync(
+				join(dir, 'uploads.php'),
+				readFileSync('src/site/php/joomla/uploads.php')
+			);
+			writeFileSync(join(dir, 'runner.php'), RUNNER);
+			writeFileSync(join(dir, 'act.php'), `<?php\n${act}`);
+			writeFileSync(
+				join(dir, 'case.json'),
+				JSON.stringify({
+					store: input.store ?? {},
+					request: input.request ?? {},
+					installed: input.installed ?? true,
+					offloaded: input.offloaded ?? [],
+					refuseWrites: input.refuseWrites ?? []
+				})
+			);
+			// a 10 MiB file comes back base64 in the reply, past spawnSync's 1 MiB default
+			const res = spawnSync('php', [join(dir, 'runner.php')], {
+				encoding: 'utf8',
+				maxBuffer: 64 * 1024 * 1024
+			});
+			if (res.status !== 0) throw new Error(res.stderr || res.stdout);
+			return JSON.parse(res.stdout) as Run;
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	};
+	const JPG = b64('old bytes');
+
+	it('writes only the files Joomla changed or added, and no others', () => {
+		const run = upload(
+			{
+				store: { 'public://images/a.jpg': JPG, 'public://images/keep.jpg': b64('same') },
+				request: { path: 'local-images:/' }
+			},
+			`file_put_contents("$root/images/a.jpg", "new bytes");
+file_put_contents("$root/images/b.jpg", "fresh");`
+		);
+		const writes = run.calls.filter(([name]) => name === 'cfwFileWrite');
+		expect(writes.map(([, p]) => p['uri']).sort()).toEqual([
+			'public://images/a.jpg',
+			'public://images/b.jpg'
+		]);
+		expect(writes.every(([, p]) => p['mime'] === 'image/jpeg')).toBe(true);
+		expect(run.calls.some(([name]) => name === 'cfwFileDelete')).toBe(false);
+		expect(run.store['public://images/a.jpg']).toBe(b64('new bytes'));
+		expect(run.store['public://images/b.jpg']).toBe(b64('fresh'));
+		expect(run.out.status).toBeUndefined();
+	});
+
+	it('deletes a restored file that Joomla removed', () => {
+		const run = upload(
+			{ store: { 'public://images/a.jpg': JPG }, request: { path: 'local-images:/a.jpg' } },
+			'unlink("$root/images/a.jpg");'
+		);
+		expect(run.calls.filter(([name]) => name === 'cfwFileDelete')).toEqual([
+			['cfwFileDelete', { uri: 'public://images/a.jpg' }]
+		]);
+		expect(run.store).toEqual({});
+	});
+
+	it('makes no store call for a request that names no persisted path', () => {
+		const run = upload({ store: { 'public://images/a.jpg': JPG } }, '');
+		expect(run.calls).toEqual([]);
+		for (const path of ['local-images:/../etc', 'local-other:/a.jpg', 'local-images:/a//b']) {
+			expect(upload({ store: {}, request: { path } }, '').calls).toEqual([]);
+		}
+	});
+
+	it('restores a named file alone, and a named folder as its immediate files and folders', () => {
+		const store = {
+			'public://images/a.jpg': JPG,
+			'public://images/deep/c.jpg': b64('deep'),
+			'public://images/other/z.jpg': b64('z')
+		};
+		const one = upload({ store, request: { path: 'local-images:/a.jpg' } }, '');
+		expect(one.local).toEqual({ 'images/a.jpg': JPG });
+
+		const folder = upload({ store, request: { path: 'local-images:/' } }, '');
+		expect(folder.local).toEqual({ 'images/a.jpg': JPG });
+		expect(folder.calls.some(([, p]) => p['uri'] === 'public://images/deep/c.jpg')).toBe(false);
+		expect(folder.calls.filter(([name]) => name === 'cfwFileRead')).toHaveLength(1);
+	});
+
+	it('refuses a folder over the entry cap by name and restores nothing from it', () => {
+		const store: Store = {};
+		for (let i = 0; i < 201; i++) store[`public://images/f${i}.jpg`] = JPG;
+		const run = upload({ store, request: { path: 'local-images:/' } }, '');
+		expect(run.refused).toEqual([
+			'images holds more than 200 entries; the folder is not restored'
+		]);
+		expect(run.calls.some(([name]) => name === 'cfwFileRead')).toBe(false);
+		expect(run.out.status).toBe(500);
+		expect(run.out.html).toContain('images holds more than 200 entries');
+	});
+
+	it('refuses an offloaded file by name and says a restore is queued', () => {
+		const run = upload(
+			{
+				store: { 'public://images/a.jpg': JPG },
+				request: { path: 'local-images:/a.jpg' },
+				offloaded: ['public://images/a.jpg']
+			},
+			''
+		);
+		expect(run.refused).toEqual([
+			'images/a.jpg is offloaded to R2; a restore is queued, so retry the request'
+		]);
+		expect(run.local).toEqual({});
+		expect(run.out.status).toBe(500);
+	});
+
+	it('refuses an upload over the file cap by name and stores nothing', () => {
+		const run = upload(
+			{ request: { path: 'local-images:/' } },
+			'file_put_contents("$root/images/big.jpg", str_repeat("x", 10485761));'
+		);
+		expect(run.refused).toEqual(['images/big.jpg is 10485761 bytes; the file cap is 10485760']);
+		expect(run.calls.some(([name]) => name === 'cfwFileWrite')).toBe(false);
+		expect(run.store).toEqual({});
+		expect(run.out.status).toBe(500);
+	});
+
+	it('names a write the store refuses and keeps the local copy for the next look', () => {
+		const run = upload(
+			{ request: { path: 'local-images:/' }, refuseWrites: ['public://images/x.jpg'] },
+			'file_put_contents("$root/images/x.jpg", "x");'
+		);
+		expect(run.refused).toEqual(['images/x.jpg was not stored: disk full']);
+		expect(run.out.status).toBe(500);
+	});
+
+	it('answers an upload with a named 503 when no file store is installed', () => {
+		const run = upload(
+			{ installed: false },
+			"$GLOBALS['probe'] = CfwJoomlaFiles::refusalForUploads(['/tmp/x' => true]);"
+		);
+		expect(run.probe).toBe(
+			'the file store is not installed in this deployment, so an upload would not persist'
+		);
+		const none = upload({}, "$GLOBALS['probe'] = CfwJoomlaFiles::refusalForUploads([]);");
+		expect(none.probe).toBeNull();
+	});
+
+	it('round trips a file through the store: written by one request, restored by the next', () => {
+		const first = upload(
+			{},
+			'mkdir("$root/images/new", 0777, true);\nfile_put_contents("$root/images/new/x.txt", "kept");'
+		);
+		expect(first.store).toEqual({ 'public://images/new/x.txt': b64('kept') });
+		const second = upload({ store: first.store, request: { path: 'local-images:/new' } }, '');
+		expect(second.local).toEqual({ 'images/new/x.txt': b64('kept') });
+		expect(second.calls.filter(([name]) => name === 'cfwFileWrite')).toEqual([]);
 	});
 });
 
@@ -396,11 +907,19 @@ describe('the Joomla pack', () => {
 			'cfw/Wp/Bridge.php',
 			'cfw/lib/Degradation.php',
 			'cfw/lib/Host.php',
+			'cfw/lib/Http/CachedFetchHandler.php',
 			'cfw/lib/Http/Park.php',
+			'cfw/lib/Http/ParkFetchHandler.php',
 			'cfw/lib/Http/ParkSession.php',
+			'cfw/lib/Queue/CfwDeferredHttp.php',
+			'cfw/lib/Shim/CurlShim.php',
 			'cfw/lib/Shim/Exif.php',
 			'cfw/lib/Shim/Gd.php',
-			'cfw/lib/Shim/GdImage.php'
+			'cfw/lib/Shim/GdImage.php',
+			'cfw/lib/Shim/ShimRefusal.php',
+			'cfw/lib/Shim/ShimRegistry.php',
+			'cfw/lib/StreamWrapper/HttpsStreamWrapper.php',
+			'cfw/stream-http/HttpsStreamWrapper.php'
 		]);
 		const out = driverOutputPaths('joomla');
 		expect(out.asset.endsWith('assets/joomla/driver.json')).toBe(true);
@@ -466,6 +985,143 @@ describe('the Joomla pack', () => {
 		},
 		120_000
 	);
+});
+
+describe('the Joomla curl transport', () => {
+	// what the shim needs beyond the pack's first list; the pack before this change lacked all of them
+	const CURL_CLOSURE = [
+		'cfw/lib/Http/CachedFetchHandler.php',
+		'cfw/lib/Http/ParkFetchHandler.php',
+		'cfw/lib/Queue/CfwDeferredHttp.php',
+		'cfw/lib/Shim/CurlShim.php',
+		'cfw/lib/Shim/ShimRefusal.php',
+		'cfw/lib/Shim/ShimRegistry.php',
+		'cfw/lib/StreamWrapper/HttpsStreamWrapper.php',
+		'cfw/stream-http/HttpsStreamWrapper.php'
+	];
+	// the CLI has curl compiled in, so the native curl_* are unregistered and the shim declares its own
+	const NATIVE_CURL = [...CURL_FIX.matchAll(/function (curl_\w+)\(/g)].map((m) => m[1]);
+	const REPLY = {
+		status: 200,
+		headers: { 'content-type': 'text/plain' },
+		body: Buffer.from('hello').toString('base64')
+	};
+
+	const RUNNER = `<?php
+$GLOBALS['calls'] = [];
+$root = ${JSON.stringify(JOOMLA_SRC)};
+// the entry point's constants; every Joomla library file dies without _JEXEC
+define('_JEXEC', 1);
+define('JPATH_BASE', $root);
+define('JPATH_PLATFORM', 1);
+function vrzno_env($name) {
+	return $name === 'cfwParkFetch' ? true : null;
+}
+function cfw_park_run() {
+}
+require __DIR__ . '/curl.php';
+$loader = require __DIR__ . '/cfw/Joomla/autoload.php';
+$loader->addPsr4('Drupal\\\\drupflare\\\\', __DIR__ . '/cfw/lib');
+$loader->addPsr4('Drupflare\\\\StreamHttp\\\\', __DIR__ . '/cfw/stream-http');
+\\Drupal\\drupflare\\Http\\Park::useDriver(function (string $target) {
+	$GLOBALS['calls'][] = $target;
+	return file_get_contents(__DIR__ . '/reply.json');
+});
+// the site application's settings as configuration.php leaves them; CurlTransport reads the proxy keys
+\\Joomla\\CMS\\Factory::$application = new class {
+	public function get($key, $default = null) {
+		return $default;
+	}
+};
+$out = [];
+try {
+	$http = \\Joomla\\CMS\\Http\\HttpFactory::getHttp(['userAgent' => 'joomla-test']);
+	$out['transport'] = (fn () => get_class($this->transport))->call($http);
+	$response = $http->get('https://example.org/feed.xml');
+	$out['code'] = $response->code;
+	$out['body'] = $response->body;
+} catch (\\Throwable $e) {
+	$out['error'] = get_class($e) . ': ' . $e->getMessage();
+}
+$out['calls'] = $GLOBALS['calls'];
+echo json_encode($out);
+`;
+
+	const run = async (withClosure: boolean) => {
+		const dir = mkdtempSync(join(tmpdir(), 'joomla-curl-'));
+		try {
+			for (const [path, body] of Object.entries(await buildDriverAssets('joomla'))) {
+				if (!withClosure && CURL_CLOSURE.includes(path)) continue;
+				mkdirSync(dirname(join(dir, path)), { recursive: true });
+				writeFileSync(join(dir, path), body);
+			}
+			writeFileSync(
+				join(dir, 'curl.php'),
+				'<?php\n' + CURL_FIX.replace("!extension_loaded('curl')", 'true')
+			);
+			writeFileSync(join(dir, 'reply.json'), JSON.stringify(REPLY));
+			writeFileSync(join(dir, 'runner.php'), RUNNER);
+			const res = spawnSync(
+				'php',
+				['-d', `disable_functions=${NATIVE_CURL.join(',')}`, join(dir, 'runner.php')],
+				{ encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
+			);
+			if (res.status !== 0) throw new Error(res.stderr || res.stdout);
+			return JSON.parse(res.stdout) as {
+				transport?: string;
+				code?: number;
+				body?: string;
+				error?: string;
+				calls: string[];
+			};
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	};
+
+	it.skipIf(!have)(
+		'sends a GET from HttpFactory through the curl shim into the park, and returns the answer',
+		async () => {
+			const out = await run(true);
+			expect(out.error).toBeUndefined();
+			expect(out.transport).toBe('Joomla\\CMS\\Http\\Transport\\CurlTransport');
+			expect(out.code).toBe(200);
+			expect(out.body).toBe('hello');
+			expect(out.calls).toHaveLength(1);
+			const [target = ''] = out.calls;
+			expect(target.startsWith('cfwpark+fetch://')).toBe(true);
+			const descriptor = JSON.parse(
+				Buffer.from(target.slice('cfwpark+fetch://'.length), 'base64').toString('utf8')
+			);
+			expect(descriptor).toMatchObject({
+				method: 'GET',
+				url: 'https://example.org/feed.xml'
+			});
+		},
+		60_000
+	);
+
+	it.skipIf(!have)(
+		'fails loudly, with no park call, when the shim classes are absent from the pack',
+		async () => {
+			const out = await run(false);
+			// curl_version() still answers, so Joomla still chooses curl; the failure is the shim's
+			expect(out.transport).toBe('Joomla\\CMS\\Http\\Transport\\CurlTransport');
+			expect(out.error).toMatch(/^RuntimeException/);
+			expect(out.calls).toEqual([]);
+		},
+		60_000
+	);
+
+	it('keeps the request wiring in the boot fragment that Joomla requests run', () => {
+		const request = readFileSync('src/site/php/joomla/request.php', 'utf8');
+		expect(request).toContain(
+			"$cfwLoader->addPsr4('Drupal\\\\drupflare\\\\', $cfwRoot . '/cfw/lib');"
+		);
+		expect(request).toContain(
+			"$cfwLoader->addPsr4('Drupflare\\\\StreamHttp\\\\', $cfwRoot . '/cfw/stream-http');"
+		);
+	});
 });
 
 describe('the Joomla page store', () => {
@@ -699,9 +1355,20 @@ describe('the joomla claim and the webcron switch', () => {
 describe('the configuration.php values', () => {
 	const text = joomlaConfigText({ origin: 'https://joomla.example', secret: 'k' });
 
-	it('turns mail off through mailonline and picks no smtp or sendmail transport', () => {
-		expect(text).toContain('\tpublic $mailonline = false;');
+	it('turns mail on through PHPMailer mail() and picks no smtp or sendmail transport', () => {
+		expect(text).toContain('\tpublic $mailonline = true;');
+		expect(text).toContain("\tpublic $mailer = 'mail';");
 		expect(text).not.toMatch(/\$mailer = '(smtp|sendmail)'/);
+	});
+
+	it('gives the sender the host fallback address, and none when the host has one', () => {
+		expect(text).toContain("\tpublic $mailfrom = '';");
+		const withFrom = joomlaConfigText({
+			origin: 'https://joomla.example',
+			secret: 'k',
+			mailFrom: 'site@example.org'
+		});
+		expect(withFrom).toContain("\tpublic $mailfrom = 'site@example.org';");
 	});
 
 	it('keeps Joomla page caching off', () => {

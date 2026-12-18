@@ -168,16 +168,33 @@ export const WORDPRESS_MODULES: ModuleRow[] = [
 	}
 ];
 
+/** the curl shim and the park and fallback it reaches; Joomla's HttpFactory picks curl first */
+const JOOMLA_CURL_CLASSES = [
+	'Http/CachedFetchHandler.php',
+	'Http/ParkFetchHandler.php',
+	'Queue/CfwDeferredHttp.php',
+	'Shim/CurlShim.php',
+	'Shim/ShimRefusal.php',
+	'Shim/ShimRegistry.php',
+	'StreamWrapper/HttpsStreamWrapper.php'
+] as const;
+
 /**
  * The Joomla database driver, the bridge it talks through and the shim classes, under `cfw/`.
  *
  * `Joomla/autoload.php` finds the bridge at `../Wp` by directory, so the two keep their names and
- * stay siblings. Nothing lands inside Joomla's own tree, which the tree pack owns.
+ * stay siblings. Nothing lands inside Joomla's own tree, which the tree pack owns. The stream-http
+ * package mounts at `cfw/stream-http`, where `request.php` registers its namespace.
  */
 export const JOOMLA_MODULES: ModuleRow[] = [
 	{ src: `${DRUPFLARE_SRC}/src/Joomla`, mount: 'cfw/Joomla' },
 	{ src: `${DRUPFLARE_SRC}/src/Wp`, mount: 'cfw/Wp', parts: ['Bridge.php'] },
-	{ src: `${DRUPFLARE_SRC}/src`, mount: 'cfw/lib', parts: SHIM_CLASSES }
+	{
+		src: `${DRUPFLARE_SRC}/src`,
+		mount: 'cfw/lib',
+		parts: [...SHIM_CLASSES, ...JOOMLA_CURL_CLASSES]
+	},
+	{ src: STREAM_HTTP_SRC, mount: 'cfw/stream-http' }
 ];
 
 /** the module set each CMS packs */

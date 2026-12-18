@@ -80,7 +80,7 @@ A row a codebase cannot verify leaves its count and shows as `-`; the reason is 
 
 | repository | commit | status | last run | install | container build | anon render | auth render | entity crud | form submit | file rw | queue cron | outbound http | update | cache rebuild | config import | module workflow |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [stock-joomla-cms-6.2.0](https://github.com/joomla/joomla-cms) | `d7b2268f` | 6 of 10 | 2026-12-17 | inline | - | inline | inline | unsupported | inline | unsupported | unknown | unsupported | - | degraded | - | inline |
+| [stock-joomla-cms-6.2.0](https://github.com/joomla/joomla-cms) | `d7b2268f` | 6 of 10 | 2026-12-17 | inline | - | inline | inline | unsupported | inline | unsupported | unknown | unknown | - | degraded | - | inline |
 | [legacy-joomla-cms-5.4.112](https://github.com/joomla/joomla-cms) | `b3648130` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
 | [legacy-joomla-cms-4.4.14](https://github.com/joomla/joomla-cms) | `e215057c` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
 | [legacy-joomla-cms-3.10.12](https://github.com/joomla/joomla-cms) | `b0baf82c` | pending | never | unknown | - | unknown | unknown | unknown | unknown | unknown | unknown | unknown | - | unknown | - | unknown |
@@ -344,9 +344,9 @@ A row a codebase cannot verify leaves its count and shows as `-`; the reason is 
   - auth render: login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules
   - entity crud: article 1 is listed without the updated title (the list shows "corpus 88afa705"); article.apply answered 303 and the next page says "Article saved."; the edit form answered 200
   - form submit: the site login form posted (303); profile.save answered 303 and the edit form reads the new name back
-  - file rw: the upload answered 200 and the file is absent on the next request: the media manager writes under the interpreter's own filesystem, which lasts one request (docs/architecture/joomla.md), and no host file-store seam maps Joomla (src/db/file-store.ts keys only public:// URIs)
+  - file rw: built, not run: a per-request sync copies the named images/ and files/ paths to the file store and the changed files back (src/site/php/joomla/uploads.php, docs/architecture/joomla.md Uploads). Node tests drive the PHP against a fake store; no upload has been read back on a deployed site
   - queue cron: no task run is logged; the three default tasks are due 24 hours after install, the administrator has no run-now action, and the webcron needs its key, which this drive does not read
-  - outbound http: Joomla's HTTP transport has no path to the host: the Drupal HttpsStreamWrapper is registered only by the Drupal module, and src/joomla and src/site/php/joomla mount no fetch shim
+  - outbound http: Joomla selects the curl transport (curl_version answers), and every curl_* call reaches CurlShim, which the Joomla pack does not carry: scripts/gen/driver-assets.ts SHIM_CLASSES has no Shim/CurlShim.php, Http/ParkFetchHandler.php, ShimRegistry.php or Queue/CfwDeferredHttp.php, so curl_exec answers false. Read from code, not run
   - cache rebuild: before: _media_version 1, language 5 (6 items); deleteAll answered 303 to http://localhost:8880/administrator/index.php?option=com_cache&view=cache, the next page says "All cache group(s) have been cleared."; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this vi...
   - module workflow: quickicon extension update plugin: listed enabled, then disabled, then restored
 - **legacy-joomla-cms-5.4.112**

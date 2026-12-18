@@ -145,7 +145,12 @@ $_REQUEST = array_merge($_GET, $_POST);
 
 // the bridge driver goes into Composer's own loader, as it does under php -S
 $root = $cfwRoot;
-require $cfwRoot . '/cfw/Joomla/autoload.php';
+$cfwLoader = require $cfwRoot . '/cfw/Joomla/autoload.php';
+$cfwLoader->addPsr4('Drupal\\drupflare\\', $cfwRoot . '/cfw/lib');
+$cfwLoader->addPsr4('Drupflare\\StreamHttp\\', $cfwRoot . '/cfw/stream-http');
+require_once $cfwRoot . '/cfw/mail.php';
+require_once $cfwRoot . '/cfw/uploads.php';
+CfwJoomlaFiles::restore($_REQUEST);
 
 $cfwStart = microtime(true) * 1000;
 $cfwOut = [
@@ -176,6 +181,7 @@ $cfwReply = cfw_reply_arm(function (bool $exited) use (&$cfwOut, $cfwStart) {
 	if ($exited) {
 		$cfwOut += cfw_exit_fields();
 	}
+	CfwJoomlaFiles::sync($cfwOut);
 	$cfwOut['renderMs'] = round(microtime(true) * 1000 - $cfwStart, 2);
 	// json_encode answers false on invalid UTF-8, which would print an empty reply
 	if (isset($cfwOut['html']) && function_exists('mb_scrub')) {
@@ -183,6 +189,16 @@ $cfwReply = cfw_reply_arm(function (bool $exited) use (&$cfwOut, $cfwStart) {
 	}
 	return $cfwOut;
 });
+// an upload the store cannot keep is answered by name here, before Joomla would take it for saved
+$cfwRefusal = CfwJoomlaFiles::refusalForUploads($GLOBALS['__cfw_uploads']);
+if ($cfwRefusal !== null) {
+	$cfwOut['status'] = 503;
+	$cfwOut['contentType'] = 'text/plain; charset=UTF-8';
+	$cfwOut['html'] = $cfwRefusal . "\n";
+	$cfwOut['bytes'] = strlen($cfwOut['html']);
+	$cfwReply();
+	return;
+}
 $cfwDepth = ob_get_level();
 ob_start();
 chdir($cfwRoot . ($cfwScript === '/index.php' ? '' : dirname($cfwScript)));

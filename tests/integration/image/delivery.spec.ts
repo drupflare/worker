@@ -306,9 +306,9 @@ describe('the public file root is a table per CMS and Drupal is the default', ()
 
 	it('roots Joomla at images and leaves Drupal paths alone', () => {
 		expect(publicFileUri('GET', '/images/headers/a.png', 'joomla')).toBe(
-			'public://headers/a.png'
+			'public://images/headers/a.png'
 		);
-		expect(publicFileUri('HEAD', '/images/a.png', 'joomla')).toBe('public://a.png');
+		expect(publicFileUri('HEAD', '/images/a.png', 'joomla')).toBe('public://images/a.png');
 		expect(publicFileUri('PUT', '/images/a.png', 'joomla')).toBeUndefined();
 		expect(publicFileUri('GET', '/sites/default/files/a.png', 'joomla')).toBeUndefined();
 		expect(publicFileUri('GET', '/wp-content/uploads/a.png', 'joomla')).toBeUndefined();

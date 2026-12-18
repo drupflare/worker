@@ -5771,16 +5771,16 @@
 					"note": "the site login form posted (303); profile.save answered 303 and the edit form reads the new name back"
 				},
 				"file rw": {
-					"state": "unsupported",
-					"note": "the upload answered 200 and the file is absent on the next request: the media manager writes under the interpreter's own filesystem, which lasts one request (docs/architecture/joomla.md), and no host file-store seam maps Joomla (src/db/file-store.ts keys only public:// URIs)"
+					"state": "unknown",
+					"note": "built, not run: a per-request sync copies the named images/ and files/ paths to the file store and the changed files back (src/site/php/joomla/uploads.php, docs/architecture/joomla.md Uploads). Node tests drive the PHP against a fake store; no upload has been read back on a deployed site"
 				},
 				"queue cron": {
 					"state": "unknown",
 					"note": "no task run is logged; the three default tasks are due 24 hours after install, the administrator has no run-now action, and the webcron needs its key, which this drive does not read"
 				},
 				"outbound http": {
-					"state": "unsupported",
-					"note": "Joomla's HTTP transport has no path to the host: the Drupal HttpsStreamWrapper is registered only by the Drupal module, and src/joomla and src/site/php/joomla mount no fetch shim"
+					"state": "unknown",
+					"note": "built, not run: the 2026-12-17 run read unsupported because the Joomla pack lacked the curl shim classes. The pack now carries CurlShim with its park and fallback (scripts/gen/driver-assets.ts JOOMLA_CURL_CLASSES), so HttpFactory's curl transport parks each request. Node tests drive a GET through the park with the host stubbed. A run must show an extension update check or Install from URL answering 200 with site.lastPark state done and one trip per fetch; a refused park falls back through cfwFetch, which a run should not need"
 				},
 				"cache rebuild": {
 					"state": "degraded",

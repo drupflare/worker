@@ -13,6 +13,8 @@ export interface JoomlaConfigValues {
 	tablePrefix?: string;
 	/** the site name the front page prints */
 	siteName?: string;
+	/** the sender Joomla's own mail carries, the host's fallback sender; empty when none is set */
+	mailFrom?: string;
 }
 
 /** a PHP single-quoted string literal: only a backslash and a quote are special in one */
@@ -48,9 +50,9 @@ export function joomlaConfigText(values: JoomlaConfigValues): string {
 		['gzip', false],
 		['error_reporting', 'none'],
 		['offset', 'UTC'],
-		// mailonline refuses sends (Mail::Send throws); no transport backs mail or smtp here
+		// mail goes through PHPMailer's mail(), which the mail shim answers into the host queue
 		['mailer', 'mail'],
-		['mailonline', false],
+		['mailonline', true],
 		['caching', 0],
 		['cache_handler', 'file'],
 		['sef', true],
@@ -77,7 +79,7 @@ export function joomlaConfigText(values: JoomlaConfigValues): string {
 		],
 		['force_ssl', 0],
 		['shared_session', false],
-		['mailfrom', ''],
+		['mailfrom', values.mailFrom ?? ''],
 		['fromname', ''],
 		['massmailoff', false],
 		['replyto', ''],

@@ -2,8 +2,10 @@ import { mountDrupalLazy, mountRecord } from '@drupflare/cartridge/fs';
 import { bindLiveBlob, packCachedEnv } from '../do/lazy-mount';
 import type { SiteBinary } from '../do/types';
 import { coldPackEnv } from '../ops/cold/pack';
+import { resolveMailTransport, senderFor } from '../ops/mail';
 import { ensureHashSalt } from '../ops/site/secrets';
 import type { SitePhpDurableObject } from '../site-do';
+import { JOOMLA_MAIL_PHP, JOOMLA_UPLOADS_PHP } from '../site/generated/assets';
 import { deriveSecret, joomlaConfigText } from './config';
 import { DRIVER_DIGEST } from './driver-digest';
 
@@ -73,12 +75,21 @@ export async function bootJoomlaTree(
 		site.metaSet('joomla_driver_digest', DRIVER_DIGEST);
 	}
 
+	// written from the repo's source rather than packed, so the driver digest does not move with them
+	binary.FS.writeFile(`${JOOMLA_ROOT}/cfw/mail.php`, `<?php\n${JOOMLA_MAIL_PHP}`);
+	binary.FS.writeFile(`${JOOMLA_ROOT}/cfw/uploads.php`, `<?php\n${JOOMLA_UPLOADS_PHP}`);
+
+	// the host's fallback sender, as Drupal and WordPress mail get it when a message names none
+	const plan = resolveMailTransport(site.mailEnv());
+	const mailFrom = 'transport' in plan ? senderFor(plan.transport, { from: '' }) : '';
+
 	// the origin is pinned by the first request that reaches the object; see `canonicalOrigin()`
 	binary.FS.writeFile(
 		`${JOOMLA_ROOT}/configuration.php`,
 		joomlaConfigText({
 			origin: site.canonicalOrigin(),
-			secret: deriveSecret(ensureHashSalt(site.secretStore()))
+			secret: deriveSecret(ensureHashSalt(site.secretStore())),
+			mailFrom
 		})
 	);
 }

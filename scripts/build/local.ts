@@ -64,6 +64,7 @@ export type StepId =
 	| 'twig'
 	| 'core'
 	| 'pack'
+	| 'pin'
 	| 'static'
 	| 'agg'
 	| 'container'
@@ -570,13 +571,22 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		// the scrub belongs to this step rather than beside it: core.pf.bin carries settings.php with a
 		// real hash_salt, Workers assets serve it publicly, and a pack that is packed but not scrubbed
 		// is the state release/payload.ts refuses to publish
-		// and the pin is regenerated last: the cold-pack staging refuses a pack that is not the pinned
-		// length and digest, and the object then holds the whole pack in its JS heap on every boot
 		commands: () => [
 			['bun', 'run', 'assets:pack'],
-			['bun', 'run', 'assets:scrub'],
-			['bun', 'run', 'gen:core-pack']
+			['bun', 'run', 'assets:scrub']
 		]
+	},
+	{
+		id: 'pin',
+		title: 'pin the Drupal pack the cold object refuses a copy that does not match',
+		produces: ['src/ops/generated/core-pack.ts'],
+		// the cold-pack staging refuses a pack that is not the pinned length and digest, and the object
+		// then holds the whole pack in its JS heap on every boot. A restored pack skips the step above,
+		// so the pin is rewritten here from whatever is on disk, as the driver pack is.
+		alwaysRun: true,
+		inputs: ['assets/drupal-pf/core.pf.bin'],
+		tools: ['bun'],
+		commands: () => [['bun', 'run', 'gen:core-pack']]
 	},
 	{
 		id: 'static',

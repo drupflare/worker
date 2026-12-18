@@ -315,16 +315,30 @@ describe('planning is pure, so the resume decision is one testable function', ()
 		expect(planned.map((p) => p.step.id)).toEqual(LOCAL_STEPS.map((s) => s.id));
 	});
 
-	it('skips every step but the two that write driver modules against a tree that already has the artifacts', () => {
+	it('skips every step but the three that always run against a tree that already has the artifacts', () => {
 		const planned = planLocalBuild(satisfiedTree());
 		const running = planned.filter((p) => p.run).map((p) => p.step.id);
 		// the driver pack always runs: assets/driver.json is tracked, so it is on disk before a sibling
 		// has been read, and the digest every later step compares comes from packing it. The mount
-		// writes the same modules into the tree, which a cached tree would otherwise keep stale
+		// writes the same modules into the tree, which a cached tree would otherwise keep stale. The
+		// pin always runs too, for the same reason: a restored pack must be pinned to what is on disk
 		expect(running, JSON.stringify(planned.map((p) => [p.step.id, p.reason]))).toEqual([
 			'driver',
-			'mount'
+			'mount',
+			'pin'
 		]);
+	});
+
+	it('pins the pack on disk on every build, so a pack restored from cache is not refused by a stale pin', () => {
+		const pin = LOCAL_STEPS.find((s) => s.id === 'pin');
+		const pack = LOCAL_STEPS.find((s) => s.id === 'pack') as LocalStep;
+		expect(pin?.alwaysRun, 'a tracked pin is only right if it is rewritten every build').toBe(
+			true
+		);
+		expect(pin?.commands(ROOT)).toEqual([['bun', 'run', 'gen:core-pack']]);
+		expect(pack.commands(ROOT).flat()).not.toContain('gen:core-pack');
+		const planned = planLocalBuild(satisfiedTree(), {});
+		expect(planned.find((p) => p.step.id === 'pin')?.run).toBe(true);
 	});
 
 	it('reruns every step after the tree when the tree is at another version than the lock', () => {

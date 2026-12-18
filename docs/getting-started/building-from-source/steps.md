@@ -133,6 +133,10 @@ materialised when PHP opens it instead of inflating 11,447 files at boot. It the
 `core.pf.bin` carries `settings.php` with a real `hash_salt`, Workers assets are served publicly, and
 a packed-but-unscrubbed pack is the state `release/payload.ts` refuses to publish.
 
+`pin` runs after `pack` on every build and rewrites `src/ops/generated/core-pack.ts` with the length and
+sha256 of whatever pack is on disk. It is not part of `pack` because a pack restored from the CI cache
+skips that step, and a pin left at the committed value would then refuse the restored tree at deploy.
+
 `static` copies the browser-fetchable half of the tree (`css`, `js`, fonts and images under
 `core/`) into `assets/core/`, where the Workers Assets layer serves it at the `/core/**` URLs
 Drupal already emits. Every pack skips those extensions because PHP never opens them, and nothing

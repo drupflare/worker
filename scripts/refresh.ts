@@ -253,7 +253,7 @@ run('bun', [
 	'build:local',
 	'--',
 	'--force',
-	'--only=driver,twig,core,pack,static,agg,container,sql,bootimage'
+	'--only=driver,twig,core,pack,pin,static,agg,container,sql,bootimage'
 ]);
 
 console.error('\n[refresh] manifest: so the next install does not restore the old database');

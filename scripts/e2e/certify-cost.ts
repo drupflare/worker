@@ -298,7 +298,7 @@ const n0 = (n: number) => Math.round(n).toLocaleString('en-US');
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
 /** the report as the text the command prints */
-export function render(r: Report): string {
+export function renderReport(r: Report): string {
 	const lines: string[] = [];
 	lines.push(
 		`rows per run (${r.options['stat']} of runs since ${r.options['since']}; a lower bound, the counter clears on a reset)`
@@ -390,7 +390,9 @@ async function main(args: string[]): Promise<void> {
 		...(num('included-used') !== undefined ? { includedUsed: num('included-used')! } : {}),
 		...(num('observed-days') !== undefined ? { observedDays: num('observed-days')! } : {})
 	});
-	console.log(args.includes('--json') ? JSON.stringify(result, null, '\t') : render(result));
+	console.log(
+		args.includes('--json') ? JSON.stringify(result, null, '\t') : renderReport(result)
+	);
 }
 
 if (import.meta.main) await main(process.argv.slice(2));

@@ -7,7 +7,7 @@ import {
 	observed,
 	perDay,
 	planCycle,
-	render,
+	renderReport,
 	report,
 	type CostConfig,
 	type RunCost
@@ -240,7 +240,7 @@ describe('the report', () => {
 	it('reads the window from the newest record and prints every section', () => {
 		const r = report(history, cfg, { observedDays: 2 });
 		expect(r.options['since']).toBe('2026-11-29');
-		const text = render(r);
+		const text = renderReport(r);
 		for (const part of ['rows per run', 'one rotation', 'projection', 'observed'])
 			expect(text).toContain(part);
 		expect(text).toContain('day 1');

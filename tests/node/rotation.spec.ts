@@ -71,6 +71,39 @@ describe('the daily rotation', () => {
 		expect(planDay([stuck, c('z', '2026-12-05')], 1000).ids).toEqual(['z', 'stuck']);
 	});
 
+	it('rotates certified fixtures with newer commits by age, so a busy upstream cannot hold both slots', () => {
+		const moved = (id: string, lastRun: string, pushedAt: string): Candidate => ({
+			...c(id, lastRun),
+			tier: 3,
+			pushedAt
+		});
+		const day = planDay(
+			[
+				moved('busy', '2026-12-17', '2026-12-17T19:40:00Z'),
+				moved('busy2', '2026-12-16', '2026-12-17T15:23:00Z'),
+				moved('stale', '2026-12-05', '2026-11-12T15:23:00Z'),
+				moved('stale2', '2026-12-04', '2026-01-12T14:40:00Z')
+			],
+			1000
+		);
+		expect(day.ids).toEqual(['stale2', 'stale']);
+	});
+
+	it('breaks a tie in age by the newest push', () => {
+		const a = { ...c('a', '2026-12-05'), tier: 3 as const, pushedAt: '2026-12-01T00:00:00Z' };
+		const b = { ...c('b', '2026-12-05'), tier: 3 as const, pushedAt: '2026-12-09T00:00:00Z' };
+		expect(planDay([a, b], 1000).ids).toEqual(['b', 'a']);
+	});
+
+	it('does not charge a paid-only fixture to the free day', () => {
+		const day = planDay(
+			[{ ...c('big', '2026-01-01', 500), paid: true }, c('a', '2026-01-02', 60)],
+			100
+		);
+		expect(day.ids).toEqual(['big', 'a']);
+		expect(day.loweredByBudget).toBe(false);
+	});
+
 	it('respects the day size however many are due', () => {
 		expect(planDay(pool(30), 1e9).ids).toHaveLength(runsPerDay(30));
 	});

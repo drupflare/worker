@@ -19,6 +19,7 @@ profileFixtures:
   - thunder
   - govcms
   - localgov_microsites
-paidFixtures: []
+paidFixtures:
+  - farmos
 anachronFixtures:
   - localgov_microsites

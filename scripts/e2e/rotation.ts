@@ -11,8 +11,10 @@ export type Candidate = {
 	cost: number;
 	/** 1 demoted, 2 not yet certified (the default), 3 certified with a newer upstream commit */
 	tier?: 1 | 2 | 3;
-	/** the committer date of the upstream HEAD, for tier 3: the newest pushed runs first */
+	/** the committer date of the upstream HEAD, the tiebreak between two runs of the same age: newest first */
 	pushedAt?: string;
+	/** runs on the paid account only, so its rows do not count against the free day */
+	paid?: boolean;
 };
 
 /** days the whole pool is covered within, unless the workflow input says otherwise */
@@ -31,12 +33,12 @@ export type DayPlan = { ids: string[]; cap: number; loweredByBudget: boolean };
 
 /**
  * The fixtures one day's run certifies, by tier: demoted fixtures, then not-yet-certified ones, then
- * certified ones with a newer upstream commit, newest push first. Within the first two, one that failed
- * once goes first so it is retried the next day, then one never run, then the least recently run. Up to
- * `runsPerDay` of the pool. A fixture that
- * failed twice in a row is a defect and not a blip, so it goes back to rotating by its last run and
- * cannot hold a slot every day. The row budget can lower the count, and the plan then says so; the
- * first pick is always taken so nothing starves.
+ * certified ones with a newer upstream commit. Within a tier, one that failed once goes first so it is
+ * retried the next day, then one never run, then the least recently run, then the newest push. Up to
+ * `runsPerDay` of the pool. A fixture that failed twice in a row is a defect and not a blip, so it goes
+ * back to rotating by its last run and cannot hold a slot every day. Ordering by push alone let the
+ * two most often pushed upstreams take both slots every day and starve the rest. The row budget can
+ * lower the count, and the plan then says so; the first pick is always taken so nothing starves.
  */
 export function planDay(
 	candidates: readonly Candidate[],
@@ -56,17 +58,19 @@ export function planDay(
 	const order = [...candidates].sort(
 		(a, b) =>
 			tierOf(a) - tierOf(b) ||
-			(tierOf(a) === 3 ? newerPushFirst(a, b) : rank(a) - rank(b)) ||
+			rank(a) - rank(b) ||
 			Date.parse(a.lastRun ?? '1970-01-01') - Date.parse(b.lastRun ?? '1970-01-01') ||
+			newerPushFirst(a, b) ||
 			a.id.localeCompare(b.id)
 	);
 	const ids: string[] = [];
 	let spent = 0;
 	for (const c of order) {
 		if (ids.length >= cap) break;
-		if (ids.length > 0 && spent + c.cost > budget) continue;
+		const rows = c.paid ? 0 : c.cost;
+		if (ids.length > 0 && spent + rows > budget) continue;
 		ids.push(c.id);
-		spent += c.cost;
+		spent += rows;
 	}
 	return { ids, cap, loweredByBudget: ids.length < cap };
 }

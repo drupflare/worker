@@ -20,6 +20,20 @@ function capsuleRowsOf(site: AttributionHost): number | undefined {
 	return typeof rows === 'number' && Number.isFinite(rows) ? rows : undefined;
 }
 
+/** the table a capsule store writes its rows to; {@link foldCapsuleRows} owns those rows */
+export const CAPSULE_STORE_TABLE = '__ddb_capsule';
+
+/**
+ * Charges one counted host write to the meter and the table tally. A capsule store's flush also
+ * reaches the counted handle, so its `__ddb_capsule` write is skipped: the fold reads the same rows
+ * from the engine's counter, and charging both doubled the meter.
+ */
+export function chargeHostWrite(site: AttributionHost, rows: number, table: string): void {
+	if (table === CAPSULE_STORE_TABLE) return;
+	site.rowsSinceFlush = (site.rowsSinceFlush ?? 0) + rows;
+	noteRowsByTable(site, table, rows);
+}
+
 /** adds one write's rows to its table, bounded so a statement-text key cannot grow the map */
 export function noteRowsByTable(site: AttributionHost, table: string, rows: number): void {
 	if (!Number.isFinite(rows) || rows <= 0) return;

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { countingSql, countingStorage } from '../../../src/db/write/tally';
 import {
+	CAPSULE_STORE_TABLE,
 	CAPSULE_TABLE,
+	chargeHostWrite,
 	foldCapsuleRows,
 	noteRowsByTable,
 	pendingCapsuleRows,
@@ -14,6 +16,28 @@ const host = (capsuleRows?: number | null): AttributionHost =>
 	({
 		fragment: { stats: () => ({ capsuleRows }) }
 	}) as unknown as AttributionHost;
+
+describe('the host write charge', () => {
+	it('charges a counted write to the meter and its table', () => {
+		const site = host();
+		chargeHostWrite(site, 3, 'cfw_page');
+		chargeHostWrite(site, 2, 'cfw_page');
+		expect(site.rowsSinceFlush).toBe(5);
+		expect(site.rowsByTable).toEqual({ cfw_page: 5 });
+	});
+
+	it('leaves a capsule store flush to the fold, so its rows are counted once', () => {
+		let rows = 5;
+		const site = { fragment: { stats: () => ({ capsuleRows: rows }) } } as AttributionHost;
+		chargeHostWrite(site, 5, CAPSULE_STORE_TABLE);
+		expect(site.rowsSinceFlush).toBeUndefined();
+		expect(foldCapsuleRows(site)).toBe(5);
+		expect(site.rowsSinceFlush).toBe(5);
+		rows = 6;
+		expect(foldCapsuleRows(site)).toBe(1);
+		expect(site.rowsSinceFlush).toBe(6);
+	});
+});
 
 describe('the per-table row tally', () => {
 	it('adds each write to its table and ignores a write of no rows', () => {

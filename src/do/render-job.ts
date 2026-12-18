@@ -7,7 +7,13 @@ import { elasticConfig } from './elastic';
 import type { GrowthRefused } from './growth/cap';
 import { keelTrace } from './keel-trace';
 import { RENDER_JOB_KEY, RENDER_KEY_SECRET_KEY, STEP_JOB_KEY } from './keys';
-import { abandonStepJob, advanceStepJob, clearStepJob } from './stepper';
+import {
+	abandonStepJobStaged,
+	advanceStepJob,
+	clearStepJob,
+	readStepJob,
+	type StepJob
+} from './stepper';
 import type { Payload } from './types';
 
 /** the step slot's name for a render; module enables and rebuilds use the same slot */
@@ -16,7 +22,7 @@ export const RENDER_JOB_NAME = 'cfw_render';
 /** how long a render job may hold the slot before the next request abandons it */
 const MAX_AGE_MS = 5 * 60_000;
 
-const tally = { started: 0, done: 0, pending: 0, abandoned: 0, foreign: 0 };
+const tally = { started: 0, done: 0, pending: 0, abandoned: 0, foreign: 0, resumed: 0 };
 const endedBy: Record<string, number> = {};
 let lastDetail = '';
 
@@ -157,13 +163,22 @@ function clearOwner(site: SitePhpDurableObject): void {
 }
 
 /** ends the render job in the slot; the caller has checked that the slot holds it */
-function abandon(site: SitePhpDurableObject, reason: string, detail = ''): void {
-	abandonStepJob(site, reason);
+async function abandon(
+	site: SitePhpDurableObject,
+	reason: string,
+	detail = '',
+	path?: string
+): Promise<void> {
+	await abandonStepJobStaged(site, reason);
 	clearOwner(site);
 	tally.abandoned += 1;
 	endedBy[reason] = (endedBy[reason] ?? 0) + 1;
 	if (detail !== '') lastDetail = detail.slice(0, 300);
-	keelTrace(site, 'render-job-abandoned', { reason, detail: detail.slice(0, 300) });
+	keelTrace(site, 'render-job-abandoned', {
+		reason,
+		detail: detail.slice(0, 300),
+		path: path ?? null
+	});
 }
 
 /**
@@ -173,8 +188,21 @@ function abandon(site: SitePhpDurableObject, reason: string, detail = ''): void 
 export async function retireRenderJob(site: SitePhpDurableObject, at: Visit): Promise<void> {
 	const owner = ownerOf(site);
 	if (owner === undefined || owner !== (await ownerKey(site, at))) return;
-	if (slotOf(site)?.name === RENDER_JOB_NAME) abandon(site, 'answered-inline');
+	if (slotOf(site)?.name === RENDER_JOB_NAME)
+		await abandon(site, 'answered-inline', '', bare(at.path));
 	else clearOwner(site);
+}
+
+/**
+ * The stored job of the owner's render, when it can continue where it stopped: the same owner, no
+ * failure, and no cut slice that ran no PHP. A stuck job is abandoned instead.
+ */
+function resumableJob(site: SitePhpDurableObject, key: string): StepJob | undefined {
+	if (!sameKey(ownerOf(site), key)) return undefined;
+	const job = readStepJob(site, RENDER_JOB_NAME);
+	if (job === undefined || job.failure !== undefined) return undefined;
+	if (job.cont?.escalated === true || (job.cont?.idle ?? 0) > 0) return undefined;
+	return job;
 }
 
 /**
@@ -196,12 +224,23 @@ export async function renderViaJob(
 	const key = await ownerKey(site, at);
 	let slot = slotOf(site);
 	if (slot?.name === RENDER_JOB_NAME && site.nowMs() - slot.startedAt > MAX_AGE_MS) {
-		abandon(
-			site,
-			'render-job-stale',
-			`age ${site.nowMs() - slot.startedAt} ms, met by ${bare(at.path)}`
-		);
-		slot = undefined;
+		const ageMs = site.nowMs() - slot.startedAt;
+		const kept = resumableJob(site, key);
+		if (kept !== undefined) {
+			// the ceiling is per slot; a resumed job starts a fresh age
+			site.metaSet(STEP_JOB_KEY, JSON.stringify({ ...kept, startedAt: site.nowMs() }));
+			tally.resumed += 1;
+			keelTrace(site, 'render-job-resumed', { step: kept.next, ageMs, path: bare(at.path) });
+			slot = slotOf(site);
+		} else {
+			await abandon(
+				site,
+				'render-job-stale',
+				`age ${ageMs} ms, met by ${bare(at.path)}`,
+				bare(at.path)
+			);
+			slot = undefined;
+		}
 	}
 	if (slot !== undefined && (slot.name !== RENDER_JOB_NAME || !sameKey(ownerOf(site), key))) {
 		tally.foreign += 1;
@@ -227,10 +266,15 @@ export async function renderViaJob(
 			async () => ['render'],
 			() => fragment(),
 			undefined,
-			{ kind: 'render', acceptAny: true, startPaged: true }
+			{ kind: 'render', path: bare(at.path), acceptAny: true, startPaged: true }
 		);
 	} catch (e) {
-		abandon(site, 'render-job-threw', String(e instanceof Error ? e.message : e).slice(0, 200));
+		await abandon(
+			site,
+			'render-job-threw',
+			String(e instanceof Error ? e.message : e).slice(0, 200),
+			bare(at.path)
+		);
 		throw e;
 	}
 	if (outcome.state === 'done' && outcome.reply !== undefined) {
@@ -246,11 +290,12 @@ export async function renderViaJob(
 		throw new RenderPending();
 	}
 	if (outcome.state === 'failed') {
-		abandon(
+		await abandon(
 			site,
 			String(outcome.reply['reason'] ?? 'failed'),
-			String(outcome.reply['detail'] ?? '')
+			String(outcome.reply['detail'] ?? ''),
+			bare(at.path)
 		);
-	} else abandon(site, outcome.state);
+	} else await abandon(site, outcome.state, '', bare(at.path));
 	throw refusal;
 }

@@ -5,7 +5,7 @@ import {
 	snapshotPageIndex,
 	WASM_PAGE_BYTES
 } from '../../db/heap-store';
-import { BOOT_KERNEL, BOOT_PHASES, type BootPhase, bootPhaseFragment } from '../../drupal/php/site';
+import { BOOT_KERNEL, BOOT_PHASES, bootPhaseFragment, type BootPhase } from '../../drupal/php/site';
 import { opcacheMode } from '../../runtime/opcache';
 import type { SitePhpDurableObject } from '../../site-do';
 import { DIAG_BRIDGE_PHP } from '../../site/generated/assets';
@@ -16,15 +16,25 @@ import { jsonError } from '../../util/reply';
 import { WORDPRESS_BAKE_ORIGIN } from '../../wordpress/image';
 import { wordpressRender } from '../../wordpress/site-php';
 import { heapRestoreChunkBudget, heapSnapshotEnabled } from '../alarm';
-import { delegatingHandleTable } from '../boot/heap-image';
+import { delegatingHandleTable, imageShape } from '../boot/heap-image';
 import {
 	bootImageBakeEnabled,
 	finishBootImage,
+	siteBootContext,
 	takeBootCapture,
 	wordpressBootContext
 } from '../boot/image';
+import { elasticConfig, startPaged } from '../elastic';
 import { dbdigest } from '../elastic-diag';
-import { HEAP_IMAGE_ATTEMPTS_KEY, HEAP_IMAGE_KEY } from '../keys';
+import { HEAP_HOT_KEY, HEAP_IMAGE_ATTEMPTS_KEY, HEAP_IMAGE_KEY } from '../keys';
+import {
+	bundlePagedImage,
+	pagedImageIdentity,
+	stagePagerPages,
+	type PagedImageLayout
+} from '../paged-image';
+import { openPagedImageStore } from '../paged-image-boot';
+import { savePagedStreaming } from '../paged-stream';
 import type { Payload } from '../types';
 
 /** the files of the last boot image capture, which only a bake rig reads back */
@@ -89,7 +99,7 @@ export async function heap(
 				restored: false,
 				reason: 'skipped for a fresh snapshot'
 			};
-			await site.ensurePhp({ skipRestore: true });
+			await site.ensurePhp({ skipRestore: true, skipReason: 'fresh snapshot' });
 		}
 		// boot the kernel first; a snapshot taken after `ensurePhp()` alone holds the wrong
 		// lifecycle point (47 non-zero pages, no open descriptors)
@@ -99,6 +109,55 @@ export async function heap(
 			chunkBytes: askedChunk > 0 ? askedChunk : undefined
 		});
 		return Response.json({ booted, snapshot: snap });
+	}
+	if (op === 'pagedimage') {
+		// local bake rig only: renders the paths inside a paged session, then saves its checkpoint
+		// as the paged image; `file=` serves one chunk of the save that call made
+		if (!bootImageBakeEnabled(site.env)) return jsonError('BOOT_IMAGE_BAKE is not set', 403);
+		const file = url.searchParams.get('file');
+		if (file) {
+			const bytes = bakedFiles.get(file);
+			return bytes ? new Response(bytes) : jsonError(`no captured file ${file}`, 404);
+		}
+		const config = elasticConfig(site.env);
+		if (!site.elasticArm || !config)
+			return jsonError('this bundle carries no paged interpreter', 409);
+		site.php = undefined;
+		const session = startPaged(site, config);
+		try {
+			await site.ensurePhp({ skipRestore: true, skipReason: 'paged bake' });
+			await site.runJson(BOOT_KERNEL);
+			const rendered: Payload[] = [];
+			for (const path of (url.searchParams.get('paths') ?? '/,/user/login')
+				.split(',')
+				.filter(Boolean))
+				rendered.push({ path, ...(await site.fillOne(path)) });
+			const context = siteBootContext(site);
+			if (context === undefined) return jsonError('the object is not migrated', 409);
+			const identity = pagedImageIdentity(
+				site.elasticArm.layout as PagedImageLayout,
+				config.frames,
+				session.pager.logicalBytes,
+				context
+			);
+			const { adapter } = openPagedImageStore(site);
+			stagePagerPages(adapter, session.pager as never);
+			const cut = site.storage.transactionSync(() =>
+				savePagedStreaming(adapter, session.pager as never, { identity })
+			);
+			cut.committed();
+			const root = adapter.latest();
+			if (!root) return jsonError('the save published no root', 500);
+			const { index, files } = bundlePagedImage(adapter, root, identity);
+			bakedFiles.clear();
+			for (const [name, bytes] of Object.entries(files)) bakedFiles.set(name, bytes);
+			return Response.json({ index, rendered, rows: index.rows });
+		} catch (e) {
+			// a throw out of a DO handler reads as a site restart to the caller; the bake gets a reason
+			return jsonError(`paged bake failed: ${errorMessage(e)}`, 500);
+		} finally {
+			session.end({});
+		}
 	}
 	if (op === 'bootimage') {
 		// local bake rig only: renders the given paths, then answers the delta against the heap at
@@ -270,17 +329,22 @@ export async function heap(
 		return Response.json({ booted, heapRestore: site.heapRestore ?? null });
 	}
 	ensureHeapTables(site.sql);
+	const latest = latestSnapshotMeta(site.sql, String(site.heapGeneration() ?? ''));
 	return Response.json({
 		heapRestore: site.heapRestore ?? null,
 		heapRestoreCursor: site.heapRestoreCursor ?? null,
 		packGeneration: site.packGeneration() ?? null,
 		heapGeneration: site.heapGeneration() ?? null,
-		latest: latestSnapshotMeta(site.sql, String(site.heapGeneration() ?? '')) ?? null,
+		latest: latest ?? null,
 		enabled: heapSnapshotEnabled(site.env),
 		chunkBudget: heapRestoreChunkBudget(site.env) ?? 'all',
 		// what the alarm's producer has done, so the default can be checked on a deployed site
 		imagedGeneration: site.metaGet(HEAP_IMAGE_KEY),
 		imageAttempts: site.metaGet(HEAP_IMAGE_ATTEMPTS_KEY) ?? null,
+		// `shape` is the stored image's: `hot` after a fill's anonymous render, `cold` before any render
+		imageShape: latest ? imageShape(site, latest.id) : null,
+		hotAttempts: site.metaGet(HEAP_HOT_KEY) ?? null,
+		lastHotCapture: site.lastHotCapture ?? null,
 		lastHeapImage: site.lastHeapImage ?? null,
 		// wasm linear memory now (what `INITIAL_MEMORY` governs); null when PHP has not booted,
 		// since 0 would read as a measured empty heap

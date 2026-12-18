@@ -1,7 +1,9 @@
 import type { CheckpointManifest, CheckpointStore } from '@gmitch215/folio/continuation';
 import { CheckpointError, memoryCheckpointStore } from '@gmitch215/folio/continuation';
+import { deflateSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
+	bootTrace,
 	continuationEnabled,
 	continuationPolls,
 	continuationStore,
@@ -26,6 +28,7 @@ import {
 	replayTree
 } from '../../../src/do/continuation-files';
 import { pagedFactor, pagedPollBudget } from '../../../src/do/slice-budget';
+import { stepSlotView } from '../../../src/do/stats';
 import type { SiteEnv } from '../../../src/env';
 
 const env = (vars: Record<string, unknown>) => vars as unknown as SiteEnv;
@@ -51,6 +54,50 @@ describe('the continuation levers', () => {
 			memory: 76_087_296,
 			spare: 0,
 			slice: 2
+		});
+	});
+
+	it('names a slice boot as restored, skipped, refused or joined, with the tally at that moment', () => {
+		const tally = {
+			restored: 1,
+			plain: { skipped: 1 },
+			refused: { 'rekey failed': 1 },
+			restoreCount: 1,
+			restoreFiles: 13,
+			restoreBytes: 26_411_008,
+			restoreFetchMs: 142
+		};
+		const restored = bootTrace(
+			true,
+			{ used: true, reason: 'pack image, context equal' },
+			tally
+		);
+		expect(restored).toEqual({
+			bootStarted: true,
+			bootImageUsed: true,
+			bootPlan: 'pack image, context equal',
+			bootImageTally: tally
+		});
+		const skipped = bootTrace(true, { used: false, reason: 'skipped' }, tally);
+		expect(skipped).toMatchObject({
+			bootStarted: true,
+			bootImageUsed: false,
+			bootPlan: 'skipped'
+		});
+		const refused = bootTrace(true, { used: false, reason: 'rekey failed' }, tally);
+		expect(refused).toMatchObject({ bootImageUsed: false, bootPlan: 'rekey failed' });
+		const joined = bootTrace(false, { used: true, reason: 'pack image, context equal' }, tally);
+		expect(joined).toEqual({
+			bootStarted: false,
+			bootImageUsed: null,
+			bootPlan: null,
+			bootImageTally: tally
+		});
+		const line = traceLine('slice-end', 1, 0, 0, refused);
+		expect(line).not.toContain('\n');
+		expect(JSON.parse(line.slice(6))).toMatchObject({
+			at: 'slice-end',
+			bootPlan: 'rekey failed'
 		});
 	});
 
@@ -326,9 +373,57 @@ describe('the file tree a checkpoint carries', () => {
 		expect([...resumed.readFile('/tmp/noise.bin')]).toEqual([...noise]);
 	});
 
+	it('replays a carried file an earlier build deflated with fflate', () => {
+		const text = 'carried by the fflate build\n'.repeat(200);
+		const raw = new TextEncoder().encode(text);
+		const packed = deflateSync(raw);
+		const files = [
+			{
+				path: '/tmp/old.txt',
+				size: raw.length,
+				data: btoa(String.fromCharCode(...packed)),
+				z: true as const
+			}
+		];
+		const resumed = mount(boot);
+		replayTree(resumed, { files, removed: [] });
+		expect(new TextDecoder().decode(resumed.readFile('/tmp/old.txt'))).toBe(text);
+	});
+
 	it('refuses a carried file whose bytes do not match its recorded size', () => {
 		const resumed = mount(boot);
 		const files = [{ path: '/tmp/a.txt', size: 9, data: btoa('abc') }];
 		expect(() => replayTree(resumed, { files, removed: [] })).toThrow(/expected 9/);
+	});
+});
+
+describe('the step slot view on /serve-stats', () => {
+	const job = {
+		name: 'cfw_rebuild',
+		plan: ['rebuild_container'],
+		next: 0,
+		startedAt: 1000,
+		cont: { slices: 3, polls: 40, idle: 1, escalated: true }
+	};
+
+	it('names the job that holds the slot and its open cut', () => {
+		expect(stepSlotView(JSON.stringify(job))).toEqual({
+			name: 'cfw_rebuild',
+			next: 0,
+			steps: 1,
+			startedAt: 1000,
+			failure: null,
+			cont: { slices: 3, polls: 40, idle: 1, escalated: true }
+		});
+	});
+
+	it('reports no cut when the job has no checkpoint', () => {
+		const view = stepSlotView(JSON.stringify({ ...job, cont: undefined }));
+		expect(view?.['cont']).toBeNull();
+	});
+
+	it('answers null for an empty slot and a marker for a value it cannot read', () => {
+		expect(stepSlotView(null)).toBeNull();
+		expect(stepSlotView('{not json')).toEqual({ unreadable: true });
 	});
 });

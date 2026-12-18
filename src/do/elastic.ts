@@ -34,6 +34,7 @@ import { keelStats } from './keel-stats';
 import { keelTrace } from './keel-trace';
 import { RERUN_MARKS_KEY } from './keys';
 import { STREAM_OP } from './paged-cut';
+import { pagedImageFor, primePagedImage } from './paged-image-boot';
 import { epochPoolBytes, pagedGcOff } from './slice-budget';
 import { leaseHeld } from './slice-lease';
 import { continuationOpen } from './stepper';
@@ -209,6 +210,7 @@ export function startPaged(
 		heapStart: arm.layout.heapStart,
 		frameRuns: arm.layout.frameRuns.map(([lo, hi]) => [lo, hi ?? Infinity])
 	};
+	const framesAsked = config.frames;
 	const physical = physicalPagesFor(layout, config.frames);
 	const shared = String(site.env?.KEEL_ONE_MEMORY ?? '') === '1';
 	keelTrace(site, 'paged-start', {
@@ -346,6 +348,7 @@ export function startPaged(
 				memory,
 				bound: false,
 				gcOff: pagedGcOff(site.env),
+				image: pagedImageFor(site, framesAsked, arm.layout, pager),
 				moduleArgs: glueArgs(heap),
 				imports: pager.imports as unknown as Record<string, Record<string, unknown>>,
 				resize(requested: number) {
@@ -676,6 +679,7 @@ export async function rerunPagedAfterRefusal<T>(
 		rolledBack: refusal.rolledBack,
 		standIn: refusal.standIn
 	});
+	await primePagedImage(site);
 	site.deferredInRender = 0;
 	site.rerunLive = true;
 	let reset = false;
@@ -690,7 +694,7 @@ export async function rerunPagedAfterRefusal<T>(
 		let session = sliced ? undefined : startPaged(site, config);
 		try {
 			// a boot restores no native heap: the paged memory is a different layout
-			if (!sliced) await site.ensurePhp({ skipRestore: true });
+			if (!sliced) await site.ensurePhp({ skipRestore: true, skipReason: 'paged layout' });
 			let value: T;
 			try {
 				value = sliced
@@ -701,7 +705,7 @@ export async function rerunPagedAfterRefusal<T>(
 				if (!(sliced && e instanceof InlineSlicesStopped && e.reason === 'unsliceable'))
 					throw e;
 				session = startPaged(site, config);
-				await site.ensurePhp({ skipRestore: true });
+				await site.ensurePhp({ skipRestore: true, skipReason: 'paged layout' });
 				value = await render();
 			}
 			const keys = typeof value === 'object' && value !== null ? Object.keys(value) : [];

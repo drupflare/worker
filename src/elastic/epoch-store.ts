@@ -4,7 +4,7 @@ import type { PageCodec } from './page-codec';
 import type { PageStore } from './pager';
 import type { SqlLike } from './tiered-store';
 
-const GROUP = 8;
+export const GROUP = 8;
 const PAGE = 65_536;
 
 /** Epoch-versioned page rows for one paged operation, with a bounded pool in front of them. */

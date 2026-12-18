@@ -7,7 +7,8 @@ import { freshSite, inObject } from '../../helpers/serve-do';
 type Rerun = (site: unknown, refusal: unknown, render: () => Promise<unknown>) => Promise<unknown>;
 let behavior: Rerun = async () => undefined;
 let rerunArgs: { trigger: unknown; path: unknown; untouched: unknown; program?: unknown }[] = [];
-vi.mock('../../../src/do/elastic', () => ({
+vi.mock('../../../src/do/elastic', async (importOriginal) => ({
+	...(await importOriginal<typeof import('../../../src/do/elastic')>()),
 	rerunPagedAfterRefusal: (
 		site: unknown,
 		refusal: unknown,

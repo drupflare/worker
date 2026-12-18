@@ -3,7 +3,7 @@ import { PHP_CODEC } from '@drupflare/durabledb/codec';
 import { PhpBase, type PhpBaseModuleFactory, type PhpRuntimeArgs } from 'php-wasm/PhpBase';
 import { backendNeedsPark, selectBackend, type BackendEnv } from '../../db/backend';
 import { HeapChunkDigestError } from '../../db/heap-store';
-import { tallyBootImage } from '../../ops/boot-image';
+import { tallyBootImage, type BootRestoreReads } from '../../ops/boot-image';
 import { SHIPPED_CAPABILITIES } from '../../ops/catalog';
 import { recordEncounter } from '../../ops/cold/encounter';
 import { emptyCrossings, wrapCrossings } from '../../ops/crossings';
@@ -52,14 +52,17 @@ import { forwardTo } from '../helpers';
 import { INTERPRETER_MEMORY, isolateResidency, shimGlobals, takeSpareMemory } from '../isolate';
 import { keelTrace, keelTraceOn } from '../keel-trace';
 import { installMysqlBridge } from '../mysql-bridge';
+import { restorePagedBoot, type PagedBootImage } from '../paged-image-boot';
 import { installPgBridge } from '../pg-bridge';
 import { assertSessionFree } from '../slice-lease';
 import type { PhpOutputEvent, SiteBinary } from '../types';
+import { rekeyHotRestore } from './heap-image';
 import {
 	bootImageBakeEnabled,
 	planBootImage,
 	planPages,
 	restoreBootImage,
+	skippedPlan,
 	type BootImagePlan
 } from './image';
 import { treeBootFor } from './tree';
@@ -82,6 +85,8 @@ export type PhpSeam = {
 		bound?: boolean;
 		/** the cycle collector stays off for the whole boot, so no root is ever buffered */
 		gcOff?: boolean;
+		/** the published paged image this session may restore, or why it may not */
+		image?: PagedBootImage;
 	};
 };
 
@@ -209,7 +214,7 @@ function newInterpreterMemory(
 /** the cold half of `ensurePhp`; only it and its own reboot call this */
 export async function bootPhp(
 	site: SitePhpDurableObject,
-	opts: { skipRestore?: boolean; memoryPages?: number },
+	opts: { skipRestore?: boolean; skipReason?: string; memoryPages?: number },
 	seam: PhpSeam
 ): Promise<PhpInstance> {
 	assertSessionFree(seam.elastic);
@@ -224,7 +229,12 @@ export async function bootPhp(
 	const bootTree = treeBootFor((site.env as { CMS?: string } | undefined)?.CMS);
 	site.encounters = recordEncounter(site.encounters, 'cold');
 	site.coldsSinceFlush = (site.coldsSinceFlush ?? 0) + 1;
-	let plan: BootImagePlan = opts.skipRestore ? { reason: 'skipped' } : await planBootImage(site);
+	const pagedImage = seam.elastic?.image;
+	let plan: BootImagePlan = pagedImage
+		? { reason: pagedImage.reason }
+		: opts.skipRestore
+			? skippedPlan(opts.skipReason)
+			: await planBootImage(site);
 	// the heap a drop left behind, if any, so this boot never holds a second one beside it
 	// a boot asked for exact pages (a continuation restore, the bake's second pass) takes a spare
 	// that is that size or smaller, so the new memory never sits beside one of its own size
@@ -446,13 +456,22 @@ export async function bootPhp(
 		site.bootImageTally = tallyBootImage(site.bootImageTally, {
 			used: site.bootImage.used === true,
 			planned: true,
-			reason: String(site.bootImage.reason)
+			reason: String(site.bootImage.reason),
+			// a restore that never reached the asset store carries no read counts
+			reads:
+				typeof restored.restoreFetchMs === 'number'
+					? (restored as BootRestoreReads)
+					: undefined
 		});
 		if (restored.dirty === true) {
 			// bytes landed: the heap has the right length and wrong contents, so boot again plain
 			const refused = site.bootImage;
 			site.php = undefined;
-			const fresh = await bootPhp(site, { skipRestore: true }, seam);
+			const fresh = await bootPhp(
+				site,
+				{ skipRestore: true, skipReason: 'after a refused image restore' },
+				seam
+			);
 			site.bootImage = { ...refused, used: false, rebooted: true };
 			return fresh;
 		}
@@ -464,6 +483,11 @@ export async function bootPhp(
 		});
 	}
 
+	// the paged image restores where the native one does: after the mount, bridge and capabilities
+	if (pagedImage) {
+		const paged = restorePagedBoot(site, pagedImage);
+		site.bootImage = { ...site.bootImage, used: paged.restored, reason: paged.reason };
+	}
 	// restore a stored heap matching this pack after the mount, bridge and capabilities
 	// (the heap holds vrzno handles by index into what they populate)
 	if (site.bootImage.used !== true && heapSnapshotEnabled(site.env) && !opts.skipRestore) {
@@ -487,7 +511,11 @@ export async function bootPhp(
 				// retry refusing the same chunk)
 				site.php = undefined;
 				// directly: through `ensurePhp()` this would wait on the boot it is part of
-				const fresh = await bootPhp(site, { skipRestore: true }, seam);
+				const fresh = await bootPhp(
+					site,
+					{ skipRestore: true, skipReason: 'after a refused heap restore' },
+					seam
+				);
 				site.heapRestore.rebooted = true;
 				return fresh;
 			}
@@ -497,6 +525,25 @@ export async function bootPhp(
 		if (site.heapRestoreCursor) {
 			await site.setAlarmAt(site.nowMs() + 1, true);
 			throw new HeapRestoreIncomplete(site.heapRestoreCursor);
+		}
+		if (site.heapRestore?.restored === true && site.heapRestore.shape === 'hot') {
+			const rekeyed = await rekeyHotRestore(site);
+			if (rekeyed.error !== undefined) {
+				// the heap is overwritten, so boot from the pack as the dirty path does
+				site.php = undefined;
+				site.heapRestore = {
+					restored: false,
+					reason: `rekey after a hot restore: ${rekeyed.error}`,
+					discardedHeap: true
+				};
+				const fresh = await bootPhp(
+					site,
+					{ skipRestore: true, skipReason: 'after a refused hot rekey' },
+					seam
+				);
+				return fresh;
+			}
+			site.heapRestore = { ...site.heapRestore, rekeySteps: rekeyed.steps };
 		}
 	}
 

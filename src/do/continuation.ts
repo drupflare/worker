@@ -24,6 +24,7 @@ import {
 import type { Pager } from '../elastic/pager';
 import type { StreamPages } from '../elastic/stream-pages';
 import type { SiteEnv } from '../env';
+import type { BootImageTally } from '../ops/boot-image';
 import { DRIVER_DIGEST } from '../ops/driver-digest';
 import { drivePark, splitControl } from '../ops/park-drive';
 import { requestHeld } from '../ops/run-scope';
@@ -51,8 +52,8 @@ import {
 } from './deadline';
 import { capsuleSpaceOf } from './durabledb-switch';
 import { startPaged, type ElasticConfig, type PagedSession } from './elastic';
-import { INTERPRETER_IDENTITY, spareMemoryBytes } from './isolate';
-import { keelStats } from './keel-stats';
+import { incarnation, INTERPRETER_IDENTITY, spareMemoryBytes } from './isolate';
+import { keelStats, type SliceEnd } from './keel-stats';
 import { keelTrace, keelTraceOn } from './keel-trace';
 import { sleepBudgetMs } from './levers';
 import { meterParts } from './meter-parts';
@@ -580,6 +581,30 @@ export interface ContinuedStep {
 	deferCommit?: boolean;
 	/** earlier writes are not yet confirmed, so the run marker does not wait on them */
 	unconfirmed?: boolean;
+	/** which job and step this slice belongs to, for the slice-end line only; the slice never reads it back */
+	jobTrace?: JobTrace;
+}
+
+/** the job a slice runs for: its operation, the route a render serves, its start time and its step */
+export interface JobTrace {
+	kind: string | null;
+	path: string | null;
+	startedAt: number;
+	step: number;
+}
+
+/** the boot fields of a slice-end line; a slice that joined another caller's boot names no plan */
+export function bootTrace(
+	started: boolean,
+	image: { used?: boolean; reason?: string } | undefined,
+	tally: BootImageTally | undefined
+): Record<string, unknown> {
+	return {
+		bootStarted: started,
+		bootImageUsed: started ? (image?.used ?? null) : null,
+		bootPlan: started ? (image?.reason ?? null) : null,
+		bootImageTally: tally ?? null
+	};
 }
 
 /** how a slice ended */
@@ -687,6 +712,7 @@ async function runSliceBody(
 	// awaits that can yield to the event loop before the commit; reported as `awaits` on last-commit
 	let sliceAwaits = 0;
 	const sliceAt = Date.now();
+	const bootsAtStart = site.bootCount ?? 0;
 	const tracing = continuationTrace(site.env);
 	const trace = (at: string, extra?: Record<string, unknown>): void => {
 		if (!tracing) return;
@@ -712,12 +738,16 @@ async function runSliceBody(
 		if (!session) {
 			site.dropInterpreter();
 			sliceAwaits += 1;
-			await site.ensurePhp({ skipRestore: true, memoryPages: held.pages });
+			await site.ensurePhp({
+				skipRestore: true,
+				skipReason: 'checkpoint restore',
+				memoryPages: held.pages
+			});
 		}
 	}
 	sliceAwaits += 1;
 	const inst = await withDeadline(
-		site.ensurePhp(session ? { skipRestore: true } : undefined),
+		site.ensurePhp(session ? { skipRestore: true, skipReason: 'paged layout' } : undefined),
 		deadlineMs(site.env, 'KEEL_BOOT_DEADLINE_MS', BOOT_DEADLINE_MS),
 		'boot'
 	);
@@ -1061,9 +1091,11 @@ async function runSliceBody(
 		});
 		return step.onNoState(run.output);
 	}
+	let sliceEndedBy: SliceEnd | undefined;
 	if (governor) {
 		keelStats.writeBudget = governorWriteBudget(site.env, epochStore?.compressing === true);
-		keelStats.sliceEndedBy = governor.endedBy(cut !== undefined, finished);
+		sliceEndedBy = governor.endedBy(cut !== undefined, finished);
+		keelStats.sliceEndedBy = sliceEndedBy;
 		keelTrace(site, 'slice-ended', {
 			by: keelStats.sliceEndedBy,
 			polls: step.polls,
@@ -1073,7 +1105,8 @@ async function runSliceBody(
 		});
 	} else if (session) {
 		keelStats.writeBudget = 0;
-		keelStats.sliceEndedBy = cut ? 'polls' : 'done';
+		sliceEndedBy = cut ? 'polls' : 'done';
+		keelStats.sliceEndedBy = sliceEndedBy;
 	}
 	// synced here, not at the response, so the wait is read and the clock has moved for the total
 	// open before the wait: a request landing in it must not reach the parked interpreter
@@ -1125,7 +1158,22 @@ async function runSliceBody(
 	if (pending) trace('sync-deferred');
 	const commitMs = pending ? 0 : await commit();
 	const phases: SlicePhases = { bootMs, attemptMs, commitMs, sliceMs: Date.now() - sliceAt };
-	trace('slice-end', { ...phases, state: cut ? 'cut' : 'finished' });
+	// built only when the line is written: `incarnation()` mints its ids on first read
+	const sliceEndFields = (): Record<string, unknown> => ({
+		slice: step.attempt.k,
+		polls: step.polls,
+		left,
+		refused: refusalsNow - refusalsBefore,
+		sliceEndedBy: sliceEndedBy ?? null,
+		job: step.jobTrace ?? null,
+		...bootTrace((site.bootCount ?? 0) !== bootsAtStart, site.bootImage, site.bootImageTally),
+		incarnation: incarnation(site, site.php, site.phpBootedAt)
+	});
+	trace('slice-end', {
+		...phases,
+		state: cut ? 'cut' : 'finished',
+		...(tracing ? sliceEndFields() : {})
+	});
 	if (cut && report) {
 		totals.cuts += 1;
 		const slice: SliceReport = { slice: cut.slices, ...report, phases };

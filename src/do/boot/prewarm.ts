@@ -3,6 +3,7 @@ import type { SitePhpDurableObject } from '../../site-do';
 import { startPaged, type ElasticArm, type ElasticConfig, type PagedSession } from '../elastic';
 import { MIN_FRAMES } from '../growth/frames';
 import { keelStats } from '../keel-stats';
+import { primePagedImage } from '../paged-image-boot';
 
 /** wall ms the runner waits after each trigger so the background tier-up finishes */
 export const PREWARM_WAIT_MS = 1_000;
@@ -162,10 +163,12 @@ export async function prewarmPaged(
 	if (String(site.env?.KEEL_PREWARM ?? '') !== '1') return undefined;
 	const key = (arm ?? site.elasticArm)?.layout.moduleSha256;
 	if (key === undefined || prewarmed.has(key)) return undefined;
+	// a prewarm runs inside the lease, where the prime only reads the state an earlier prime left
+	await primePagedImage(site);
 	let session: PagedSession | undefined;
 	try {
 		session = startPaged(site, { ...config, frames: MIN_FRAMES }, arm);
-		await site.ensurePhp({ skipRestore: true });
+		await site.ensurePhp({ skipRestore: true, skipReason: 'paged layout' });
 		const result = await runPrewarm({
 			run: async (php) => {
 				const out: unknown = await site.runJson(php);

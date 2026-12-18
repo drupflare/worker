@@ -1,5 +1,6 @@
 import type { SitePhpDurableObject } from '../site-do';
 import { elasticConfig, startPaged, type ElasticConfig } from './elastic';
+import { primePagedImage } from './paged-image-boot';
 
 /** what a request asked for through its headers: a paged serve, or a fresh native boot as the control */
 export type ElasticAsk = { mode: 'native' } | { mode: 'paged'; config: ElasticConfig };
@@ -46,11 +47,12 @@ export async function serveElastic(
 			site.dropInterpreter();
 		}
 	}
+	await primePagedImage(site);
 	const session = startPaged(site, ask.config);
 	let res: Response;
 	let error: string | undefined;
 	try {
-		await site.ensurePhp({ skipRestore: true });
+		await site.ensurePhp({ skipRestore: true, skipReason: 'paged layout' });
 		res = await serve();
 	} catch (e) {
 		error = `${(e as Error)?.name}: ${(e as Error)?.message}`.slice(0, 400);

@@ -41,6 +41,7 @@ import {
 } from './keel-switch';
 import { keelTrace, keelTraceOn } from './keel-trace';
 import { STEP_JOB_KEY } from './keys';
+import { primePagedImage } from './paged-image-boot';
 import { retireCheckpoints } from './retire';
 import { startFlatCooldown } from './route-ledger';
 import {
@@ -219,6 +220,17 @@ export function continuationOpen(site: SitePhpDurableObject): boolean {
 	return open;
 }
 
+/** the name of the stored job whose checkpoint is cut, or undefined when no job is cut */
+export function cutJobName(site: SitePhpDurableObject): string | undefined {
+	try {
+		const raw = site.metaGet(STEP_JOB_KEY);
+		const job = raw ? (JSON.parse(raw) as StepJob) : undefined;
+		return job?.cont !== undefined ? job.name : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** ends a job the owner has given up on: the job and any checkpoint go, the committed rows stay */
 export function abandonStepJob(site: SitePhpDurableObject, reason: string): void {
 	keelTrace(site, 'job-abandoned', { reason });
@@ -375,6 +387,8 @@ function failureReply(failure: { reason: ContReason; detail: string }): Payload 
 export interface StepOptions {
 	/** the operation a trace line names, such as `enable` or `container` */
 	kind?: string;
+	/** the route a render job serves, named on each slice-end trace line */
+	path?: string;
 	/** fields the job-end trace line adds; called only when tracing is on */
 	endTrace?: () => Record<string, unknown>;
 	acceptAny?: boolean;
@@ -393,6 +407,8 @@ export async function advanceStepJob(
 	prepare?: string,
 	options?: StepOptions
 ): Promise<StepOutcome> {
+	// before the lease: the paged image's fetch and rows are never written inside a slice
+	await primePagedImage(site);
 	const lease = acquireLease(site);
 	if (!lease) {
 		keelTrace(site, 'lease-busy', {});
@@ -646,6 +662,12 @@ async function runStepSlices(
 								: undefined,
 							prepare,
 							cont: before.cont,
+							jobTrace: {
+								kind: options?.kind ?? null,
+								path: options?.path ?? null,
+								startedAt: job.startedAt,
+								step: index
+							},
 							deferCommit: chaining,
 							...(unconfirmed ? { unconfirmed: true as const } : {}),
 							attempt: {

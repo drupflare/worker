@@ -14,6 +14,7 @@ import { GrowthRefused } from './growth/cap';
 import { foldEffects } from './growth/retry';
 import { loadedWeightsOf, plannerOn, routeClassOf } from './growth/weights';
 import { keelTrace } from './keel-trace';
+import { primePagedImage } from './paged-image-boot';
 import { retireCheckpoints } from './retire';
 import { noProgressSlices, stallVerdict } from './slice-budget';
 import { acquireLease, releaseLease, runAsHolder } from './slice-lease';
@@ -119,6 +120,8 @@ export async function runSlicedInline(
 	config: ElasticConfig,
 	options: InlineOptions = {}
 ): Promise<Payload> {
+	// before the lease: the paged image's fetch and rows are never written inside a slice
+	await primePagedImage(site);
 	const lease = acquireLease(site);
 	if (!lease) {
 		keelTrace(site, 'inline-busy', { jobOpen: site.contOpen === true });

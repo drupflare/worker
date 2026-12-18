@@ -1,7 +1,7 @@
 /**
  * Captures the shared boot images into `assets/bootimage/`.
  *
- *   bun scripts/bake/boot-image.ts [--only=pack|claimed] [--paths=/,/user/login]
+ *   bun scripts/bake/boot-image.ts [--only=pack|claimed|paged] [--paths=/,/user/login]
  *   bun scripts/bake/boot-image.ts --cms=wordpress
  *
  * The WordPress image is the heap after `wp-settings.php` has run to its first per-site statement, so
@@ -20,6 +20,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { PAGED_IMAGE_DIR, type PagedImageIndex } from '../../src/do/paged-image.ts';
 import {
 	BOOT_IMAGE_VARIANTS,
 	bootImageDir,
@@ -37,6 +38,7 @@ import {
 	wordpressTreeDigestOnDisk
 } from './boot-image-pack';
 import { postFirstrun, withWrangler } from './container';
+import { bakePagedStep } from './paged-step';
 
 const ASSETS = resolve(import.meta.dirname, '../..', 'assets');
 
@@ -120,6 +122,76 @@ async function capture(variant: BootImageVariant, paths: string): Promise<Captur
 	}
 }
 
+/**
+ * The paged variant: a paged session renders the paths and saves its checkpoint through the same
+ * steps a streaming cut uses, and the pages come back as chunk files. It is not part of the native
+ * variants' context check, because its keys are checked on the device against the boot's layout.
+ */
+async function capturePaged(paths: string): Promise<{
+	index: PagedImageIndex;
+	files: Map<string, Uint8Array>;
+}> {
+	const site = `pagedimage-bake-${Date.now().toString(36)}`;
+	const host = { Host: `${site}.localhost` };
+	const vars = ['RECONCILE:0', 'BOOT_IMAGE_BAKE:1'];
+	const state = await mkdtemp(join(tmpdir(), 'pagedimage-bake-'));
+	try {
+		await withWrangler(
+			state,
+			async (base) => {
+				const migrated = await fetch(`${base}/migrate?all=1&prefill=0`, { headers: host });
+				if (!migrated.ok) throw new Error(`migrate answered ${migrated.status}`);
+			},
+			vars
+		);
+		return await withWrangler(
+			state,
+			async (base) => {
+				const res = await fetch(
+					`${base}/heap?op=pagedimage&paths=${encodeURIComponent(paths)}`,
+					{ headers: host }
+				);
+				const text = await res.text();
+				if (!res.ok)
+					throw new Error(`paged capture answered ${res.status}: ${text.slice(0, 300)}`);
+				const body = JSON.parse(text) as {
+					index: PagedImageIndex;
+					rendered: { path: string; filled?: string }[];
+				};
+				for (const page of body.rendered)
+					console.log(`paged: rendered ${page.path}: ${page.filled ?? 'no page stored'}`);
+				const files = new Map<string, Uint8Array>();
+				for (const chunk of body.index.chunks) {
+					const part = await fetch(`${base}/heap?op=pagedimage&file=${chunk.file}`, {
+						headers: host
+					});
+					if (!part.ok) throw new Error(`${chunk.file} answered ${part.status}`);
+					files.set(chunk.file, new Uint8Array(await part.arrayBuffer()));
+				}
+				return { index: body.index, files };
+			},
+			vars
+		);
+	} finally {
+		await rm(state, { recursive: true, force: true });
+	}
+}
+
+async function publishPaged(index: PagedImageIndex, files: Map<string, Uint8Array>): Promise<void> {
+	const dir = join(ASSETS, PAGED_IMAGE_DIR);
+	await mkdir(dir, { recursive: true });
+	// only this directory's own files: a stale chunk would sit beside the new index
+	for (const name of await readdir(dir))
+		if (/^chunk-\d+\.bin$/.test(name) || name === 'index.json') await rm(join(dir, name));
+	for (const [name, bytes] of files) await writeFile(join(dir, name), bytes);
+	await writeFile(join(dir, 'index.json'), JSON.stringify(index));
+	const pages = index.chunks.reduce((n, c) => n + c.pages.length, 0);
+	console.log(
+		`paged: ${files.size} files, ${pages} pages (${((pages * 65_536) / 1e6).toFixed(1)} MB), ` +
+			`rows ${index.rows}, memory ${index.byteLength / 65_536} pages`
+	);
+}
+
 async function publish(variant: BootImageVariant, { index, files }: Capture): Promise<void> {
 	const dir = join(ASSETS, bootImageDir(variant));
 	await mkdir(dir, { recursive: true });
@@ -151,9 +223,17 @@ async function main(): Promise<void> {
 	for (const path of wordpress ? [INTERPRETER_WASM] : [PACK_SQLITE, INTERPRETER_WASM])
 		if (!existsSync(path)) throw new Error(`${path} is not on disk`);
 	const only = arg('only');
-	if (only && !(variants as readonly string[]).includes(only))
+	if (only && only !== 'paged' && !(variants as readonly string[]).includes(only))
 		throw new Error(`--only is one of ${variants.join(', ')}`);
 	const packDigest = wordpress ? '' : packConfigDigest();
+	if (!wordpress && (!only || only === 'paged')) {
+		await bakePagedStep({
+			only,
+			paths: arg('paths') ?? '/,/user/login',
+			capture: capturePaged,
+			publish: publishPaged
+		});
+	}
 	for (const variant of variants) {
 		if (only && only !== variant) continue;
 		const captured = await capture(variant, arg('paths') ?? '/,/user/login');

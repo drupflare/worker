@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { INTERPRETER_IDENTITY } from '../../src/do/isolate.ts';
+import { PAGED_IMAGE_DIR } from '../../src/do/paged-image.ts';
 import {
 	BOOT_IMAGE_VARIANTS,
 	bootImageDir,
@@ -162,6 +163,31 @@ if (import.meta.main) {
 				expected
 			)
 		);
+	}
+	const pagedIndex = resolve(ASSETS, PAGED_IMAGE_DIR, 'index.json');
+	if (!existsSync(pagedIndex)) {
+		console.log('paged: not baked, so no paged image is published and paged boots plain');
+	} else {
+		const paged = JSON.parse(readFileSync(pagedIndex, 'utf8')) as {
+			identity?: Record<string, string>;
+			chunks?: { file: string }[];
+		};
+		const layout = JSON.parse(
+			readFileSync(
+				resolve(import.meta.dirname, '../..', '.interp', 'php8.5.unified.json'),
+				'utf8'
+			)
+		) as { moduleSha256?: string };
+		found++;
+		if (paged.identity?.['kind'] !== 'paged')
+			problems.push('paged: the index does not name a paged image');
+		else if (paged.identity['moduleSha256'] !== layout.moduleSha256)
+			problems.push(
+				`paged: built for module ${paged.identity['moduleSha256']}, the tree has ${layout.moduleSha256}`
+			);
+		for (const chunk of paged.chunks ?? [])
+			if (!existsSync(resolve(ASSETS, PAGED_IMAGE_DIR, chunk.file)))
+				problems.push(`paged: chunk ${chunk.file} is missing`);
 	}
 	for (const p of problems) console.error(p);
 	if (problems.length > 0) {

@@ -20,7 +20,8 @@ import {
 	parseBootImageIndex,
 	settingsDigest,
 	type BootImageIndex,
-	type BootImageVariant
+	type BootImageVariant,
+	type BootRestoreReads
 } from '../../ops/boot-image';
 import { DRIVER_DIGEST } from '../../ops/driver-digest';
 import {
@@ -63,13 +64,18 @@ type AssetsFetcher = { fetch: (request: Request) => Promise<Response> };
 const assetsOf = (site: SitePhpDurableObject): AssetsFetcher | undefined =>
 	(site.env as { ASSETS?: AssetsFetcher } | undefined)?.ASSETS;
 
-const indexMemo = new WeakMap<object, Map<string, Promise<BootImageIndex | undefined>>>();
+const indexMemo = new WeakMap<object, Map<string, Promise<BootImageIndex | string | undefined>>>();
 
-/** one variant's published index, read once per isolate; undefined when there is none */
+/**
+ * One variant's published index, read once per isolate.
+ *
+ * Undefined when there is none or it cannot be fetched; a string when one is published but refused,
+ * which is the reason a boot names rather than reading as "no image published".
+ */
 export function loadBootImageIndex(
 	assets: AssetsFetcher,
 	variant: BootImageVariant
-): Promise<BootImageIndex | undefined> {
+): Promise<BootImageIndex | string | undefined> {
 	let variants = indexMemo.get(assets);
 	if (!variants) indexMemo.set(assets, (variants = new Map()));
 	let pending = variants.get(variant);
@@ -80,8 +86,7 @@ export function loadBootImageIndex(
 					new Request(`https://assets.local/${bootImageDir(variant)}/index.json`)
 				);
 				if (!res.ok) return undefined;
-				const parsed = parseBootImageIndex(await res.json());
-				return typeof parsed === 'string' ? undefined : parsed;
+				return parseBootImageIndex(await res.json());
 			} catch {
 				return undefined;
 			}
@@ -166,6 +171,11 @@ export type BootImagePlan = {
 	reset?: boolean;
 };
 
+/** the plan for a boot whose caller asked for no restore, naming the caller's reason */
+export function skippedPlan(skipReason: string | undefined): BootImagePlan {
+	return { reason: `skipped: ${skipReason ?? 'no reason given'}` };
+}
+
 /**
  * Whether this boot restores a published image, and which.
  *
@@ -184,9 +194,15 @@ export async function planBootImage(site: SitePhpDurableObject): Promise<BootIma
 	const assets = assetsOf(site);
 	if (!assets) return { reason: 'no ASSETS binding' };
 	if (cms === 'wordpress') {
+		// the interpreter is one-shot, so every request restores and pays; opt-in only
+		if (site.env?.BOOT_IMAGE !== 'wordpress')
+			return skippedPlan(
+				'wordpress restores on every request and does not pay (deployed 2026-12-18)'
+			);
 		const context = await wordpressBootContext(site);
 		if (context === undefined) return { reason: 'not migrated yet' };
 		const index = await loadBootImageIndex(assets, WORDPRESS_IMAGE_VARIANT);
+		if (typeof index === 'string') return { reason: index };
 		if (bootImageVerdict(index, context).use)
 			return {
 				index,
@@ -208,6 +224,10 @@ export async function planBootImage(site: SitePhpDurableObject): Promise<BootIma
 	let reason = 'no boot image is published';
 	for (const variant of BOOT_IMAGE_VARIANTS) {
 		const index = await loadBootImageIndex(assets, variant);
+		if (typeof index === 'string') {
+			reason = index;
+			continue;
+		}
 		// the memory import would refuse a boot below the module's minimum, so the image is not usable
 		if (index?.extent && index.extent.pages < INTERPRETER_MINIMUM_PAGES) {
 			reason = 'extent is below the module minimum';
@@ -274,14 +294,28 @@ export async function restoreBootImage(
 
 	const assets = assetsOf(site);
 	if (!assets) return { restored: false, reason: 'no ASSETS binding' };
+	const reads: BootRestoreReads = {
+		restoreFiles: 0,
+		restoreBytes: 0,
+		restoreChunks: index.chunks.length,
+		restoreFetchMs: 0
+	};
 	let applied;
 	try {
 		applied = await applyBootImage(live, index, async (file) => {
-			const res = await assets.fetch(
-				new Request(`https://assets.local/${bootImageDir(variant)}/${file}`)
-			);
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			return new Uint8Array(await res.arrayBuffer());
+			const at = Date.now();
+			try {
+				const res = await assets.fetch(
+					new Request(`https://assets.local/${bootImageDir(variant)}/${file}`)
+				);
+				if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				const bytes = new Uint8Array(await res.arrayBuffer());
+				reads.restoreFiles += 1;
+				reads.restoreBytes += bytes.length;
+				return bytes;
+			} finally {
+				reads.restoreFetchMs += Date.now() - at;
+			}
 		});
 	} catch (e) {
 		const written = e instanceof BootImageError ? e.bytesWritten : 0;
@@ -289,10 +323,11 @@ export async function restoreBootImage(
 			restored: false,
 			reason: errorMessage(e),
 			dirty: written > 0,
-			bytesWritten: written
+			bytesWritten: written,
+			...reads
 		};
 	}
-	// the platform clock stands still across synchronous code, so this is the wait on the asset store
+	// fetch waits and the sync work up to the last I/O; the clock stands still across the rest
 	const applyMs = Date.now() - t0;
 	// before the rekey run, which may grow the memory and detach this view
 	const memoryPages = live.length / WASM_PAGE_BYTES;
@@ -304,7 +339,8 @@ export async function restoreBootImage(
 				restored: false,
 				reason: `extent verification failed: ${failed}`,
 				dirty: true,
-				bytesWritten: applied.bytes
+				bytesWritten: applied.bytes,
+				...reads
 			};
 	}
 
@@ -312,14 +348,19 @@ export async function restoreBootImage(
 		variant === WORDPRESS_IMAGE_VARIANT
 			? wordpressRekeyPhp(wordpressConfigValues(site))
 			: phpRender(BOOT_IMAGE_REKEY_PHP, { RESET_CONFIG: reset ? 'true' : 'false' });
+	// the clock cannot time the rekey, which is synchronous PHP; its host calls can
+	const crossingsBefore = site.crossings?.total;
 	const rekey = await site.runJson(rekeyPhp).catch((e) => ({ errors: [errorMessage(e)] }));
+	const rekeyHostCalls =
+		crossingsBefore === undefined ? undefined : (site.crossings?.total ?? 0) - crossingsBefore;
 	if (!Array.isArray(rekey.errors) || rekey.errors.length > 0)
 		return {
 			restored: false,
 			reason: 'rekey failed',
 			rekey,
 			dirty: true,
-			bytesWritten: applied.bytes
+			bytesWritten: applied.bytes,
+			...reads
 		};
 	return {
 		restored: true,
@@ -331,7 +372,8 @@ export async function restoreBootImage(
 		streamsReplayed: streams.replayed.length,
 		handlesReplayed: handles.replayed.length,
 		applyMs,
-		rekeyMs: Date.now() - t0 - applyMs
+		rekeyHostCalls,
+		...reads
 	};
 }
 

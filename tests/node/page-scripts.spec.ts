@@ -1,6 +1,7 @@
-import { Script } from 'node:vm';
+import { runInNewContext, Script } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { setupHtml } from '../../src/ops/setup-page';
+import { ADMIN_EXTEND_JS } from '../../src/site/generated/assets';
 import {
 	renderAccess,
 	renderDeploy,
@@ -52,5 +53,80 @@ describe('inline page scripts', () => {
 
 	it('catches a script that does not parse, so the check is not vacuous', () => {
 		expect(() => new Script("const s = 'object's start';")).toThrow();
+	});
+});
+
+type Reply = { status: number; body: Record<string, unknown> };
+
+/** runs the shipped extend.js against scripted replies; returns the page message and the URLs asked */
+async function runEnable(respond: (call: number) => Reply) {
+	const message = { textContent: '' };
+	const asked: string[] = [];
+	const handlers: Array<() => unknown> = [];
+	const button = {
+		dataset: { enable: 'pathauto' },
+		addEventListener: (_event: string, fn: () => unknown) => handlers.push(fn)
+	};
+	runInNewContext(ADMIN_EXTEND_JS, {
+		document: {
+			getElementById: () => message,
+			querySelectorAll: (selector: string) => (selector === '[data-enable]' ? [button] : [])
+		},
+		fetch: async (url: string) => {
+			asked.push(url);
+			const { status, body } = respond(asked.length);
+			return { ok: status >= 200 && status < 300, status, json: async () => body };
+		},
+		setTimeout: (fn: () => void) => fn()
+	});
+	await handlers[0]?.();
+	return { message: message.textContent, asked };
+}
+
+const polling = (next: number, extra: Record<string, unknown> = {}): Reply => ({
+	status: 202,
+	body: {
+		ok: true,
+		done: false,
+		job: 'pathauto',
+		next,
+		total: 3,
+		why: 'budget',
+		poll: '/__enable?module=pathauto',
+		...extra
+	}
+});
+
+describe('admin extend enable flow', () => {
+	it('polls a cut enable on the owner route until the job finishes', async () => {
+		const result = await runEnable((call) =>
+			call < 3 ? polling(call) : { status: 200, body: { ok: true, nowEnabled: 'pathauto' } }
+		);
+		expect(result.asked).toEqual(Array(3).fill('/enable?module=pathauto'));
+		expect(result.message).toBe('Enabled pathauto.');
+	});
+
+	it('shows the named failure when a poll ends the job', async () => {
+		const result = await runEnable((call) =>
+			call === 1
+				? polling(1)
+				: {
+						status: 500,
+						body: { ok: false, error: 'the job cannot continue (slice-lost): died' }
+					}
+		);
+		expect(result.message).toBe('Refused: the job cannot continue (slice-lost): died');
+	});
+
+	it('stops after the stepper would fail a job with no PHP progress', async () => {
+		const result = await runEnable(() => polling(1, { why: 'continuation', faults: 0 }));
+		expect(result.asked).toHaveLength(3);
+		expect(result.message).toContain('stopped');
+	});
+
+	it('never polls past its cap', async () => {
+		const result = await runEnable(() => polling(1));
+		expect(result.asked).toHaveLength(101);
+		expect(result.message).toContain('still running');
 	});
 });

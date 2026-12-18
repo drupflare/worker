@@ -395,6 +395,9 @@ export default defineConfig({
 											DURABLEDB_STORE: process.env.DURABLEDB_STORE,
 											DURABLEDB_FRAGMENT: '1'
 										}
+									: {}),
+								...(process.env.DURABLEDB_FRAGMENT
+									? { DURABLEDB_FRAGMENT: process.env.DURABLEDB_FRAGMENT }
 									: {})
 							},
 							// costs nothing measurable: `false` moved a four-file run 12.08s -> 11.77s,
@@ -492,6 +495,9 @@ export default defineConfig({
 								DRUPFLARE_PLAN_TIMING_N:
 									process.env.DRUPFLARE_PLAN_TIMING_N ?? '15',
 								DURABLEDB_FRAGMENT: '1',
+								...(process.env.DURABLEDB_STORE
+									? { DURABLEDB_STORE: process.env.DURABLEDB_STORE }
+									: {}),
 								...(ddbPack.length > 0 ? { DURABLEDB_PACK: ddbPack.join(',') } : {})
 							},
 							isolatedStorage: true

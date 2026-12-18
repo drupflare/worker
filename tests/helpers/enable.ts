@@ -12,6 +12,27 @@ type Payload = Record<string, unknown>;
  *
  * @param path the request path with its query; every poll repeats it, so `keep=1` holds across polls
  */
+/** the one method of a site's SQL handle this helper needs */
+interface ListSql {
+	exec(query: string, ...bindings: unknown[]): { toArray(): unknown[] };
+}
+
+/**
+ * Lists a module in the stored `core.extension` without running an enable, for a test that needs
+ * the module to count as enabled when the container decision reads it.
+ */
+export function listEnabledModule(sql: ListSql, name: string): void {
+	const row = sql.exec("SELECT data FROM config WHERE name = 'core.extension'").toArray()[0] as
+		{ data: string } | undefined;
+	const head = /s:6:"module";a:(\d+):\{/.exec(row?.data ?? '');
+	if (row === undefined || head === null) throw new Error('core.extension lists no modules');
+	const data = row.data.replace(
+		head[0],
+		`s:6:"module";a:${Number(head[1]) + 1}:{s:${name.length}:"${name}";i:0;`
+	);
+	sql.exec("UPDATE config SET data = ? WHERE name = 'core.extension'", data);
+}
+
 export async function enableToEnd(site: ServeDo, path: string): Promise<Payload> {
 	const answer = (): Promise<Payload> =>
 		site

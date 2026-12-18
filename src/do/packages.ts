@@ -42,6 +42,7 @@ import {
 	STORED_BYTES_SQL
 } from '../ops/module/bytes';
 import { type OracleResult, resolveInstallable } from '../ops/oracle';
+import { enabledExtensions } from '../ops/reconcile';
 import { emptyReport, receiptOf, type ReturnTypeReport } from '../ops/return-types';
 import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage, isMissingTable } from '../util/errors';
@@ -245,7 +246,14 @@ export function storePackageFiles(
 			returnTypes
 		});
 	const extension = /^(modules|themes|profiles)\//.test(dist.mount);
-	if (extension && dropContainer) site.dropCompiledContainer();
+	const touched = extensionOfPath(dist.mount);
+	if (
+		dropContainer &&
+		touched !== undefined &&
+		containerAffectedBy(enabledExtensions(site.sql), [touched])
+	) {
+		site.dropCompiledContainer();
+	}
 	// an extension's own classes are registered by Drupal's discovery, not a vendor autoload
 	if (!extension) {
 		const classmap = classmapOf(
@@ -562,19 +570,46 @@ export function registerPackageAutoload(
 	host.rowsSinceFlush = (host.rowsSinceFlush ?? 0) + 1;
 }
 
+/** the extension a path under modules/, themes/ or profiles/ belongs to; undefined otherwise */
+export function extensionOfPath(path: string): string | undefined {
+	return /^(?:modules|themes|profiles)\/(?:(?:contrib|custom)\/)?([a-z0-9_]+)(?:\/|$)/.exec(
+		path
+	)?.[1];
+}
+
+/** the extensions with a wiring file (.info, .services or .routing yml) among these paths */
+export function wiredExtensions(paths: readonly string[]): string[] {
+	const names = new Set<string>();
+	for (const path of paths) {
+		const name = /\.(info|services|routing)\.yml$/.test(path)
+			? extensionOfPath(path)
+			: undefined;
+		if (name !== undefined) names.add(name);
+	}
+	return [...names];
+}
+
 /**
- * Drops the compiled container and plugin discovery so the next boot rebuilds both.
+ * Whether a change to these extensions makes the compiled container stale.
  *
- * Called when a delivery changes an extension's wiring; a container cached before a module's
- * code arrives resolves routes to classes that cannot load.
+ * True when one of them is enabled. An unreadable enabled set answers true, because the drop is
+ * the safe default; no extension touched answers false, so a vendor package never drops.
+ */
+export function containerAffectedBy(
+	enabled: ReadonlySet<string> | undefined,
+	touched: readonly string[]
+): boolean {
+	if (touched.length === 0) return false;
+	return enabled === undefined || touched.some((name) => enabled.has(name));
+}
+
+/**
+ * Marks the compiled container and plugin discovery owed a rebuild after an extension's wiring changes.
+ *
+ * The rows stay: renders keep the previous pair until the rebuild job replaces both in one step.
+ * A container cached before a module's code arrives resolves routes to classes that cannot load,
+ * so the rebuild, not the drop, is what makes the new code visible.
  */
 export function dropCompiledContainer(host: SiteStore): void {
-	for (const table of ['cache_container', 'cache_discovery']) {
-		try {
-			host.sql.exec(`DELETE FROM ${table}`);
-		} catch {
-			// a table the site has not created has nothing cached to drop
-		}
-	}
 	markContainerDrop(host);
 }

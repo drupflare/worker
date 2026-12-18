@@ -22,6 +22,7 @@ import {
 	SHIPPED_LOCK_VERSIONS,
 	SHIPPED_PROVIDES
 } from '../ops/composer/shipped-lock';
+import { enabledExtensions } from '../ops/reconcile';
 import type { SitePhpDurableObject } from '../site-do';
 import { BodyLimitExceeded, bodyLimitFor, readBounded } from '../site/guards';
 import { errorMessage } from '../util/errors';
@@ -29,7 +30,7 @@ import { bytesToHex } from '../util/hex';
 import { jsonError } from '../util/reply';
 import { firstRow } from '../util/sql';
 import { changeModuleFiles, trustedEntries } from './module-files';
-import { storePackageFiles } from './packages';
+import { containerAffectedBy, extensionOfPath, storePackageFiles } from './packages';
 
 /** subrequests one window may make: the platform allows 50 per invocation, and a window stops short of it */
 const WINDOW_FETCH_CAP = 45;
@@ -324,7 +325,6 @@ async function fetchOne(
 		label = `${label}; patched ${patched.applied.length}`;
 	}
 	const autoload = (entry.raw['autoload'] ?? {}) as PackageAutoload['autoload'];
-	const extension = /^(modules|themes|profiles)\//.test(dist.mount);
 	site.storage.transactionSync(() => {
 		const prior = new Map<
 			string,
@@ -403,7 +403,9 @@ async function fetchOne(
 			priorAutoload === undefined ? null : JSON.stringify(priorAutoload),
 			patched === undefined ? '' : JSON.stringify(patched)
 		);
-		if (extension) {
+		// the session's one drop (finish, or a rollback) follows an enabled extension only
+		const touched = extensionOfPath(dist.mount);
+		if (touched !== undefined && containerAffectedBy(enabledExtensions(site.sql), [touched])) {
 			site.sql.exec('UPDATE cfw_lock_session SET extensions = 1 WHERE id = ?', id);
 		}
 		site.rowsSinceFlush = (site.rowsSinceFlush ?? 0) + prior.size + 2 + oversized.length;

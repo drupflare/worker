@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CONTAINER_DROP_KEY } from '../../../src/do/keys';
 import { changeModuleFiles, renameModulePackage } from '../../../src/do/module-files';
 import { drupalOp } from '../../../src/drupal/php/site';
 import { updbUnit } from '../../../src/drupal/php/updb';
@@ -12,6 +13,7 @@ import {
 import { OWNER_HASH_KEY } from '../../../src/ops/site/secrets';
 import type { SitePhpDurableObject } from '../../../src/site-do';
 import { HOST_HELPERS_PHP } from '../../../src/site/generated/assets';
+import { listEnabledModule } from '../../helpers/enable';
 import {
 	DATA_TYPE_CLASSES,
 	inconsistentClass,
@@ -755,11 +757,14 @@ describe('a revision at a packed core path', () => {
 		expect(seen.after).toContain('cfw overlay marker');
 	}, 900_000);
 
-	it('drops the cached container and discovery when the overlay carries a core yml', async () => {
+	it('keeps the cached container and discovery, owed a rebuild, when the overlay carries a core yml', async () => {
 		const seen = await inObject(freshSite(), async (site: ServeDo) => {
 			const call = modify(site, await ownerToken(site));
 			const sentinel = (table: string) =>
 				site.execSql(`SELECT cid FROM ${table} WHERE cid = 'cfw_sentinel'`).rows.length;
+			const pending = () =>
+				site.execSql(`SELECT k FROM cfw_meta WHERE k = '${CONTAINER_DROP_KEY}'`).rows
+					.length;
 			for (const table of ['cache_container', 'cache_discovery']) {
 				site.execSql(
 					`INSERT INTO ${table} (cid, data, expire, created, serialized, tags, checksum) VALUES ('cfw_sentinel', x'00', -1, 0, 0, '', 0)`
@@ -777,15 +782,17 @@ describe('a revision at a packed core path', () => {
 			return {
 				before,
 				commit,
-				after: [sentinel('cache_container'), sentinel('cache_discovery')]
+				after: [sentinel('cache_container'), sentinel('cache_discovery')],
+				pending: pending()
 			};
 		});
 		expect(seen.before).toEqual([1, 1]);
 		expect(seen.commit.body).toMatchObject({ ok: true, applied: true });
-		expect(seen.after).toEqual([0, 0]);
+		expect(seen.after).toEqual([1, 1]);
+		expect(seen.pending).toBe(1);
 	}, 900_000);
 
-	it("drops them when a module's wiring changes, and keeps them for a PHP-only edit", async () => {
+	it("marks them owed when an enabled module's wiring changes, and leaves them alone otherwise", async () => {
 		const seen = await inObject(freshSite(), async (site: ServeDo) => {
 			const call = modify(site, await ownerToken(site));
 			const seed = () =>
@@ -795,16 +802,40 @@ describe('a revision at a packed core path', () => {
 			const kept = () =>
 				site.execSql(`SELECT cid FROM cache_container WHERE cid = 'cfw_sentinel'`).rows
 					.length;
+			const pending = () =>
+				site.execSql(`SELECT k FROM cfw_meta WHERE k = '${CONTAINER_DROP_KEY}'`).rows
+					.length;
+			const wired =
+				'name: Probe\ntype: module\ncore_version_requirement: ^11\ndescription: wired\n';
 			seed();
 			await upload(call, moduleTree('<?php\n'), 'first');
-			const afterInfo = kept();
+			const unenabled = kept();
+			const unenabledPending = pending();
+			// a migrated site enables its modules before their code arrives (farmOS)
+			listEnabledModule(site.sql, PACKAGE);
 			seed();
-			await upload(call, moduleTree('<?php\n// edited\n'), 'edit');
-			return { afterInfo, afterEdit: kept() };
+			await upload(call, moduleTree('<?php\n', wired), 'wiring');
+			const afterWiring = kept();
+			const wiringPending = pending();
+			// a rebuild job clears the mark when it starts
+			site.execSql(`DELETE FROM cfw_meta WHERE k = '${CONTAINER_DROP_KEY}'`);
+			seed();
+			await upload(call, moduleTree('<?php\n// edited\n', wired), 'edit');
+			return {
+				unenabled,
+				unenabledPending,
+				afterWiring,
+				wiringPending,
+				afterEdit: kept(),
+				editPending: pending()
+			};
 		});
-		// a migrated site enables its modules before their code arrives (farmOS)
-		expect(seen.afterInfo).toBe(0);
+		expect(seen.unenabled).toBe(1);
+		expect(seen.unenabledPending).toBe(0);
+		expect(seen.afterWiring).toBe(1);
+		expect(seen.wiringPending).toBe(1);
 		expect(seen.afterEdit).toBe(1);
+		expect(seen.editPending).toBe(0);
 	}, 900_000);
 
 	it('keeps them when the same bytes, wiring files included, are uploaded again', async () => {
@@ -888,7 +919,7 @@ function ${PACKAGE}_schema() {
 		expect(seen['rolledBack']).toBeUndefined();
 	}, 900_000);
 
-	it('drops the compiled container after a rollback and keeps it after a good install', async () => {
+	it('keeps the compiled container, owed a rebuild, after a rollback, and keeps it after a good install', async () => {
 		const seen = await inObject(freshSite(), async (site: ServeDo) => {
 			const call = modify(site, await ownerToken(site));
 			const seed = () =>
@@ -898,6 +929,9 @@ function ${PACKAGE}_schema() {
 			const kept = () =>
 				site.execSql(`SELECT cid FROM cache_container WHERE cid = 'cfw_sentinel'`).rows
 					.length;
+			const pending = () =>
+				site.execSql(`SELECT k FROM cfw_meta WHERE k = '${CONTAINER_DROP_KEY}'`).rows
+					.length;
 			const enable = async () =>
 				(await (
 					await site.fetch(new Request(ENABLE, { method: 'POST' }))
@@ -906,13 +940,15 @@ function ${PACKAGE}_schema() {
 			seed();
 			const failed = await enable();
 			const afterFail = kept();
+			const failPending = pending();
 			await upload(call, tree(`${SCHEMA}\nfunction ${PACKAGE}_install() {}\n`), 'fixed');
 			seed();
 			const good = await enable();
-			return { failed, afterFail, good, afterGood: kept() };
+			return { failed, afterFail, failPending, good, afterGood: kept() };
 		});
 		expect(seen.failed['rolledBack']).toBeDefined();
-		expect(seen.afterFail).toBe(0);
+		expect(seen.afterFail).toBe(1);
+		expect(seen.failPending).toBe(1);
 		expect(seen.good['ok']).toBe(true);
 		expect(seen.afterGood).toBe(1);
 	}, 900_000);

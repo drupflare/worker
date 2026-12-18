@@ -12,6 +12,7 @@ import {
 import { sourceBytes } from '../../../src/ops/module/bytes';
 import { randomKeyBase64, rotateOwnerToken } from '../../../src/ops/site/secrets';
 import type { SitePhpDurableObject } from '../../../src/site-do';
+import { listEnabledModule } from '../../helpers/enable';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -148,6 +149,11 @@ async function withArchives<T>(
 
 type Json = Record<string, any>;
 
+/** a migrate creates the config tables, and a site without them has no enabled set to read */
+async function migrated(site: ServeDo) {
+	await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+}
+
 /** a site with an owner token, and a caller that carries it */
 async function claimed(site: ServeDo) {
 	const real = site as unknown as SitePhpDurableObject;
@@ -190,6 +196,7 @@ describe('POST /install-lock', () => {
 	it('installs a lock, reports every skip by name, and repeats without a write', async () => {
 		await withArchives(archives, async (fetched) => {
 			await inObject(freshSite(), async (site) => {
+				await migrated(site);
 				const c = await claimed(site);
 				const lock = { packages: await goodPackages(), profile: 'acme_profile' };
 				const first = await c.call('POST', '', lock);
@@ -212,8 +219,9 @@ describe('POST /install-lock', () => {
 				expect(fetched).toHaveLength(2);
 				const rows = c.rows();
 				expect(rows).toBe(3);
-				expect(c.drops()).toBe(1);
-				expect(first.body['cache']).toBe('compiled container dropped');
+				// acme/mod is not enabled, so the container it was not compiled from stays
+				expect(c.drops()).toBe(0);
+				expect(first.body['cache']).toBe('nothing to drop');
 				const autoload = site.sql
 					.exec('SELECT package FROM cfw_package_autoload')
 					.toArray()
@@ -224,7 +232,23 @@ describe('POST /install-lock', () => {
 				expect(again.body).toEqual(first.body);
 				expect(fetched).toHaveLength(2);
 				expect(c.rows()).toBe(rows);
+				expect(c.drops()).toBe(0);
+			});
+		});
+	});
+
+	it('drops the container once when the lock installs over an enabled module', async () => {
+		await withArchives(archives, async (fetched) => {
+			await inObject(freshSite(), async (site) => {
+				await migrated(site);
+				const c = await claimed(site);
+				listEnabledModule(site.sql, 'mod');
+				const lock = { packages: await goodPackages(), profile: 'acme_profile' };
+				const first = await c.call('POST', '', lock);
+				expect(first.body['failed']).toEqual([]);
+				expect(fetched).toHaveLength(2);
 				expect(c.drops()).toBe(1);
+				expect(first.body['cache']).toBe('compiled container dropped');
 			});
 		});
 	});

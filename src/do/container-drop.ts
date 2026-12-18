@@ -30,6 +30,11 @@ export function markContainerDrop(host: SiteStore): void {
 	host.metaSet(CONTAINER_DROP_KEY, JSON.stringify({ first, last: now }));
 }
 
+/** whether a drop is recorded that no rebuild has started for, so the stored container is owed one */
+export function containerDropPending(host: SiteStore): boolean {
+	return host.metaGet(CONTAINER_DROP_KEY) !== null;
+}
+
 /** ends the burst, so the next drop starts a new one; a rebuild that starts has covered it */
 export function clearContainerDrop(host: SiteStore): void {
 	host.sql.exec('DELETE FROM cfw_meta WHERE k = ?', CONTAINER_DROP_KEY);

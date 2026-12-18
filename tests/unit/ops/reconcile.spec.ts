@@ -24,6 +24,7 @@ import {
 	STEP_ATTEMPT_LIMIT,
 	configMaxAge,
 	configOrphans,
+	enabledExtensions,
 	enabledModules,
 	imageToolkit,
 	parseReconcileState,
@@ -455,6 +456,23 @@ function coreExtension(modules: string[]): string {
 function systemImage(toolkit: string): string {
 	return `a:2:{s:5:"_core";a:1:{s:19:"default_config_hash";s:3:"abc";}s:7:"toolkit";s:${toolkit.length}:"${toolkit}";}`;
 }
+
+describe('the enabled set a container depends on', () => {
+	it('reads the modules, themes and profile that core.extension lists', () => {
+		const row = fakeSql({
+			config: [{ name: 'core.extension', data: coreExtension(['system']) }]
+		});
+		expect([...(enabledExtensions(row) ?? [])].sort()).toEqual([
+			'olivero',
+			'standard',
+			'system'
+		]);
+	});
+
+	it('answers undefined when core.extension cannot be read', () => {
+		expect(enabledExtensions(fakeSql({ config: [] }))).toBeUndefined();
+	});
+});
 
 describe('the image toolkit step', () => {
 	const step = RECONCILE_STEPS.find((s) => s.id === 'image-toolkit') as ReconcileStep;

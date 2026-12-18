@@ -60,4 +60,10 @@ try {
 	$out['error'] = get_class($e) . ': ' . $e->getMessage();
 }
 
+// discovery belongs with the container it was built beside; clearing it here keeps the pair together
+// until this step commits
+if ($out['ok']) {
+	cfw_sql('DELETE FROM cache_discovery');
+}
+
 echo json_encode($out);

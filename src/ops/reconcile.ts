@@ -229,21 +229,43 @@ export const REPLACED_MODULES = [
 ] as const;
 
 /** the enabled module names in `core.extension`, or undefined when the row cannot be read */
-export function enabledModules(sql: ReconcileSql): string[] | undefined {
-	let data: string | undefined;
+function coreExtensionText(sql: ReconcileSql): string | undefined {
 	try {
-		data = columnText(
+		return columnText(
 			firstRow(sql.exec('SELECT data FROM config WHERE name = ?', 'core.extension'))?.data
 		);
 	} catch {
 		return undefined;
 	}
-	if (data === undefined) return undefined;
-	const start = data.indexOf('s:6:"module";');
+}
+
+/** the machine names listed under one key of a serialised `core.extension`, up to the next key */
+function namesUnder(data: string, key: string, next: string): string[] | undefined {
+	const start = data.indexOf(key);
 	if (start < 0) return undefined;
-	const end = data.indexOf('s:5:"theme";', start);
+	const end = data.indexOf(next, start);
 	const list = data.slice(start, end < 0 ? undefined : end);
 	return [...list.matchAll(/s:\d+:"([a-z0-9_]+)";i:/g)].map((m) => m[1] as string);
+}
+
+export function enabledModules(sql: ReconcileSql): string[] | undefined {
+	const data = coreExtensionText(sql);
+	return data === undefined ? undefined : namesUnder(data, 's:6:"module";', 's:5:"theme";');
+}
+
+/**
+ * The modules, themes and install profile `core.extension` lists, or undefined when the row cannot
+ * be read. A site with no themes listed still has its modules, so only the module section decides
+ * whether the row was read.
+ */
+export function enabledExtensions(sql: ReconcileSql): Set<string> | undefined {
+	const data = coreExtensionText(sql);
+	if (data === undefined) return undefined;
+	const modules = namesUnder(data, 's:6:"module";', 's:5:"theme";');
+	if (modules === undefined) return undefined;
+	const themes = namesUnder(data, 's:5:"theme";', 's:7:"profile";') ?? [];
+	const profile = /s:7:"profile";s:\d+:"([a-z0-9_]+)";/.exec(data)?.[1];
+	return new Set([...modules, ...themes, ...(profile === undefined ? [] : [profile])]);
 }
 
 /** an unserialised array's keys, or none for anything else */

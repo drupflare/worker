@@ -10,10 +10,12 @@ import {
 	selectFiles,
 	type SyncPlan
 } from '../../ops/git/sync';
+import { enabledExtensions } from '../../ops/reconcile';
 import { addWritten, emptyReport, receiptOf, type ReturnTypeReport } from '../../ops/return-types';
 import type { SitePhpDurableObject } from '../../site-do';
 import { errorMessage } from '../../util/errors';
 import { changeModuleFiles, executedFiles, trustedEntries } from '../module-files';
+import { containerAffectedBy, wiredExtensions } from '../packages';
 
 /**
  * Fetches one commit, plans it against what is installed, and optionally applies it.
@@ -74,7 +76,7 @@ export async function gitSync(
 	}
 
 	const before = trustedEntries(site, [...stored.entries()]);
-	const rewired = gitApply(site, remote.id, plan, sha);
+	const wired = gitApply(site, remote.id, plan, sha);
 	const verdict = await gitVerifyBoot(site);
 	if (!verdict.ok) {
 		gitRestore(site, remote.id, before, sha);
@@ -89,7 +91,7 @@ export async function gitSync(
 		};
 	}
 
-	if (rewired) site.dropCompiledContainer();
+	if (containerAffectedBy(enabledExtensions(site.sql), wired)) site.dropCompiledContainer();
 	site.metaSet(`git_installedsha_${remote.id}`, sha);
 	site.metaSet(`git_pulled_${remote.id}`, String(site.nowMs()));
 	site.metaSet(`git_lasterror_${remote.id}`, '');
@@ -111,10 +113,8 @@ export function gitApply(
 	plan: SyncPlan,
 	sha: string,
 	returnTypes?: ReturnTypeReport
-): boolean {
-	const rewired = [...plan.deletes, ...plan.writes.map((w) => w.path)].some((path) =>
-		/\.(info|services|routing)\.yml$/.test(path)
-	);
+): string[] {
+	const wired = wiredExtensions([...plan.deletes, ...plan.writes.map((w) => w.path)]);
 	const now = site.nowMs();
 	let records = 0;
 	site.storage.transactionSync(() => {
@@ -131,7 +131,7 @@ export function gitApply(
 	});
 	site.rowsSinceFlush = (site.rowsSinceFlush ?? 0) + plan.rowsWritten + records;
 	site.php = undefined;
-	return rewired;
+	return wired;
 }
 
 /** puts back exactly what was there, which is the only safe answer to a boot that failed */

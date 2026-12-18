@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
 	clearContainerDrop,
+	containerDropPending,
 	containerRebuildHold,
 	markContainerDrop
 } from '../../../src/do/container-drop';
 import { CONTAINER_DROP_KEY } from '../../../src/do/keys';
+import {
+	containerAffectedBy,
+	dropCompiledContainer,
+	extensionOfPath,
+	wiredExtensions
+} from '../../../src/do/packages';
 
 /** an in-memory `SiteStore` whose clock the test moves */
 function store() {
@@ -82,5 +89,68 @@ describe('the compiled-container drop window', () => {
 		const s = store();
 		s.meta.set(CONTAINER_DROP_KEY, 'not json');
 		expect(containerRebuildHold(s.host, 20_000)).toBeUndefined();
+	});
+});
+
+describe('a drop of the compiled container', () => {
+	it('keeps the stored rows and leaves them owed a rebuild', () => {
+		const s = store();
+		const statements: string[] = [];
+		const host = {
+			...(s.host as object),
+			sql: { exec: (statement: string) => void statements.push(statement) }
+		} as never;
+		dropCompiledContainer(host);
+		expect(statements).toEqual([]);
+		expect(containerDropPending(host)).toBe(true);
+	});
+});
+
+describe('which extension a path belongs to', () => {
+	it('names the extension in either tier, and nothing outside the extension dirs', () => {
+		expect(extensionOfPath('modules/contrib/foo/foo.info.yml')).toBe('foo');
+		expect(extensionOfPath('modules/custom/bar/src/Bar.php')).toBe('bar');
+		expect(extensionOfPath('modules/baz')).toBe('baz');
+		expect(extensionOfPath('themes/contrib/olivero')).toBe('olivero');
+		expect(extensionOfPath('libraries/x/y.js')).toBeUndefined();
+		expect(extensionOfPath('vendor/acme/lib/src/A.php')).toBeUndefined();
+	});
+
+	it('takes the wiring files only, so a PHP edit names no extension', () => {
+		expect(
+			wiredExtensions([
+				'modules/contrib/foo/src/Foo.php',
+				'modules/contrib/foo/foo.services.yml',
+				'themes/contrib/t/t.info.yml'
+			])
+		).toEqual(['foo', 't']);
+		expect(wiredExtensions(['modules/contrib/foo/src/Foo.php'])).toEqual([]);
+	});
+});
+
+describe('whether a change makes the compiled container stale', () => {
+	const enabled = new Set(['system', 'drupflare', 'olivero', 'standard']);
+
+	it('answers true for an enabled module, theme or profile', () => {
+		expect(containerAffectedBy(enabled, ['system'])).toBe(true);
+		expect(containerAffectedBy(enabled, ['olivero'])).toBe(true);
+		expect(containerAffectedBy(enabled, ['standard'])).toBe(true);
+	});
+
+	it('answers false for an extension that is not enabled', () => {
+		expect(containerAffectedBy(enabled, ['lagoon_cachebackend'])).toBe(false);
+	});
+
+	it('answers true for a mixed list with one enabled name', () => {
+		expect(containerAffectedBy(enabled, ['lagoon_cachebackend', 'drupflare'])).toBe(true);
+	});
+
+	it('answers false when no extension is touched, even with the set unreadable', () => {
+		expect(containerAffectedBy(enabled, [])).toBe(false);
+		expect(containerAffectedBy(undefined, [])).toBe(false);
+	});
+
+	it('answers true when the enabled set cannot be read', () => {
+		expect(containerAffectedBy(undefined, ['lagoon_cachebackend'])).toBe(true);
 	});
 });

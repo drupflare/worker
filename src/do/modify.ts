@@ -28,12 +28,14 @@ import {
 	setActive,
 	storeBlobs
 } from '../ops/module/rev';
+import { enabledExtensions } from '../ops/reconcile';
 import { addWritten, emptyReport, receiptOf, type ReturnTypeReport } from '../ops/return-types';
 import type { SitePhpDurableObject } from '../site-do';
 import { jsonError } from '../util/reply';
 import { firstRow } from '../util/sql';
 import { gitApply, gitRestore, gitVerifyBoot } from './git/delivery';
 import { executedFiles, trustedEntries } from './module-files';
+import { containerAffectedBy } from './packages';
 
 /**
  * Eight actions over uploaded module revisions, mirroring `/git`'s single-route shape. Only
@@ -301,7 +303,7 @@ type PreparedRevision =
 	| {
 			ok: true;
 			before: ReturnType<typeof trustedEntries>;
-			rewired: boolean;
+			wired: string[];
 			counts: ReturnType<typeof planSync>['counts'];
 			rowsWritten: number;
 			returnTypes: ReturnTypeReport;
@@ -350,11 +352,11 @@ function prepareRevision(
 	const plan = planSync(stored, executedFiles(site.env, stored, files, done));
 	const returnTypes = emptyReport();
 	addWritten(returnTypes, done, new Set(plan.writes.map((w) => w.path)));
-	const rewired = gitApply(site, pkg, plan, rev);
+	const wired = gitApply(site, pkg, plan, rev);
 	return {
 		ok: true,
 		before,
-		rewired,
+		wired,
 		counts: plan.counts,
 		rowsWritten: plan.rowsWritten,
 		returnTypes
@@ -386,7 +388,9 @@ export async function applyRevision(
 			error: `rolled back: ${verdict.error ?? 'the kernel refused to boot'}`
 		};
 	}
-	if (prepared.rewired) site.dropCompiledContainer();
+	if (containerAffectedBy(enabledExtensions(site.sql), prepared.wired)) {
+		site.dropCompiledContainer();
+	}
 	return {
 		ok: true,
 		applied: true,

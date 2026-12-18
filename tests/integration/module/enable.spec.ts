@@ -85,6 +85,32 @@ const sql = (site: ServeDo, query: string) => call(site, `/__sql?q=${encodeURICo
 
 describe('a module enable in the workers pool lane', () => {
 	/**
+	 * An install that enables nothing keeps the container row, so the row an enable finds was compiled
+	 * without the module. The enable has to rewrite it, or the next boot reads that row (`LIMIT 1`).
+	 */
+	it(
+		'rewrites the container row an earlier install left in place',
+		async () => {
+			const out = await inObject(freshSite(), async (site) => {
+				await migrate(site);
+				const row = () =>
+					site.sql
+						.exec('SELECT cid, length(data) AS bytes FROM cache_container')
+						.toArray();
+				const before = row();
+				const enabled = await enable(site, 'token');
+				return { before, after: row(), enabled };
+			});
+
+			expect(out.enabled['ok'], JSON.stringify(out.enabled).slice(0, 500)).toBe(true);
+			expect(out.before).toHaveLength(1);
+			expect(out.after).toHaveLength(1);
+			expect(out.after[0]).not.toEqual(out.before[0]);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	/**
 	 * Step 1: survival. Everything else is gated on this.
 	 */
 	it(

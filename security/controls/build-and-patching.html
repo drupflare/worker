@@ -672,7 +672,7 @@ rc file per variant. The Makefile sets <code>TOTAL_STACK=32MB</code>. The extens
 <code>phar</code>, <code>intl</code>, <code>gd</code>, <code>openssl</code>, <code>exif</code> and <code>sqlite</code> are not compiled in (<code>WITH_*</code> settings in
 <code>long64.rc</code>; the binary contains no <code>SoapServer</code> string, Measured with <code>grep -a -c</code>). Every extension
 left out is an extension its bugs cannot reach.</p>
-<p><code>phasm</code> now pins the PHP patch release (<code>src/php-versions.lock</code>, 8.5.12) and the php-wasm commit.
+<p><code>phasm</code> now pins the PHP patch release (<code>phasm/src/php-versions.lock</code>, 8.5.12) and the php-wasm commit.
 php-wasm&#39;s Makefile hardcodes 8.5.2, and an rc cannot move it, so the pinned release arrives as make
 variables, <code>build-variant.sh</code> refuses a php-src tree that disagrees with the pin, and
 <code>inspect-build.sh</code> fails a binary that reports a PHP below the pin. The worker&#39;s <code>interpreter.yml</code>

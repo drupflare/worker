@@ -16,7 +16,7 @@
 </div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">VectorPlan</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#candidate">candidate</a><span class="tsd-signature-symbol">:</span> <a href="db_sql_pg_pg-state.PgStep.html" class="tsd-signature-type tsd-kind-interface">PgStep</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#column">column</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#descending">descending</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#dims">dims</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#distindex">distIndex</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#final">final</a><span class="tsd-signature-symbol">:</span> <a href="db_sql_pg_pg-state.PgStep.html" class="tsd-signature-type tsd-kind-interface">PgStep</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#idsindex">idsIndex</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#limit">limit</a><span class="tsd-signature-symbol">?:</span> <a href="../types/db_sql_pg_pg-state.CountArg.html" class="tsd-signature-type tsd-kind-type-alias">CountArg</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#metric">metric</a><span class="tsd-signature-symbol">:</span> <a href="../types/db_sql_pg_pg-vector.VectorMetric.html" class="tsd-signature-type tsd-kind-type-alias">VectorMetric</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#offset">offset</a><span class="tsd-signature-symbol">?:</span> <a href="../types/db_sql_pg_pg-state.CountArg.html" class="tsd-signature-type tsd-kind-type-alias">CountArg</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#query">query</a><span class="tsd-signature-symbol">:</span><br/>        <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">index</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">kind</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;param&quot;</span> <span class="tsd-signature-symbol">}</span><br/>        <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">kind</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;value&quot;</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">value</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">[]</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#table">table</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L42">src/db/sql/pg/pg-state.ts:42</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L42">src/db/sql/pg/pg-state.ts:42</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -46,68 +46,68 @@
 <div class="tsd-comment tsd-typography"><p>reads <code>rowid</code> and the vector of the rows the filter keeps; its last parameter is the row cursor</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L50">src/db/sql/pg/pg-state.ts:50</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L50">src/db/sql/pg/pg-state.ts:50</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="column"><span>column</span><a href="#column" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">column</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L45">src/db/sql/pg/pg-state.ts:45</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L45">src/db/sql/pg/pg-state.ts:45</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="descending"><code class="tsd-tag">Optional</code><span>descending</span><a href="#descending" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">descending</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div>
 <div class="tsd-comment tsd-typography"><p>farthest first, when the ORDER BY on the distance is DESC</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L58">src/db/sql/pg/pg-state.ts:58</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L58">src/db/sql/pg/pg-state.ts:58</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="dims"><code class="tsd-tag">Optional</code><span>dims</span><a href="#dims" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">dims</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">number</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L46">src/db/sql/pg/pg-state.ts:46</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L46">src/db/sql/pg/pg-state.ts:46</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="distindex"><span>dist<wbr/>Index</span><a href="#distindex" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">distIndex</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L54">src/db/sql/pg/pg-state.ts:54</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L54">src/db/sql/pg/pg-state.ts:54</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="final"><span>final</span><a href="#final" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">final</span><span class="tsd-signature-symbol">:</span> <a href="db_sql_pg_pg-state.PgStep.html" class="tsd-signature-type tsd-kind-interface">PgStep</a></div>
 <div class="tsd-comment tsd-typography"><p>the statement itself, with the distance read from <code>distIndex</code> and the rows held to <code>idsIndex</code></p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L52">src/db/sql/pg/pg-state.ts:52</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L52">src/db/sql/pg/pg-state.ts:52</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="idsindex"><span>ids<wbr/>Index</span><a href="#idsindex" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">idsIndex</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L53">src/db/sql/pg/pg-state.ts:53</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L53">src/db/sql/pg/pg-state.ts:53</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="limit"><code class="tsd-tag">Optional</code><span>limit</span><a href="#limit" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">limit</span><span class="tsd-signature-symbol">?:</span> <a href="../types/db_sql_pg_pg-state.CountArg.html" class="tsd-signature-type tsd-kind-type-alias">CountArg</a></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L55">src/db/sql/pg/pg-state.ts:55</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L55">src/db/sql/pg/pg-state.ts:55</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="metric"><span>metric</span><a href="#metric" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">metric</span><span class="tsd-signature-symbol">:</span> <a href="../types/db_sql_pg_pg-vector.VectorMetric.html" class="tsd-signature-type tsd-kind-type-alias">VectorMetric</a></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L43">src/db/sql/pg/pg-state.ts:43</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L43">src/db/sql/pg/pg-state.ts:43</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="offset"><code class="tsd-tag">Optional</code><span>offset</span><a href="#offset" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">offset</span><span class="tsd-signature-symbol">?:</span> <a href="../types/db_sql_pg_pg-state.CountArg.html" class="tsd-signature-type tsd-kind-type-alias">CountArg</a></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L56">src/db/sql/pg/pg-state.ts:56</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L56">src/db/sql/pg/pg-state.ts:56</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="query"><span>query</span><a href="#query" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">query</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">index</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">kind</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;param&quot;</span> <span class="tsd-signature-symbol">}</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">kind</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;value&quot;</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">value</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">[]</span> <span class="tsd-signature-symbol">}</span></div>
 <div class="tsd-comment tsd-typography"><p>the query vector: a bound text parameter or one fixed in the statement</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L48">src/db/sql/pg/pg-state.ts:48</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L48">src/db/sql/pg/pg-state.ts:48</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="table"><span>table</span><a href="#table" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">table</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/db/sql/pg/pg-state.ts#L44">src/db/sql/pg/pg-state.ts:44</a></li></ul></aside></section></section></details></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/db/sql/pg/pg-state.ts#L44">src/db/sql/pg/pg-state.ts:44</a></li></ul></aside></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

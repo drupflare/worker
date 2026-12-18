@@ -810,7 +810,7 @@ columns cast to text.</li>
 host boundary comes back rounded. Cast it to a string first. The database path already does this.</li>
 <li><strong>A module install leaves the object with little room to do anything else.</strong> It is the most
 expensive thing a site can do, and a booted interpreter already holds most of the object&#39;s
-~195 MiB memory budget. <code>memory.grow</code> has no inverse, so the heap never shrinks; a further growth
+memory before a reset. Deployed readings put the reset onset at 195 to 204 MiB. <code>memory.grow</code> has no inverse, so the heap never shrinks; a further growth
 is served at a smaller step and not refused. The install queues the pages it invalidated instead
 of re-rendering them, and the cache is cold for one visit.</li>
 <li><strong>A cold object rebuilds Drupal, and the heap image does not help.</strong> An evicted Durable Object has

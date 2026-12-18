@@ -667,9 +667,9 @@
 <h1 id="site-identity-and-origin-settings">Site Identity and Origin Settings</h1>
 <p>The variable that selects the CMS, and the variables that name a site and fix the origin its sessions and links use.</p>
 <nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#cms">CMS</a></li><li><a href="#site-identity-and-origin">Site Identity and Origin</a></li></ol></nav><h2 id="cms">CMS</h2>
-<p><code>CMS</code> selects which CMS the build packs: <code>drupal</code>, which <code>wrangler.jsonc</code> sets, or <code>wordpress</code>, which
-<code>bun run assets:wordpress</code> and <code>bun run dev:wordpress</code> select. <code>joomla</code> is accepted as a name and the
-packer refuses it, because Joomla has no module set. It is read at BUILD time by
+<p><code>CMS</code> selects which CMS the build packs: <code>drupal</code>, which <code>wrangler.jsonc</code> sets, <code>wordpress</code>, which
+<code>bun run assets:wordpress</code> and <code>bun run dev:wordpress</code> select, or <code>joomla</code>, which <code>bun run assets:joomla</code>
+selects. Each name has a module set in <code>CMS_MODULES</code> (<code>scripts/gen/driver-assets.ts</code>). It is read at BUILD time by
 <code>bun run assets:driver</code>, from the environment and then from <code>wrangler.jsonc</code>. Unlike
 every other var it has no default: a missing or unknown value fails the build instead of packing
 Drupal under another name. At runtime it is only reported, as the fleet row&#39;s <code>cms</code>.</p>

@@ -19,7 +19,7 @@
 <ul class="tsd-hierarchy">
 <li><a href="../interfaces/elastic_pager.PageStore.html" class="tsd-signature-type tsd-kind-interface">PageStore</a></li></ul></section><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L11">src/elastic/epoch-store.ts:11</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L11">src/elastic/epoch-store.ts:11</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -96,7 +96,7 @@
 <h5><code class="tsd-tag">Optional</code><span class="tsd-kind-property">rowBudget</span><span class="tsd-signature-symbol">?: </span><span class="tsd-signature-type">number</span></h5></li></ul></li></ul></div>
 <h4 class="tsd-returns-title">Returns <a href="" class="tsd-signature-type tsd-kind-class">EpochPageStore</a></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L27">src/elastic/epoch-store.ts:27</a></li></ul></aside></div></li></ul></section></section></details>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L27">src/elastic/epoch-store.ts:27</a></li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Properties"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="properties-1">Properties<a href="#properties-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -106,7 +106,7 @@
 <div class="tsd-comment tsd-typography"><p>N15: the raw page bytes those rows stand for, one page once however often it was flushed</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L140">src/elastic/epoch-store.ts:140</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L140">src/elastic/epoch-store.ts:140</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="bytesstored"><span>bytes<wbr/>Stored</span><a href="#bytesstored" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">bytesStored</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol"> = 0</span></div>
@@ -115,84 +115,84 @@ same epoch replaces its earlier copy in the row, so the commit holds the latest 
 that is what counts (a slice that thrashes its frames was counted up to 3.7x its commit).</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L138">src/elastic/epoch-store.ts:138</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L138">src/elastic/epoch-store.ts:138</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="decodes"><span>decodes</span><a href="#decodes" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">decodes</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol"> = 0</span></div>
 <div class="tsd-comment tsd-typography"><p>pages passed through the codec's <code>decode</code>, from the pool or from a row</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L150">src/elastic/epoch-store.ts:150</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L150">src/elastic/epoch-store.ts:150</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="encodes"><span>encodes</span><a href="#encodes" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">encodes</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol"> = 0</span></div>
 <div class="tsd-comment tsd-typography"><p>pages passed through the codec's <code>encode</code>, at pool entry</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L148">src/elastic/epoch-store.ts:148</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L148">src/elastic/epoch-store.ts:148</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="kind"><code class="tsd-tag">Readonly</code><span>kind</span><a href="#kind" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">kind</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;epoch&quot;</span><span class="tsd-signature-symbol"> = ...</span></div>
 <div class="tsd-comment tsd-typography"><p>tells a root of this store from a space store's</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L13">src/elastic/epoch-store.ts:13</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L13">src/elastic/epoch-store.ts:13</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="ondecode"><code class="tsd-tag">Optional</code><span>on<wbr/>Decode</span><a href="#ondecode" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">onDecode</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">decodes</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span></div>
 <div class="tsd-comment tsd-typography"><p>called after every codec decode with the running count, so a slice can bound its page-ins</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L156">src/elastic/epoch-store.ts:156</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L156">src/elastic/epoch-store.ts:156</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="onpageswritten"><code class="tsd-tag">Optional</code><span>on<wbr/>Pages<wbr/>Written</span><a href="#onpageswritten" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">onPagesWritten</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">total</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span></div>
 <div class="tsd-comment tsd-typography"><p>Called with the cumulative pages written after each row.</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L15">src/elastic/epoch-store.ts:15</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L15">src/elastic/epoch-store.ts:15</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="onstaledelete"><code class="tsd-tag">Optional</code><span>on<wbr/>Stale<wbr/>Delete</span><a href="#onstaledelete" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">onStaleDelete</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">rows</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span></div>
 <div class="tsd-comment tsd-typography"><p>N2: called once with the rows the first-use delete removed (G1's lazy delete)</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L17">src/elastic/epoch-store.ts:17</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L17">src/elastic/epoch-store.ts:17</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="onwrite"><code class="tsd-tag">Optional</code><span>on<wbr/>Write</span><a href="#onwrite" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">onWrite</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">writes</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span></div>
 <div class="tsd-comment tsd-typography"><p>called after every <code>write</code>, for a sampled trace</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L154">src/elastic/epoch-store.ts:154</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L154">src/elastic/epoch-store.ts:154</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="rowsread"><span>rows<wbr/>Read</span><a href="#rowsread" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">rowsRead</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol"> = 0</span></div>
 <div class="tsd-comment tsd-typography"><p>N18: row reads by the restore and by faults, one per <code>readRow</code></p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L144">src/elastic/epoch-store.ts:144</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L144">src/elastic/epoch-store.ts:144</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="spills"><span>spills</span><a href="#spills" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">spills</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol"> = 0</span></div>
 <div class="tsd-comment tsd-typography"><p>groups the pool moved to rows because it was over budget</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L152">src/elastic/epoch-store.ts:152</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L152">src/elastic/epoch-store.ts:152</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="stalerowsdeleted"><span>stale<wbr/>Rows<wbr/>Deleted</span><a href="#stalerowsdeleted" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">staleRowsDeleted</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol"> = 0</span></div>
 <div class="tsd-comment tsd-typography"><p>The rows a lost attempt left above the committed epoch, deleted on first use; see prepare</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L53">src/elastic/epoch-store.ts:53</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L53">src/elastic/epoch-store.ts:53</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="writes"><span>writes</span><a href="#writes" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">writes</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol"> = 0</span></div>
 <div class="tsd-comment tsd-typography"><p>pages handed to <code>write</code>, the evictions the pool absorbed or spilled</p>
 </div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L146">src/elastic/epoch-store.ts:146</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L146">src/elastic/epoch-store.ts:146</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Accessors"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="accessors-1">Accessors<a href="#accessors-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -206,7 +206,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">boolean</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L171">src/elastic/epoch-store.ts:171</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L171">src/elastic/epoch-store.ts:171</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="distinctwritten"><span>distinct<wbr/>Written</span><a href="#distinctwritten" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -217,7 +217,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L129">src/elastic/epoch-store.ts:129</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L129">src/elastic/epoch-store.ts:129</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="pageswritten"><span>pages<wbr/>Written</span><a href="#pageswritten" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -228,7 +228,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L123">src/elastic/epoch-store.ts:123</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L123">src/elastic/epoch-store.ts:123</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="peakbytes"><span>peak<wbr/>Bytes</span><a href="#peakbytes" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -239,7 +239,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L227">src/elastic/epoch-store.ts:227</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L227">src/elastic/epoch-store.ts:227</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="pendingbytes"><span>pending<wbr/>Bytes</span><a href="#pendingbytes" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -250,7 +250,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L216">src/elastic/epoch-store.ts:216</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L216">src/elastic/epoch-store.ts:216</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="pendingepoch"><span>pending<wbr/>Epoch</span><a href="#pendingepoch" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -261,7 +261,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L118">src/elastic/epoch-store.ts:118</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L118">src/elastic/epoch-store.ts:118</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="pendingpages"><span>pending<wbr/>Pages</span><a href="#pendingpages" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -272,7 +272,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L211">src/elastic/epoch-store.ts:211</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L211">src/elastic/epoch-store.ts:211</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="rowswritten"><span>rows<wbr/>Written</span><a href="#rowswritten" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -281,7 +281,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L222">src/elastic/epoch-store.ts:222</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L222">src/elastic/epoch-store.ts:222</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="storedbytes"><span>stored<wbr/>Bytes</span><a href="#storedbytes" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -293,7 +293,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
 <p>Implementation of <a href="../interfaces/elastic_pager.PageStore.html">PageStore</a>.<a href="../interfaces/elastic_pager.PageStore.html#storedbytes">storedBytes</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L113">src/elastic/epoch-store.ts:113</a></li></ul></aside></div></li></ul></section></section></details>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L113">src/elastic/epoch-store.ts:113</a></li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -307,7 +307,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L283">src/elastic/epoch-store.ts:283</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L283">src/elastic/epoch-store.ts:283</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="encodelast"><span>encode<wbr/>Last</span><a href="#encodelast" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -322,7 +322,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 <li><span><span class="tsd-kind-parameter">pages</span>: <span class="tsd-signature-type">number</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">string</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L97">src/elastic/epoch-store.ts:97</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L97">src/elastic/epoch-store.ts:97</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="flush"><span>flush</span><a href="#flush" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -333,7 +333,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L277">src/elastic/epoch-store.ts:277</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L277">src/elastic/epoch-store.ts:277</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="poolsplit"><span>pool<wbr/>Split</span><a href="#poolsplit" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -344,7 +344,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-symbol">{</span><br/>    <span class="tsd-kind-property">cleanBytes</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-kind-property">cleanPages</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-kind-property">dirtyBytes</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/>    <span class="tsd-kind-property">dirtyPages</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L159">src/elastic/epoch-store.ts:159</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L159">src/elastic/epoch-store.ts:159</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="read"><span>read</span><a href="#read" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -361,7 +361,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Implementation of <a href="../interfaces/elastic_pager.PageStore.html">PageStore</a>.<a href="../interfaces/elastic_pager.PageStore.html#read">read</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L232">src/elastic/epoch-store.ts:232</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L232">src/elastic/epoch-store.ts:232</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="readat"><span>read<wbr/>At</span><a href="#readat" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -378,7 +378,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 <li><span><span class="tsd-kind-parameter">into</span>: <span class="tsd-signature-type">Uint8Array</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">boolean</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L251">src/elastic/epoch-store.ts:251</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L251">src/elastic/epoch-store.ts:251</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="seedlast"><span>seed<wbr/>Last</span><a href="#seedlast" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -393,7 +393,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 <li><span><span class="tsd-kind-parameter">encoded</span>: <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L79">src/elastic/epoch-store.ts:79</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L79">src/elastic/epoch-store.ts:79</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="write"><span>write</span><a href="#write" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -410,7 +410,7 @@ that is what counts (a slice that thrashes its frames was counted up to 3.7x its
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <p>Implementation of <a href="../interfaces/elastic_pager.PageStore.html">PageStore</a>.<a href="../interfaces/elastic_pager.PageStore.html#write">write</a></p>
 <ul>
-<li>Defined in <a href="https://github.com/drupflare/worker/blob/fc404132a9eaeb0fca20f42ee70fa2a03205f9b5/src/elastic/epoch-store.ts#L258">src/elastic/epoch-store.ts:258</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/drupflare/worker/blob/9fd118a1b8ecc9a90ef3856742e1b1670d3ddb48/src/elastic/epoch-store.ts#L258">src/elastic/epoch-store.ts:258</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

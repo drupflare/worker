@@ -804,8 +804,11 @@ every row skipped. The run ends by counting both reports into <code>.contrib-fix
 1 on any failed row or any row nothing reached. If <code>config/contrib-usage.json</code> exists as
 <code>{ &quot;counts&quot;: { &quot;&lt;machine name&gt;&quot;: &lt;weekly installs&gt; } }</code>, the summary adds the usage-weighted share of
 the modules that passed.</p>
-<p><code>.github/workflows/contrib.yml</code> runs this weekly and on demand. It restores the other lanes&#39; caches
-and never saves one, because the census install rewrites <code>drupal-src</code>.</p>
+<p>The <code>contrib</code> job in <code>.github/workflows/build.yml</code> runs it after <code>gate</code>, on pushes, pull requests and
+on demand. It is not scheduled. A pass marker cached on the ISO week, the sibling HEADs and the inputs
+skips the census when those inputs already passed. The job restores the Drupal tree and the built pack
+without saving them, because the census install rewrites <code>drupal-src</code>. It saves only its own pass
+marker and census download cache.</p>
 <h2 id="testing-inside-workerd">Testing Inside workerd</h2>
 <p>Every one of these has already produced a defect that a Node-hosted mock passed:</p>
 <ul>

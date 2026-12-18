@@ -665,7 +665,7 @@
 				<div class="readme">
 					<p class="crumbs"><a href="index.html">Architecture</a></p>
 <h1 id="keel">Keel</h1>
-<p>Keel is the memory mechanism for work that needs more memory than one isolate holds. It is a set of parts that share one idea: the interpreter&#39;s memory is bounded by a size the worker chooses, and what does not fit goes to the object&#39;s SQLite instead of resetting the isolate. The parts are on by default and <code>KEEL=0</code> turns them off. The default build ships one interpreter that runs both unpaged and paged: the unified module, 20,287,630 bytes (<code>config/unified.lock.json</code>), which replaces the 14,046,752-byte tuned module and adds 6.2 MB. A second paged interpreter would have added 17.41 MiB (<code>config/elastic.lock.json</code>), which the project owner does not accept. <code>wrangler.paged.jsonc</code> still builds that older separate module.</p>
+<p>Keel is the memory mechanism for work that needs more memory than one isolate holds. It is a set of parts that share one idea: the interpreter&#39;s memory is bounded by a size the worker chooses, and what does not fit goes to the object&#39;s SQLite instead of resetting the isolate. The parts are on by default and <code>KEEL=0</code> turns them off. The default build ships one interpreter that runs both unpaged and paged: the unified module, 20,287,630 bytes (<code>config/unified.lock.json</code>), which replaces the 14,046,752-byte tuned module and adds 6.2 MB. A second paged interpreter would have added 17.41 MiB (<code>config/elastic.lock.json</code>), which the project owner does not accept. No shipped config bundles that older separate module.</p>
 <p>Labels: measured (instrument named), derived (arithmetic from measured numbers), unknown. Local figures come from <code>wrangler dev</code>-class workerd on a laptop or on paisley-park, not from the platform. Deployed figures say so.</p>
 <nav class="toc" aria-label="Contents"><strong>Contents</strong><ol><li><a href="#the-parts">The parts</a></li><li><a href="#the-paged-lane">The paged lane</a></li><li><a href="#what-it-holds">What it holds</a></li><li><a href="#how-a-step-runs-on-it">How a step runs on it</a></li><li><a href="#the-arena">The arena</a></li><li><a href="#the-weight-planner">The weight planner</a></li><li><a href="#when-it-runs">When it runs</a></li><li><a href="#what-it-does-not-cover">What it does not cover</a></li><li><a href="#the-container-rebuild">The container rebuild</a></li><li><a href="#forward-progress">Forward progress</a></li><li><a href="#the-serve-path">The serve path</a></li><li><a href="#the-first-deployed-attempt-and-what-repeats">The first deployed attempt, and what repeats</a></li><li><a href="#the-unified-module-under-eviction-and-cuts">The unified module under eviction and cuts</a></li><li><a href="#files-across-a-resume">Files across a resume</a></li><li><a href="#varbase">Varbase</a></li><li><a href="#what-a-deployed-read-must-settle">What a deployed read must settle</a></li><li><a href="#what-is-not-measured">What is not measured</a></li></ol></nav><h2 id="the-parts">The parts</h2>
 <div class="table"><table>
@@ -679,12 +679,12 @@
 <tbody><tr>
 <td>Paged lane</td>
 <td>A second build of the interpreter whose linear memory is larger than the memory it holds. A miss brings a 64 KiB page in from a store.</td>
-<td>Built, committed, off by default.</td>
+<td>Built and committed. On by default under Keel (<code>ELASTIC_TRIGGER=refusal</code>).</td>
 </tr>
 <tr>
 <td>Page stores</td>
 <td>Evicted pages go to the isolate (<code>derived</code>), to a pool then SQLite rows (<code>tiered</code>), or to packed rows of eight pages with one column per page (<code>packed</code>).</td>
-<td>Built. <code>packed</code> is uncommitted at the time of writing.</td>
+<td>Built and committed.</td>
 </tr>
 <tr>
 <td>Cuts</td>
@@ -694,7 +694,7 @@
 <tr>
 <td>Serve-path re-run</td>
 <td>An inline serve render the governor refuses runs again on the paged lane.</td>
-<td>Built, off by default. Not exercised against a real governor refusal.</td>
+<td>On by default under Keel (<code>ELASTIC_TRIGGER=refusal</code>). Not exercised against a real governor refusal.</td>
 </tr>
 <tr>
 <td>Arena</td>
@@ -704,12 +704,12 @@
 <tr>
 <td>Weight planner</td>
 <td>Learns a route class&#39;s logical peak and sizes the next isolate&#39;s arena from it.</td>
-<td>Built behind <code>ARENA_PLANNER=1</code>.</td>
+<td>On by default under Keel. <code>ARENA_PLANNER=0</code> turns it off.</td>
 </tr>
 <tr>
 <td>Stream cut</td>
 <td>A paged cut writes its pages to the object&#39;s SQLite one 64 KiB page at a time, under an authenticated root, instead of one whole image.</td>
-<td>Built behind <code>KEEL_CUT=stream</code>. Off by default.</td>
+<td>On by default under Keel (<code>KEEL_CUT=stream</code>). <code>KEEL=0</code> turns it off.</td>
 </tr>
 <tr>
 <td>Frame planner</td>
@@ -730,14 +730,14 @@
 <p>The design that names these parts lives in <code>.remember/keel/KEEL.md</code>. This page records what the worker holds and what it measured.</p>
 <h2 id="the-paged-lane">The paged lane</h2>
 <p>Folio&#39;s call-shaped pass rewrites every load and store of the tuned interpreter that is not stack-relative through a page table. A miss calls a host import that brings a page in from a store, evicting another. The pass needs no PHP rebuild: <code>scripts/build/elastic-call.ts</code> runs it over <code>.interp/php8.5.tuned.wasm</code> and writes <code>.interp/php8.5.elastic-call.wasm</code> (18,607,966 bytes, all 4,876 exports of the source kept), its layout and a glue patched to read a logical heap. Three builds produced the same bytes. <code>config/elastic.lock.json</code> pins the source, the pass and the output, and the build fails when it does not reproduce them.</p>
-<p>The pass is not published. It lives in a Folio checkout (<code>FOLIO_SRC</code>, or <code>../../js/folio</code>), so a clean clone skips the build and cannot bundle <code>wrangler.paged.jsonc</code>. The pager and the page stores are copies of Folio&#39;s research code in <code>src/elastic/</code>; the checkpoint calls are the published <code>@gmitch215/folio/continuation</code> and <code>/derived</code> exports.</p>
+<p>The pass is not published. It lives in a Folio checkout (<code>FOLIO_SRC</code>, or <code>../../js/folio</code>), so a clean clone skips the build, and only the paged integration specs use its output. The pager and the page stores are copies of Folio&#39;s research code in <code>src/elastic/</code>; the checkpoint calls are the published <code>@gmitch215/folio/continuation</code> and <code>/derived</code> exports.</p>
 <p>Dirty pages are found by a CRC32 on every fill and eviction. Folio built a call-shaped dirty pass that tracks stores in a write table. On stock Drupal&#39;s flush and <code>token</code> enable (local, n=3, 512 and 384 frames) it was no faster than CRC, and with <code>verify</code> on it wrote the same pages. The write table is not wired.</p>
 <h2 id="what-it-holds">What it holds</h2>
 <p>Evicted pages go to a store chosen by <code>ELASTIC_STORE</code>:</p>
 <ul>
 <li><code>derived</code> keeps every evicted page in the isolate. It held 0.21 to 0.28 of the logical heap, so it saves little, and the isolate&#39;s own estimate does not count it.</li>
-<li><code>tiered</code> (the default, 8 MiB) keeps encoded blocks in the isolate up to a pool, then writes one row per page to the object&#39;s SQLite.</li>
-<li><code>packed</code> writes address-aligned groups of eight pages per row, one blob column per page, so a fault reads one column. Dirty pages wait in a pool and the group with the most dirty pages is written first.</li>
+<li><code>tiered</code> (8 MiB) keeps encoded blocks in the isolate up to a pool, then writes one row per page to the object&#39;s SQLite. It is the store when <code>ELASTIC_STORE</code> is unset and Keel is off.</li>
+<li><code>packed</code> writes address-aligned groups of eight pages per row, one blob column per page, so a fault reads one column. Dirty pages wait in a pool and the group with the most dirty pages is written first. Under Keel the default is <code>packed:6</code> (a 6 MiB pool).</li>
 </ul>
 <p>Measured on paisley, stock Drupal, n=3, equal to native on body and database: the flush at 512 frames took 11.7 s and wrote 11,764 rows on <code>packed</code>, against 18.2 s and 27,710 rows on <code>tiered</code>; at 384 frames, 15.7 s and 20,761 rows against 29.2 s and 48,268. Page writes per row reached 2.9 at a 6 MiB pool and 4.7 at 12 MiB, short of eight. A larger pool costs isolate memory one for one.</p>
 <h2 id="how-a-step-runs-on-it">How a step runs on it</h2>
@@ -772,11 +772,11 @@
 <p>The planner is on by default; <code>ARENA_PLANNER=0</code>, or <code>KEEL=0</code>, turns it off. A table <code>cfw_weight</code> in the object&#39;s SQLite records each route class&#39;s peak. A row is written only for a new class, a peak that rises 8 MiB or more, or a first escalation, so a repeated peak writes nothing. The next isolate&#39;s arena is the stored peak plus 10 MiB, clamped to 64 to 104; a class that escalated gets 104. The choice is made when an isolate starts. A long-lived object never reconsiders it.</p>
 <p>A route that refuses on its flat run is written as escalated, and its next request runs paged first. A flat run of a class whose peak is at least 75% of the growth cap, or of an escalated class, writes an in-flight row (<code>run:</code> plus the route) and clears it when the run ends. A kill never reaches that point, so a row still present at the next boot marks the class escalated. Ordinary classes write no in-flight row.</p>
 <h2 id="when-it-runs">When it runs</h2>
-<p><code>ELASTIC_TRIGGER</code> decides, and it defaults to off. <code>refusal</code> runs a stepped step flat first with the growth cap applied, and when the governor refuses it, the step has rolled back whole and is run again on the paged interpreter in the next invocation. An inline serve render the governor refuses is re-run on the paged interpreter in the same invocation; see <a href="#the-serve-path">The serve path</a>. The cap is applied on purpose: the enable route is an owner phase with no cap, so without it nothing is refused and the platform resets the isolate instead. <code>always</code> pages every stepped step and exists to measure. Settings are on <a href="../configuration/runtime.html#paged-interpreter">Runtime</a>.</p>
+<p><code>ELASTIC_TRIGGER</code> decides. Under Keel it defaults to <code>refusal</code>, and <code>KEEL=0</code> sets it to off. <code>refusal</code> runs a stepped step flat first with the growth cap applied, and when the governor refuses it, the step has rolled back whole and is run again on the paged interpreter in the next invocation. An inline serve render the governor refuses is re-run on the paged interpreter in the same invocation; see <a href="#the-serve-path">The serve path</a>. The cap is applied on purpose: the enable route is an owner phase with no cap, so without it nothing is refused and the platform resets the isolate instead. <code>always</code> pages every stepped step and exists to measure. Settings are on <a href="../configuration/runtime.html#paged-interpreter">Runtime</a>.</p>
 <h2 id="what-it-does-not-cover">What it does not cover</h2>
 <p>Only stepped steps and inline serve renders page, and with <code>REBUILD_STEPPED=1</code> the container compile, the owner&#39;s cache flush and a claim&#39;s module install (when a module is still owed) are stepped (see <a href="#the-container-rebuild">The container rebuild</a>). The admin form&#39;s &quot;Clear all caches&quot; (an inline serve), an export and an import run flat, so a route that needs more memory than the isolate holds and is neither stepped nor served inline is not helped. A chain that began flat cannot move to the pager mid-step. No request moves from the native lane to the paged lane in flight: a refused grow is not a park point, because the allocator raises a PHP fatal before the host can park.</p>
 <h2 id="the-container-rebuild">The container rebuild</h2>
-<p>The container compile is the peak of every heavy varbase phase: a first boot of a claimed site, a cache flush and a module enable each end in <code>DrupalKernel::boot()</code> or <code>rebuildContainer()</code> compiling it. With <code>REBUILD_STEPPED=1</code> the compile runs as a stepped job named <code>cfw_rebuild</code>, in the same job slot and through the same runner as a module enable, so it takes a first attempt flat under the growth cap, a paged re-run after a refusal, and cuts at the poll budget.</p>
+<p>The container compile is the peak of every heavy varbase phase: a first boot of a claimed site, a cache flush and a module enable each end in <code>DrupalKernel::boot()</code> or <code>rebuildContainer()</code> compiling it. With <code>REBUILD_STEPPED=1</code>, which Keel sets by default, the compile runs as a stepped job named <code>cfw_rebuild</code>, in the same job slot and through the same runner as a module enable, so it takes a first attempt flat under the growth cap, a paged re-run after a refusal, and cuts at the poll budget.</p>
 <ul>
 <li><code>/__rebuild?kind=container</code> (the default) runs one step, <code>rebuild_container</code>: a fresh kernel is flagged for rebuild before it boots, so <code>boot()</code> compiles and overwrites the stored row and never reads it. A run that does not finish leaves the old row in place.</li>
 <li><code>/__rebuild?kind=flush</code> runs the eleven steps of <code>drupal_flush_all_caches()</code> as the update chain already splits them (<code>UPDB_FLUSH_STEPS</code>), the <code>container</code> step among them. A finished flush bumps the page generation.</li>

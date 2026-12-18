@@ -312,6 +312,39 @@ repos:
     install: none
     assessment: structural
     needs: []
+  - id: mod-ubercart
+    repo: https://git.drupalcode.org/project/ubercart.git
+    sha: be5f80b043434155948423a8198b64340e646193
+    shape: module
+    core: '~8.0'
+    install: modify
+    modules:
+      [
+        uc_country,
+        uc_store,
+        uc_product,
+        uc_order,
+        uc_role,
+        uc_file,
+        uc_report,
+        uc_catalog,
+        uc_cart,
+        uc_attribute,
+        uc_stock,
+        uc_product_kit,
+        uc_cart_links,
+        uc_ajax_admin,
+        uc_tax,
+        uc_tax_report
+      ]
+    notes:
+      install: >-
+        a module suite run as one row: 16 submodules delivered and enabled; uc_googleanalytics,
+        uc_authorizenet, uc_ups and uc_usps are left out on purpose, because upstream marks them
+        with a dependency on a module that does not exist (not_yet_ported), which is the
+        maintainers' do-not-enable marker (drupal.org issue 2640736)
+    assessment: structural
+    needs: []
   - id: panopoly
     repo: https://github.com/panopoly/panopoly
     sha: 02a0b59aed9f468da653d9067be88c37f221c019

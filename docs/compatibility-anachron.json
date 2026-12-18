@@ -1524,6 +1524,62 @@
 				"views_megarow"
 			],
 			"note": "Run before a gap was closed in anachron: 24 of the 26 install refusals were the missing drupal_autoload_class() function, now fixed and not rerun. One more was countries.csv, a data file beside a module that is not delivered, and one was a transient upload failure."
+		},
+		"mod-ubercart": {
+			"sha": "be5f80b043434155948423a8198b64340e646193",
+			"lane": "fixture",
+			"run": "local:2026-12-18T02:44:28.359Z+anachron:unversioned",
+			"date": "2026-12-18",
+			"note": "Run with PLAN=paid.",
+			"rows": {
+				"install": {
+					"state": "inline"
+				},
+				"container build": {
+					"state": "inline",
+					"note": "the container was rebuilt by the enables and the site then rendered"
+				},
+				"anon render": {
+					"state": "inline"
+				},
+				"auth render": {
+					"state": "inline"
+				},
+				"entity crud": {
+					"state": "inline"
+				},
+				"form submit": {
+					"state": "inline"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "a multipart image upload through the media form was stored and read back byte for byte"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "cron ran from the administration form and the log records Cron run completed"
+				},
+				"outbound http": {
+					"state": "parked",
+					"note": "the update check run from its Check manually link in Batch steps fetched from the registry through the parked fetch"
+				},
+				"update": {
+					"state": "unsupported",
+					"note": "the run halted: maintenance-off: maintenance mode is off mid-run, so a request could observe a half-updated schema; 9 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 9 neither"
+				},
+				"cache rebuild": {
+					"state": "inline",
+					"note": "the flush POST: x-cfw-rolled-back none, x-cfw-retried abort"
+				},
+				"config import": {
+					"state": "inline",
+					"note": "system.site was imported from YAML and read back"
+				},
+				"module workflow": {
+					"state": "unsupported",
+					"note": "/admin/store/products/files/action answered 500: The website encountered an unexpected error. Try again later.; /admin/store/products/files/delete answered 500: The website encountered an unexpected error. Try again later.; /admin/store/reports/products/custom answered 500: The website encountered an unexpected error. Try again later.; /admin/store/reports/sales answered 500: The website encountered an unexpected error. Try again later.; /admin/store/reports/sales/summary answered 500: The website encountered an unexpected error. Try again later.; /admin/store/config/checkout/ajax answered 500: The website encountered an unexpected error. Try again later.; /admin/store/config/taxes/add answered 500: The website encountered an unexpected error. Try again later.; log: {\"cfw\":\"php\",\"level\":\"error\",\"severity\":3,\"channel\":\"php\",\"message\":\"Error: Call to a member function getEntityTypeId() on null in Drupal\\\\Core\\\\Entity\\\\EntityForm->getBaseFormId() (line 70 of /drupal/core/lib/Drupal/Core/Entity/EntityForm.php).\",\"uid\":1,\"request_uri\":\"http://localhost:8870/admin/st; 9 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 9 neither"
+				}
+			}
 		}
 	}
 }

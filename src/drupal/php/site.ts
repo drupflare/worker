@@ -31,6 +31,7 @@ import {
 	FIRST_RUN_CONFIG_PHP,
 	GUZZLE_HANDLER_CHECK_PHP,
 	HARVEST_SHELL_PHP,
+	HEAP_HOT_CAPTURE_PHP,
 	INVALIDATE_TAGS_PHP,
 	LEAK_OPEN_SESSION_PHP,
 	LEAK_OUTPUT_BUFFER_PHP,
@@ -640,6 +641,13 @@ export function submissionProbe(options: {
  * cleared, since an unclosed one would swallow the report.
  */
 export const BOUNDARY_STATE = phpRender(BOUNDARY_STATE_PHP, { FIBER_SHIM, HOST_HELPERS });
+
+/**
+ * The hot heap capture's guard and request-start reset, run after an anonymous fill render.
+ *
+ * Returns `{ ok, reason, uid }`; a refusal names what the render left behind.
+ */
+export const HEAP_HOT_CAPTURE = phpRender(HEAP_HOT_CAPTURE_PHP, { PW_SERVE_INLINE });
 
 /**
  * Leaves output buffers open the way a handler that forgot its `ob_end_clean()` would.

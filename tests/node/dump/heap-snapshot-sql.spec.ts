@@ -1,3 +1,4 @@
+import { deflateSync, inflateSync } from 'fflate';
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -793,6 +794,80 @@ describe('the restore streams, and that is a STRUCTURAL requirement not an optim
 		expect(target.subarray(0, heap.length)).toEqual(heap);
 		expect(target.subarray(heap.length)).toEqual(new Uint8Array(64).fill(7));
 	});
+
+	it('restores rows the fflate codec deflated, which is what every image stored before the switch holds', () => {
+		const heap = sparseHeap([1, 2, 3, 4], 64);
+		writeHeapSnapshot(sql, {
+			heap,
+			streams: [],
+			generation: 'g',
+			nowMs: 1,
+			chunkBytes: 96,
+			pageBytes: 64
+		});
+		const meta = latestSnapshotMeta(sql)!;
+		const index = snapshotPageIndex(sql, meta.id)!;
+		const rows = db
+			.prepare('SELECT seq, bytes, raw_bytes FROM cfw_heap_chunk WHERE snapshot_id = ?')
+			.all(meta.id) as { seq: number; bytes: Uint8Array; raw_bytes: number }[];
+		const update = db.prepare(
+			'UPDATE cfw_heap_chunk SET bytes = ? WHERE snapshot_id = ? AND seq = ?'
+		);
+		for (const r of rows) {
+			if (r.raw_bytes === 0) continue;
+			const raw = unpackChunk(new Uint8Array(r.bytes), r.raw_bytes);
+			update.run(deflateSync(raw), meta.id, r.seq);
+		}
+		const target = new Uint8Array(heap.length);
+		streamRestoreInto(sql, target, { meta, pageIndex: index.pageIndex });
+		expect(target).toEqual(heap);
+	});
+
+	it('refuses a stored chunk that is a truncated deflate stream as a chunk that did not inflate', () => {
+		const heap = sparseHeap([1, 2, 3, 4], 64);
+		writeHeapSnapshot(sql, {
+			heap,
+			streams: [],
+			generation: 'g',
+			nowMs: 1,
+			chunkBytes: 96,
+			pageBytes: 64
+		});
+		const meta = latestSnapshotMeta(sql)!;
+		const index = snapshotPageIndex(sql, meta.id)!;
+		const whole = packChunk(new Uint8Array(96).fill(9)).stored;
+		db.prepare('UPDATE cfw_heap_chunk SET bytes = ?, raw_bytes = 96 WHERE seq = 1').run(
+			whole.slice(0, Math.max(1, whole.length - 3))
+		);
+		const target = new Uint8Array(heap.length);
+		try {
+			streamRestoreInto(sql, target, { meta, pageIndex: index.pageIndex });
+			expect.unreachable('a truncated stream must refuse');
+		} catch (e) {
+			expect(e).toBeInstanceOf(HeapChunkDigestError);
+			expect((e as HeapChunkDigestError).seq).toBe(1);
+			expect((e as HeapChunkDigestError).actual).toMatch(/did not inflate/);
+		}
+	});
+
+	it('reports the codec the restore inflated with, so a deployed run shows which one ran', () => {
+		const heap = sparseHeap([1, 2], 64);
+		writeHeapSnapshot(sql, {
+			heap,
+			streams: [],
+			generation: 'g',
+			nowMs: 1,
+			chunkBytes: 64,
+			pageBytes: 64
+		});
+		const meta = latestSnapshotMeta(sql)!;
+		const index = snapshotPageIndex(sql, meta.id)!;
+		const out = streamRestoreInto(sql, new Uint8Array(heap.length), {
+			meta,
+			pageIndex: index.pageIndex
+		});
+		expect(out.codec).toBe('zlib');
+	});
 });
 
 describe('garbage collection, because an unbounded table ate 46% of a database once', () => {
@@ -901,6 +976,13 @@ describe('the chunk codec, both directions', () => {
 		} else {
 			expect(twice.stored.length).toBeLessThan(incompressible.length);
 		}
+	});
+
+	it('writes rows the fflate codec still inflates, so a rollback can read a new image', () => {
+		const raw = new Uint8Array(8192).fill(5);
+		const { stored, rawBytes } = packChunk(raw);
+		expect(rawBytes).toBe(raw.length);
+		expect([...inflateSync(stored)]).toEqual([...raw]);
 	});
 
 	it('refuses bytes that inflate to a length the row does not claim', () => {
@@ -1107,6 +1189,23 @@ describe('a stored image is restored only when its rows hash to the root sealed 
 		});
 	});
 
+	it('counts the sha256 passes, the stored bytes they read and the bytes inflated', () => {
+		const written = hostImage();
+		const check = checkHeapSnapshot(store.sealed, sql, written.id);
+		if (!check.ok) throw new Error('the host image did not verify');
+		const stored = (
+			db
+				.prepare('SELECT SUM(LENGTH(bytes)) AS n FROM cfw_heap_chunk WHERE snapshot_id = ?')
+				.get(written.id) as { n: number }
+		).n;
+		expect(check.hashedBytes).toBe(stored);
+		const whole = restoreAll(written.id, check.chunkDigests);
+		expect(whole.out).toMatchObject({ hashPasses: 1, hashedBytes: stored });
+		expect(whole.out.inflatedBytes).toBe(whole.out.elidedBytes);
+		const unverified = restoreAll(written.id);
+		expect(unverified.out).toMatchObject({ hashPasses: 0, hashedBytes: 0 });
+	});
+
 	it('checks each chunk against the verified digests as it lands, so a rewrite after the verify cannot', () => {
 		const written = hostImage();
 		const check = checkHeapSnapshot(store.sealed, sql, written.id);
@@ -1233,7 +1332,7 @@ describe('a stored image is restored only when its rows hash to the root sealed 
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 		try {
 			const stats = emptyHeapIntegrityStats();
-			noteHeapCheck(stats, { ok: true, chunkDigests: [] });
+			noteHeapCheck(stats, { ok: true, chunkDigests: [], hashedBytes: 0 });
 			noteHeapCheck(stats, { ok: false, reason: 'no sealed record' });
 			noteHeapCheck(stats, { ok: false, reason: 'no sealed record' });
 			noteHeapCheck(stats, { ok: false, reason: 'digest mismatch' });

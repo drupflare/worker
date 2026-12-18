@@ -11,7 +11,14 @@ export type HeapRestoreCursor = {
 	bytesWritten: number;
 	firings: number;
 	/** what the first firing verified against the sealed root; a firing without it refuses */
-	verified?: { meta: SnapshotMeta; pageIndex: number[]; chunkDigests: string[] };
+	verified?: {
+		meta: SnapshotMeta;
+		pageIndex: number[];
+		chunkDigests: string[];
+		shape: 'cold' | 'hot' | 'unknown';
+	};
+	/** the sha256 passes, stored bytes hashed and raw bytes inflated across the firings so far */
+	counts?: { hashPasses: number; hashedBytes: number; inflatedBytes: number };
 };
 
 /**

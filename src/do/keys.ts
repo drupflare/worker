@@ -70,6 +70,10 @@ export const DECLARED_WARMED_KEY = 'declared_warmed';
 export const UNSTORABLE_KEY = 'unstorable_paths';
 /** how many times the heap image producer has tried the current generation */
 export const HEAP_IMAGE_ATTEMPTS_KEY = 'heap_image_attempts';
+/** `<snapshot id> <cold|hot>`: the shape of the stored image; see {@link imageShape} */
+export const HEAP_IMAGE_SHAPE_KEY = 'heap_image_shape';
+/** `<generation> <refusals|done>`: the hot capture's state; see `captureHotImage` */
+export const HEAP_HOT_KEY = 'heap_hot_gen';
 /** the discovered cron hooks and the module set they were discovered against */
 export const CRON_HOOKS_KEY = 'cron_hooks';
 /** the contention history autoscaling decides from; see `src/ops/replica/demand.ts` */

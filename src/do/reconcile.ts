@@ -53,7 +53,13 @@ import { errorMessage, isMissingTable } from '../util/errors';
 import { columnText, firstRow } from '../util/sql';
 import { phasesFor } from './boot/tree';
 import type { ReconcileStateHost } from './host';
-import { CRON_HOOKS_KEY, HEAP_IMAGE_KEY, RECONCILE_KEY } from './keys';
+import {
+	CRON_HOOKS_KEY,
+	HEAP_HOT_KEY,
+	HEAP_IMAGE_KEY,
+	HEAP_IMAGE_SHAPE_KEY,
+	RECONCILE_KEY
+} from './keys';
 import { fillBatchSize } from './levers';
 import { refusesReconcile } from './replica/role';
 import type { Payload } from './types';
@@ -139,7 +145,12 @@ export function dropHeapImages(site: SitePhpDurableObject): number {
 	ensureHeapTables(site.sql);
 	const dropped = dropAllSnapshots(site.sql);
 	pruneHeapRecords(site.secretStore().sealed, site.sql);
-	site.sql.exec('DELETE FROM cfw_meta WHERE k = ?', HEAP_IMAGE_KEY);
+	site.sql.exec(
+		'DELETE FROM cfw_meta WHERE k IN (?, ?, ?)',
+		HEAP_IMAGE_KEY,
+		HEAP_IMAGE_SHAPE_KEY,
+		HEAP_HOT_KEY
+	);
 	return dropped;
 }
 

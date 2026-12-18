@@ -88,8 +88,6 @@ function cfw_serve(
 	$accept = '',
 	$headers = [],
 ) {
-	$kernel = $GLOBALS['__pw_kernel'];
-
 	// PHP'S HEADER LIST OUTLIVES THE REQUEST ON A PERSISTENT INTERPRETER, and session_start()
 	// emits its Set-Cookie into exactly that list. Without this, visitor B's response carries
 	// visitor A's session cookie -- a session handover, not a stale header. Cleared BEFORE the
@@ -343,6 +341,18 @@ function cfw_serve(
 	}
 	$GLOBALS['__pw_forwarded_headers'] = $forwarded;
 
+	cfw_request_boundary($cookies);
+	return cfw_serve_handle($request, $destruct);
+}
+
+/**
+ * Resets what one request must not inherit from the one before it.
+ *
+ * `$cookies` null means no request: the hot heap capture calls this after an anonymous render, and
+ * then no session id is set, so the image holds none that a plain boot would not.
+ */
+function cfw_request_boundary($cookies = null)
+{
 	// THE SESSION HAS TO BE ENDED BEFORE THE NEXT ONE IS READ, and this interpreter is where that
 	// stops being automatic. PHP holds $_SESSION and the active id on the PROCESS, and Symfony
 	// memoises its started flag on a service that outlives the request -- so without this, request 2
@@ -369,7 +379,7 @@ function cfw_serve(
 	// session_start() prefers an id already set on the process over the cookie, so an unset id is
 	// not a clean slate -- it is the previous visitor. Always overwrite: the cookie when there is
 	// one, a fresh id when there is not.
-	if (function_exists('session_id')) {
+	if ($cookies !== null && function_exists('session_id')) {
 		$sid = '';
 		foreach ($cookies as $cookieName => $cookieValue) {
 			if (strncmp($cookieName, 'SESS', 4) === 0 || strncmp($cookieName, 'SSESS', 5) === 0) {
@@ -386,7 +396,7 @@ function cfw_serve(
 
 	try {
 		$rp = new ReflectionProperty(DrupalKernel::class, 'prepared');
-		$rp->setValue($kernel, false);
+		$rp->setValue($GLOBALS['__pw_kernel'], false);
 	} catch (Throwable $e) {
 	}
 
@@ -526,6 +536,14 @@ function cfw_serve(
 	// destruct pass. Instead: alarm() releases (cheap, periodic, unattended) and
 	// test-serve-chain.mjs asserts the semaphore table is empty, so a future leak trips a test
 	// rather than stalling a request.
+}
+
+/**
+ * Handles the request that `cfw_serve()` built, then runs the post-request destruct pass.
+ */
+function cfw_serve_handle($request, $destruct)
+{
+	$kernel = $GLOBALS['__pw_kernel'];
 
 	// $catch = TRUE, which is what index.php passes and what this had wrong. With FALSE, HttpKernel
 	// rethrows instead of dispatching KernelEvents::EXCEPTION -- so Drupal's own 403 and 404 pages

@@ -29,7 +29,8 @@ import {
 	pinHandles,
 	snapshotHeap,
 	snapshotStep,
-	tryRestoreHeap
+	tryRestoreHeap,
+	type HotCapture
 } from './do/boot/heap-image';
 import { bootPhp, type PhpStatic } from './do/boot/php';
 import { installCapabilities } from './do/capabilities';
@@ -265,7 +266,7 @@ import {
 } from './do/replica/role';
 import { forgetRetained, resetPhp, retainInterpreter, retire, traceMemory } from './do/retention';
 import { ROUTES } from './do/routes/index';
-import { noteRowsByTable } from './do/row-attribution';
+import { chargeHostWrite } from './do/row-attribution';
 import { backgroundHold, run, runJson, settleReply } from './do/run';
 import { adoptOwnerToken, adoptSecrets, readSecret, secretStore, writeSecret } from './do/secrets';
 import { pageResponse, replicaHandoff, serveFromStorage } from './do/serve';
@@ -879,6 +880,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	lastSweepAt?: number;
 	/** what the last heap-image attempt did; see {@link SitePhpDurableObject.snapshotStep} */
 	lastHeapImage?: Payload;
+	/** what the hot capture did on its last alarm fill; see `captureHotImage` in do/boot/heap-image.ts */
+	lastHotCapture?: HotCapture;
 	/** the last deferred-HTTP drain, with when it ran */
 	lastHttpDrain?: Stamped<Payload>;
 	/** the last git poll, with when it ran */
@@ -1018,10 +1021,7 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 		this.migrated = false;
 		// counts the host's writes as well as Drupal's, always (the daily rows meter is a product
 		// reading); the per-table tally stays route-gated
-		const charge = (rows: number, table: string) => {
-			this.rowsSinceFlush = (this.rowsSinceFlush ?? 0) + rows;
-			noteRowsByTable(this, table, rows);
-		};
+		const charge = (rows: number, table: string) => chargeHostWrite(this, rows, table);
 		// under the schema hook, so a trigger write the hook makes keeps its place around the statement
 		this.hostTape = hostTape(this.env as unknown as { WEFT_RECORD_HOST?: string });
 		recordTransactions(this.ctx.storage, this.hostTape);
@@ -1045,7 +1045,7 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	 * instantiates inside a request handler because it needs no runtime codegen.
 	 */
 	async ensurePhp(
-		opts: { skipRestore?: boolean; memoryPages?: number } = {}
+		opts: { skipRestore?: boolean; skipReason?: string; memoryPages?: number } = {}
 	): Promise<PhpInstance> {
 		if (this.php) {
 			// a half-restored heap has the right length and wrong bytes, so refuse it here
@@ -1236,7 +1236,7 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 		return handleIndex(binary);
 	}
 
-	async snapshotHeap(opts?: { chunkBytes?: number }): Promise<Payload> {
+	async snapshotHeap(opts?: { chunkBytes?: number; keepPrevious?: boolean }): Promise<Payload> {
 		return snapshotHeap(this, opts);
 	}
 

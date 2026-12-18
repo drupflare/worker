@@ -1,5 +1,5 @@
 import { mkdirp, type MountFS } from '@drupflare/cartridge/fs';
-import { deflateSync, inflateSync } from 'fflate';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { binaryToBytes } from '../util/base64';
 
 // MEMFS file bytes live in JavaScript, not linear memory, so a restored heap brings back no file.
@@ -75,7 +75,7 @@ export function captureTree(FS: object): CarriedTree & { bytes: number } {
 		// the boot remounts an unwritten pack file, so only changed ones travel
 		if (!node.cfwDirty && (node.timestamp ?? 0) < since) continue;
 		const bytes = fs.readFile(path);
-		const packed = deflateSync(bytes);
+		const packed = deflateRawSync(bytes);
 		files.push(
 			packed.length < bytes.length
 				? { path, size: bytes.length, data: toBase64(packed), z: true }
@@ -117,8 +117,8 @@ export function replayTree(FS: object, tree: CarriedTree): void {
 	for (const file of tree.files) {
 		mkdirp(fs, file.path.slice(0, file.path.lastIndexOf('/')));
 		const raw = binaryToBytes(atob(file.data));
-		// no `{ out }` hint: fflate truncates to a preallocated buffer, so the length is checked after
-		const bytes = file.z ? inflateSync(raw) : raw;
+		// no maxOutputLength: a capped inflate truncates silently; the length is checked after
+		const bytes = file.z ? inflateRawSync(raw) : raw;
 		if (bytes.length !== file.size)
 			throw new Error(
 				`carried file ${file.path} is ${bytes.length} bytes, expected ${file.size}`

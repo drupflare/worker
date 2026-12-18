@@ -6,8 +6,8 @@
  * @module
  */
 
-import { deflateSync, inflateSync } from 'fflate';
 import { createHash } from 'node:crypto';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
 // local copies of the `../util` helpers: `scripts/measure/heap/digest-cost.ts` runs this file under
 // plain node, which resolves no extensionless relative import
@@ -40,6 +40,11 @@ export const WASM_PAGE_BYTES = 65_536;
  * size; the digest is about 0.1 ms per 200,000 bytes (`scripts/measure/heap/digest-cost.ts`).
  */
 export const DEFAULT_CHUNK_BYTES = 200_000;
+
+/**
+ * The codec chunk rows are deflated with: raw DEFLATE, so rows fflate wrote earlier still inflate.
+ */
+export const HEAP_CODEC = 'zlib' as const;
 
 /** ddl for the snapshot tables: one metadata row, N chunk rows of bytes */
 export const HEAP_SNAPSHOT_DDL = `
@@ -184,13 +189,13 @@ export function reassembleHeap(elided: ElidedHeap, pageBytes = WASM_PAGE_BYTES):
  *
  * It is per chunk by requirement: {@link streamRestoreInto} holds one chunk at a time because the
  * isolate memory ceiling is non-monotone (a 128 MiB allocation failed where 160 MiB succeeded).
- * `deflateSync` keeps both sides synchronous.
+ * `deflateRawSync` keeps both sides synchronous.
  *
  * @returns the bytes to store, and `rawBytes` (the inflated length, or 0 when stored as they came;
  *   0 is also what rows written before the column read, so it doubles as the migration)
  */
 export function packChunk(bytes: Uint8Array): { stored: Uint8Array; rawBytes: number } {
-	const packed = deflateSync(bytes);
+	const packed = deflateRawSync(bytes);
 	// no real chunk has expanded (worst ratio 0.719) but already-compressed bytes would
 	if (packed.length >= bytes.length) return { stored: bytes, rawBytes: 0 };
 	return { stored: packed, rawBytes: bytes.length };
@@ -204,9 +209,8 @@ export function packChunk(bytes: Uint8Array): { stored: Uint8Array; rawBytes: nu
  */
 export function unpackChunk(stored: Uint8Array, rawBytes: number): Uint8Array {
 	if (rawBytes <= 0) return stored;
-	// no `{ out }` hint: fflate truncates to a preallocated buffer silently, which would pass the
-	// length check below with the wrong content
-	const out = inflateSync(stored);
+	// no maxOutputLength: a capped inflate truncates silently; the length check below is the guard
+	const out = inflateRawSync(stored);
 	if (out.length !== rawBytes) {
 		throw new Error(`chunk inflated to ${out.length} bytes, row recorded ${rawBytes}`);
 	}
@@ -320,8 +324,8 @@ export type HeapRootFields = {
 	handleTable: string;
 };
 
-/** what hashing a stored image yields: the root a sealed record holds, and one digest per chunk */
-export type HeapRootResult = { root: string; chunkDigests: string[] };
+/** what hashing a stored image yields: the root a sealed record holds, one digest per chunk, and the stored bytes hashed */
+export type HeapRootResult = { root: string; chunkDigests: string[]; hashedBytes: number };
 
 /**
  * Starts the integrity root of an image: sha256 over the metadata that steers a restore, then each
@@ -352,15 +356,17 @@ export function createHeapRoot(fields: HeapRootFields): {
 		])
 	);
 	const chunkDigests: string[] = [];
+	let hashedBytes = 0;
 	return {
 		addChunk(seq, rawBytes, stored) {
 			const digest = sha256Hex(stored);
 			chunkDigests.push(digest);
+			hashedBytes += stored.length;
 			hash.update(`\n${seq}:${rawBytes}:${stored.length}:${digest}`);
 		},
 		finish() {
 			hash.update(`\nend:${chunkDigests.length}`);
-			return { root: hash.digest('hex'), chunkDigests };
+			return { root: hash.digest('hex'), chunkDigests, hashedBytes };
 		}
 	};
 }
@@ -1147,6 +1153,14 @@ export type StreamRestoreResult = {
 	totalChunks: number;
 	/** every chunk applied, so the restore is finished and the heap is usable */
 	complete: boolean;
+	/** the codec the chunk rows were inflated with */
+	codec: typeof HEAP_CODEC;
+	/** raw bytes the applied chunks inflated to */
+	inflatedBytes: number;
+	/** sha256 passes over the stored rows this call made: 1 when it checked them against `chunkDigests`, else 0 */
+	hashPasses: number;
+	/** stored bytes those passes hashed */
+	hashedBytes: number;
 };
 
 /**
@@ -1155,7 +1169,7 @@ export type StreamRestoreResult = {
  * Nothing larger than one chunk is allocated: the isolate memory ceiling is non-monotone (128 MiB
  * failed where 160 MiB succeeded), so materialising the image passes repeatedly, then fails in
  * production. Each digest is checked before its chunk is applied. `DecompressionStream` is not
- * used (15.7 ms per MB of output on the edge); fflate inflates synchronously.
+ * used (15.7 ms per MB of output on the edge); `inflateRawSync` is synchronous.
  *
  * @param sql - the Durable Object's own SQL
  * @param target - the live heap, written in place
@@ -1203,7 +1217,11 @@ export function streamRestoreInto(
 		elidedBytes: spans.reduce((n, sp) => n + sp.length, 0),
 		nextChunk: from,
 		totalChunks,
-		complete: false
+		complete: false,
+		inflatedBytes: 0,
+		hashPasses: verified ? 1 : 0,
+		hashedBytes: 0,
+		codec: HEAP_CODEC
 	};
 
 	// iterate; `.toArray()` would materialise every chunk row
@@ -1232,6 +1250,7 @@ export function streamRestoreInto(
 			// row somebody wrote after that
 			const want = verified[out.nextChunk];
 			const got = seq === out.nextChunk ? sha256Hex(stored) : `out of sequence at ${seq}`;
+			out.hashedBytes += stored.length;
 			if (want === undefined || got !== want) refuse(want ?? 'no such chunk', got);
 		}
 		// a chunk that will not inflate is corrupt: report it as a digest error so the caller
@@ -1261,6 +1280,7 @@ export function streamRestoreInto(
 			});
 		}
 		out.largestChunkBytes = Math.max(out.largestChunkBytes, bytes.length);
+		out.inflatedBytes += bytes.length;
 
 		// this chunk covers [chunkStart, chunkStart + bytes.length) of the elided stream
 		const chunkStart = seq * (meta.chunkBytes ?? DEFAULT_CHUNK_BYTES);

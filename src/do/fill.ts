@@ -23,6 +23,7 @@ import { errorMessage } from '../util/errors';
 import { phpDouble } from '../util/php';
 import { firstRow } from '../util/sql';
 import { wordpressRender } from '../wordpress/site-php';
+import { captureHotImage } from './boot/heap-image';
 import { rerunPagedAfterRefusal } from './elastic';
 import { GrowthRefused } from './growth/cap';
 import {
@@ -442,6 +443,10 @@ export async function fillOne(
 	// a row per fill
 	if (cacheable && site.mirrorBucket() && site.publicFilesOrigin() !== '') {
 		queuePageMirror(site.sql, path, site.generation(), site.nowMs());
+	}
+	// the hot heap image is taken from the alarm's own anonymous render, never a visitor's
+	if (cms === 'drupal' && targetPath === undefined) {
+		await captureHotImage(site, { alarmFill: true, anonymous: cacheable });
 	}
 
 	return {

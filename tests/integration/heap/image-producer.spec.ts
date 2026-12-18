@@ -1,6 +1,9 @@
 import { runDurableObjectAlarm } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
-import { dropAllSnapshots, ensureHeapTables } from '../../../src/db/heap-store';
+import { dropAllSnapshots, ensureHeapTables, latestSnapshotMeta } from '../../../src/db/heap-store';
+import { captureHotImage } from '../../../src/do/boot/heap-image';
+import { BOOT_KERNEL, BOUNDARY_STATE } from '../../../src/drupal/php/site';
+import { checkHeapSnapshot } from '../../../src/ops/heap-integrity';
 import { RECONCILE_STEPS } from '../../../src/ops/reconcile';
 import { driveAlarms, freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
@@ -31,7 +34,7 @@ afterEach(async () => {
  * `cache_container` row, and holding no interpreter -- which is what `/__migrate` and `/__firstrun`
  * both leave behind on a real site.
  */
-async function provisioned(): Promise<DurableObjectStub> {
+async function provisioned(heapImage: '1' | 'hot' = '1'): Promise<DurableObjectStub> {
 	const stub = freshSite();
 	made.push(stub);
 	// off while the setup runs, or a setup step images and `latest` is non-null before the subject
@@ -76,7 +79,7 @@ async function provisioned(): Promise<DurableObjectStub> {
 		throw new Error('reconciliation never settled, so the imaging firing would reconcile too');
 	}
 	await inObject(stub, (site) => {
-		(site as any).env = { ...(site as any).env, HEAP_IMAGE: '1' };
+		(site as any).env = { ...(site as any).env, HEAP_IMAGE: heapImage };
 	});
 	const dropped = await inObject(stub, (site) => {
 		ensureHeapTables((site as any).sql);
@@ -354,6 +357,248 @@ describe('the alarm produces this site one heap image', () => {
 			expect(after.outcome?.heapImage?.ok).toBe(true);
 			// the queued page is still queued -- it did not get rendered on the imaging firing
 			expect(after.queued).toBeGreaterThan(0);
+		},
+		TIMEOUT
+	);
+});
+
+/**
+ * The hot image, end to end on a real pack. `BOOT_IMAGE` stays 0 (the published boot image is stale
+ * in this checkout, `context differs`), so only the heap image path is under test.
+ */
+const php = (code: string) => `<?php ${code}`;
+
+const HTML_GLOBALS = php(`$names = [];
+foreach ($GLOBALS as $name => $value) {
+	$html = is_string($value) ? $value : (is_array($value) && is_string($value['html'] ?? null) ? $value['html'] : '');
+	if (strpos($html, '<html') !== false) { $names[] = (string) $name; }
+}
+echo json_encode(['names' => $names]);`);
+
+const DRAW = php(`echo json_encode(['r' => mt_rand()]);`);
+
+/** the state a request starts from, read by the boundary probe; only the keys a request could observe */
+const PROBE_KEYS = [
+	'sessionId',
+	'sessionKeys',
+	'cookies',
+	'post',
+	'uid',
+	'seenIds',
+	'isAjax',
+	'requestStack',
+	'recursionKeys',
+	'renderingRoot',
+	'killSwitch'
+] as const;
+
+async function probe(site: any): Promise<Record<string, unknown>> {
+	const out = (await site.runJson(BOUNDARY_STATE)) as Record<string, unknown>;
+	return Object.fromEntries(PROBE_KEYS.map((k) => [k, out[k]]));
+}
+
+/** drops the interpreter and boots again: a heap restore if an image is stored and enabled */
+async function reboot(site: any): Promise<any> {
+	site.php = undefined;
+	site.heapRestoreCursor = undefined;
+	site.heapRestore = undefined;
+	await site.ensurePhp();
+	return site.heapRestore;
+}
+
+/** renders `/` afresh, so the fill cannot answer from a stored row */
+async function renderFresh(site: any): Promise<{ status: number; html: string } | undefined> {
+	site.sql.exec('DELETE FROM cfw_page WHERE path = ?', '/');
+	await site.fillOne('/');
+	const row = site.sql.exec('SELECT status, html FROM cfw_page WHERE path = ?', '/').toArray()[0];
+	return row ? { status: Number(row.status), html: String(row.html) } : undefined;
+}
+
+/** one alarm fill: no target, so the queue head renders and the hot capture is eligible */
+const alarmFill = (stub: DurableObjectStub) =>
+	inObject(stub, async (site: any) => {
+		site.sql.exec(
+			'INSERT INTO cfw_fill_queue (path, queued_at) VALUES (?, ?) ON CONFLICT(path) DO NOTHING',
+			'/',
+			Date.now()
+		);
+		return site.fillOne();
+	});
+
+describe('the hot heap image, taken after an alarm fill', () => {
+	it(
+		'is taken after the fill render and reported as hot',
+		async () => {
+			const stub = await provisioned('hot');
+			const fill = (await alarmFill(stub)) as { filled: string | null };
+			expect(fill.filled).toBe('/');
+			const status = await heapStatus(stub);
+			expect(status.lastHotCapture, JSON.stringify(status)).toMatchObject({ taken: true });
+			expect(status.imageShape).toBe('hot');
+			expect(status.latest).not.toBe(null);
+		},
+		TIMEOUT
+	);
+
+	it(
+		'restores to the render a plain boot gives, from a request-start state a plain boot has',
+		async () => {
+			const stub = await provisioned('hot');
+			await alarmFill(stub);
+			const restored = await inObject(stub, async (site: any) => {
+				const record = await reboot(site);
+				const globals = await site.runJson(HTML_GLOBALS);
+				const pre = await probe(site);
+				const page = await renderFresh(site);
+				return { record, globals, pre, page, post: await probe(site) };
+			});
+			const plain = await inObject(stub, async (site: any) => {
+				site.env = { ...site.env, HEAP_SNAPSHOT: '0' };
+				await reboot(site);
+				// the kernel boots on the first request, and the restored heap already holds one
+				await site.runJson(BOOT_KERNEL);
+				const pre = await probe(site);
+				const page = await renderFresh(site);
+				return { pre, page, post: await probe(site) };
+			});
+
+			expect(restored.record.restored, JSON.stringify(restored.record)).toBe(true);
+			expect(restored.record.shape).toBe('hot');
+			expect(restored.record.rekeySteps).toEqual(
+				expect.arrayContaining(['memory', 'memory bins', 'random'])
+			);
+			// before any request: what a following request could observe on the session and the user
+			for (const key of ['sessionId', 'sessionKeys', 'uid', 'cookies', 'post'] as const) {
+				expect(restored.pre[key], key).toEqual(plain.pre[key]);
+			}
+			expect(restored.pre.sessionId).toBe('');
+			expect(restored.pre.sessionKeys).toEqual([]);
+			expect(restored.pre.uid).toBe(0);
+			expect(restored.pre.cookies).toEqual([]);
+			expect(restored.pre.post).toEqual([]);
+			// after the same anonymous request the probe agrees, except the session id, which is fresh
+			// per request in either arm
+			const { sessionId: restoredId, ...restoredPost } = restored.post;
+			const { sessionId: plainId, ...plainPost } = plain.post;
+			expect(restoredPost).toEqual(plainPost);
+			expect(String(restoredId).length).toBeGreaterThan(0);
+			expect(String(plainId).length).toBeGreaterThan(0);
+			// no global holds the previous render's html
+			expect(restored.globals.names).toEqual([]);
+			expect(restored.page?.status).toBe(200);
+			expect(restored.page?.html).toBe(plain.page?.html);
+		},
+		TIMEOUT
+	);
+
+	it(
+		'two restores of one image draw different mt_rand values',
+		async () => {
+			const stub = await provisioned('hot');
+			await alarmFill(stub);
+			const draws = await inObject(stub, async (site: any) => {
+				const out: Array<{ restored: unknown; r: number }> = [];
+				for (let i = 0; i < 2; i++) {
+					const record = await reboot(site);
+					const { r } = (await site.runJson(DRAW)) as { r: number };
+					out.push({ restored: record?.restored, r });
+				}
+				return out;
+			});
+			expect(draws.map((d) => d.restored)).toEqual([true, true]);
+			expect(draws[0]?.r).not.toBe(draws[1]?.r);
+		},
+		TIMEOUT
+	);
+
+	it(
+		'refuses the capture when the render left a session, and stores no image',
+		async () => {
+			const stub = await provisioned('hot');
+			const out = await inObject(stub, async (site: any) => {
+				// a render first: the guard reads the uid through the request the render left in place
+				await renderFresh(site);
+				await site.runJson(php(`$_SESSION = ['form_token' => 'left-by-render'];`));
+				const result = await captureHotImage(site, { alarmFill: true, anonymous: true });
+				const held = latestSnapshotMeta(site.sql, String(site.heapGeneration()));
+				return { result, held: held?.id ?? null };
+			});
+			expect(out.result).toMatchObject({ taken: false });
+			expect(out.result?.reason).toMatch(/session/);
+			expect(out.held).toBe(null);
+			expect((await heapStatus(stub)).latest).toBe(null);
+		},
+		TIMEOUT
+	);
+
+	it(
+		'keeps the smaller of the hot and cold images, and the one kept still checks out',
+		async () => {
+			const stub = await provisioned('hot');
+			const cold = await inObject(stub, async (site: any) => {
+				site.php = undefined;
+				return (await site.snapshotStep())?.heapImage;
+			});
+			expect(cold?.ok, JSON.stringify(cold)).toBe(true);
+			const coldMeta = (await heapStatus(stub)).latest;
+			expect(coldMeta).not.toBe(null);
+
+			await alarmFill(stub);
+			const status = await heapStatus(stub);
+			const hot = status.lastHotCapture;
+			if (hot.taken) {
+				expect(hot.byteLength).toBeLessThan(coldMeta.byteLength);
+				expect(status.latest.byteLength).toBe(hot.byteLength);
+				expect(status.imageShape).toBe('hot');
+			} else {
+				expect(hot.reason).toBe('the cold image is no larger');
+				expect(status.latest.id).toBe(coldMeta.id);
+				expect(status.imageShape).toBe('cold');
+			}
+			const integrity = await inObject(stub, (site: any) =>
+				checkHeapSnapshot(site.secretStore().sealed, site.sql, status.latest.id)
+			);
+			expect(integrity.ok, JSON.stringify(integrity)).toBe(true);
+		},
+		TIMEOUT
+	);
+
+	it(
+		'drops the heap when the rekey fails after a hot restore, and the next render is a 200 from a plain boot',
+		async () => {
+			const stub = await provisioned('hot');
+			await alarmFill(stub);
+			const out = await inObject(stub, async (site: any) => {
+				const real = site.runJson.bind(site);
+				site.runJson = (code: string) =>
+					code.includes('mt_srand')
+						? Promise.resolve({ errors: ['injected rekey failure'], steps: [] })
+						: real(code);
+				try {
+					const record = await reboot(site);
+					site.runJson = real;
+					return { record, page: await renderFresh(site) };
+				} finally {
+					site.runJson = real;
+				}
+			});
+			expect(out.record.restored).toBe(false);
+			expect(out.record.reason).toMatch(/injected rekey failure/);
+			expect(out.record.discardedHeap).toBe(true);
+			expect(out.page?.status).toBe(200);
+		},
+		TIMEOUT
+	);
+
+	it(
+		'never images an inline visitor render',
+		async () => {
+			const stub = await provisioned('hot');
+			await inObject(stub, (site: any) => site.fillOne('/'));
+			const status = await heapStatus(stub);
+			expect(status.latest).toBe(null);
+			expect(status.lastHotCapture).toBe(null);
+			expect(status.hotAttempts).toBe(null);
 		},
 		TIMEOUT
 	);

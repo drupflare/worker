@@ -54,7 +54,8 @@ export function sealHeapSnapshot(sealed: SealedStore, id: number, root: string):
 }
 
 /** the outcome of checking one stored image against its sealed root */
-export type HeapCheck = { ok: true; chunkDigests: string[] } | { ok: false; reason: string };
+export type HeapCheck =
+	{ ok: true; chunkDigests: string[]; hashedBytes: number } | { ok: false; reason: string };
 
 /**
  * Hashes the rows stored under `id` and compares the root, in constant time, to the sealed record.
@@ -74,7 +75,7 @@ export function checkHeapSnapshot(sealed: SealedStore, sql: HeapSql, id: number)
 	}
 	if (!hashed) return { ok: false, reason: 'no snapshot row' };
 	if (!tokenMatches(hashed.root, record)) return { ok: false, reason: 'digest mismatch' };
-	return { ok: true, chunkDigests: hashed.chunkDigests };
+	return { ok: true, chunkDigests: hashed.chunkDigests, hashedBytes: hashed.hashedBytes };
 }
 
 /** counts a check, warning once per distinct refusal reason */

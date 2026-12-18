@@ -627,6 +627,7 @@ export function wpVars(
 		CMS: 'wordpress',
 		PLAN: plan,
 		...(bootImage === 'off' ? { BOOT_IMAGE: '0' } : {}),
+		...(bootImage === 'on' ? { BOOT_IMAGE: 'wordpress' } : {}),
 		SITE_WARM: '0',
 		RETAIN_INTERPRETER: '0',
 		SQL_CHUNK_PREFIX: 'wordpress/sql',

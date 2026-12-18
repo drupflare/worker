@@ -98,7 +98,7 @@ function withImage(site: ServeDo, published: Captured | undefined) {
 	};
 	site.env = {
 		...site.env,
-		BOOT_IMAGE: published ? '1' : '0',
+		BOOT_IMAGE: published ? 'wordpress' : '0',
 		ASSETS: {
 			fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
 				const url = input instanceof Request ? input.url : String(input);
@@ -165,11 +165,11 @@ describe('restoring it', () => {
 				const out = await render(await site(published), '/');
 				expect(out.boot, `round ${round}`).toMatchObject({ used: true });
 				apply.push(out.boot.applyMs);
-				rekey.push(out.boot.rekeyMs);
+				rekey.push(out.boot.rekeyHostCalls);
 				expect(out.page?.status).toBe(plain.page?.status);
 				expect(out.page?.html).toBe(plain.page?.html);
 			}
-			console.log(`WPRESTORE applyMs=${apply.join(',')} rekeyMs=${rekey.join(',')}`);
+			console.log(`WPRESTORE applyMs=${apply.join(',')} rekeyHostCalls=${rekey.join(',')}`);
 		},
 		TIMEOUT
 	);
@@ -472,9 +472,23 @@ describe('the shipping default', () => {
 		});
 
 	it(
-		'restores the published image on a cold boot when nothing turns it off, and counts it',
+		'skips the published image by default, names the reason, and boots plain',
 		async (ctx) => {
 			const stub = await defaulted();
+			if (!(await published(stub))) return ctx.skip();
+			const out = await render(stub, '/');
+			expect(out.boot).toMatchObject({
+				used: false,
+				reason: 'skipped: wordpress restores on every request and does not pay (deployed 2026-12-18)'
+			});
+		},
+		TIMEOUT
+	);
+
+	it(
+		'restores the published image on a cold boot when BOOT_IMAGE=wordpress asks for it, and counts it',
+		async (ctx) => {
+			const stub = await defaulted({ BOOT_IMAGE: 'wordpress' });
 			if (!(await published(stub))) return ctx.skip();
 			const out = await render(stub, '/');
 			expect(out.boot, JSON.stringify(out.boot)).toMatchObject({
@@ -495,7 +509,15 @@ describe('the shipping default', () => {
 			const out = await render(stub, '/');
 			expect(out.boot).toMatchObject({ used: false, reason: 'off' });
 			const tally = await inObject(stub, (s: ServeDo) => real(s).bootImageTally);
-			expect(tally).toEqual({ restored: 0, plain: { off: 1 }, refused: {} });
+			expect(tally).toEqual({
+				restored: 0,
+				plain: { off: 1 },
+				refused: {},
+				restoreCount: 0,
+				restoreFiles: 0,
+				restoreBytes: 0,
+				restoreFetchMs: 0
+			});
 		},
 		TIMEOUT
 	);
@@ -512,7 +534,15 @@ describe('the shipping default', () => {
 			const answer = await request(stub, '/', stale);
 			expect(answer.boot).toMatchObject({ used: false, reason: 'context differs' });
 			const tally = await inObject(stub, (s: ServeDo) => real(s).bootImageTally);
-			expect(tally).toEqual({ restored: 0, plain: { 'context differs': 1 }, refused: {} });
+			expect(tally).toEqual({
+				restored: 0,
+				plain: { 'context differs': 1 },
+				refused: {},
+				restoreCount: 0,
+				restoreFiles: 0,
+				restoreBytes: 0,
+				restoreFetchMs: 0
+			});
 		},
 		TIMEOUT
 	);

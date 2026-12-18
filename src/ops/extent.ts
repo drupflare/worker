@@ -7,6 +7,8 @@ import {
 import { WASM_PAGE_BYTES } from '../db/heap-store';
 import { errorMessage } from '../util/errors';
 
+export { parseImageIndex } from '@gmitch215/folio/boot';
+
 /** the fields `_cfw_layout(n)` answers, in call order */
 export const LAYOUT_FIELDS = [
 	'heap_base',

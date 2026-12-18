@@ -7,6 +7,7 @@ import {
 	WASM_PAGE_BYTES
 } from '../db/heap-store';
 import { errorMessage } from '../util/errors';
+import { parseImageIndex } from './extent';
 
 /** the asset directory holding `index.json` and the numbered chunk files */
 export const BOOT_IMAGE_DIR = 'bootimage';
@@ -132,38 +133,17 @@ export class BootImageError extends Error {
 	}
 }
 
-/** the index as an object of the right shape, or the reason it is not one */
+/**
+ * The index as an object of the right shape, or `image index invalid: <reason>`.
+ *
+ * Folio's parser holds the field, bound, order and duplicate checks, so a page listed twice or out
+ * of order refuses here, before any byte of a chunk is read. An image with no chunk is refused too.
+ */
 export function parseBootImageIndex(value: unknown): BootImageIndex | string {
-	const v = value as Partial<BootImageIndex> | null;
-	if (!v || typeof v !== 'object') return 'index is not an object';
-	if (v.version !== 1 && v.version !== 2) return `index version ${String(v.version)}`;
-	if (v.pageBytes !== WASM_PAGE_BYTES) return `page size ${String(v.pageBytes)}`;
-	if (!Number.isInteger(v.byteLength) || (v.byteLength as number) % WASM_PAGE_BYTES !== 0)
-		return 'byteLength is not a whole number of pages';
-	if (v.version === 2 && v.extent === undefined) return 'index version 2 needs an extent';
-	if (v.extent !== undefined) {
-		if (v.version !== 2) return 'extent needs index version 2';
-		const pages = (v.extent as { pages?: unknown } | null)?.pages;
-		if (!Number.isInteger(pages) || (pages as number) * WASM_PAGE_BYTES !== v.byteLength)
-			return 'extent pages do not equal byteLength';
-	}
-	if (typeof v.context !== 'string' || v.context === '') return 'no context';
-	if (!Array.isArray(v.chunks) || v.chunks.length === 0) return 'no chunks';
-	if (!Array.isArray(v.streams) || !Array.isArray(v.handles)) return 'no stream or handle record';
-	for (const c of v.chunks) {
-		const ok =
-			typeof c?.file === 'string' &&
-			/^c\d{3,}\.bin$/.test(c.file) &&
-			Array.isArray(c.pages) &&
-			Array.isArray(c.hashes) &&
-			c.pages.length === c.hashes.length &&
-			c.pages.length > 0 &&
-			c.pages.every(
-				(p) => Number.isInteger(p) && p >= 0 && p * WASM_PAGE_BYTES < v.byteLength!
-			);
-		if (!ok) return `chunk ${String(c?.file)} is malformed`;
-	}
-	return v as BootImageIndex;
+	const parsed = parseImageIndex(value);
+	if (typeof parsed === 'string') return `image index invalid: ${parsed}`;
+	if (parsed.chunks.length === 0) return 'image index invalid: no chunks';
+	return parsed as BootImageIndex;
 }
 
 /** whether this site boots from the image, and the reason when it does not */
@@ -186,6 +166,20 @@ export type BootImageTally = {
 	restored: number;
 	plain: Record<string, number>;
 	refused: Record<string, number>;
+	/** restores that reached the asset store, which a planner refusal before the fetch does not */
+	restoreCount: number;
+	restoreFiles: number;
+	restoreBytes: number;
+	/** the sum of awaited fetch time; with several files in flight it can exceed the wall time */
+	restoreFetchMs: number;
+};
+
+/** what one restore read from the asset store, whether or not the restore applied */
+export type BootRestoreReads = {
+	restoreFiles: number;
+	restoreBytes: number;
+	restoreChunks: number;
+	restoreFetchMs: number;
 };
 
 /** distinct reasons a tally keeps before the rest are counted under `other` */
@@ -200,9 +194,23 @@ export function tallyReason(reason: string): string {
 /** the tally after one more boot; `planned` says the boot tried to restore an image */
 export function tallyBootImage(
 	tally: BootImageTally | undefined,
-	boot: { used: boolean; planned: boolean; reason: string }
+	boot: { used: boolean; planned: boolean; reason: string; reads?: BootRestoreReads }
 ): BootImageTally {
-	const next: BootImageTally = tally ?? { restored: 0, plain: {}, refused: {} };
+	const next: BootImageTally = tally ?? {
+		restored: 0,
+		plain: {},
+		refused: {},
+		restoreCount: 0,
+		restoreFiles: 0,
+		restoreBytes: 0,
+		restoreFetchMs: 0
+	};
+	if (boot.reads) {
+		next.restoreCount += 1;
+		next.restoreFiles += boot.reads.restoreFiles;
+		next.restoreBytes += boot.reads.restoreBytes;
+		next.restoreFetchMs += boot.reads.restoreFetchMs;
+	}
 	if (boot.used) {
 		next.restored += 1;
 		return next;

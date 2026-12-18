@@ -145,18 +145,66 @@ describe('chunking and the index', () => {
 			['version 2', { ...index, version: 2 }],
 			['page size 4096', { ...index, pageBytes: 4096 }],
 			['whole number of pages', { ...index, byteLength: PAGE + 1 }],
-			['no context', { ...index, context: '' }],
+			['context is 0 bytes', { ...index, context: '' }],
 			['no chunks', { ...index, chunks: [] }],
 			['no stream or handle record', { ...index, streams: undefined }],
-			['malformed', { ...index, chunks: [{ ...chunk, file: '../c000.bin' }] }],
-			['malformed', { ...index, chunks: [{ ...chunk, hashes: [] }] }],
-			['malformed', { ...index, chunks: [{ ...chunk, pages: [9_999], hashes: [0] }] }]
+			['malformed or repeated', { ...index, chunks: [{ ...chunk, file: '../c000.bin' }] }],
+			['has no hash for each page', { ...index, chunks: [{ ...chunk, hashes: [] }] }],
+			['beyond 40 pages', { ...index, chunks: [{ ...chunk, pages: [9_999], hashes: [0] }] }]
 		];
 		for (const [reason, value] of bad) {
 			const result = parseBootImageIndex(value);
 			expect(typeof result, reason).toBe('string');
+			expect(result as string, reason).toMatch(/^image index invalid: /);
 			expect(result as string).toContain(reason);
 		}
+	});
+
+	it('refuses a page that is not ascending within its chunk', () => {
+		const { index } = chunkBootImage(imageOf([1, 2]), META);
+		const chunk = index.chunks[0]!;
+		const descending = {
+			...index,
+			chunks: [{ ...chunk, pages: [2, 1], hashes: [...chunk.hashes].reverse() }]
+		};
+		const result = parseBootImageIndex(descending);
+		expect(typeof result).toBe('string');
+		expect(result as string).toContain('chunk c000.bin page 1 is out of order');
+	});
+
+	it('refuses a page that two chunks both hold, whichever order they would land in', () => {
+		const { index } = chunkBootImage(imageOf([1, 2]), META, 1);
+		const [first, second] = index.chunks as BootImageIndex['chunks'];
+		const twice = { ...index, chunks: [first!, { ...second!, pages: [1] }] };
+		const result = parseBootImageIndex(twice);
+		expect(typeof result).toBe('string');
+		expect(result as string).toContain('page 1 is in two chunks');
+	});
+
+	it('refuses two chunks with one file name', () => {
+		const { index } = chunkBootImage(imageOf([1, 2]), META, 1);
+		const twice = { ...index, chunks: [index.chunks[0]!, { ...index.chunks[0]! }] };
+		const result = parseBootImageIndex(twice);
+		expect(typeof result).toBe('string');
+		expect(result as string).toContain('malformed or repeated');
+	});
+
+	it('refuses a context over 4096 bytes', () => {
+		const { index } = chunkBootImage(imageOf([1]), META);
+		const result = parseBootImageIndex({ ...index, context: 'x'.repeat(4097) });
+		expect(typeof result).toBe('string');
+		expect(result as string).toContain('context is 4097 bytes');
+	});
+
+	it('refuses a page at the end of the image, which the old bound let through', () => {
+		const { index } = chunkBootImage(imageOf([1, 2]), META);
+		const chunk = index.chunks[0]!;
+		const result = parseBootImageIndex({
+			...index,
+			chunks: [{ ...chunk, pages: [1, 40], hashes: chunk.hashes }]
+		});
+		expect(typeof result).toBe('string');
+		expect(result as string).toContain('page 40 is out of order or beyond 40 pages');
 	});
 });
 
@@ -302,7 +350,40 @@ describe('the boot tally', () => {
 		expect(tally).toEqual({
 			restored: 2,
 			plain: { 'context differs': 2, off: 1 },
-			refused: { 'rekey failed': 1 }
+			refused: { 'rekey failed': 1 },
+			restoreCount: 0,
+			restoreFiles: 0,
+			restoreBytes: 0,
+			restoreFetchMs: 0
+		});
+	});
+
+	it('adds what each restore read from the asset store, and only the restores that reached it', () => {
+		const reads = {
+			restoreFiles: 13,
+			restoreBytes: 26_411_008,
+			restoreChunks: 13,
+			restoreFetchMs: 142
+		};
+		let tally = tallyBootImage(undefined, {
+			used: true,
+			planned: true,
+			reason: 'wordpress image, context equal',
+			reads
+		});
+		tally = tallyBootImage(tally, {
+			used: false,
+			planned: true,
+			reason: 'rekey failed',
+			reads: { ...reads, restoreFiles: 4, restoreBytes: 8_388_608, restoreFetchMs: 58 }
+		});
+		tally = tallyBootImage(tally, { used: false, planned: false, reason: 'off' });
+		expect(tally).toMatchObject({
+			restored: 1,
+			restoreCount: 2,
+			restoreFiles: 17,
+			restoreBytes: 34_799_616,
+			restoreFetchMs: 200
 		});
 	});
 

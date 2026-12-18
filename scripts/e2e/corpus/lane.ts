@@ -1447,9 +1447,45 @@ export type ServerError = {
 	rolledBack?: string;
 	/** the answer carried the object-reset header */
 	objectResetHeader?: boolean;
-	/** every x-cfw-* header and retry-after on the answer, verbatim */
+	/** the x-cfw-* headers of the answer, verbatim; no other header is kept */
 	headers?: Record<string, string>;
+	/** the first {@link SERVER_ERROR_BODY} characters of the body, which carry the message the answer gave */
+	body?: string;
 };
+
+/** the most 5xx answers a run keeps, so a broken site cannot grow the record without bound */
+export const SERVER_ERROR_CAP = 40;
+
+/** the body characters a stored 5xx answer keeps */
+export const SERVER_ERROR_BODY = 200;
+
+/** adds a 5xx answer to a run's list, unless the list already holds {@link SERVER_ERROR_CAP} */
+export function keepServerError(list: ServerError[], entry: ServerError): void {
+	if (list.length < SERVER_ERROR_CAP) list.push(entry);
+}
+
+/** the entry a 5xx answer is stored as: its x-cfw-* headers and a body prefix, nothing else from it */
+export function serverErrorEntry(
+	path: string,
+	status: number,
+	headers: Headers,
+	body: string
+): ServerError {
+	const cfw: Record<string, string> = {};
+	headers.forEach((v, k) => {
+		if (k.startsWith('x-cfw-')) cfw[k] = v;
+	});
+	return {
+		path: path.split('?')[0] ?? path,
+		status,
+		growthRefused: headers.get('x-cfw-growth-refused') === '1',
+		reset: body.includes('The site restarted'),
+		rolledBack: headers.get('x-cfw-rolled-back') ?? undefined,
+		objectResetHeader: headers.has('x-cfw-object-reset'),
+		headers: cfw,
+		body: body.slice(0, SERVER_ERROR_BODY)
+	};
+}
 
 /** the x-cfw-* headers and retry-after of an answer, for a record that wants them verbatim */
 export function cfwHeaders(headers: Pick<Headers, 'forEach'>): Record<string, string> {
@@ -1549,18 +1585,32 @@ async function captureStats(site: Local, dir: string, step: string): Promise<voi
 /** the 5xx answers of the repository being driven, so a failing row can say who refused */
 export const serverErrors: ServerError[] = [];
 
+/** the class of a 5xx answer; the first that holds counts it, so the classes add up to the answers */
+export function serverErrorClass(
+	e: ServerError
+): 'growth' | 'reset' | 'busy' | 'degrade' | 'rebuild' | 'neither' {
+	if (e.growthRefused) return 'growth';
+	if (e.reset) return 'reset';
+	if (e.headers?.['x-cfw-busy'] !== undefined) return 'busy';
+	if (e.headers?.['x-cfw-degrade'] !== undefined) return 'degrade';
+	if (e.headers?.['x-cfw-rebuild'] !== undefined) return 'rebuild';
+	return 'neither';
+}
+
 /** the sentence a failing row carries about the 5xx answers of its run, or undefined when there were none */
 export function describeServerErrors(list: readonly ServerError[]): string | undefined {
 	if (list.length === 0) return undefined;
-	const growth = list.filter((e) => e.growthRefused).length;
-	const reset = list.filter((e) => e.reset).length;
+	const count = (cls: ReturnType<typeof serverErrorClass>) =>
+		list.filter((e) => serverErrorClass(e) === cls).length;
 	const header = list.filter((e) => e.objectResetHeader).length;
 	const rolled = list.filter((e) => e.rolledBack !== undefined).length;
 	const extra =
 		header + rolled > 0
 			? `; ${header} with the object-reset header, ${rolled} with the rolled-back header`
 			: '';
-	return `${list.length} 5xx answers in the run: ${growth} with the growth-refused header, ${reset} with the object-reset page, ${list.length - growth - reset} neither${extra}`;
+	const capped =
+		list.length >= SERVER_ERROR_CAP ? ` (only the first ${SERVER_ERROR_CAP} are stored)` : '';
+	return `${list.length} 5xx answers in the run${capped}: ${count('growth')} with the growth-refused header, ${count('reset')} with the object-reset page, ${count('busy')} with x-cfw-busy (slice lease or admission), ${count('degrade')} with x-cfw-degrade (read-only meter), ${count('rebuild')} with x-cfw-rebuild (container rebuild hold), ${count('neither')} neither${extra}`;
 }
 
 /**
@@ -1622,21 +1672,15 @@ class Local {
 			const res = await once();
 			const repeat = repeatedAnswer(path, res.status, res.headers);
 			if (repeat && repeatedAnswers.length < 200) repeatedAnswers.push(repeat);
-			if (res.status >= 500 && serverErrors.length < 200) {
-				serverErrors.push({
-					path: path.split('?')[0] ?? path,
-					status: res.status,
-					growthRefused: res.headers.get('x-cfw-growth-refused') === '1',
-					rolledBack: res.headers.get('x-cfw-rolled-back') ?? undefined,
-					objectResetHeader: res.headers.has('x-cfw-object-reset'),
-					headers: cfwHeaders(res.headers),
-					reset: (
-						await res
-							.clone()
-							.text()
-							.catch(() => '')
-					).includes('The site restarted')
-				});
+			if (res.status >= 500 && serverErrors.length < SERVER_ERROR_CAP) {
+				const body = await res
+					.clone()
+					.text()
+					.catch(() => '');
+				keepServerError(
+					serverErrors,
+					serverErrorEntry(path, res.status, res.headers, body)
+				);
 			}
 			// the proxy also reports a lost workerd as a plain 500 with this body, not a thrown error
 			if (this.onLost === null || res.status !== 500) return res;
@@ -3467,6 +3511,44 @@ export async function awaitRebuild(
 	}
 	if (waited > 0) console.error(`[lane] waited ${waited * 5}s for a rebuild job to finish`);
 	return waited;
+}
+
+/**
+ * Waits while the renders hold on the step slot (`held` on /rebuild-state: a claim or a flush, or a
+ * container job while no usable container is stored; see `renderHeld`). {@link awaitRebuild} reads
+ * only `rebuild.job`, which a cut enable never sets, so the rows after an install need this one.
+ * Gives up after `maxMs` and names the job still in the slot, which the caller fails the rows with.
+ */
+export async function awaitSlotClear(
+	site: Pick<Local, 'owned'>,
+	maxMs = 20 * 60_000,
+	sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms))
+): Promise<{ waitedMs: number; open?: string }> {
+	type SlotReply = { held?: unknown; stepSlot?: { name?: unknown } | null };
+	const started = Date.now();
+	const until = started + maxMs;
+	let open: string | undefined;
+	while (Date.now() < until) {
+		const reply = (await site.owned('/rebuild-state')).json as SlotReply | undefined;
+		if (reply?.held !== true) return { waitedMs: Date.now() - started };
+		open = String(reply.stepSlot?.name ?? 'unnamed job');
+		await sleep(5_000);
+	}
+	return { waitedMs: Date.now() - started, open };
+}
+
+/**
+ * Settles what an install leaves owed before the rows run. An install that drops the compiled
+ * container keeps its rows: renders serve them while the alarm rebuilds after the quiet window. A
+ * site with no container rows has nothing to serve, so the owner starts the rebuild here, as the
+ * first render would, and then waits as {@link awaitSlotClear} does.
+ */
+export async function awaitInstallSettled(
+	site: Local,
+	sleep?: (ms: number) => Promise<unknown>
+): Promise<{ waitedMs: number; open?: string }> {
+	if ((await bakedRowsOf(site)).length === 0) await site.owned('/__rebuild', { method: 'POST' });
+	return awaitSlotClear(site, undefined, sleep);
 }
 
 /** an upload answer worth asking again: the site is busy, or the connection to it failed on the way */
@@ -5410,6 +5492,16 @@ async function driveRepo(
 			}
 
 			await captureStats(site, statsDir, 'install');
+			// the container rebuild the install owes holds every render 503 until it commits, and the
+			// rows would read those holds as their own failures
+			const slot = await awaitInstallSettled(site);
+			if (slot.waitedMs > 0)
+				console.error(`[lane] waited ${slot.waitedMs} ms for the step slot`);
+			if (slot.open !== undefined) {
+				const why = `install continuation still open after ${slot.waitedMs} ms: ${slot.open}`;
+				for (const row of fixtureRows) if (row !== 'install') set(row, 'unsupported', why);
+				return rows;
+			}
 		} else {
 			const session = remote
 				? deployedResumeSession(resumeStateDir, remote, repo.id, process.env)

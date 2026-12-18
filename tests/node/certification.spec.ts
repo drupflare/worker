@@ -490,6 +490,27 @@ describe('choosing the day', () => {
 		expect(day.include.find((e) => e.fixture === 'cheap')?.anachron).toBe(false);
 	});
 
+	it('prices a fixture at the rows its recent runs wrote, not the model', () => {
+		const wrote = (date: string, rows: number): CertRecord => ({
+			...record(date, { fixture: 'alpha' }),
+			meters: { rowsToday: rows } as CertRecord['meters']
+		});
+		const history = [
+			wrote('2026-12-10', 90_000),
+			wrote('2026-12-11', 90_000),
+			record('2026-12-01', { fixture: 'cheap' })
+		];
+		const day = selectDay({ ...cfg, rowsPerDay: 100_000 }, history, ROWS, heads(cfg.fixtures));
+		expect(day.include.map((e) => e.fixture)).toEqual(['cheap']);
+		const modelOnly = selectDay(
+			cfg,
+			[record('2026-12-01', { fixture: 'cheap' })],
+			ROWS,
+			heads(cfg.fixtures)
+		);
+		expect(modelOnly.include.map((e) => e.fixture)).toEqual(['alpha', 'cheap']);
+	});
+
 	it('puts the fixture run least recently first, and a failed one before it', () => {
 		const history = [
 			record('2026-12-01', { fixture: 'alpha' }),
@@ -1212,5 +1233,29 @@ describe('the rows a WordPress or Joomla fixture is judged on', () => {
 		const own = rowsFor(jm.rows, stock);
 		expect(own).toHaveLength(10);
 		expect(own).not.toContain('update');
+	});
+});
+
+describe('the 5xx answers a record keeps', () => {
+	const answered = {
+		path: '/admin/modules',
+		status: 503,
+		growthRefused: false,
+		reset: false,
+		headers: { 'x-cfw-busy': 'slice' },
+		body: '{"ok":false,"error":"busy"}'
+	};
+
+	it('carries them through appendRecords and a JSON round trip, as the history file stores them', () => {
+		const withErrors = record('2026-12-01', { serverErrors: [answered] });
+		const [kept] = JSON.parse(JSON.stringify(appendRecords([], [withErrors]))) as CertRecord[];
+		expect(kept?.serverErrors).toEqual([answered]);
+	});
+
+	it('reads a record written before the field existed without change', () => {
+		const old = record('2026-12-01');
+		const [kept] = JSON.parse(JSON.stringify(appendRecords([], [old]))) as CertRecord[];
+		expect(kept).toEqual(old);
+		expect(kept?.serverErrors).toBeUndefined();
 	});
 });

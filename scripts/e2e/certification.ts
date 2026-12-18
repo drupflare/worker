@@ -5,6 +5,18 @@ import type { Upstream } from './upstream';
 /** one capability row as a lane records it */
 export type CertRow = { state: string; note?: string };
 
+/** one 5xx answer as a record keeps it; the lane's `ServerError` with the same fields */
+export type CertServerError = {
+	path: string;
+	status: number;
+	growthRefused: boolean;
+	reset: boolean;
+	rolledBack?: string;
+	objectResetHeader?: boolean;
+	headers?: Record<string, string>;
+	body?: string;
+};
+
 /** what one scheduled run of one fixture leaves behind; the schema names no CMS-specific field */
 export type CertRecord = {
 	cms: string;
@@ -37,6 +49,8 @@ export type CertRecord = {
 	snapshots?: { after: string; stats: Record<string, unknown> }[];
 	/** the answers the front worker repeated, with their x-cfw-retried and x-cfw-effects headers, 200 included */
 	repeats?: { path: string; status: number; headers: Record<string, string> }[];
+	/** the first 40 5xx answers the lane saw, with their x-cfw-* headers and a 200 character body prefix; absent when there were none */
+	serverErrors?: CertServerError[];
 	meters?: {
 		rowsToday: number;
 		/** the durable growth refusal log and the isolate's byte counts, read before teardown */

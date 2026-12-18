@@ -54,6 +54,7 @@ import {
 	type CertRow,
 	type Standing
 } from './certification';
+import { measure } from './certify-cost';
 import { cmsOfFixture } from './corpus/cms-driver';
 import { deployArgs } from './corpus/deploy';
 import { anachronDir, type Compatibility, type Corpus } from './corpus/lane';
@@ -378,6 +379,12 @@ async function certify(args: string[]): Promise<number> {
 			? (JSON.parse(readFileSync(repeatsFile, 'utf8')) as CertRecord['repeats'])
 			: []
 	)!;
+	const errorsFile = `${statsFile}.errors.json`;
+	const serverErrors = (
+		statsFile && existsSync(errorsFile)
+			? (JSON.parse(readFileSync(errorsFile, 'utf8')) as CertRecord['serverErrors'])
+			: []
+	)!;
 	const record: CertRecord = {
 		cms,
 		fixture,
@@ -395,6 +402,7 @@ async function certify(args: string[]): Promise<number> {
 			? { snapshots: JSON.parse(readFileSync(statsFile, 'utf8')) as CertRecord['snapshots'] }
 			: {}),
 		...(repeats.length > 0 ? { repeats } : {}),
+		...(serverErrors.length > 0 ? { serverErrors } : {}),
 		...(meters ? { meters } : {}),
 		...(cpuLimitMs !== undefined ? { limits: { cpuMs: cpuLimitMs } } : {}),
 		run: process.env['GITHUB_RUN_ID'] ? `github:${process.env['GITHUB_RUN_ID']}` : 'local',
@@ -462,6 +470,16 @@ export function selectDay(
 	periodDays: number;
 } {
 	const paid = new Set(cfg.paidFixtures ?? []);
+	const newest = history.reduce((d, r) => (r.date > d ? r.date : d), '');
+	const since = newest
+		? new Date(Date.parse(newest) - COST_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10)
+		: '';
+	const measured = new Map(
+		measure(history, { ...cfg, fixtures: cfg.fixtures }, { since, stat: 'median' }).map((m) => [
+			m.fixture,
+			m
+		])
+	);
 	const candidates: Candidate[] = cfg.fixtures
 		.filter((id) => heads[id] !== undefined && (allowPaid || !paid.has(id)))
 		.flatMap((id): Candidate[] => {
@@ -476,7 +494,10 @@ export function selectDay(
 			return [
 				{
 					id,
-					cost: runCost(cfg, id),
+					cost: paid.has(id)
+						? (measured.get(id)?.paid ?? runCost(cfg, id))
+						: (measured.get(id)?.free ?? runCost(cfg, id)),
+					...(paid.has(id) ? { paid: true } : {}),
 					tier: TIER[st],
 					...(pushedAt ? { pushedAt } : {}),
 					...(last
@@ -510,6 +531,9 @@ export function selectDay(
 }
 
 const TIER: Record<Exclude<Standing, 'current'>, 1 | 2 | 3> = { demoted: 1, new: 2, moved: 3 };
+
+/** days of history the median run cost is read from */
+const COST_WINDOW_DAYS = 14;
 
 /** the run history a file holds, or none when the file is absent */
 function loadHistory(path: string | undefined): CertRecord[] {

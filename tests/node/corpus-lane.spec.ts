@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { checkNotVerifiable, rowsFor } from '../../scripts/e2e/certification';
 import { loadCorpus } from '../../scripts/e2e/corpus/cms-driver';
@@ -25,7 +25,9 @@ import {
 	anachronDir,
 	answerRecord,
 	attributeDrops,
+	awaitInstallSettled,
 	awaitRebuild,
+	awaitSlotClear,
 	bakedClaimCell,
 	bakedContainerCell,
 	blastRadius,
@@ -68,6 +70,7 @@ import {
 	installUrl,
 	isMemoryFailure,
 	isRecordable,
+	keepServerError,
 	landedClaimBody,
 	lanePlan,
 	LIBRARY_PATHS_SQL,
@@ -124,6 +127,10 @@ import {
 	routePaths,
 	seedSchema,
 	sensedStats,
+	SERVER_ERROR_BODY,
+	SERVER_ERROR_CAP,
+	serverErrorClass,
+	serverErrorEntry,
 	sessionCommand,
 	setAside,
 	settleRows,
@@ -2670,8 +2677,74 @@ describe('who refused a request that answered 5xx', () => {
 			err({ status: 500 })
 		]);
 		expect(text).toBe(
-			'4 5xx answers in the run: 1 with the growth-refused header, 2 with the object-reset page, 1 neither'
+			'4 5xx answers in the run: 1 with the growth-refused header, 2 with the object-reset page, 0 with x-cfw-busy (slice lease or admission), 0 with x-cfw-degrade (read-only meter), 0 with x-cfw-rebuild (container rebuild hold), 1 neither'
 		);
+	});
+
+	it('counts the busy, degrade and rebuild answers under their own header, not as neither', () => {
+		const text = describeServerErrors([
+			err({ headers: { 'x-cfw-busy': 'slice' } }),
+			err({ headers: { 'x-cfw-busy': 'admission' } }),
+			err({ headers: { 'x-cfw-degrade': 'read-only' } }),
+			err({ headers: { 'x-cfw-rebuild': 'running' } }),
+			err({ status: 500 })
+		]);
+		expect(text).toContain('2 with x-cfw-busy (slice lease or admission)');
+		expect(text).toContain('1 with x-cfw-degrade (read-only meter)');
+		expect(text).toContain('1 with x-cfw-rebuild (container rebuild hold)');
+		expect(text).toMatch(/, 1 neither$/);
+	});
+
+	it('counts an answer once, under the first class that holds, so the classes add up', () => {
+		const list = [
+			err({ growthRefused: true, headers: { 'x-cfw-busy': 'slice' } }),
+			err({ reset: true, headers: { 'x-cfw-degrade': 'read-only' } })
+		];
+		expect(serverErrorClass(list[0]!)).toBe('growth');
+		expect(serverErrorClass(list[1]!)).toBe('reset');
+		expect(describeServerErrors(list)).toContain(
+			'1 with the growth-refused header, 1 with the object-reset page, 0 with x-cfw-busy (slice lease or admission), 0 with x-cfw-degrade (read-only meter), 0 with x-cfw-rebuild (container rebuild hold), 0 neither'
+		);
+	});
+
+	it('says the run kept only the first 40 answers once it reached the cap', () => {
+		const full = Array.from({ length: SERVER_ERROR_CAP }, () => err({}));
+		expect(describeServerErrors(full)).toMatch(
+			/^40 5xx answers in the run \(only the first 40 are stored\): /
+		);
+		expect(describeServerErrors(full.slice(0, 3))).toMatch(/^3 5xx answers in the run: /);
+	});
+
+	it('stores only the x-cfw-* headers, a 200 character body prefix and the path without its query', () => {
+		const headers = new Headers({
+			'x-cfw-busy': 'slice',
+			'retry-after': '5',
+			'set-cookie': 'session=secret',
+			'content-type': 'application/json'
+		});
+		const entry = serverErrorEntry('/admin/modules?x=1', 503, headers, 'b'.repeat(500));
+		expect(entry.path).toBe('/admin/modules');
+		expect(entry.headers).toEqual({ 'x-cfw-busy': 'slice' });
+		expect(entry.body).toHaveLength(SERVER_ERROR_BODY);
+		expect(JSON.stringify(entry)).not.toContain('secret');
+		expect(serverErrorClass(entry)).toBe('busy');
+	});
+
+	it('marks the stored entry as the platform reset page when the body says so', () => {
+		const entry = serverErrorEntry(
+			'/',
+			503,
+			new Headers(),
+			'The site restarted while answering'
+		);
+		expect(entry.reset).toBe(true);
+		expect(serverErrorClass(entry)).toBe('reset');
+	});
+
+	it('keeps at most the cap, so a broken site cannot grow the list without bound', () => {
+		const list: ServerError[] = [];
+		for (let i = 0; i < SERVER_ERROR_CAP + 5; i++) keepServerError(list, err({}));
+		expect(list).toHaveLength(SERVER_ERROR_CAP);
 	});
 
 	it('adds the object-reset and rolled-back headers when an answer carried them', () => {
@@ -2888,6 +2961,104 @@ describe('who refused a request that answered 5xx', () => {
 		expect(paths).toEqual(['/rebuild-state', '/serve-stats', '/serve-stats']);
 	});
 
+	describe('the post-install wait on the step slot', () => {
+		const held = (name: string) =>
+			({
+				status: 200,
+				json: { rebuild: { job: null }, stepSlot: { name }, held: true }
+			}) as never;
+		const clear = {
+			status: 200,
+			json: { rebuild: { job: null }, stepSlot: null, held: false }
+		};
+
+		it('waits out a held container rebuild and returns once the slot clears', async () => {
+			const replies = [held('cfw_rebuild'), held('cfw_rebuild'), clear as never];
+			const paths: string[] = [];
+			const got = await awaitSlotClear(
+				{
+					owned: async (path: string) => {
+						paths.push(path);
+						return replies.shift() as never;
+					}
+				},
+				60_000,
+				async () => {}
+			);
+			expect(got.open).toBeUndefined();
+			expect(paths).toEqual(['/rebuild-state', '/rebuild-state', '/rebuild-state']);
+		});
+
+		it('fails by name when a claim keeps the slot held past the bound', async () => {
+			let now = 0;
+			const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+			try {
+				const got = await awaitSlotClear(
+					{ owned: async () => held('cfw_rebuild') },
+					60_000,
+					async (ms) => {
+						now += ms;
+					}
+				);
+				expect(got).toEqual({ waitedMs: 60_000, open: 'cfw_rebuild' });
+			} finally {
+				clock.mockRestore();
+			}
+		});
+
+		it('starts the owed container rebuild when the install dropped the rows, before it waits', async () => {
+			const paths: string[] = [];
+			const replies = [held('cfw_rebuild'), clear] as never[];
+			const got = await awaitInstallSettled(
+				{
+					owned: async (path: string, init?: { method: string }) => {
+						const bare = path.split('?')[0] ?? path;
+						paths.push(init ? `${bare} ${init.method}` : bare);
+						if (bare === '/sql') return { status: 200, json: { rows: [] } } as never;
+						if (bare === '/__rebuild') return { status: 202, json: {} } as never;
+						return replies.shift() as never;
+					}
+				} as never,
+				async () => {}
+			);
+			expect(got.open).toBeUndefined();
+			expect(paths).toEqual(['/sql', '/__rebuild POST', '/rebuild-state', '/rebuild-state']);
+		});
+
+		it('does not start a rebuild while the install left the container rows in place', async () => {
+			const paths: string[] = [];
+			await awaitInstallSettled(
+				{
+					owned: async (path: string) => {
+						paths.push(path.split('?')[0] as string);
+						if (path.startsWith('/sql'))
+							return {
+								status: 200,
+								json: { rows: [{ cid: 'x', bytes: 1 }] }
+							} as never;
+						return clear as never;
+					}
+				} as never,
+				async () => {}
+			);
+			expect(paths).toEqual(['/sql', '/rebuild-state']);
+		});
+
+		it('is not the old wait: awaitRebuild returns at once on the same cut enable', async () => {
+			const waited = await awaitRebuild(
+				{
+					owned: async (path: string) =>
+						path === '/rebuild-state'
+							? ({ status: 200, json: { rebuild: { job: null } } } as never)
+							: ({ status: 503 } as never)
+				},
+				60_000,
+				async () => {}
+			);
+			expect(waited).toBe(0);
+		});
+	});
+
 	it('says no header is readable when the answer is the platform reset page', () => {
 		expect(flushHeaderNote(new Response(null).headers, true)).toBe(
 			'the flush POST: a platform reset page carries no x-cfw header'
@@ -2904,7 +3075,7 @@ describe('who refused a request that answered 5xx', () => {
 		);
 		expect(rows['install']).toEqual({ state: 'inline' });
 		expect(rows['cache rebuild']?.note).toBe(
-			'the clear answered 503; 1 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 0 neither'
+			'the clear answered 503; 1 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 0 with x-cfw-busy (slice lease or admission), 0 with x-cfw-degrade (read-only meter), 0 with x-cfw-rebuild (container rebuild hold), 0 neither'
 		);
 	});
 });

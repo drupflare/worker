@@ -422,7 +422,8 @@ if (import.meta.main) {
 			emitTables({
 				lower: entry(diffCase(nat.lower, bare.lower), nat.lower),
 				upper: entry(diffCase(nat.upper, bare.upper), nat.upper),
-				title: entry(diffCase(nat.title, bare.title), nat.title),
+				// against native upper, which is what cfw_mb_title_word takes for an unlisted character
+				title: entry(diffCase(nat.title, nat.upper), nat.title),
 				fold: foldable,
 				width: native.width,
 				titleExtra: native.titleExtra

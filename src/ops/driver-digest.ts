@@ -1,8 +1,8 @@
 /**
- * The packed driver's identity. GENERATED -- run `bun run assets:driver` after any change in a
+ * The packed driver's identity. GENERATED -- run `bun run assets:drupal:driver` after any change in a
  * sibling; `tests/node/pack/driver-pack.spec.ts` fails on drift.
  */
-export const DRIVER_DIGEST = '16bc4ce5af061289';
+export const DRIVER_DIGEST = 'c40d7380144d0e8e';
 
 /**
  * The route names the packed modules declare, so a site can be asked whether its router has them.

@@ -1,5 +1,5 @@
 /**
- * The packed driver's identity. GENERATED -- run `CMS=<cms> bun run assets:driver` after any
- * change in a sibling.
+ * The packed driver's identity. GENERATED -- run `bun run assets:<cms>` after any change in a
+ * sibling.
  */
-export const DRIVER_DIGEST = 'bf5149f410e1d61b';
+export const DRIVER_DIGEST = '7a70de99a2c49a0a';

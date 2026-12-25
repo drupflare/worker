@@ -178,7 +178,7 @@ describeIfSubject('the shipping tables', () => {
 		const fresh = emitTables({
 			lower: entry(diffCase(nat.lower, bare.lower), nat.lower),
 			upper: entry(diffCase(nat.upper, bare.upper), nat.upper),
-			title: entry(diffCase(nat.title, bare.title), nat.title),
+			title: entry(diffCase(nat.title, nat.upper), nat.title),
 			fold: [...nat.lower.entries()]
 				.filter(([, res]) => res.length > 1)
 				.map(([cp, res]) => [cp, [res[0]]] as [number, number[]]),
@@ -221,8 +221,8 @@ describeIfSubject('the shipping tables', () => {
 		const s = subjectSweep({ tables: '/nonexistent/unicode-tables.php' });
 		expect(diffCase(expand(c.case.lower), expand(s.ship.case.lower as Packed)).length).toBe(95);
 		expect(diffCase(expand(c.case.upper), expand(s.ship.case.upper as Packed)).length).toBe(95);
-		// strwidth falls all the way back to the polyfill's frozen ranges rather than to width 1
-		expect(diffInt(expandInt(c.width), expandInt(s.ship.width)).length).toBe(9733);
+		// strwidth falls back to the polyfill's own ranges rather than to width 1
+		expect(diffInt(expandInt(c.width), expandInt(s.ship.width)).length).toBe(0);
 		// title keeps the grammar fix, which needs no table, and loses only the extra class
 		const title = diffCase(expand(c.case.title), expand(s.ship.case.title as Packed)).length;
 		expect(title).toBeGreaterThan(0);
@@ -237,9 +237,9 @@ describeIfSubject('the shipping tables', () => {
 		expect(diffCase(expand(c.case.lower), expand(s.bare.case.lower as Packed)).length).toBe(95);
 		expect(diffCase(expand(c.case.upper), expand(s.bare.case.upper as Packed)).length).toBe(95);
 		expect(diffCase(expand(c.case.title), expand(s.bare.case.title as Packed)).length).toBe(
-			273
+			138
 		);
-		expect(diffInt(expandInt(c.width), expandInt(s.bare.width)).length).toBe(9733);
+		expect(diffInt(expandInt(c.width), expandInt(s.bare.width)).length).toBe(0);
 	}, 60_000);
 });
 

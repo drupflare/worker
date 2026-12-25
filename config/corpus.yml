@@ -362,8 +362,8 @@ repos:
     assessment: structural
     needs: []
   - id: dkan7
-    repo: https://github.com/GetDKAN/dkan
-    sha: 21c18b6650c3f601057602fa978023fed9e95fda
+    repo: https://github.com/GetDKAN/dkan-drops-7
+    sha: 46bb89e36d4efffef433b7af6469c2c243691d8d
     shape: profile
     core: '7.x'
     install: none

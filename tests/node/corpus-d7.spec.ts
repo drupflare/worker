@@ -51,6 +51,16 @@ describe('the build plan of a Drupal 7 checkout', () => {
 		});
 	});
 
+	it('takes a built docroot as it is, naming the distribution profile inside it', () => {
+		const dir = temp();
+		writeFileSync(join(dir, 'index.php'), '');
+		for (const profile of ['standard', 'dkan']) {
+			mkdirSync(join(dir, 'profiles', profile), { recursive: true });
+			writeFileSync(join(dir, 'profiles', profile, `${profile}.profile`), '');
+		}
+		expect(d7Plan(dir)).toEqual({ profile: 'dkan', prebuilt: true });
+	});
+
 	it('refuses a checkout with no profile or without the make pair', () => {
 		const bare = temp();
 		writeFileSync(join(bare, 'a.info'), '');

@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
 	existsSync,
 	mkdirSync,
@@ -42,6 +43,7 @@ import {
 	composerReplaces,
 	composerRequires,
 	contentTypeFrom,
+	cronVerdict,
 	declaredNames,
 	deferVerify,
 	deliveredPackages,
@@ -185,6 +187,7 @@ import {
 	REMOVED_CORE_MODULES,
 	skippedPatches,
 	upgradeNote,
+	withDeclaredPatches,
 	withRegistryProfile,
 	type ProjectPlan
 } from '../../scripts/e2e/corpus/project';
@@ -1242,6 +1245,56 @@ describe('what a project asks of a site', () => {
 		}
 	});
 
+	it('gives a migrated plan the patches its composer.json declares, with what each url answered', async () => {
+		const site = mkdtempSync(join(tmpdir(), 'corpus-'));
+		const profile = mkdtempSync(join(tmpdir(), 'corpus-'));
+		try {
+			const locked = [{ name: 'drupal/core' }, { name: 'drupal/gin' }];
+			writeFileSync(join(site, 'composer.lock'), JSON.stringify({ packages: locked }));
+			writeFileSync(join(site, 'composer.json'), '{}');
+			writeFileSync(
+				join(profile, 'composer.json'),
+				JSON.stringify({
+					extra: {
+						patches: {
+							'drupal/gin': {
+								fix: 'https://patch.test/a.patch',
+								gone: 'https://patch.test/404.patch',
+								local: 'patches/b.patch'
+							}
+						}
+					}
+				})
+			);
+			const asked: string[] = [];
+			const fetcher = async (url: string) => {
+				asked.push(url);
+				return new Response('diff', { status: url.endsWith('404.patch') ? 404 : 200 });
+			};
+			const plan = { patches: 3 } as ProjectPlan;
+			const out = await withDeclaredPatches(plan, site, [profile, site], fetcher);
+			expect(out.lockInstall).toEqual({
+				packages: locked,
+				patches: {
+					'drupal/gin': [
+						{
+							description: 'fix',
+							url: 'https://patch.test/a.patch',
+							sha256: createHash('sha256').update('diff').digest('hex'),
+							depth: 1
+						}
+					]
+				}
+			});
+			expect(asked).toEqual(['https://patch.test/a.patch', 'https://patch.test/404.patch']);
+			const none = { patches: 0 } as ProjectPlan;
+			expect(await withDeclaredPatches(none, site, [profile], fetcher)).toBe(none);
+		} finally {
+			rmSync(site, { recursive: true, force: true });
+			rmSync(profile, { recursive: true, force: true });
+		}
+	});
+
 	it('needs a profile switch for a profile the pack site is not installed on', () => {
 		const root = build({}, 'module:\n  token: 0\nprofile: herbie\n');
 		try {
@@ -2201,14 +2254,19 @@ describe('an anachron run', () => {
 		);
 	});
 
-	it('overrides only the six repositories the verified corpus refuses or records as none', () => {
+	it('overrides only the repositories the verified corpus refuses or records as none', () => {
 		const corpus = parse(
 			readFileSync(resolve(process.cwd(), 'config/corpus.yml'), 'utf8')
 		) as Corpus;
 		const overrides = parse(
 			readFileSync(resolve(process.cwd(), 'config/corpus-anachron.yml'), 'utf8')
 		) as Record<string, AnachronOverride>;
-		expect(Object.keys(overrides).sort()).toEqual(['fflch', 'migration_example', 'panopoly']);
+		expect(Object.keys(overrides).sort()).toEqual([
+			'dkan7',
+			'fflch',
+			'migration_example',
+			'panopoly'
+		]);
 		for (const id of Object.keys(overrides)) {
 			const base = corpus.repos.find((r) => r.id === id)!;
 			expect(base.install, id).toBe('none');
@@ -4411,6 +4469,18 @@ describe('partial runs of the corpus lane', () => {
 			repos: ['alpha'],
 			rows: 'update'
 		});
+	});
+});
+
+describe('the queue cron row', () => {
+	it('passes only when the click moved system.cron_last', () => {
+		// a POST that landed on another form, on a site whose log already held an older cron run
+		expect(
+			cronVerdict('i:100;', 'i:100;', 200, 'The configuration options have been saved.')
+		).toMatchObject({ state: 'unsupported' });
+		expect(cronVerdict('', '', 303, '').state).toBe('unsupported');
+		expect(cronVerdict('i:100;', 'i:160;', 303, 'Cron ran successfully.').state).toBe('inline');
+		expect(cronVerdict('', 'i:160;', 503, '').state).toBe('degraded');
 	});
 });
 

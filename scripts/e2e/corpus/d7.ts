@@ -27,15 +27,32 @@ export const D7_INSTALL = 'd7-docker';
 const IMAGE = 'corpus-native-d7';
 const nativeDir = () => join(import.meta.dir, 'native-d7');
 
-/** what the make files of a Drupal 7 distribution are called and which profile they build */
-export type D7Plan = { profile: string; coreMake: string; contribMake: string };
+/**
+ * which profile a checkout installs, with the make files that build it; a `prebuilt` checkout is a
+ * whole docroot that needs no build
+ */
+export type D7Plan =
+	| { profile: string; coreMake: string; contribMake: string }
+	| { profile: string; prebuilt: true };
+
+const CORE_D7_PROFILES = ['standard', 'minimal', 'testing'];
 
 /**
  * Reads the build plan from the top of a checkout: the profile is the file that has a `.profile`
  * and an `.info` of one name, and the make files are the pair every distribution of this kind ships.
+ * A docroot with `index.php` is already built, and its profile is the one core does not ship.
  */
 export function d7Plan(cloneDir: string): D7Plan {
 	const names = readdirSync(cloneDir);
+	if (names.includes('index.php') && names.includes('profiles')) {
+		const built = readdirSync(join(cloneDir, 'profiles')).find(
+			(n) =>
+				!CORE_D7_PROFILES.includes(n) &&
+				existsSync(join(cloneDir, 'profiles', n, `${n}.profile`))
+		);
+		if (built === undefined) throw new Error(`no distribution profile in ${cloneDir}/profiles`);
+		return { profile: built, prebuilt: true };
+	}
 	const profile = names
 		.filter((n) => n.endsWith('.profile'))
 		.map((n) => n.slice(0, -'.profile'.length))
@@ -428,10 +445,9 @@ export function d7NativeInstall(
 			...mounts(out, cloneDir),
 			'-e',
 			`PROFILE=${plan.profile}`,
-			'-e',
-			`CORE_MAKE=${plan.coreMake}`,
-			'-e',
-			`CONTRIB_MAKE=${plan.contribMake}`,
+			...('prebuilt' in plan
+				? ['-e', 'PREBUILT=1']
+				: ['-e', `CORE_MAKE=${plan.coreMake}`, '-e', `CONTRIB_MAKE=${plan.contribMake}`]),
 			IMAGE,
 			'bash',
 			'/d7/install.sh'

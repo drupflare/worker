@@ -81,7 +81,7 @@ const MIB = 1_048_576;
 /** the Durable Object isolate limit; a platform figure rather than a budget chosen here */
 const ISOLATE_LIMIT = 128 * MIB;
 
-type Reading = { bootedIdle: number; afterRender: number };
+type Reading = { bootedIdle: number; afterRender: number; restored?: boolean };
 
 async function heapOf(site: ServeDo): Promise<number> {
 	const res = await site.fetch(new Request('https://do.local/__heap?op=status'));
@@ -96,9 +96,10 @@ async function readHeap(): Promise<Reading> {
 		// holds while idle -- which is the quantity `INITIAL_MEMORY` actually governs
 		await site.fetch(new Request('https://do.local/__php'));
 		const bootedIdle = await heapOf(site);
+		const restored = (site as unknown as { bootImage?: { used?: boolean } }).bootImage?.used;
 		queuePath(site, '/', { arm: false });
 		await site.fetch(new Request('https://do.local/__fill'));
-		return { bootedIdle, afterRender: await heapOf(site) };
+		return { bootedIdle, afterRender: await heapOf(site), restored: restored === true };
 	});
 }
 
@@ -138,9 +139,9 @@ describe('the wasm heap on the shipping 8.5 build', () => {
 	it('starts at INITIAL_MEMORY and leaves the JS side room it also needs', async () => {
 		const heap = await readHeap();
 		expect(heap.bootedIdle).toBeGreaterThan(0);
-		// 96 MiB today. Bounded rather than pinned, because a rebuild is allowed to change it
-		// and this file exists to say what changed, not to forbid it
-		expect(heap.bootedIdle).toBeGreaterThanOrEqual(64 * MIB);
+		// bounded rather than pinned, because a rebuild is allowed to change it; a restored boot
+		// image runs in exactly its own pages, which may be fewer than a plain boot starts with
+		expect(heap.bootedIdle).toBeGreaterThanOrEqual((heap.restored ? 48 : 64) * MIB);
 		expect(heap.bootedIdle).toBeLessThanOrEqual(112 * MIB);
 		expect(heap.bootedIdle % 65_536, 'wasm pages are 64 KiB').toBe(0);
 	}, 900_000);

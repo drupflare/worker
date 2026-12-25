@@ -32,7 +32,7 @@ import {
 	type ServeDo
 } from '../../helpers/serve-do';
 
-const pageScripts = import.meta.glob('../../assets/.spool/*/*.js', {
+const pageScripts = import.meta.glob('../../../assets/.spool/*/*.js', {
 	query: '?raw',
 	import: 'default',
 	eager: true
@@ -643,8 +643,8 @@ describe('the static tier', () => {
 
 	it('holds the files of the installed library and no other version', () => {
 		expect(Object.keys(pageScripts).sort()).toEqual([
-			`../../assets/.spool/${version}/client.js`,
-			`../../assets/.spool/${version}/navigate.js`
+			`../../../assets/.spool/${version}/client.js`,
+			`../../../assets/.spool/${version}/navigate.js`
 		]);
 	});
 
@@ -654,7 +654,7 @@ describe('the static tier', () => {
 		for (const name of ['client', 'navigate']) {
 			const served = await afresh(`/.spool/${version}/${name}.js`, PAID);
 			expect(served.body, name).toBe(
-				pageScripts[`../../assets/.spool/${version}/${name}.js`]
+				pageScripts[`../../../assets/.spool/${version}/${name}.js`]
 			);
 		}
 	});

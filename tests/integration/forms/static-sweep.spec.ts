@@ -19,6 +19,7 @@ import {
 	render,
 	type FormResult
 } from '../../helpers/drupal-forms';
+import { enableToEnd } from '../../helpers/enable';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 /**
@@ -170,15 +171,11 @@ describe('identity interleaving: what one visitor leaves for the next', () => {
 	);
 
 	/**
-	 * What the four bytes above ARE, pinned so they cannot quietly become something else.
-	 *
-	 * Two whitespace-only tokens of 2,093, both at the start of a region's `{{ content }}`. It takes
-	 * an authenticated request to an ADMIN route with no prior anonymous `/`, and then latches. Not
-	 * cache warmth, not the theme, not template resolution, not autoload state -- all measured.
-	 * See TECHNICAL_REPORT.md; the carrier is bounded rather than named.
+	 * An admin request with no prior anonymous `/` used to leave four whitespace bytes behind on the
+	 * next visitor's page; it leaves none now, and this pins that. See TECHNICAL_REPORT.md.
 	 */
 	it(
-		'is whitespace at two measured places, and nothing else',
+		'leaves the next visitor the page a cold object serves',
 		async () => {
 			const warm = await inObject(freshSite(), async (site) => {
 				await provision(site);
@@ -208,10 +205,7 @@ describe('identity interleaving: what one visitor leaves for the next', () => {
 				'every difference must be whitespace once the site nonces are masked'
 			).toEqual([]);
 
-			const delta = differing.reduce((sum, [, a, b]) => sum + a.length - String(b).length, 0);
-			expect(differing.length, 'two whitespace runs, both named in the docblock').toBe(2);
-			expect(delta, 'four bytes, all of them whitespace').toBe(4);
-			expect(cold.length - warm.length).toBe(delta);
+			expect(differing, 'no byte differs once the site nonces are masked').toEqual([]);
 		},
 		REQUEST_TIMEOUT
 	);
@@ -431,7 +425,7 @@ describe('the caches whose key is the request they were first asked in', () => {
 		async () => {
 			const out = await inObject(freshSite(), async (site) => {
 				await provision(site, { withUsers: true });
-				const enabled = await callDo(site, '/__enable?module=locale');
+				const enabled = await enableToEnd(site, '/__enable?module=locale');
 				const translating = await site.runJson(TRANSLATE_ENGLISH);
 				const adminJar = cookieJar(await login(site, 'admin', PASS));
 				const adminPage = await renderWith(site, '/admin/content', COLD_BINS, adminJar);

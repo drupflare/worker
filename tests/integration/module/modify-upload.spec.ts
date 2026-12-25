@@ -13,7 +13,7 @@ import {
 import { OWNER_HASH_KEY } from '../../../src/ops/site/secrets';
 import type { SitePhpDurableObject } from '../../../src/site-do';
 import { HOST_HELPERS_PHP } from '../../../src/site/generated/assets';
-import { listEnabledModule } from '../../helpers/enable';
+import { enableToEnd, listEnabledModule } from '../../helpers/enable';
 import {
 	DATA_TYPE_CLASSES,
 	inconsistentClass,
@@ -252,7 +252,7 @@ describe('an uploaded revision lands the way a git pull does', () => {
 		});
 		expect(
 			seen.restored,
-			'the lists have to come from a restored image; rerun `bun run assets:bootimage`'
+			'the lists have to come from a restored image; rerun `bun run assets:drupal:bootimage`'
 		).toBe(true);
 		expect(seen.before).not.toContain(THEME);
 		expect(seen.commit).toMatchObject({ ok: true, applied: true });
@@ -873,7 +873,7 @@ function ${PACKAGE}_schema() {
 }
 `;
 	const BROKEN = `${SCHEMA}function ${PACKAGE}_install() { throw new \\RuntimeException('install stopped halfway'); }\n`;
-	const ENABLE = `${ORIGIN}/__enable?module=${PACKAGE}`;
+	const ENABLE = `/__enable?module=${PACKAGE}`;
 	const state = (site: ServeDo) =>
 		site.runJson(
 			drupalOp(`$m = \\Drupal::config('core.extension')->get('module') ?: [];
@@ -887,14 +887,10 @@ function ${PACKAGE}_schema() {
 		const seen = await inObject(freshSite(), async (site: ServeDo) => {
 			const call = modify(site, await ownerToken(site));
 			await upload(call, tree(BROKEN), 'broken');
-			const failed = (await (
-				await site.fetch(new Request(ENABLE, { method: 'POST' }))
-			).json()) as Record<string, unknown>;
+			const failed = await enableToEnd(site, ENABLE);
 			const afterFail = await state(site);
 			await upload(call, tree(`${SCHEMA}\nfunction ${PACKAGE}_install() {}\n`), 'fixed');
-			const retried = (await (
-				await site.fetch(new Request(ENABLE, { method: 'POST' }))
-			).json()) as Record<string, unknown>;
+			const retried = await enableToEnd(site, ENABLE);
 			return { failed, afterFail, retried, afterRetry: await state(site) };
 		});
 		expect(seen.failed['ok']).toBe(false);
@@ -911,9 +907,7 @@ function ${PACKAGE}_schema() {
 		const seen = await inObject(freshSite(), async (site: ServeDo) => {
 			const call = modify(site, await ownerToken(site));
 			await upload(call, tree(`${SCHEMA}\nfunction ${PACKAGE}_install() {}\n`), 'fine');
-			return (await (
-				await site.fetch(new Request(ENABLE, { method: 'POST' }))
-			).json()) as Record<string, unknown>;
+			return enableToEnd(site, ENABLE);
 		});
 		expect(seen['ok']).toBe(true);
 		expect(seen['rolledBack']).toBeUndefined();
@@ -932,10 +926,7 @@ function ${PACKAGE}_schema() {
 			const pending = () =>
 				site.execSql(`SELECT k FROM cfw_meta WHERE k = '${CONTAINER_DROP_KEY}'`).rows
 					.length;
-			const enable = async () =>
-				(await (
-					await site.fetch(new Request(ENABLE, { method: 'POST' }))
-				).json()) as Record<string, unknown>;
+			const enable = () => enableToEnd(site, ENABLE);
 			await upload(call, tree(BROKEN), 'broken');
 			seed();
 			const failed = await enable();
@@ -1733,9 +1724,7 @@ describe('an uploaded module whose data type classes override typed core methods
 			);
 			const real = site as unknown as SitePhpDurableObject;
 			const records = readPackageRecords(real.secretStore().sealed, PACKAGE);
-			await site.fetch(
-				new Request(`${ORIGIN}/__enable?module=${PACKAGE}`, { method: 'POST' })
-			);
+			const installed = await enableToEnd(site, `/__enable?module=${PACKAGE}`);
 			// the kernel runs with the module enabled before any class loads, so a fatal in the next
 			// call is the class and not the harness
 			const ready = (await site.runJson(
@@ -1754,6 +1743,7 @@ describe('an uploaded module whose data type classes override typed core methods
 					([path, source]) => records.get(path) === digestSource(source)
 				),
 				enabled: ready?.enabled,
+				installed: JSON.stringify(installed).slice(0, 600),
 				loaded: loaded?.loaded
 			};
 		});
@@ -1786,7 +1776,9 @@ describe('an uploaded module whose data type classes override typed core methods
 		expect(receipt(seen.first.commit)).toMatchObject({ files: 0, methods: 0, refused: 0 });
 		for (const [path, source] of Object.entries(tree))
 			expect(seen.rows[path], path).toBe(source);
-		expect(seen.enabled).toBe(true);
+		// the install loads the classes to discover them, so the untyped override stops the enable
+		expect(seen.installed).toContain('must be compatible with');
+		expect(seen.enabled).not.toBe(true);
 		expect(Object.values(seen.loaded ?? {})).not.toContain(true);
 	}, 900_000);
 

@@ -3,6 +3,7 @@ import { BOOT_KERNEL } from '../../../src/drupal/php/site';
 import { SHIPPED_CAPABILITIES } from '../../../src/ops/catalog';
 import { moduleTable } from '../../../src/ops/module/table';
 import { SUSPEND_PROBE } from '../../helpers/drupal-probes';
+import { enableToEnd } from '../../helpers/enable';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 /**
@@ -33,7 +34,7 @@ const call = (site: ServeDo, path: string) =>
 
 const migrate = (site: ServeDo, query = '?all=1&prefill=0') => call(site, `/__migrate${query}`);
 const enable = (site: ServeDo, module: string) =>
-	call(site, `/__enable?module=${encodeURIComponent(module)}`);
+	enableToEnd(site, `/__enable?module=${encodeURIComponent(module)}`);
 const sql = (site: ServeDo, query: string) => call(site, `/__sql?q=${encodeURIComponent(query)}`);
 const saveNode = (site: ServeDo, title: string) =>
 	call(site, `/__savenode?title=${encodeURIComponent(title)}&body=probe`);

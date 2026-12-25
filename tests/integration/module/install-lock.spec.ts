@@ -462,7 +462,7 @@ describe('POST /install-lock', () => {
 			['package/fonts/icons.woff2', woff],
 			['package/images/logo.svg', bytes('<svg xmlns="http://www.w3.org/2000/svg"/>')],
 			['package/images/big.png', huge],
-			['package/notes.txt', bytes('dropped')]
+			['package/README.txt', bytes('dropped')]
 		]);
 		await withArchives({ 'https://registry.test/dropzone.tgz': tgz }, async () => {
 			await inObject(freshSite(), async (site) => {

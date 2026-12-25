@@ -372,14 +372,14 @@ describe('a write route names its own argument', () => {
 	// and the assertion beside it would still pass.
 	it('CONTROL: a named module gets past the argument check', async () => {
 		const stub = freshSite();
-		let refusal = '';
+		let reply = '';
 		try {
 			const res = await stub.fetch('https://do.local/__enable?module=token');
-			refusal = String(((await res.json()) as { error?: string }).error ?? '');
+			reply = `${res.status} ${await res.text()}`;
 		} catch (e) {
-			refusal = String((e as Error)?.message ?? e);
+			reply = String((e as Error)?.message ?? e);
 		}
-		expect(refusal).not.toContain('name the module');
-		expect(refusal).not.toBe('');
+		expect(reply).not.toContain('name the module');
+		expect(reply).not.toMatch(/^400 /);
 	});
 });

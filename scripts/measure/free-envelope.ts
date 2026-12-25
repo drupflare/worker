@@ -17,7 +17,7 @@ export const SITE_STORAGE_BYTES = {
 	/** heap snapshot kept on a migrated cold object; 11,206,656 on the 2026-09-09 build */
 	heapSnapshot: 11_206_656,
 	/** the same snapshot on a site that has been through `/firstrun` and served one page */
-	warmHeapSnapshot: 9_699_328,
+	warmHeapSnapshot: 11_337_728,
 	/** the image with each chunk deflated, 3,134,727 bytes (3.575x); off by default */
 	packedHeapSnapshot: 3_134_727
 } as const;

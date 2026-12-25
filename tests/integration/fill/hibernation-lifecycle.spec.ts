@@ -46,6 +46,14 @@ const ALARM_YIELD =
 /** the admission wait bound; it lives only while a request queues and is cleared on the grant */
 const ADMISSION_WAIT = /^src\/do\/admission\.ts:\d+: timer: setTimeout\(\(\) => \{$/;
 
+/** waits a running request awaits or clears, so none is left armed when the object goes idle */
+const REQUEST_WAITS = [
+	/^src\/do\/continuation\.ts:\d+: wait: \(\) => new Promise\(\(resolve\) => setTimeout\(resolve, 250\)\),$/,
+	/^src\/do\/deadline\.ts:\d+: timer = setTimeout\(\(\) => reject\(new SliceStalled\(phase, ms\)\), ms\);$/,
+	/^src\/do\/slice-lease\.ts:\d+: await new Promise<void>\(\(resolve\) => setTimeout\(resolve, LEASE_POLL_MS\)\);$/,
+	/^src\/do\/stepper\.ts:\d+: const refreshClock = .*setTimeout\(resolve, 0\)\);$/
+];
+
 describe('what the object leaves open when it goes idle', () => {
 	/**
 	 * A pending timer is the first disqualifier and the easiest to introduce by accident.
@@ -57,9 +65,8 @@ describe('what the object leaves open when it goes idle', () => {
 		const found = siteDoFiles().flatMap(({ file, text }) =>
 			timersOutsidePhp(text).map((hit) => `${file}:${hit}`)
 		);
-		expect(found.filter((hit) => !ALARM_YIELD.test(hit) && !ADMISSION_WAIT.test(hit))).toEqual(
-			[]
-		);
+		const allowed = [ALARM_YIELD, ADMISSION_WAIT, ...REQUEST_WAITS];
+		expect(found.filter((hit) => !allowed.some((wait) => wait.test(hit)))).toEqual([]);
 	});
 
 	/**

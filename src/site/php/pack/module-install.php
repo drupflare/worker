@@ -26,10 +26,11 @@ try {
 $want = [];
 try {
 	$driverModule = Drupal::database()->getProvider();
+	// the config row, as below; a kept container can list a module config does not
 	if (
 		$driverModule &&
 		$driverModule !== 'core' &&
-		!Drupal::moduleHandler()->moduleExists($driverModule)
+		!isset((Drupal::config('core.extension')->get('module') ?: [])[$driverModule])
 	) {
 		// one install() takes every name, so an undiscoverable one also fails the drupflare install
 		if (isset(Drupal::service('extension.list.module')->getList()[$driverModule])) {

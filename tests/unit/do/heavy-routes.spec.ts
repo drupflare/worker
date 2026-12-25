@@ -41,7 +41,8 @@ const { loadedWeightsOf } = await import('../../../src/do/growth/weights');
 const MIB = 1_048_576;
 
 const env = (vars: Record<string, string>) => vars as unknown as SiteEnv;
-const ON = env({ KEEL_HEAVY_ROUTES: '1' });
+const ON = env({ KEEL_HEAVY_ROUTES: '1', PLAN: 'paid' });
+const FREE = env({ KEEL_HEAVY_ROUTES: '1', PLAN: 'free' });
 const PERFORMANCE = '/admin/config/development/performance';
 
 describe('isHeavyRoute', () => {
@@ -54,6 +55,11 @@ describe('isHeavyRoute', () => {
 	it('takes the cache clear post on the performance page, with or without a query', () => {
 		expect(isHeavyRoute(ON, 'POST', PERFORMANCE)).toBe(true);
 		expect(isHeavyRoute(ON, 'post', `${PERFORMANCE}?destination=/admin`)).toBe(true);
+	});
+
+	it('leaves a free cache clear flat and still takes its cron run', () => {
+		expect(isHeavyRoute(FREE, 'POST', PERFORMANCE)).toBe(false);
+		expect(isHeavyRoute(FREE, 'POST', '/admin/config/system/cron')).toBe(true);
 	});
 
 	it('takes the cron run post on the cron page', () => {
@@ -140,7 +146,7 @@ describe('renderHeavyPaged', () => {
 
 describe('runUpdbUnit', () => {
 	const flatRefusal = () => new GrowthRefused(undefined, new Error('cap'), true);
-	const heavy = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal' });
+	const heavy = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal', PLAN: 'paid' });
 	const plain = env({ ELASTIC_TRIGGER: 'refusal' });
 	const unit = (environment: SiteEnv) =>
 		({ env: environment, serveRetry: { retried: 0 } }) as never;
@@ -155,6 +161,20 @@ describe('runUpdbUnit', () => {
 		const render = vi.fn(async () => 'flat');
 		await expect(runUpdbUnit(unit(heavy), render)).resolves.toBe('paged');
 		expect(render).not.toHaveBeenCalled();
+	});
+
+	it('starts a free unit flat, because its paged run outlives the invocation', async () => {
+		const free = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal', PLAN: 'free' });
+		const render = vi.fn(async () => 'flat');
+		// no stored weight for /updb, so nothing has learned that this site needs the paged run
+		const site = {
+			env: free,
+			serveRetry: { retried: 0 },
+			sql: { exec: () => ({ toArray: () => [] }) }
+		} as never;
+		await expect(runUpdbUnit(site, render)).resolves.toBe('flat');
+		expect(render).toHaveBeenCalledTimes(1);
+		expect(rerunArgs).toEqual([]);
 	});
 
 	it('stays flat with heavy routes on and the trigger off', async () => {
@@ -451,7 +471,7 @@ describe('the program reaches the paged re-run', () => {
 	});
 
 	it('passes runUpdbUnit its program thunk to the paged re-run', async () => {
-		const heavy = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal' });
+		const heavy = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal', PLAN: 'paid' });
 		const unit = { env: heavy, serveRetry: { retried: 0 } } as never;
 		await runUpdbUnit(
 			unit,

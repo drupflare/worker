@@ -13,6 +13,7 @@ import {
 import { ATTEMPT_HEADER } from '../ops/attempt';
 import { ABSORBED_HEADER } from '../ops/cold/encounter';
 import { AUTH_REQUEST_HEADER } from '../ops/meters/auth-budget';
+import { classifyLimit } from '../ops/meters/platform-limits';
 import { shouldFailover } from '../ops/replica/routing';
 import { siteStubOptions } from '../ops/site/id';
 import { objectResetPage, resetRecovery, writesOnGet } from './guards';
@@ -93,7 +94,11 @@ export async function sendHop(f: FrontContext, hop: HopRequest): Promise<Respons
 	const writes = writesOnGet(f.visitorPath);
 	const recovery = (e: unknown) =>
 		resetRecovery(e, innerRequest.method, attempt !== undefined, writes);
-	const resetPage = () => objectResetPage(innerRequest.method, writes);
+	const resetPage = (error?: unknown) => {
+		if (error === undefined) return objectResetPage(innerRequest.method, writes);
+		console.warn('object reset:', error instanceof Error ? error.message : String(error));
+		return objectResetPage(innerRequest.method, writes, classifyLimit(error));
+	};
 	// built before the send (a refusing replica consumes the request); a body is rebuilt from
 	// `buffered`, never cloned: an unread tee never releases and a forwarded POST hung forever
 	const retryOnPrimary =
@@ -126,15 +131,15 @@ export async function sendHop(f: FrontContext, hop: HopRequest): Promise<Respons
 		// object's own abort for a fresh-first route is repeated for any method, because it
 		// aborts before anything has run
 		const aborted = isFreshFirstAbort(e);
-		if (!aborted && recovery(e) !== 'retry') return resetPage();
+		if (!aborted && recovery(e) !== 'retry') return resetPage(e);
 		f.forgetStub();
 		retriedReset = true;
 		try {
 			const again = rebuilt();
 			if (aborted) again.headers.set(FRESH_FIRST_RETRY_HEADER, FRESH_FIRST_RETRY_VALUE);
 			res = await stubOf().fetch(again);
-		} catch {
-			return resetPage();
+		} catch (second) {
+			return resetPage(second);
 		}
 		if (aborted) retriedAbort = true;
 	}
@@ -161,8 +166,8 @@ export async function sendHop(f: FrontContext, hop: HopRequest): Promise<Respons
 			if (!safeMethod) repeat.headers.set(ATTEMPT_HEADER, crypto.randomUUID());
 			const again = await stubOf().fetch(repeat);
 			res = new Response(again.body, again);
-		} catch {
-			return resetPage();
+		} catch (e) {
+			return resetPage(e);
 		}
 		res.headers.set('x-cfw-retried', 'growth');
 	}
@@ -183,11 +188,11 @@ export async function sendHop(f: FrontContext, hop: HopRequest): Promise<Respons
 			res = await primary().fetch(retryOnPrimary);
 		} catch (e) {
 			// the primary can reset for memory too; this hop gets its own one retry
-			if (recovery(e) !== 'retry') return resetPage();
+			if (recovery(e) !== 'retry') return resetPage(e);
 			try {
 				res = await primary().fetch(rebuilt());
-			} catch {
-				return resetPage();
+			} catch (second) {
+				return resetPage(second);
 			}
 			if (res.headers.get(ATTEMPT_HEADER) === 'started') return resetPage();
 			res = new Response(res.body, res);

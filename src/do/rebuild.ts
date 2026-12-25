@@ -2,6 +2,7 @@ import { UPDB_FLUSH_STEPS, updbUnit } from '../drupal/php/updb';
 import type { SiteEnv } from '../env';
 import { DRIVER_DIGEST } from '../ops/driver-digest';
 import { DRIVER_DIGEST_KEY, enabledModules } from '../ops/reconcile';
+import { FIRST_RUN_KEY } from '../ops/setup-page';
 import type { SitePhpDurableObject } from '../site-do';
 import {
 	CLAIM_BOOT_PHP,
@@ -175,8 +176,8 @@ export function rebuildCompilesOnly(job: StepJob | undefined): boolean {
 
 /**
  * Whether a render answers 503 now. A claim or a flush holds renders for its whole run. A container
- * job holds them only while no container is stored, since a stored one serves while the job
- * replaces it. A stored container whose recorded driver digest is another driver's is held until
+ * job holds them only on an unclaimed site with no stored container: a stored one serves while the
+ * job replaces it, and a claimed site with none compiles on the request. A stored container whose recorded driver digest is another driver's is held until
  * reconcile rewrites the digest; an unrecorded digest is not held, because a site that predates the
  * record compiled its row on the driver it runs. Reads no PHP.
  */
@@ -184,7 +185,7 @@ export function renderHeld(site: SitePhpDurableObject): boolean {
 	if (!rebuildStepped(site.env) || cmsOf(site.env) !== 'drupal') return false;
 	const job = rebuildJob(site);
 	if (job !== undefined && !rebuildCompilesOnly(job)) return true;
-	if (site.containerMissing()) return job !== undefined;
+	if (site.containerMissing()) return job !== undefined && site.metaGet(FIRST_RUN_KEY) === null;
 	const recorded = site.metaGet(DRIVER_DIGEST_KEY);
 	return recorded !== null && recorded !== DRIVER_DIGEST;
 }
@@ -264,7 +265,8 @@ export function startRebuild(
 		(last?.['state'] === 'refused' &&
 			last['step'] === plan[0] &&
 			elasticTrigger(site.env) === 'refusal') ||
-		(heavyRoutesOn(site.env) && elasticTrigger(site.env) !== 'off');
+		// only the claim install starts paged; a paged flush or compile did not finish on free
+		(kind === 'claim' && heavyRoutesOn(site.env) && elasticTrigger(site.env) !== 'off');
 	const job: StepJob = {
 		name: REBUILD_JOB,
 		plan,

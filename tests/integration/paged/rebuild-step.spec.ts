@@ -511,9 +511,9 @@ describe('the container rebuild as a stepped job', () => {
 
 describe('requests while a rebuild is stored', () => {
 	/** a stored container job and the request that arrives during it; `row` keeps the container row */
-	async function duringStoredJob(row: boolean) {
+	async function duringStoredJob(row: boolean, claimed = true) {
 		return inObject(freshSite(), async (site: ServeDo) => {
-			await install(site);
+			await install(site, claimed);
 			Object.assign(vars(site), { REBUILD_STEPPED: '1', STEP_FLOOR_MS: '1' });
 			host(site).dropInterpreter();
 			site.sql.exec('DELETE FROM cfw_page');
@@ -562,9 +562,20 @@ describe('requests while a rebuild is stored', () => {
 	);
 
 	it(
-		'answers 503 with Retry-After during the job when no container row is stored',
+		'renders a claimed site during the job even with no container row stored',
 		async () => {
 			const out = await duringStoredJob(false);
+			expect(out.during.status, out.during.text).toBe(200);
+			expect(out.during.text).not.toContain('rebuilding');
+			expect(out.after.status, out.after.text).toBe(200);
+		},
+		TIMEOUT
+	);
+
+	it(
+		'answers 503 with Retry-After during the job when an unclaimed site has no container row',
+		async () => {
+			const out = await duringStoredJob(false, false);
 			expect(out.idle.job).toBeNull();
 			expect(out.during.status).toBe(503);
 			expect(Number(out.during.retryAfter)).toBeGreaterThanOrEqual(1);
@@ -1059,11 +1070,11 @@ describe("the first run's module install as a stepped job", () => {
 
 describe('the automatic starts', () => {
 	it(
-		'starts the job when a request finds no container, holds it with a 503 and renders once it ends',
+		'starts the job when an unclaimed site finds no container, holds with a 503 and renders after',
 		async () => {
 			const stub = freshSite();
 			const held = await inObject(stub, async (site: ServeDo) => {
-				await install(site);
+				await install(site, false);
 				Object.assign(vars(site), { REBUILD_STEPPED: '1', STEP_FLOOR_MS: '1' });
 				host(site).dropInterpreter();
 				site.sql.exec('DELETE FROM cfw_page');
@@ -1303,7 +1314,7 @@ describe('a retry after a refused step', () => {
 		).toBeUndefined();
 	});
 
-	it('starts a flush or container rebuild on the paged interpreter when heavy routes are on and the trigger is not off', async () => {
+	it('starts a flush or container rebuild flat, leaving the paged start to the claim', async () => {
 		const heavy = async (
 			trigger: string,
 			flag: string,
@@ -1316,11 +1327,10 @@ describe('a retry after a refused step', () => {
 				const started = startRebuild(host(site), kind);
 				return started.ok ? started.job : undefined;
 			});
-		expect((await heavy('refusal', '1', 'flush'))?.paged).toBe(0);
-		expect((await heavy('always', '1', 'flush'))?.paged).toBe(0);
-		expect((await heavy('refusal', '1', 'container'))?.paged).toBe(0);
-		expect((await heavy('off', '1', 'flush'))?.paged).toBeUndefined();
-		expect((await heavy('refusal', '0', 'flush'))?.paged).toBeUndefined();
+		expect((await heavy('refusal', '1', 'flush'))?.paged).toBeUndefined();
+		expect((await heavy('always', '1', 'flush'))?.paged).toBeUndefined();
+		expect((await heavy('refusal', '1', 'container'))?.paged).toBeUndefined();
+		expect((await heavy('refusal', '1', 'claim'))?.paged).toBe(0);
 	});
 
 	it('starts the install claim on the paged interpreter when heavy routes are on and the trigger is not off', async () => {

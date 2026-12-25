@@ -1185,7 +1185,8 @@ export async function updbStep(deps: UpdbDeps, options: UpdbOptions = {}): Promi
 	// unit resumes. Without a durable sync the record cannot be trusted and the check stays shut.
 	const neverEntered = deps.sync !== undefined && unit.entered < unit.attempts;
 	if (!tokenMatches(token, run, unit) && !neverEntered) {
-		const policy = String(run.options?.retryPolicy ?? 'halt');
+		// a cache flush repeats safely, so a killed one is claimed again up to the attempt limit
+		const policy = unit.kind === 'flush' ? 'core' : String(run.options?.retryPolicy ?? 'halt');
 		if (policy !== 'core') {
 			const h = updbHalt(
 				sql,

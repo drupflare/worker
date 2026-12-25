@@ -156,6 +156,13 @@ describe('the front worker repeats an aborted flush once, for any method', () =>
 		expect(sent).toHaveLength(2);
 	});
 
+	it('names the limit the thrown error reports on the reset page', async () => {
+		const { f } = front([new Error('Durable Object exceeded its CPU time limit')]);
+		const out = (await sendHop(f as never, await hopOf())) as unknown as Response;
+		expect(out.status).toBe(503);
+		expect(out.headers.get('x-cfw-reset-kind')).toBe('time-limit');
+	});
+
 	it('leaves a platform reset of a POST with no attempt id on the reset page, as before', async () => {
 		const { f, sent } = front([PLATFORM, new Response('never')]);
 		const out = (await sendHop(f as never, await hopOf())) as unknown as Response;

@@ -73,6 +73,8 @@ export interface EnableReply {
 	throwMessage?: string;
 	throwClass?: string;
 	retry?: boolean;
+	/** false while a stepped enable still has slices to run */
+	done?: boolean;
 	droppedInterpreter?: boolean;
 	rowsWritten?: number;
 	writeStatements?: number;
@@ -95,13 +97,23 @@ export async function enableModule(
 	opts: { dry?: boolean } = {}
 ): Promise<EnableReply> {
 	const path = `/enable?module=${encodeURIComponent(module)}${opts.dry ? '&dry=1' : ''}`;
-	let reply: EnableReply = { ok: false };
-	for (let i = 0; i < 3; i++) {
-		reply = await json<EnableReply>(await t(path));
-		if (reply.retry !== true) return reply;
-		await sleep(DROP_SETTLE_MS);
+	let drops = 0;
+	// each slice reports only its own rows
+	let rows = 0;
+	for (let i = 0; i < 120; i++) {
+		const reply = await json<EnableReply>(await t(path));
+		rows += reply.rowsWritten ?? 0;
+		if (reply.retry === true && ++drops < 3) {
+			await sleep(DROP_SETTLE_MS);
+			continue;
+		}
+		if (reply.done === false) {
+			await sleep(2000);
+			continue;
+		}
+		return reply.rowsWritten === undefined ? reply : { ...reply, rowsWritten: rows };
 	}
-	return reply;
+	throw new Error(`enable ${module} did not finish`);
 }
 
 /**

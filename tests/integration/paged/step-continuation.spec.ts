@@ -1042,9 +1042,9 @@ describe('a container rebuild that a drop owes', () => {
 			expect(out.baseline.status).toBe(200);
 			expect(out.baseline.rows).toBe(1);
 			expect(out.during).toEqual({ status: 200, same: true });
-			expect(
-				out.slices.every((s) => s.render === 200 && s.same && s.rows === 1 && s.cid)
-			).toBe(true);
+			for (const s of out.slices) {
+				expect(s).toEqual({ render: 200, same: true, rows: 1, cid: true });
+			}
 			expect(out.final.status).toBe(200);
 			expect(out.final.body['done']).toBe(true);
 			expect(out.after.map((r) => r.cid)).toEqual([out.cidBefore]);

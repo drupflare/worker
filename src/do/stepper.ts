@@ -423,7 +423,8 @@ export async function advanceStepJob(
 		if (reclaimAdmission(`slice:${name}`)) keelTrace(site, 'admission-reclaimed', {});
 		// the lease is taken first so two waiting slices of one object cannot queue behind each other
 		const admission = await admit(`slice:${name}`, slice, {
-			waitMs: admissionWaitMs(site.env)
+			waitMs: admissionWaitMs(site.env),
+			owner: site.ctx.id.toString()
 		});
 		if (admission.admitted) return admission.value;
 		keelTrace(site, 'admission-busy', { waitedMs: admission.waitedMs });
@@ -558,6 +559,12 @@ async function runStepSlices(
 			? halvedPagedPolls(job.attempt.polls, frames, site.env)
 			: halvedPolls(job.attempt.polls);
 		job = { ...job, attempt: { ...job.attempt, lost } };
+		// a flat compile that was killed once runs paged, since alarm work is never growth-refused
+		if (
+			(options?.kind === 'container' || options?.kind === 'flush') &&
+			elasticTrigger(site.env) !== 'off'
+		)
+			job = { ...job, paged: job.paged ?? job.next };
 	}
 	let spent = 0;
 	let steps = 0;

@@ -74,9 +74,8 @@ async function migrate(): Promise<void> {
  * `already configured` and every authenticated spec fails on a password nobody can recover.
  */
 async function firstRun(): Promise<void> {
-	const reply = await callJson<{ ok: boolean; error?: string; ownerToken?: string }>(
-		'/firstrun?force=1',
-		{
+	const claim = () =>
+		callJson<{ ok: boolean; error?: string; ownerToken?: string }>('/firstrun?force=1', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({
@@ -86,8 +85,13 @@ async function firstRun(): Promise<void> {
 				adminPass: ADMIN_PASS,
 				timezone: 'UTC'
 			})
-		}
-	);
+		});
+	let reply = await claim();
+	// a claim answers 503 while its container job runs
+	for (let i = 0; i < 90 && (reply.error === 'rebuilding' || reply.error === 'busy'); i++) {
+		await new Promise((resolve) => setTimeout(resolve, 2000));
+		reply = await claim();
+	}
 	if (!reply.ok) throw new Error(`firstrun refused: ${reply.error ?? JSON.stringify(reply)}`);
 	// the credential the `/_cfw` surface takes, and the only run that ever shows it
 	if (!reply.ownerToken) throw new Error('firstrun returned no owner token');

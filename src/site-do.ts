@@ -20,6 +20,7 @@ import {
 	writeTargetTable,
 	type WriteTally
 } from './db/write/tally';
+import { releaseAdmissionOwnedBy } from './do/admission';
 import { HeapRestoreIncomplete, type AlarmClass, type HeapRestoreCursor } from './do/alarm';
 import { alarmEntry } from './do/alarm-body';
 import {
@@ -1015,6 +1016,7 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 
 	constructor(ctx: DurableObjectState, env: SiteEnv) {
 		super(ctx, durabledbEnv(env));
+		releaseAdmissionOwnedBy(ctx.id.toString());
 		this.env = keelEnv(this.env);
 		this.out = [];
 		this.bootDiag = [];

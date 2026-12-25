@@ -97,6 +97,48 @@ const polling = (next: number, extra: Record<string, unknown> = {}): Reply => ({
 	}
 });
 
+describe('setup page claim', () => {
+	/** runs the shipped setup script and calls its claim loop against scripted replies */
+	async function runClaim(respond: (call: number) => Reply) {
+		const source = scriptsIn(setupHtml('https://site.example'))[0]!;
+		let calls = 0;
+		const context = {
+			document: { getElementById: () => ({ addEventListener: () => undefined }) },
+			fetch: async () => {
+				const { status, body } = respond(++calls);
+				return { status, json: async () => body };
+			},
+			setTimeout: (fn: () => void) => fn()
+		} as Record<string, unknown>;
+		runInNewContext(source, context);
+		const claim = context['claimSite'] as (
+			body: object,
+			progress: () => void
+		) => Promise<{ data: Record<string, unknown> }>;
+		const { data } = await claim({}, () => undefined);
+		return { data, calls };
+	}
+
+	it('waits out a rebuild or busy answer instead of failing the claim', async () => {
+		const held = ['rebuilding', 'busy'];
+		const result = await runClaim((call) =>
+			call <= held.length
+				? { status: 503, body: { ok: false, error: held[call - 1] } }
+				: { status: 200, body: { ok: true } }
+		);
+		expect(result).toEqual({ data: { ok: true }, calls: 3 });
+	});
+
+	it('gives the answer back once the wait runs out', async () => {
+		const result = await runClaim(() => ({
+			status: 503,
+			body: { ok: false, error: 'rebuilding' }
+		}));
+		expect(result.calls).toBe(91);
+		expect(result.data['error']).toBe('rebuilding');
+	});
+});
+
 describe('admin extend enable flow', () => {
 	it('polls a cut enable on the owner route until the job finishes', async () => {
 		const result = await runEnable((call) =>

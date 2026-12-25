@@ -13,6 +13,7 @@ import { ROUTES } from '../../../src/do/routes/index';
 import { rebuildState } from '../../../src/do/routes/rebuild-state';
 import { DRIVER_DIGEST } from '../../../src/ops/driver-digest';
 import { DRIVER_DIGEST_KEY } from '../../../src/ops/reconcile';
+import { FIRST_RUN_KEY } from '../../../src/ops/setup-page';
 import { routeTable } from '../../../src/site';
 import type { SitePhpDurableObject } from '../../../src/site-do';
 
@@ -70,8 +71,15 @@ describe('the rebuild poll route', () => {
 			`metaGet:${STEP_JOB_KEY}`,
 			`metaGet:${STEP_JOB_KEY}`,
 			`metaGet:${STEP_JOB_KEY}`,
-			'containerMissing'
+			'containerMissing',
+			`metaGet:${FIRST_RUN_KEY}`
 		]);
+	});
+
+	it('does not hold a claimed site for a missing container, so a render compiles it', async () => {
+		const meta = { [STEP_JOB_KEY]: JSON.stringify(job), [FIRST_RUN_KEY]: '1' };
+		const body = await (await rebuildState(siteWith(meta, []))).json();
+		expect(body).toMatchObject({ rebuild: { job: { name: REBUILD_JOB } }, held: false });
 	});
 
 	it('answers a null job when no rebuild is stored', async () => {

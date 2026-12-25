@@ -6,6 +6,7 @@ import {
 	beatAdmission,
 	holderAlive,
 	reclaimAdmission,
+	releaseAdmissionOwnedBy,
 	resetAdmissionForTest
 } from '../../../src/do/admission';
 
@@ -28,6 +29,17 @@ describe('admission liveness', () => {
 		await Promise.resolve();
 		vi.advanceTimersByTime(ADMISSION_LIVE_MS + 1);
 		const next = await admit('slice:claim-retry', async () => 'ran', { waitMs: 10 });
+		expect(next.admitted).toBe(true);
+	});
+
+	it('gives a new instance of an object the slot its dead instance held, and no other object', async () => {
+		void admit('route:/__updb', () => new Promise<never>(() => undefined), { owner: 'a' });
+		await Promise.resolve();
+		releaseAdmissionOwnedBy('b');
+		const other = await admit('route:/x', async () => 'ran', { waitMs: 1 });
+		expect(other.admitted).toBe(false);
+		releaseAdmissionOwnedBy('a');
+		const next = await admit('route:/__updb', async () => 'ran', { waitMs: 1 });
 		expect(next.admitted).toBe(true);
 	});
 

@@ -6,8 +6,13 @@ export type Admission<T> =
 	| { admitted: true; value: T; waitedMs: number }
 	| { admitted: false; waitedMs: number; heldBy: string | undefined };
 
-type Slot = { label: string; since: number; beat: number };
-type Waiter = { label: string; grant: (taken: Slot) => void; timer: ReturnType<typeof setTimeout> };
+type Slot = { label: string; since: number; beat: number; owner: string | undefined };
+type Waiter = {
+	label: string;
+	owner: string | undefined;
+	grant: (taken: Slot) => void;
+	timer: ReturnType<typeof setTimeout>;
+};
 type Outcome = { granted: true; taken: Slot } | { granted: false; heldBy: string | undefined };
 
 const DEFAULT_WAIT_MS = 15_000;
@@ -26,7 +31,7 @@ let waitedMsMax = 0;
 export async function admit<T>(
 	label: string,
 	run: () => Promise<T>,
-	options?: { waitMs?: number }
+	options?: { waitMs?: number; owner?: string }
 ): Promise<Admission<T>> {
 	// a nested admit queued behind its own holder would wait forever
 	if (nested.getStore() !== undefined) return { admitted: true, value: await run(), waitedMs: 0 };
@@ -42,10 +47,11 @@ export async function admit<T>(
 	let waitedMs = 0;
 	let mine: Slot;
 	if (slot === undefined) {
-		mine = slot = { label, since: Date.now(), beat: Date.now() };
+		mine = slot = { label, owner: options?.owner, since: Date.now(), beat: Date.now() };
 	} else {
 		const started = Date.now();
-		const outcome = await waitForSlot(label, options?.waitMs ?? DEFAULT_WAIT_MS);
+		const wait = options?.waitMs ?? DEFAULT_WAIT_MS;
+		const outcome = await waitForSlot(label, options?.owner, wait);
 		waitedMs = Date.now() - started;
 		waitedMsMax = Math.max(waitedMsMax, waitedMs);
 		if (!outcome.granted) {
@@ -95,11 +101,22 @@ export function resetAdmissionForTest(): void {
 	waitedMsMax = 0;
 }
 
-function waitForSlot(label: string, waitMs: number): Promise<Outcome> {
+/**
+ * Marks a slot held by this object as dead. A reset skips the holder's `finally` while module scope
+ * survives it, so a new instance of the same object is proof that the old holder is gone.
+ */
+export function releaseAdmissionOwnedBy(owner: string): void {
+	if (slot?.owner !== owner) return;
+	slot.beat = 0;
+	slot.since = 0;
+}
+
+function waitForSlot(label: string, owner: string | undefined, waitMs: number): Promise<Outcome> {
 	// timers, not Date.now(): the clock does not move across synchronous PHP
 	return new Promise((resolve) => {
 		const waiter: Waiter = {
 			label,
+			owner,
 			grant: (taken) => {
 				clearTimeout(waiter.timer);
 				resolve({ granted: true, taken });
@@ -122,7 +139,7 @@ function release(mine: Slot): void {
 		slot = undefined;
 		return;
 	}
-	slot = { label: next.label, since: Date.now(), beat: Date.now() };
+	slot = { label: next.label, owner: next.owner, since: Date.now(), beat: Date.now() };
 	next.grant(slot);
 }
 

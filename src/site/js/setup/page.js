@@ -1,6 +1,7 @@
 async function claimSite(body, onProgress) {
 	const encoded = JSON.stringify(body);
 	let previous = -1;
+	let waits = 0;
 	for (;;) {
 		const res = await fetch('/firstrun', {
 			method: 'POST',
@@ -8,6 +9,11 @@ async function claimSite(body, onProgress) {
 			body: encoded
 		});
 		const data = await res.json();
+		const holding = data.error === 'rebuilding' || data.error === 'busy';
+		if (res.status === 503 && holding && waits++ < 90) {
+			await new Promise((resolve) => setTimeout(resolve, 2000));
+			continue;
+		}
 		if (res.status !== 503 || data.preparing !== true) return { data };
 		if (
 			!Number.isSafeInteger(data.completed) ||

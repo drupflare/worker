@@ -1,5 +1,6 @@
 import type { SiteEnv } from '../env';
 import { parseJsonReply } from '../ops/json-reply';
+import { isPaid } from '../ops/plan';
 import type { SitePhpDurableObject } from '../site-do';
 import {
 	type ContinuedResult,
@@ -21,14 +22,13 @@ import { acquireLease, releaseLease, runAsHolder } from './slice-lease';
 import { elasticTrigger, stepBudgetMs } from './stepper';
 import type { Payload } from './types';
 
+const CACHE_CLEAR_PATH = '/admin/config/development/performance';
+
 /**
  * form posts that outgrow the flat run in one request: the cache clear on the performance page and
  * the cron run on the cron page, which a refused flat POST cannot repeat (varbase: 503 out of memory)
  */
-const HEAVY_POSTS: readonly string[] = [
-	'/admin/config/development/performance',
-	'/admin/config/system/cron'
-];
+const HEAVY_POSTS: readonly string[] = [CACHE_CLEAR_PATH, '/admin/config/system/cron'];
 
 /** whether `KEEL_HEAVY_ROUTES=1` sends known heavy routes to the paged interpreter first */
 export function heavyRoutesOn(env: SiteEnv | undefined): boolean {
@@ -48,6 +48,8 @@ export function isHeavyRoute(env: SiteEnv | undefined, method: string, path: str
 	if (!heavyRoutesOn(env)) return false;
 	const pathname = path.split('?')[0] ?? path;
 	if (extraPaths(env).includes(pathname)) return true;
+	// paged costs 2 to 4 times the flat cpu, and a free cache clear died inside it
+	if (pathname === CACHE_CLEAR_PATH && !isPaid(env)) return false;
 	return method.toUpperCase() === 'POST' && HEAVY_POSTS.includes(pathname);
 }
 
@@ -239,8 +241,8 @@ export async function renderHeavyPaged<T>(
 const UPDB_PATH = '/updb';
 
 /**
- * Runs one unit of a database update the way a stepped enable runs its steps: paged first when heavy
- * routes are on, otherwise flat. A flat run the governor refuses is re-run paged. That run is not
+ * Runs one unit of a database update the way a stepped enable runs its steps: paged first on a paid
+ * site with heavy routes on, otherwise flat. A flat run the governor refuses is re-run paged. That run is not
  * untouched, because the unit may already have written, so the effects ledger decides.
  */
 export async function runUpdbUnit<T>(
@@ -265,6 +267,8 @@ export async function runUpdbUnit<T>(
 		}
 	};
 	if (!heavyRoutesOn(site.env) || elasticTrigger(site.env) === 'off') return flat();
+	// a free unit starts flat, because its paged run outlives the invocation
+	if (!isPaid(site.env) && !learnedHeavy(site, UPDB_PATH)) return flat();
 	return renderHeavyPaged(site, UPDB_PATH, render, flat, program);
 }
 

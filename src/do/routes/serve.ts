@@ -19,7 +19,7 @@ import { planProfile } from '../../ops/meters/plan-profile';
 import { integrityReport } from '../../ops/module/integrity';
 import { isPaid } from '../../ops/plan';
 import { ReplicaRequiresPrimary } from '../../ops/replica/policy';
-import { claimed, needsSetup, setupResponse } from '../../ops/setup-page';
+import { claimed, FIRST_RUN_KEY, needsSetup, setupResponse } from '../../ops/setup-page';
 import { bearerToken, ownerTokenMatches } from '../../ops/site/secrets';
 import { storesPath } from '../../ops/store-rule';
 import { warmingResponse } from '../../ops/warm/page';
@@ -204,11 +204,14 @@ export async function serve(
 		});
 	}
 
-	// a render needs the container, and compiling it inline is what a rebuild job exists to avoid. A
-	// missing container starts its job here; a stored one serves while a drop's job replaces it
+	// before the claim a missing container starts its job and holds; a claimed site renders, so it
+	// compiles on the request and the job only replaces what is stored
 	if (
 		renderHeld(site) ||
-		(containerOwed(site) && site.containerMissing() && startRebuild(site, 'container').ok)
+		(site.metaGet(FIRST_RUN_KEY) === null &&
+			containerOwed(site) &&
+			site.containerMissing() &&
+			startRebuild(site, 'container').ok)
 	) {
 		await site.setAlarmAt(site.nowMs() + 1, true);
 		return warmingResponse({

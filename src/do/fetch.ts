@@ -195,7 +195,10 @@ async function admitRoute(
 	pathname: string,
 	run: () => Promise<Response>
 ): Promise<Response> {
-	const admission = await admit(`route:${pathname}`, run, { waitMs: admissionWaitMs(site.env) });
+	const admission = await admit(`route:${pathname}`, run, {
+		waitMs: admissionWaitMs(site.env),
+		owner: site.ctx.id.toString()
+	});
 	if (admission.admitted) return admission.value;
 	busyGates.admission += 1;
 	return Response.json(

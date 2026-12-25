@@ -121,7 +121,7 @@ export function writesOnGet(pathname: string): boolean {
 }
 
 /** a short page with a retry hint, in place of the platform's 1101 */
-export function objectResetPage(method: string, writes = false): Response {
+export function objectResetPage(method: string, writes = false, kind?: string): Response {
 	const saved =
 		(method === 'GET' || method === 'HEAD') && !writes
 			? ''
@@ -132,7 +132,9 @@ export function objectResetPage(method: string, writes = false): Response {
 			'content-type': 'text/html; charset=utf-8',
 			'retry-after': '2',
 			'cache-control': 'no-store',
-			'x-cfw-object-reset': '1'
+			'x-cfw-object-reset': '1',
+			// which platform limit the thrown error names, so a record can say what reset the object
+			...(kind === undefined ? {} : { 'x-cfw-reset-kind': kind })
 		}
 	});
 }

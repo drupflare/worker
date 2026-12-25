@@ -649,7 +649,7 @@ describe('the JS-only precondition reads, against the real engine', () => {
 describe('a flush unit reply', () => {
 	it.each(UPDB_FLUSH_STEPS)('%s carries the step name and the memory counters', (step) => {
 		const php = updbUnit({ seq: 1, kind: 'flush', step });
-		expect(php).toContain("'counters' => [");
+		expect(php).toContain("$out['counters'] = [");
 		expect(php).toContain("'step' => $step");
 		expect(php).toContain('memory_get_peak_usage()');
 	});
@@ -1089,6 +1089,30 @@ describe('retryPolicy "core" re-claims instead of halting, and still has a ceili
 		expect(out.run.haltReason).toBe('max-attempts');
 		// so retrying cannot loop forever
 		expect(out.r2.more).toBe(false);
+	});
+});
+
+describe('a killed flush unit is claimed again under the default policy', () => {
+	it('re-claims the flush instead of halting the run as unverifiable', async () => {
+		const out = await withSite(async (site) => {
+			const sql = site.sql;
+			seedSite(sql);
+			const respond = effectfulRespond(sql);
+			const d = driver(site, respond);
+			const runId = prepare(d.deps).run.id;
+			// drive until a flush unit holds a claim, then lose the run token as a kill does
+			for (let i = 0; i < 80; i++) {
+				const reply = await beat(d.deps);
+				if (reply.beat === 'claim' && reply.kind === 'flush') break;
+			}
+			const seq = runOf(sql).cursorSeq;
+			const killed = driver(site, respond, { tokens: holder() });
+			const step = await beat(killed.deps);
+			return { step, unit: unitOf(sql, runId, seq), run: runOf(sql) };
+		});
+		expect(out.unit.kind).toBe('flush');
+		expect(out.step.reclaimed).toBe(true);
+		expect(out.run.phase).not.toBe('halted');
 	});
 });
 

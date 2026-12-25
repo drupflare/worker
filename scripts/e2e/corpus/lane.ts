@@ -4601,10 +4601,19 @@ async function driveCapabilities(
 			await site.page('/admin/modules', true);
 			prepared = await site.owned('/updb?action=prepare', { method: 'POST' });
 			beats = [];
-			drained = await site.owned('/updb?action=drain', { method: 'POST' });
+			// a reset or busy object answers 503 with retry-after; the next drain resumes the run
+			const drain = async () => {
+				let reply = await site.owned('/updb?action=drain', { method: 'POST' });
+				for (let wait = 0; wait < 10 && reply.status === 503; wait++) {
+					await new Promise((resolve) => setTimeout(resolve, 5000));
+					reply = await site.owned('/updb?action=drain', { method: 'POST' });
+				}
+				return reply;
+			};
+			drained = await drain();
 			beats.push(...drainBeats(drained.json));
 			for (let i = 0; i < 120 && drained.status === 200 && moreBeats(drained.json); i++) {
-				drained = await site.owned('/updb?action=drain', { method: 'POST' });
+				drained = await drain();
 				beats.push(...drainBeats(drained.json));
 			}
 			bad = [prepared, drained].find(
@@ -5093,7 +5102,7 @@ export function landDatabase(root: string, db: string, drangler: string): () => 
 			copyFileSync(kept(f), join(root, f));
 			rmSync(kept(f));
 		}
-		spawnSync('bun', ['run', 'assets:sql'], {
+		spawnSync('bun', ['run', 'assets:drupal:sql'], {
 			cwd: root,
 			encoding: 'utf8',
 			timeout: 30 * 60_000

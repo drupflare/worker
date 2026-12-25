@@ -4,10 +4,10 @@
  * published history.
  *
  *   bun scripts/e2e/certify.ts --fixture=<id> --out=<dir> [--plan=free|paid] [--cpu-ms=<n>] [--anachron]
- *     [--fallback] [--sha=<commit>]
+ *     [--fallback] [--sha=<commit>] [--run=<n>]
  *   bun scripts/e2e/certify.ts --resolve=<json> [--history=<file>]
  *   bun scripts/e2e/certify.ts --select [--history=<file>] [--heads=<json>] [--paid=true|false]
- *   bun scripts/e2e/certify.ts --teardown --fixture=<id>
+ *   bun scripts/e2e/certify.ts --teardown --fixture=<id> [--run=<n>]
  *   bun scripts/e2e/certify.ts --aggregate --records=<dir> --history=<file> --status=<file>
  *     [--interval-days=<n>] [--heads=<json>]
  *
@@ -15,7 +15,8 @@
  * instead, as the matrix does). `--resolve` writes those heads, with the committer date of each,
  * once per run; `--select` and `--aggregate` read that file so the plan and the publish agree.
  *
- * A run deploys `cfw-e2e-cert-<id>` through the same path the deployed corpus lane uses, drives the
+ * A run deploys `cfw-e2e-cert-<id>` (`cfw-e2e-cert-r<n>-<id>` for a fixture's later runs that day)
+ * through the same path the deployed corpus lane uses, drives the
  * rows with `corpus/lane.ts --deployed`, always tears the worker down, and compares the account with
  * its starting inventory: residue fails the run. The record is written either way, because a failed
  * run is the evidence that demotes a fixture. An account with no budget left writes no record and
@@ -83,8 +84,12 @@ const ROOT = join(import.meta.dirname, '..', '..');
 export const FALLBACK_EXIT = 4;
 
 /** the throwaway's name; `teardownByName` refuses anything outside `cfw-e2e-` */
-export const certName = (fixture: string): string =>
-	`cfw-e2e-cert-${fixture.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`.slice(0, 54);
+export const certName = (fixture: string, run = 1): string =>
+	// the run goes before the fixture, because teardown matches by prefix and a suffix would nest
+	`cfw-e2e-cert-${run > 1 ? `r${run}-` : ''}${fixture.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`.slice(
+		0,
+		54
+	);
 
 /** the entries of an inventory named for one throwaway, so a sibling job's worker is not residue */
 export function ownedBy(inv: Inventory, name: string): Inventory {
@@ -145,6 +150,9 @@ const flag = (args: readonly string[], name: string) =>
 
 const corpusOf = (): Corpus =>
 	parse(readFileSync(join(ROOT, 'config', 'corpus.yml'), 'utf8')) as Corpus;
+
+/** which of a fixture's runs in one day this is, from `--run` */
+const runOf = (args: readonly string[]): number => Number(flag(args, 'run')) || 1;
 
 function run(cmd: string, args: string[], env: Record<string, string> = {}) {
 	return spawnSync(cmd, args, {
@@ -286,7 +294,9 @@ async function certify(args: string[]): Promise<number> {
 	);
 	const experiment = flag(args, 'experiment');
 	const laneFlags = anachron ? ['--anachron'] : [];
-	const name = certName(fixture);
+	const nth = runOf(args);
+	const name = certName(fixture, nth);
+	const stem = nth > 1 ? `${fixture}.r${nth}` : fixture;
 	const before = await inventory();
 	let rows: Record<string, CertRow> = unreached(listed, 'the run did not start');
 	let spent = false;
@@ -417,10 +427,10 @@ async function certify(args: string[]): Promise<number> {
 	const limited = freeLimitCause(record, listed);
 	if (limited) record.limited = limited;
 	mkdirSync(out, { recursive: true });
-	writeFileSync(join(out, `${fixture}.json`), `${JSON.stringify(record, null, '\t')}\n`);
+	writeFileSync(join(out, `${stem}.json`), `${JSON.stringify(record, null, '\t')}\n`);
 	const enablesFile = `${statsFile}.enables.json`;
 	if (statsFile && existsSync(enablesFile))
-		copyFileSync(enablesFile, join(out, `${fixture}.enables.json`));
+		copyFileSync(enablesFile, join(out, `${stem}.enables.json`));
 	const bad = failingRows(record, listed);
 	console.log(
 		`${fixture}: ${bad.length === 0 ? 'every row passed' : `failing ${bad.join(', ')}`}`
@@ -461,6 +471,7 @@ export function selectDay(
 ): {
 	include: {
 		fixture: string;
+		run: number;
 		sha: string;
 		timeout: number;
 		plan: string;
@@ -516,10 +527,14 @@ export function selectDay(
 		console.error(
 			`::warning::the row budget lowered today's fixtures from ${day.cap} to ${day.ids.length}`
 		);
+	const runs = new Map<string, number>();
 	const include = day.ids.map((fixture) => {
 		const fallback = allowPaid && !paid.has(fixture);
+		const nth = (runs.get(fixture) ?? 0) + 1;
+		runs.set(fixture, nth);
 		return {
 			fixture,
+			run: nth,
 			sha: heads[fixture]!.head,
 			timeout: (cfg.profileFixtures.includes(fixture) ? 150 : 90) * (fallback ? 2 : 1),
 			plan: paid.has(fixture) ? 'paid' : 'free',
@@ -652,6 +667,7 @@ if (import.meta.main) {
 	if (args.includes('--aggregate')) await aggregate(args);
 	else if (args.includes('--select')) await select(args);
 	else if (flag(args, 'resolve')) await resolve(args);
-	else if (args.includes('--teardown') && fixture) await teardownByName(certName(fixture), ROOT);
+	else if (args.includes('--teardown') && fixture)
+		await teardownByName(certName(fixture, runOf(args)), ROOT);
 	else process.exit(await certify(args));
 }

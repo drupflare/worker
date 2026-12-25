@@ -84,6 +84,11 @@ const failing = (date: string, row = 'file rw', over: Partial<CertRecord> = {}) 
 const judge = (history: CertRecord[], now: string, intervalDays = 7) =>
 	certificationState(history, { fixture: 'alpha', rows: ROWS, now, intervalDays });
 
+/** the fixtures a day picks, in first-run order, without the spare-slot repeats */
+const picks = (day: { include: { fixture: string }[] }) => [
+	...new Set(day.include.map((e) => e.fixture))
+];
+
 const heads = (ids: string[], head = SHA): Record<string, Upstream> =>
 	Object.fromEntries(ids.map((id) => [id, { head }]));
 
@@ -409,6 +414,10 @@ describe('the certify driver helpers', () => {
 		expect(certName('simple_oauth_21')).toBe('cfw-e2e-cert-simple-oauth-21');
 		expect(certName('x'.repeat(80)).length).toBeLessThanOrEqual(54);
 		expect(certName('Farmos')).toMatch(/^cfw-e2e-/);
+		// teardown deletes by prefix, so a second run's name must not extend the first's
+		expect(certName('farmos', 2)).toBe('cfw-e2e-cert-r2-farmos');
+		expect(certName('farmos', 2).startsWith(certName('farmos'))).toBe(false);
+		expect(certName('farmos', 1)).toBe(certName('farmos'));
 	});
 
 	it('counts only a scheduled workflow run as scheduled', () => {
@@ -458,10 +467,11 @@ describe('choosing the day', () => {
 
 	it('leaves a paid fixture out unless paid runs are on, and tags the plan and timeout', () => {
 		const off = selectDay(cfg, [], ROWS, heads(cfg.fixtures));
-		expect(off.include.map((e) => e.fixture)).toEqual(['alpha', 'cheap']);
+		expect(picks(off)).toEqual(['alpha', 'cheap']);
 		const on = selectDay(cfg, [], ROWS, heads(cfg.fixtures), true);
 		expect(on.include.find((e) => e.fixture === 'big')).toEqual({
 			fixture: 'big',
+			run: 1,
 			sha: SHA,
 			timeout: 150,
 			plan: 'paid',
@@ -501,14 +511,14 @@ describe('choosing the day', () => {
 			record('2026-12-01', { fixture: 'cheap' })
 		];
 		const day = selectDay({ ...cfg, rowsPerDay: 100_000 }, history, ROWS, heads(cfg.fixtures));
-		expect(day.include.map((e) => e.fixture)).toEqual(['cheap']);
+		expect(picks(day)).toEqual(['cheap']);
 		const modelOnly = selectDay(
 			cfg,
 			[record('2026-12-01', { fixture: 'cheap' })],
 			ROWS,
 			heads(cfg.fixtures)
 		);
-		expect(modelOnly.include.map((e) => e.fixture)).toEqual(['alpha', 'cheap']);
+		expect(picks(modelOnly)).toEqual(['alpha', 'cheap']);
 	});
 
 	it('puts the fixture run least recently first, and a failed one before it', () => {
@@ -548,7 +558,7 @@ describe('a fixture that keeps failing', () => {
 			...once,
 			failing('2026-12-01', 'file rw', { fixture: 'beta', at: '2026-12-01T12:00:00Z' })
 		];
-		expect(selectDay(cfg, twice, ROWS, heads(ids)).include.map((e) => e.fixture)).toEqual([
+		expect(picks(selectDay(cfg, twice, ROWS, heads(ids))).slice(0, 2)).toEqual([
 			'alpha',
 			'beta'
 		]);
@@ -562,7 +572,7 @@ describe('a fixture that keeps failing', () => {
 		];
 		const others = ['beta', 'gamma', 'delta'].map((f) => record('2026-11-20', { fixture: f }));
 		const day = selectDay(cfg, [...history, ...others], ROWS, heads(cfg.fixtures));
-		expect(day.include.map((e) => e.fixture)).not.toContain('alpha');
+		expect(picks(day).at(-1)).toBe('alpha');
 	});
 });
 
@@ -666,9 +676,9 @@ describe('the registered pool', () => {
 		expect(cfg.fixtures).toContain('lagoon_cachebackend');
 	});
 
-	it('runs two a day over a three day rotation at that size', () => {
-		expect(runsPerDay(cfg.fixtures.length)).toBe(2);
-		expect(rotationPeriodDays(cfg.fixtures.length)).toBe(3);
+	it('runs four a day over a day and a half rotation at that size', () => {
+		expect(runsPerDay(cfg.fixtures.length)).toBe(4);
+		expect(rotationPeriodDays(cfg.fixtures.length)).toBe(1.5);
 	});
 
 	it('prices simple_oauth_21 at the 20,420 rows its first free run measured', () => {
@@ -890,17 +900,18 @@ describe('selecting the commit to certify', () => {
 		const day = selectDay(cfg, [], ROWS, heads(cfg.fixtures), false, 7, (f) =>
 			f === 'alpha' ? 'current' : 'new'
 		);
-		expect(day.include.map((e) => e.fixture)).toEqual(['beta']);
+		expect(picks(day)).toEqual(['beta']);
+		expect(day.include.map((e) => e.run)).toEqual([1, 2, 3, 4]);
 	});
 
 	it('runs each fixture at the HEAD it resolved', () => {
 		const day = selectDay(cfg, [], ROWS, heads(cfg.fixtures, NEW));
-		expect(day.include.map((e) => e.sha)).toEqual([NEW, NEW]);
+		expect(day.include.map((e) => e.sha)).toEqual([NEW, NEW, NEW, NEW]);
 	});
 
 	it('leaves out a fixture with no HEAD rather than guess one', () => {
 		const day = selectDay(cfg, [], ROWS, { alpha: { head: NEW } });
-		expect(day.include.map((e) => e.fixture)).toEqual(['alpha']);
+		expect(picks(day)).toEqual(['alpha']);
 	});
 
 	it('takes a fixture back in when its HEAD moves past the commit it was certified at', () => {
@@ -914,15 +925,17 @@ describe('selecting the commit to certify', () => {
 					)
 				: 'new';
 		const picked = (head: string) =>
-			selectDay(
-				cfg,
-				runs,
-				ROWS,
-				{ alpha: { head }, beta: { head: SHA } },
-				false,
-				7,
-				standing
-			).include.map((e) => e.fixture);
+			picks(
+				selectDay(
+					cfg,
+					runs,
+					ROWS,
+					{ alpha: { head }, beta: { head: SHA } },
+					false,
+					7,
+					standing
+				)
+			);
 		expect(picked(SHA)).toEqual(['beta']);
 		expect(picked(NEW).sort()).toEqual(['alpha', 'beta']);
 	});
@@ -1048,9 +1061,7 @@ describe('the selection order', () => {
 		(f: string): Standing =>
 			map[f] ?? 'new';
 	const order = (ids: string[], map: Record<string, Standing>, windowDays = 1) =>
-		selectDay(cfgOf(ids), [], ROWS, pool, false, windowDays, standingOfMap(map)).include.map(
-			(e) => e.fixture
-		);
+		picks(selectDay(cfgOf(ids), [], ROWS, pool, false, windowDays, standingOfMap(map)));
 
 	it('runs demoted fixtures first, then not yet certified ones, then certified ones with a newer commit', () => {
 		expect(
@@ -1065,15 +1076,9 @@ describe('the selection order', () => {
 		]);
 		const undated = { ...pool, moved3: { head: 'p'.repeat(40) } };
 		expect(
-			selectDay(
-				cfgOf(['moved3', 'moved1']),
-				[],
-				ROWS,
-				undated,
-				false,
-				1,
-				() => 'moved'
-			).include.map((e) => e.fixture)
+			picks(
+				selectDay(cfgOf(['moved3', 'moved1']), [], ROWS, undated, false, 1, () => 'moved')
+			)
 		).toEqual(['moved1', 'moved3']);
 	});
 
@@ -1082,7 +1087,8 @@ describe('the selection order', () => {
 	});
 
 	it('still bounds the day by the cap', () => {
-		expect(order(['old', 'fresh', 'moved1', 'moved2'], {}, 7)).toHaveLength(2);
+		const ids = ['old', 'fresh', 'moved1', 'moved2', 'still'];
+		expect(order(ids, {}, 7)).toHaveLength(4);
 	});
 });
 

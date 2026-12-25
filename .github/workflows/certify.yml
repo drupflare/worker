@@ -76,7 +76,7 @@ jobs:
           retention-days: 14
 
   certify:
-    name: Certify ${{ matrix.fixture }} on ${{ matrix.plan }}
+    name: Certify ${{ matrix.fixture }} on ${{ matrix.plan }} run ${{ matrix.run }}
     needs: plan-certify
     if: ${{ needs.plan-certify.outputs.any == 'true' }}
     runs-on: ubuntu-latest
@@ -85,10 +85,10 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 4
       matrix: ${{ fromJSON(needs.plan-certify.outputs.matrix) }}
     concurrency:
-      group: certify-drupflare-account-${{ matrix.fixture }}
+      group: certify-drupflare-account-${{ matrix.fixture }}-${{ matrix.run }}
       cancel-in-progress: false
 
     steps:
@@ -166,7 +166,7 @@ jobs:
           DRANGLER: ${{ github.workspace }}/.siblings/drangler/src/cli.ts
         run: |
           code=0
-          bun scripts/e2e/certify.ts --fixture=${{ matrix.fixture }} --sha=${{ matrix.sha }} --out=certified-records --plan=free ${{ matrix.anachron && '--anachron' || '' }} ${{ matrix.fallback && '--fallback' || '' }} || code=$?
+          bun scripts/e2e/certify.ts --fixture=${{ matrix.fixture }} --sha=${{ matrix.sha }} --out=certified-records --plan=free --run=${{ matrix.run }} ${{ matrix.anachron && '--anachron' || '' }} ${{ matrix.fallback && '--fallback' || '' }} || code=$?
           if [ "$code" = 4 ]; then
             echo "::warning::${{ matrix.fixture }} hit a free plan limit, so it runs again on paid"
             echo "limited=true" >> "$GITHUB_OUTPUT"
@@ -180,7 +180,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.DRUPFLARE_CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.DRUPFLARE_CLOUDFLARE_API_TOKEN }}
-        run: bun scripts/e2e/certify.ts --teardown --fixture=${{ matrix.fixture }}
+        run: bun scripts/e2e/certify.ts --teardown --fixture=${{ matrix.fixture }} --run=${{ matrix.run }}
       - name: Certify the Fixture on Paid
         id: paid
         if: ${{ matrix.plan == 'paid' || steps.free.outputs.limited == 'true' }}
@@ -191,7 +191,7 @@ jobs:
           DRANGLER: ${{ github.workspace }}/.siblings/drangler/src/cli.ts
         run: |
           code=0
-          bun scripts/e2e/certify.ts --fixture=${{ matrix.fixture }} --sha=${{ matrix.sha }} --out=certified-records/paid --plan=paid --cpu-ms=300000 ${{ matrix.anachron && '--anachron' || '' }} || code=$?
+          bun scripts/e2e/certify.ts --fixture=${{ matrix.fixture }} --sha=${{ matrix.sha }} --out=certified-records/paid --plan=paid --cpu-ms=300000 --run=${{ matrix.run }}${{ matrix.anachron && '--anachron' || '' }} || code=$?
           if [ "$code" = 3 ]; then
             echo "::warning::the account had no budget left for ${{ matrix.fixture }}, so no record was written"
           elif [ "$code" != 0 ]; then
@@ -202,12 +202,12 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: bun scripts/e2e/certify.ts --teardown --fixture=${{ matrix.fixture }}
+        run: bun scripts/e2e/certify.ts --teardown --fixture=${{ matrix.fixture }} --run=${{ matrix.run }}
       - name: Upload the Record
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: certify-${{ matrix.fixture }}
+          name: certify-${{ matrix.fixture }}-${{ matrix.run }}
           path: certified-records/
           if-no-files-found: ignore
           retention-days: 14

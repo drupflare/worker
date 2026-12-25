@@ -844,6 +844,15 @@ describe('the certification workflow', () => {
 		expect(certify().concurrency?.['cancel-in-progress']).toBe(false);
 	});
 
+	it('keeps two runs of one fixture apart: group, throwaway name and record artifact', () => {
+		expect(certify().concurrency?.group).toContain('matrix.run');
+		const steps = JSON.stringify(certify().steps);
+		for (const call of steps.match(/certify\.ts (?:--fixture|--teardown)[^"]*/g) ?? [])
+			expect(call).toContain('--run=${{ matrix.run }}');
+		const upload = certify().steps.find((x) => x.name === 'Upload the Record');
+		expect(JSON.stringify(upload)).toContain('matrix.run');
+	});
+
 	it('uses no secret outside the DRUPFLARE and paid account pairs', () => {
 		const text = JSON.stringify(certify());
 		expect(text).toContain('secrets.DRUPFLARE_CLOUDFLARE_ACCOUNT_ID');

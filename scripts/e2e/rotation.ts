@@ -20,9 +20,9 @@ export type Candidate = {
 /** days the whole pool is covered within, unless the workflow input says otherwise */
 export const WINDOW_DAYS = 7;
 
-/** how many fixtures a day certifies for a pool of `n`: at least two, and the window covers the pool */
+/** how many runs a day holds for a pool of `n`: at least four, and the window covers the pool */
 export const runsPerDay = (n: number, windowDays = WINDOW_DAYS): number =>
-	Math.max(2, Math.ceil(n / windowDays));
+	Math.max(4, Math.ceil(n / windowDays));
 
 /** days until every fixture in a pool of `n` has run once, never more than the window */
 export const rotationPeriodDays = (n: number, windowDays = WINDOW_DAYS): number =>
@@ -34,9 +34,10 @@ export type DayPlan = { ids: string[]; cap: number; loweredByBudget: boolean };
 /**
  * The fixtures one day's run certifies, by tier: demoted fixtures, then not-yet-certified ones, then
  * certified ones with a newer upstream commit. Within a tier, one that failed once goes first so it is
- * retried the next day, then one never run, then the least recently run, then the newest push. Up to
- * `runsPerDay` of the pool. A fixture that failed twice in a row is a defect and not a blip, so it goes
- * back to rotating by its last run and cannot hold a slot every day. Ordering by push alone let the
+ * retried the next day, then one never run, then the least recently run, then the newest push. Every
+ * candidate gets one run before any gets a second, and spare slots up to `runsPerDay` go round the
+ * same order again, so an id can appear more than once. A fixture that failed twice in a row is a
+ * defect and not a blip, so it goes back to rotating by its last run. Ordering by push alone let the
  * two most often pushed upstreams take both slots every day and starve the rest. The row budget can
  * lower the count, and the plan then says so; the first pick is always taken so nothing starves.
  */
@@ -45,7 +46,7 @@ export function planDay(
 	budget: number,
 	windowDays = WINDOW_DAYS
 ): DayPlan {
-	const cap = Math.min(runsPerDay(candidates.length, windowDays), candidates.length);
+	const cap = candidates.length === 0 ? 0 : runsPerDay(candidates.length, windowDays);
 	const retry = (c: Candidate) => c.lastPassed === false && (c.failedRuns ?? 1) <= 1;
 	const rank = (c: Candidate) => (c.lastRun === undefined ? 1 : retry(c) ? 0 : 2);
 	const tierOf = (c: Candidate) => c.tier ?? 2;
@@ -65,12 +66,16 @@ export function planDay(
 	);
 	const ids: string[] = [];
 	let spent = 0;
-	for (const c of order) {
-		if (ids.length >= cap) break;
-		const rows = c.paid ? 0 : c.cost;
-		if (ids.length > 0 && spent + rows > budget) continue;
-		ids.push(c.id);
-		spent += rows;
+	for (let added = true; added && ids.length < cap;) {
+		added = false;
+		for (const c of order) {
+			if (ids.length >= cap) break;
+			const rows = c.paid ? 0 : c.cost;
+			if (ids.length > 0 && spent + rows > budget) continue;
+			ids.push(c.id);
+			spent += rows;
+			added = true;
+		}
 	}
 	return { ids, cap, loweredByBudget: ids.length < cap };
 }

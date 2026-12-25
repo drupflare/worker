@@ -93,13 +93,13 @@ describe('the anachron bundle', () => {
 		).not.toContain('anachron_hook_profile');
 	});
 
-	it('carries the rig settings file with exactly the one flag', () => {
+	it('carries the rig settings file with exactly the rig switches', () => {
 		const rig = buildBundle(checkout(FULL)).files.find((f) =>
 			f.path.endsWith('rig-settings.php')
 		);
 		expect(rig?.source).toBe(RIG_SETTINGS_SOURCE);
 		expect(rig?.source).toBe(
-			"<?php\n$GLOBALS['conf']['anachron_ignore_core_requirement'] = true;\n$GLOBALS['conf']['anachron_legacy_field_access'] = true;\n"
+			"<?php\n$GLOBALS['conf']['anachron_ignore_core_requirement'] = true;\n$GLOBALS['conf']['anachron_legacy_field_access'] = true;\n$GLOBALS['conf']['anachron_ignore_newer_equivalent_updates'] = true;\n"
 		);
 		expect(rig?.bytes).toBe(Buffer.byteLength(RIG_SETTINGS_SOURCE));
 	});

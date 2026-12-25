@@ -22,4 +22,5 @@ profileFixtures:
 paidFixtures:
   - farmos
 anachronFixtures:
+  - farmos
   - localgov_microsites

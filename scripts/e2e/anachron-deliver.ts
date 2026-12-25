@@ -13,7 +13,7 @@ export const ANACHRON_PACKAGE = 'anachron';
 /** the opt-in switches the rig turns on before anything else loads */
 export const RIG_SETTINGS_PATH = `${ANACHRON_MOUNT}/rig-settings.php`;
 export const RIG_SETTINGS_SOURCE =
-	"<?php\n$GLOBALS['conf']['anachron_ignore_core_requirement'] = true;\n$GLOBALS['conf']['anachron_legacy_field_access'] = true;\n";
+	"<?php\n$GLOBALS['conf']['anachron_ignore_core_requirement'] = true;\n$GLOBALS['conf']['anachron_legacy_field_access'] = true;\n$GLOBALS['conf']['anachron_ignore_newer_equivalent_updates'] = true;\n";
 
 /** the switch that makes a renamed core-collision module answer to its old name; `Switches::RENAME_CORE_COLLISIONS` */
 export const RIG_RENAME_SETTINGS = "$GLOBALS['conf']['anachron_rename_core_collisions'] = true;\n";

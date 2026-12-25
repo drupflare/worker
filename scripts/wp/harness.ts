@@ -200,6 +200,9 @@ const iniFlags = (site: Site | undefined): string[] => [
 	'sendmail_path=/usr/bin/true',
 	'-d',
 	'max_execution_time=0',
+	// a runner extension that hooks execution makes jit warn into the site's error log
+	'-d',
+	'opcache.jit=disable',
 	...(site === undefined
 		? []
 		: ['-d', `auto_prepend_file=${join(HERE, 'stub.php')}`, '-d', `error_log=${site.log}`])

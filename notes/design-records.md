@@ -899,7 +899,7 @@ reads one row, and 200 rows of 12 KB html cost +0.32% on disk. On a `warmReassem
 
 ```
 // The digest the packed container was BAKED with, not the one that ships. They agree
-// only when `bun run assets:container` ran after the last `assets:driver`; stamping
+// only when `bun run assets:drupal:container` ran after the last `assets:drupal:driver`; stamping
 // the shipping one claimed a container current that could predate a hook, so the hook
 // stayed invisible on every fresh site. Without any stamp the reconcile step reads
 // `owed` on every fresh site and the first boot rebuilds at 1,024 ms against 86

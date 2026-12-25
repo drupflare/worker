@@ -74,7 +74,7 @@ describe.skipIf(skipPack)('the packed driver asset is current', () => {
 		const actual = await readFile(DRIVER_ASSET_PATH, 'utf8');
 		expect(
 			actual === expected,
-			'assets/driver.json is stale against the sibling checkouts. Run: bun run assets:driver'
+			'assets/driver.json is stale against the sibling checkouts. Run: bun run assets:drupal:driver'
 		).toBe(true);
 	});
 
@@ -108,7 +108,7 @@ describe.skipIf(skipPack)('the packed driver asset is current', () => {
 		const body = await readFile(DRIVER_ASSET_PATH, 'utf8');
 		expect(
 			DRIVER_DIGEST,
-			'src/ops/driver-digest.ts is stale against assets/driver.json. Run: bun run assets:driver'
+			'src/ops/driver-digest.ts is stale against assets/driver.json. Run: bun run assets:drupal:driver'
 		).toBe(driverDigest(body));
 	});
 
@@ -504,7 +504,7 @@ describe('the build packs the CMS the shipping config selects', () => {
  * permission, and a fresh site is provisioned from this database. So a router that lags the driver
  * made EVERY new site run a PHP router rebuild on its first cold alarm, and on deployed throwaways
  * that invocation was reset for the isolate's memory with the first visitor waiting, 8 of 8 times.
- * `bun run build:site-db` after `assets:driver -- --to=drupal-src` is the repair.
+ * `bun run build:site-db:drupal` after `assets:drupal:driver -- --to=drupal-src` is the repair.
  */
 describe('the packed router', () => {
 	it('carries every driver route with the permission the driver declares', () => {

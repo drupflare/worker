@@ -130,7 +130,7 @@ describe('the metrics lane', () => {
 
 	it('does not reach for a release payload unless one was named', () => {
 		// the unconditional `bun run hydrate` fell through to a full source build and died in
-		// assets:sql, then continue-on-error hid it and 8 of 17 checks reported skipped
+		// assets:drupal:sql, then continue-on-error hid it and 8 of 17 checks reported skipped
 		const steps = doc().jobs.collect?.steps ?? [];
 		const hydrate = steps.filter((s) => (s.run ?? '').includes('run hydrate'));
 		expect(hydrate.length).toBeGreaterThan(0);
@@ -849,6 +849,8 @@ describe('the certification workflow', () => {
 		const steps = JSON.stringify(certify().steps);
 		for (const call of steps.match(/certify\.ts (?:--fixture|--teardown)[^"]*/g) ?? [])
 			expect(call).toContain('--run=${{ matrix.run }}');
+		// two expressions or a flag written back to back reach the script as one argument
+		expect(steps).not.toMatch(/\}\}(\$\{\{|--)/);
 		const upload = certify().steps.find((x) => x.name === 'Upload the Record');
 		expect(JSON.stringify(upload)).toContain('matrix.run');
 	});

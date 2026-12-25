@@ -25,7 +25,7 @@ import {
 /**
  * ```sh
  * bun run vps:up                                        # nginx + php-fpm 8.5 on the same tree
- * bun run dev                                           # the drupflare arm
+ * bun run dev:drupal                                        # the drupflare arm
  * bun run measure:bench-site -- --pass=<pw>             # provision the site the edge arm serves
  * bun run measure:host -- --pass=<pw>
  * ```

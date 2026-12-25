@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
  *
  *   node scripts/lift/container.ts [--keep-unreadable]
  *
- * Run under NODE, not bun: it needs `node:sqlite`, which bun does not ship. `assets:sql` is run the
+ * Run under NODE, not bun: it needs `node:sqlite`, which bun does not ship. `assets:drupal:sql` is run the
  * same way for the same reason.
  *
  * WHY A LIFT AND NOT A BUILD. `DrupalKernel::getContainerCacheKey()` folds in `PHP_OS`, the absolute
@@ -122,7 +122,7 @@ console.log(
 			readbackMatches: readback.n === bytes.length,
 			rows: { before: before.n, after: after.n },
 			packBytes: { before: before.b, after: after.b, saved: before.b - after.b },
-			next: 'bun run assets:sql, then verify with a FRESH boot: cache_container must be 1 row and the twig row count must not increase'
+			next: 'bun run assets:drupal:sql, then verify with a FRESH boot: cache_container must be 1 row and the twig row count must not increase'
 		},
 		null,
 		2

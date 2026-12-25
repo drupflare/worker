@@ -14,7 +14,7 @@ The variables that turn on the diagnostic surfaces and control how much PHP logs
 
 **One boolean that exposes arbitrary SQL against the site database (`/sql`), a whole-database
 overwrite (`/restore`) and arbitrary PHP (`/php`).** Diagnostic routes fail closed without it.
-`bun run dev` sets it; a deployed configuration must not. It is not KV-overridable: a KV write that set
+`bun run dev:drupal` sets it; a deployed configuration must not. It is not KV-overridable: a KV write that set
 it would open `/sql` and `/restore` on a live site.
 
 ## `PHP_LOG_LEVEL`

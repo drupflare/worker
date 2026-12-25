@@ -5,14 +5,14 @@ The test lanes, what each one can and cannot see, and how to add a test.
 Three vitest projects, plus PHP suites in the sibling repositories and an end-to-end lane that needs
 a running server.
 
-| lane                  | command                | runs in                                        |
-| --------------------- | ---------------------- | ---------------------------------------------- |
-| vitest `workers`      | `bun run test:workers` | workerd, via `@cloudflare/vitest-pool-workers` |
-| vitest `node`         | `bun run test:node`    | Node, for oracles workerd cannot host          |
-| both, merged coverage | `bun run test`         | one invocation; this is the commit gate        |
-| PHP suites            | see below              | real PHP, in the sibling repos                 |
-| e2e                   | `bun run test:e2e`     | needs a running server                         |
-| browser               | `bun run test:browser` | Playwright, against a `wrangler dev` it starts |
+| lane                  | command                       | runs in                                        |
+| --------------------- | ----------------------------- | ---------------------------------------------- |
+| vitest `workers`      | `bun run test:workers`        | workerd, via `@cloudflare/vitest-pool-workers` |
+| vitest `node`         | `bun run test:node`           | Node, for oracles workerd cannot host          |
+| both, merged coverage | `bun run test`                | one invocation; this is the commit gate        |
+| PHP suites            | see below                     | real PHP, in the sibling repos                 |
+| e2e                   | `bun run test:e2e`            | needs a running server                         |
+| browser               | `bun run test:browser:drupal` | Playwright, against a `wrangler dev` it starts |
 
 The e2e lane talks to real servers, not mocks: Keycloak for single sign-on, Gitea, Forgejo and
 GitLab for git, GreenMail for SMTP, Redis and a syslog collector for the TCP tier, and Postgres and
@@ -29,7 +29,7 @@ flowchart TD
     B --> D["merged lcov, bun run test:coverage"]
     C --> D
     E["bun run test:e2e"] --> F["servers from docker/compose.yml"]
-    G["bun run test:browser"] --> H["Playwright specs in tests/e2e/browser"]
+    G["bun run test:browser:drupal"] --> H["Playwright specs in tests/e2e/browser"]
     I["PHP suites in sibling repos"] --> J["bun run test:health, test:php, test:solarium"]
 ```
 

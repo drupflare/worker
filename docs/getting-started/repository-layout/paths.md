@@ -22,7 +22,7 @@ instruments. The shape of the table is what is meant to last; the numbers in it 
 | `vendor/`           | 198M | no      | not reproducible; restored from `drupflare-cdn/vendor/`. Not a deploy input  | never            |
 | `drupal-src/`       | 173M | no      | `bun run fetch:drupal`, which `build.yml` also calls                         | yes, regenerable |
 | `experiments/`      | 340K | yes     | committed                                                                    | no               |
-| `.pack-backup/`     | 7.2M | no      | `bun run bake:pack`                                                          | no               |
+| `.pack-backup/`     | 7.2M | no      | `bun run bake:drupal:pack`                                                   | no               |
 | `.contrib-fixture/` | 38M  | no      | `bun run test:contrib`, and only while it is running                         | no               |
 | `.trim-assets/`     | 37M  | no      | `bash scripts/stage-edge-assets.sh`                                          | yes, regenerable |
 | `typedoc/`          | 37M  | no      | `bun run docs:build`                                                         | yes, regenerable |
@@ -77,7 +77,7 @@ the directory from formatting.
 
 ## `assets/core/`
 
-24 MB, 4,028 files, produced by `bun run assets:static` from step 13 of the source build. It is the
+24 MB, 4,028 files, produced by `bun run assets:drupal:static` from step 13 of the source build. It is the
 browser-fetchable half of the Drupal tree (`css`, `js`, fonts and images under `core/`) copied to
 where Workers Assets serves it at the `/core/**` URLs Drupal already emits.
 
@@ -122,7 +122,7 @@ The tarball is core only. `SHIPPED_LOCK_VERSIONS` names `admin_toolbar`, `ctools
 `token` beyond it, so the script installs those four at their pinned versions with composer;
 `tests/node/pack/shipped-lock.spec.ts` compares the resulting `composer.lock` against the baked map.
 
-Four things need it. `assets:twig`, `assets:core`, `assets:pack` and `assets:static` read it as their
+Four things need it. `assets:drupal:twig`, `assets:drupal:core`, `assets:drupal:pack` and `assets:drupal:static` read it as their
 build input. `bun run test:php` and the sibling PHP suites in `../drupflare` and `../rom` take it as
 `DRUPAL_ROOT`.
 `composer analyze` resolves `\Drupal\Core\...` against it through `phpstan.neon`. An IDE indexes it for
@@ -131,7 +131,7 @@ of them fails loudly, so the tree being absent is quiet.
 
 ## `.siblings/`
 
-`bun run assets:driver` reads the sibling checkouts of `drupflare/drupflare`, `drupflare/rom` and
+`bun run assets:drupal:driver` reads the sibling checkouts of `drupflare/drupflare`, `drupflare/rom` and
 `drupflare/stream-http` directly and packs them into `assets/driver.json`. **The repository keeps no
 copy of the modules.**
 

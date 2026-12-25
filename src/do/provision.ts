@@ -346,7 +346,7 @@ export async function migrateStepIfPending(
 		if (out.done && owed) return { migrate: out };
 		if (out.done) {
 			// stamp the digest the container was baked with, not the shipping one (they differ till
-			// `assets:container` reruns); no stamp reads owed and the first boot rebuilds
+			// `assets:drupal:container` reruns); no stamp reads owed and the first boot rebuilds
 			site.metaSet(DRIVER_DIGEST_KEY, PACKED_CONTAINER_DIGEST);
 			const prefill = await site.gate.run(() => site.prefillServingTable(), 'alarm-prefill');
 			return { migrate: out, ...prefill };

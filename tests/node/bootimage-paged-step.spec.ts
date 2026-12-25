@@ -14,7 +14,7 @@ const refused = async () => {
 	throw new Error('paged capture answered 503: The site restarted while answering this request.');
 };
 
-describe('the paged step of assets:bootimage', () => {
+describe('the paged step of assets:drupal:bootimage', () => {
 	it('records not baked and resolves when the capture fails on the default run', async () => {
 		const lines: string[] = [];
 		const published: unknown[] = [];

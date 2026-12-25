@@ -132,7 +132,7 @@ describe('Drupal mail reaches a real SMTP server', () => {
 				`no SMTP rig at ${MAIL_API}. Start it with: docker compose -f docker/compose.yml up -d`
 			);
 		}
-		// the rig being up says nothing about the worker being pointed at it, and `bun run dev`
+		// the rig being up says nothing about the worker being pointed at it, and `bun run dev:drupal`
 		// sets no SMTP vars -- so the lane failed against a rig that was working perfectly
 		const transport = rig ? await mailTransport() : null;
 		if (rig && transport === null && process.env.CI) {

@@ -23,7 +23,7 @@ import { artifactGate } from '../helpers/artifact-gate';
  * turned the check off. The drift then shipped and three heap specs caught it instead, by magnitude,
  * naming nothing.
  *
- * Pack against database is always meaningful and never needs skipping. `bun run assets:container`
+ * Pack against database is always meaningful and never needs skipping. `bun run assets:drupal:container`
  * is the repair.
  */
 

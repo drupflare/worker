@@ -14,8 +14,8 @@ import { composerAutoloadFiles, scannedDirectoryFiles, sdcSiblings } from './com
  * `core.bin.gz` comes out of `gzipSync(blob, { level: 9 })`, and the two runtimes do
  * not emit the same deflate stream for the same input: measured on one 263,004-byte
  * input, node wrote 99,727 bytes and bun wrote 101,240, different sha256. Running this
- * under bun would silently move a shipped asset, so `assets:core` says `node` for the
- * same class of reason `assets:sql` does.
+ * under bun would silently move a shipped asset, so `assets:drupal:core` says `node` for the
+ * same class of reason `assets:drupal:sql` does.
  *
  * `out-dir` is a name under assets/ or an absolute path, and it defaults to
  * assets/drupal. It used to `rm -rf` that directory first, which put the one

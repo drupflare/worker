@@ -205,7 +205,7 @@ export interface SiteEnv extends BaseSiteEnv {
 	FILE_EVICT_AFTER_MS?: string;
 	/**
 	 * Replaces a stored page's asset tags with the build's aggregates; off unless `1`.
-	 * Needs `bun run assets:agg` (writes `assets/agg/`, 6.57 MB for 808 libraries).
+	 * Needs `bun run assets:drupal:agg` (writes `assets/agg/`, 6.57 MB for 808 libraries).
 	 */
 	ASSET_AGGREGATES?: string;
 	/**

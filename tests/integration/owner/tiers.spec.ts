@@ -59,7 +59,7 @@ describe('the owner role a claim creates', () => {
 			const seen = await ownerRoleAfterClaim('restored');
 			expect(
 				seen.used,
-				'the claim has to run on a restored image; rerun `bun run assets:bootimage`'
+				'the claim has to run on a restored image; rerun `bun run assets:drupal:bootimage`'
 			).toBe(true);
 			expect(seen.role['perms']).toContain(OWNER);
 			expect(seen.role['carrying']).toContain('drupflare_owner');

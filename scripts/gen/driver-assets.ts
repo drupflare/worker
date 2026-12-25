@@ -391,7 +391,7 @@ export function serialiseDriverDigest(
 	permissions: Record<string, string> = {}
 ): string {
 	return `/**
- * The packed driver's identity. GENERATED -- run \`bun run assets:driver\` after any change in a
+ * The packed driver's identity. GENERATED -- run \`bun run assets:drupal:driver\` after any change in a
  * sibling; \`tests/node/pack/driver-pack.spec.ts\` fails on drift.
  */
 export const DRIVER_DIGEST = '${digest}';
@@ -422,8 +422,8 @@ ${Object.entries(permissions)
 /** the exact bytes that belong in a non-Drupal CMS's digest module, which carries no routes */
 export function serialiseDigestOnly(digest: string): string {
 	return `/**
- * The packed driver's identity. GENERATED -- run \`CMS=<cms> bun run assets:driver\` after any
- * change in a sibling.
+ * The packed driver's identity. GENERATED -- run \`bun run assets:<cms>\` after any change in a
+ * sibling.
  */
 export const DRIVER_DIGEST = '${digest}';
 `;

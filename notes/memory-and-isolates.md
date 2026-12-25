@@ -613,7 +613,7 @@ deployed 2026-10-23 on a claimed site: a cold round cost 2,527 ms of object `cpu
 every published context moved and every site would have booted plain with nothing reporting it.
 `tests/integration/boot-image.spec.ts` ("the boot images this tree publishes") now plans a freshly
 migrated and a freshly claimed site against the published indexes and fails with "rerun
-`bun run assets:bootimage`"; `build:local` reruns the bake when an index names another interpreter.
+`bun run assets:drupal:bootimage`"; `build:local` reruns the bake when an index names another interpreter.
 
 **A cold request's CPU lands on the ALARM event it queued behind**, and the same-timestamp fetch
 event reads small (580 against 1,765 ms plain, 17 against 1,082 from the image). Read the fetch
@@ -635,7 +635,7 @@ removed: the per-request resetter and the collector reset already did their work
 
 **An image is keyed on the PHP fragments it was built under** (`fragmentsDigest()`), because a
 fragment's `function_exists` guard keeps the function the heap already holds. Any edit under
-`src/site/php/` sends every site to the plain boot until `bun run assets:bootimage` runs again;
+`src/site/php/` sends every site to the plain boot until `bun run assets:drupal:bootimage` runs again;
 the interpreter is the one input no context names, so `tests/node/pack/boot-image-agrees.spec.ts`
 compares the index to the wasm on disk. The image is NOT in `build/local.ts` yet, which is the
 `ASSET_AGGREGATES` shape (a lever with no producer in the build); it degrades to a plain boot, and

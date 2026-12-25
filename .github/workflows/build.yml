@@ -68,9 +68,9 @@ jobs:
       - name: Fetch Drupal Tree
         run: bun run fetch:drupal
       - name: Pack the Drupal Modules
-        run: bun run assets:driver
+        run: bun run assets:drupal:driver
       - name: Mount the Driver Modules
-        run: bun run assets:driver -- --to=drupal-src
+        run: bun run assets:drupal:driver -- --to=drupal-src
       - name: Cache Composer Dependencies
         uses: actions/cache@v6
         with:
@@ -201,10 +201,10 @@ jobs:
           key: contrib-composer-${{ hashFiles('composer.lock', 'config/modules.yml') }}
       - name: Build the Packs
         if: ${{ steps.marker.outputs.cache-hit != 'true' }}
-        run: bun run build:local
+        run: bun run build:local -- --cms=drupal
       - name: Pack the Drupal Modules
         if: ${{ steps.marker.outputs.cache-hit != 'true' }}
-        run: bun run assets:driver
+        run: bun run assets:drupal:driver
       - name: Install the Census
         if: ${{ steps.marker.outputs.cache-hit != 'true' }}
         run: |

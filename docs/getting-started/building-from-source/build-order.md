@@ -15,7 +15,7 @@ These orderings fail silently when reversed, which is why
   files at paths the runtime never asks for.
 - **`bootstrap` before `twig`.** The bake derives its list from an existing `core.json`, and exits
   naming the file it could not find when there is none.
-- **`twig` before `core`.** `assets:twig` writes `core.list.json` and `PACK_INDEX=1 assets:core`
+- **`twig` before `core`.** `assets:drupal:twig` writes `core.list.json` and `PACK_INDEX=1 assets:drupal:core`
   takes it verbatim, so on a tree with no list there is no file set at all.
 - **`core` before `pack`.** `pack/perfile.ts` reuses `core.json` and never re-globs, which keeps a
   repack a change of format and leaves the set of shipped files alone.
@@ -39,11 +39,11 @@ built against, so it has to come from a boot where the root is `/drupal`. The st
 `RENDER_PATHS` until the row appears, and reads back the row that boot rebuilt.
 
 `tests/node/pack/container-cid.spec.ts` compares the pack against the database and fails when they
-disagree. Run the step on its own with `bun run assets:container`, which re-chunks afterwards.
+disagree. Run the step on its own with `bun run assets:drupal:container`, which re-chunks afterwards.
 
 ### 17, The Boot Images
 
-`bootimage` runs `bun run assets:bootimage`, which boots `wrangler dev` locally, migrates a throwaway
+`bootimage` runs `bun run assets:drupal:bootimage`, which boots `wrangler dev` locally, migrates a throwaway
 site, renders `/` and `/user/login`, and publishes the heap as `assets/bootimage/pack/` and, after a
 first-run claim, `assets/bootimage/claimed/`. `BOOT_IMAGE` is on by default, and a cold object restores
 the image when its context equals the bake's: the same pack, driver, interpreter, module set, settings

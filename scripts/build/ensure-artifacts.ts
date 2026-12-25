@@ -50,7 +50,7 @@ export type Artifact = {
  * Every artifact a lane measures, and the cheapest thing that produces it.
  *
  * `drupal-pf` is the only one with no producer here, and that is a lane boundary rather than an
- * omission: `assets:pack` reads a baked `drupal-src`, which needs native PHP and a Twig bake, and
+ * omission: `assets:drupal:pack` reads a baked `drupal-src`, which needs native PHP and a Twig bake, and
  * the pack it produces is derived from `assets/drupal/site.sqlite` by a trim nothing reproduces.
  */
 export const ARTIFACTS: readonly Artifact[] = [
@@ -70,7 +70,7 @@ export const ARTIFACTS: readonly Artifact[] = [
 		path: 'assets/driver.json',
 		neededBy: 'driverPack.files, driverPack.bytes',
 		producer: {
-			script: 'assets:driver',
+			script: 'assets:drupal:driver',
 			needs: [],
 			without: ''
 		},
@@ -81,7 +81,7 @@ export const ARTIFACTS: readonly Artifact[] = [
 		path: 'assets/drupal-sql/manifest.json',
 		neededBy: 'indexAudit.*, packShape.*',
 		producer: {
-			script: 'assets:sql',
+			script: 'assets:drupal:sql',
 			needs: ['assets/drupal/site.sqlite'],
 			without: 'assets/drupal/site.sqlite is absent, and nothing in this repository writes it'
 		},

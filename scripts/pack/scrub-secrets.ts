@@ -215,7 +215,7 @@ if (import.meta.main) {
 		'assets/drupal-pf';
 	const check = process.argv.includes('--check');
 	if (!existsSync(join(dir, 'core.pf.json'))) {
-		console.error(`no per-file pack at ${dir}; run bun run assets:pack first`);
+		console.error(`no per-file pack at ${dir}; run bun run assets:drupal:pack first`);
 		process.exit(2);
 	}
 	const results = scrubPack(dir, check);
@@ -230,7 +230,7 @@ if (import.meta.main) {
 		console.log(`${r.path}  ${r.found.join(', ')}  ${how}`);
 	}
 	if (check && bad) {
-		console.error('\nthe pack still ships a secret; run bun run assets:scrub');
+		console.error('\nthe pack still ships a secret; run bun run assets:drupal:scrub');
 		process.exit(1);
 	}
 }

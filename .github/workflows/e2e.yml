@@ -51,6 +51,7 @@ jobs:
         with:
           php-version: '8.5'
           extensions: pdo_sqlite, sqlite3, mbstring, iconv
+          coverage: none
       - name: Cache the Restored Interpreter
         uses: actions/cache@v6
         with:
@@ -83,10 +84,17 @@ jobs:
             assets/prefill.json
           key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
 
+      - name: Cache the WordPress and Joomla Trees
+        uses: actions/cache@v6
+        with:
+          path: |
+            wordpress-src
+            joomla-src
+          key: cms-trees-${{ hashFiles('config/wordpress.lock.json', 'config/joomla.lock.json') }}
       - name: Build the Pack From Source
         run: bun run build:local
       - name: Pack the Drupal Modules
-        run: bun run assets:driver
+        run: bun run assets:drupal:driver
 
       - name: Start the Rig
         run: |
@@ -105,18 +113,6 @@ jobs:
             fi
             sleep 3
           done
-
-      - name: Cache the WordPress and Joomla Trees
-        uses: actions/cache@v6
-        with:
-          path: |
-            wordpress-src
-            joomla-src
-          key: cms-trees-${{ hashFiles('config/wordpress.lock.json', 'config/joomla.lock.json') }}
-      - name: Build the WordPress Assets
-        run: bun run fetch:wordpress && bun run assets:wordpress
-      - name: Build the Joomla Assets
-        run: bun run fetch:joomla && bun run assets:joomla
 
       - name: Run the Gate Shard With the Pack Asserted
         env:
@@ -165,6 +161,7 @@ jobs:
         with:
           php-version: '8.5'
           extensions: pdo_sqlite, sqlite3, mbstring, iconv
+          coverage: none
       - name: Cache the Restored Interpreter
         uses: actions/cache@v6
         with:
@@ -198,9 +195,9 @@ jobs:
           key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
 
       - name: Build the Pack From Source
-        run: bun run build:local
+        run: bun run build:local -- --cms=drupal
       - name: Pack the Drupal Modules
-        run: bun run assets:driver
+        run: bun run assets:drupal:driver
 
       - name: Start the Rig
         run: |
@@ -257,13 +254,17 @@ jobs:
           PACK_FROM_SOURCE: '1'
         run: bun run test:e2e
 
+      - name: Show the Worker Log on Failure
+        if: ${{ failure() }}
+        run: tail -n 400 /tmp/dev.log
+
       - name: Upload the Worker Log on Failure
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7
         with:
           name: e2e-worker-log
           path: /tmp/dev.log
-          retention-days: 3
+          retention-days: 14
 
       - name: Stop the Rig
         if: ${{ always() }}
@@ -293,6 +294,7 @@ jobs:
         with:
           php-version: '8.5'
           extensions: pdo_sqlite, sqlite3, mbstring, iconv
+          coverage: none
       - name: Cache the Restored Interpreter
         uses: actions/cache@v6
         with:
@@ -326,9 +328,9 @@ jobs:
           key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
 
       - name: Build the Pack From Source
-        run: bun run build:local
+        run: bun run build:local -- --cms=drupal
       - name: Pack the Drupal Modules
-        run: bun run assets:driver
+        run: bun run assets:drupal:driver
 
       - name: Download the Shard Reports
         uses: actions/download-artifact@v8
@@ -398,6 +400,7 @@ jobs:
         with:
           php-version: '8.5'
           extensions: pdo_sqlite, sqlite3, mbstring, iconv
+          coverage: none
       - name: Cache the Restored Interpreter
         uses: actions/cache@v6
         with:
@@ -429,9 +432,9 @@ jobs:
             assets/prefill.json
           key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
       - name: Build the Pack From Source
-        run: bun run build:local
+        run: bun run build:local -- --cms=drupal
       - name: Pack the Drupal Modules
-        run: bun run assets:driver
+        run: bun run assets:drupal:driver
       - name: Deploy, Drive and Tear Down
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.FREE_CLOUDFLARE_ACCOUNT_ID }}

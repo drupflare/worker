@@ -6,7 +6,7 @@
  * is indistinguishable from one that passed, and that is how a lane stops running for months
  * without anyone noticing.
  *
- * Where the worker under test is; `bun run dev` serves here by default.
+ * Where the worker under test is; `bun run dev:drupal` serves here by default.
  */
 export const ENDPOINT = (process.env.CFW_E2E_ENDPOINT ?? 'http://127.0.0.1:8787').replace(
 	/\/+$/,
@@ -65,7 +65,7 @@ export async function e2eGate(): Promise<boolean> {
 	if (process.env.CI) {
 		throw new Error(
 			`e2e: no worker reachable at ${ENDPOINT} after ${GATE_WAIT_MS} ms (required in CI). ` +
-				`Start one with \`bun run dev\`, or point CFW_E2E_ENDPOINT at a deployed worker.`
+				`Start one with \`bun run dev:drupal\`, or point CFW_E2E_ENDPOINT at a deployed worker.`
 		);
 	}
 	return true;

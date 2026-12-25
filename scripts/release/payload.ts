@@ -78,7 +78,7 @@ export const PAYLOAD_ASSETS: readonly PlanEntry[] = [
 	{ path: 'assets/core', dir: true },
 	{ path: 'assets/modules', dir: true },
 	{ path: 'assets/themes', dir: true, optional: true },
-	// the build's CSS and JS aggregates. Optional for the same reason `themes` is: `assets:agg` is
+	// the build's CSS and JS aggregates. Optional for the same reason `themes` is: `assets:drupal:agg` is
 	// not in the numbered build sequence, so a payload built without it carries no `agg/` at all and
 	// `ASSET_AGGREGATES` then matches no library rather than breaking a page
 	{ path: 'assets/agg', dir: true, optional: true },
@@ -338,14 +338,15 @@ export function expandPlan(root: string, plan: ReturnType<typeof payloadPlan>): 
 
 /** which command produces each payload path, keyed by the directory that identifies it */
 const PRODUCED_BY: Record<string, string> = {
-	'assets/driver.json': 'bun run assets:driver',
+	'assets/driver.json': 'bun run assets:drupal:driver',
 	'assets/prefill.json': 'bun scripts/lift/prefill.ts (needs a running worker)',
-	'assets/core': 'bun run assets:static (needs drupal-src)',
-	'assets/modules': 'bun run assets:static (needs drupal-src)',
-	'assets/themes': 'bun run assets:static (needs drupal-src)',
-	'assets/drupal/twig-bake.json': 'bun run assets:twig',
-	'assets/drupal-pf': 'bun run assets:twig && bun run assets:core && bun run assets:pack',
-	'assets/drupal-sql': 'bun run assets:sql (needs assets/drupal/site.sqlite)',
+	'assets/core': 'bun run assets:drupal:static (needs drupal-src)',
+	'assets/modules': 'bun run assets:drupal:static (needs drupal-src)',
+	'assets/themes': 'bun run assets:drupal:static (needs drupal-src)',
+	'assets/drupal/twig-bake.json': 'bun run assets:drupal:twig',
+	'assets/drupal-pf':
+		'bun run assets:drupal:twig && bun run assets:drupal:core && bun run assets:drupal:pack',
+	'assets/drupal-sql': 'bun run assets:drupal:sql (needs assets/drupal/site.sqlite)',
 	'assets/wordpress-site': 'bun scripts/pack/wordpress.ts --site (needs wordpress-src)',
 	'.interp/php8.5.unified.wasm':
 		'bun run restore:artifacts (translates .interp/php8.5.tuned.wasm)',

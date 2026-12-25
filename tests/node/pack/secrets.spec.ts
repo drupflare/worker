@@ -37,7 +37,7 @@ describe.skipIf(artifactGate(ARTIFACTS))('the shipped assets', () => {
 	});
 
 	it('leave the scrub with nothing to do, and it stays that way when run again', () => {
-		// idempotence is the property that lets `bun run assets` end with a scrub: a repack
+		// idempotence is the property that lets `bun run assets:drupal` end with a scrub: a repack
 		// reintroduces the salt, and a second scrub of an already-clean pack must not rewrite it.
 		//
 		// THE PROPERTY, NOT THE ENUMERATION. This pinned a one-element list, so it failed on a

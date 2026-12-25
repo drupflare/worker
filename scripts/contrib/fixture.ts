@@ -236,7 +236,7 @@ if (!present(PACK)) {
 	console.error(
 		`no shipping pack at ${PACK}. This lane swaps one out and back; it will not build one.\n` +
 			'  bun run hydrate            (from a release payload)\n' +
-			'  bun run assets:core && bun run assets:pack   (from drupal-src)'
+			'  bun run assets:drupal:core && bun run assets:drupal:pack   (from drupal-src)'
 	);
 	process.exit(1);
 }

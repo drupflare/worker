@@ -9,7 +9,7 @@ import wranglerSource from '../../../wrangler.jsonc?raw';
 /**
  * The canonical config's asset set, pinned against the canonical vars.
  *
- * The defect this exists for: `wrangler.jsonc` is the config `bun run deploy`, `bun run dev`,
+ * The defect this exists for: `wrangler.jsonc` is the config `bun run deploy`, `bun run dev:drupal`,
  * the vitest pool and the Deploy to Cloudflare button all use, and its `assets.directory` was
  * the whole 97 MB / 317 file `assets/` tree. A 48 MB attempt failed with a connectivity error
  * after ~49 s, so the canonical config could not deploy at all -- and separately, Workers
@@ -109,7 +109,7 @@ describe('the canonical config serves the static tree the browser reads', () => 
 	/**
 	 * The themes subtree, asserted on the RULE rather than on a fixture.
 	 *
-	 * `assets:static` writes `assets/themes` and neither `.assetsignore` nor `PAYLOAD_ASSETS` carried
+	 * `assets:drupal:static` writes `assets/themes` and neither `.assetsignore` nor `PAYLOAD_ASSETS` carried
 	 * it for the whole life of the project -- a guard between two lists cannot see what the packer
 	 * writes to a third place. The fixture that caught it was `uswds_base`, which arrives with the
 	 * contrib census, so a `--no-dev` tree has an empty directory and the live fetch 404s honestly.

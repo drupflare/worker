@@ -181,7 +181,7 @@ and failed while a `wrangler dev` boot shared the machine; and a `wrangler dev` 
    executes on the edge**
 
 Composer never runs on the edge, so the packed copy is what ships, and it has gone silently stale
-twice. Run `bun run assets:driver` after ANY change in a sibling.
+twice. Run `bun run assets:drupal:driver` after ANY change in a sibling.
 
 **`drupal/` IS GONE, and it was a third copy that drifted.** It held module-shaped copies of both
 siblings, was untracked, and was what the packer read -- so the shipping bytes came from a directory
@@ -351,18 +351,18 @@ failures rather than as one clobber.
 - every workers spec aborting with `ASM_CONSTS[code] is not a function`, which is a glue/wasm
   mismatch and reads exactly like a broken interpreter.
 
-**All three were recovered with no download**, which is the useful half: `bun run assets:pack`
+**All three were recovered with no download**, which is the useful half: `bun run assets:drupal:pack`
 rebuilds the pack from `drupal-src`, whose `vendor/drupal/DrupalInstalled.php` carries the right
-`VERSIONS_HASH`; `bun run assets:sql` rebuilds the chunks from the TRACKED `site.sqlite`; and
+`VERSIONS_HASH`; `bun run assets:drupal:sql` rebuilds the chunks from the TRACKED `site.sqlite`; and
 `emitTunedGlue()` in `scripts/measure/growth/glue.ts` re-derives the tuned glue from the pristine
 `php8.5-worker.mjs`, which still matched `interp.lock.json`.
 
-**AND `assets:pack` ALONE IS NOT THE RECOVERY, which this project has now got wrong twice.** It
-needs `assets:twig` BEFORE it -- the pack has to carry the baked templates and the manifest is
-compared against them -- and `assets:scrub` AFTER it, because a rebuild puts a `hash_salt` back into
+**AND `assets:drupal:pack` ALONE IS NOT THE RECOVERY, which this project has now got wrong twice.** It
+needs `assets:drupal:twig` BEFORE it -- the pack has to carry the baked templates and the manifest is
+compared against them -- and `assets:drupal:scrub` AFTER it, because a rebuild puts a `hash_salt` back into
 `sites/default/settings.php` and every site would then share one. Seven assertions across
 `twig-bake.spec.ts` and `pack/secrets.spec.ts` are what catch each half. The order is
-`assets:twig` -> `assets:pack` -> `assets:scrub`, and running the middle alone is the mistake.
+`assets:drupal:twig` -> `assets:drupal:pack` -> `assets:drupal:scrub`, and running the middle alone is the mistake.
 
 `hydrate` no-ops on a complete tree now unless `--force`. That matters beyond the accident:
 `wrangler.jsonc` declares `build.command` for the first time, so without the guard every
@@ -425,12 +425,12 @@ does not fix it. Use `--reporter=verbose` to read any measurement spec.
 bun run test      # vitest: --project=workers --project=node
 bun run typecheck # tsc --noEmit
 bunx prettier --check .
-bun run assets:driver      # repack after ANY change in a sibling
-bun run gen:config         # config/modules.yml -> src/ops/generated/modules.ts
-bun run gen:config:check   # fail if the generated copy is stale
-bun run assets:container   # rekey the packed cache_container row, then re-chunk
-bun run test:health        # the sibling's health suite
-bun run check:reachability # which modules the edge imports; which are dead
+bun run assets:drupal:driver    # repack after ANY change in a sibling
+bun run gen:config              # config/modules.yml -> src/ops/generated/modules.ts
+bun run gen:config:check        # fail if the generated copy is stale
+bun run assets:drupal:container # rekey the packed cache_container row, then re-chunk
+bun run test:health             # the sibling's health suite
+bun run check:reachability      # which modules the edge imports; which are dead
 
 bun run hydrate         # a clean checkout -> deployable, from the release payload
 bun run release:payload # build that payload; needs vendor/ and the packs
@@ -441,13 +441,13 @@ bun run backup:verify   # 35 live + 6 archived CDN keys, no credentials
 bun run measure:abi-speed   # wasm32 vs long64 vs wasm64, interleaved, on node/V8
 bun run measure:abi-control # the same harness with one binary as two arms; read this first
 
-bun run vps:up             # the comparison arm: nginx + php-fpm 8.5 on the SAME tree and database
-bun run measure:bench-site # provision a site on a running `bun run dev` so it can be driven
-bun run measure:vps        # drive either arm; --workload=ceiling first, always
-bun run measure:host       # drive BOTH and decide; exits 1 when the verdict is not viable
-bun run build:site-db      # the pack database, from nothing; docs/architecture/database.md is the recipe
-bun run check:site-db      # diff a built database against the shipped one
-bun run vps:down           # tear it down, including its volume
+bun run vps:up               # the comparison arm: nginx + php-fpm 8.5 on the SAME tree and database
+bun run measure:bench-site   # provision a site on a running `bun run dev:drupal` so it can be driven
+bun run measure:vps          # drive either arm; --workload=ceiling first, always
+bun run measure:host         # drive BOTH and decide; exits 1 when the verdict is not viable
+bun run build:site-db:drupal # the pack database, from nothing; docs/architecture/database.md is the recipe
+bun run check:site-db:drupal # diff a built database against the shipped one
+bun run vps:down             # tear it down, including its volume
 ```
 
 **The bucket is fronted by `cdn.drupflare.com` (authoritative) and `cdn.drupflare.app`**, with the
@@ -495,7 +495,7 @@ that is by construction: the shipped file list came from a traced run a checkout
 the bootstrap globs every non-test file. Verified rendering: 200 in 26 ms cold, 3.6 ms warm.
 
 **A fourth lane drives a BROWSER, and it exists because no HTTP lane could see the defect that
-opened it.** `bun run test:browser` runs Playwright over `bun run dev` against `tests/e2e/browser/`.
+opened it.** `bun run test:browser:drupal` runs Playwright over `bun run dev:drupal` against `tests/e2e/browser/`.
 The files are `*.pw.ts` rather than `*.spec.ts` so the vitest `e2e` glob cannot collect them, and it
 is NOT part of `bun run test` -- the gate stays hermetic. Every spec fails on a browser console error
 or an uncaught page error, which is the assertion that separates a working page from a 200 whose

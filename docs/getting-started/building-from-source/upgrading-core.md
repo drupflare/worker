@@ -53,7 +53,7 @@ and two `core/*.json`. **Zero `*.routing.yml`, zero `.install`, zero `config/sch
 release is the code-only case, and no route, schema or config default moved.
 
 **`tree-diff.mjs` cannot see the static half.** Its `SHIPPED` regex matches the extensions the PHP
-packs carry, which leaves out `css` and `js`, because `assets:static` serves those. Diffed
+packs carry, which leaves out `css` and `js`, because `assets:drupal:static` serves those. Diffed
 separately, 11 browser-fetchable files changed, of which two match `pack/static.ts`'s own `SERVED`
 set and therefore ship: `core/misc/ajax.js` and `core/misc/details.js`. Read `objectsToUpload` as the
 pack half of a rollout, with the static half counted separately.

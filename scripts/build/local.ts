@@ -2,7 +2,8 @@
  * Builds every generated artifact from source, so a clean clone is deployable without a release.
  *
  * ```sh
- * bun run build:local                  # the whole pipeline, skipping what is already on disk
+ * bun run build:local                  # Drupal, WordPress and Joomla, skipping what is on disk
+ * bun run build:local -- --cms=drupal  # one CMS or a comma list, plus the shared steps
  * bun run build:local -- --dry-run     # the plan and the preflight, running nothing
  * bun run build:local -- --force       # rebuild every step
  * bun run build:local -- --only=twig,core,pack
@@ -70,7 +71,21 @@ export type StepId =
 	| 'container'
 	| 'sql'
 	| 'bootimage'
+	| 'wordpress'
+	| 'joomla'
 	| 'prefill';
+
+export const CMS_NAMES = ['drupal', 'wordpress', 'joomla'] as const;
+export type Cms = (typeof CMS_NAMES)[number];
+
+/** the steps every CMS needs; the rest are Drupal's unless they are named after another one */
+const SHARED_STEPS: ReadonlySet<StepId> = new Set(['interpreter', 'frame', 'siblings']);
+
+/** the CMS a step builds for, undefined for a shared one */
+export function stepCms(id: StepId): Cms | undefined {
+	if (id === 'wordpress' || id === 'joomla') return id;
+	return SHARED_STEPS.has(id) ? undefined : 'drupal';
+}
 
 /** one step of the from-source build */
 export interface LocalStep {
@@ -136,7 +151,7 @@ export interface LocalStep {
 	note?: string;
 }
 
-/** a sibling repository `bun run assets:driver` packs into `assets/driver.json` */
+/** a sibling repository `bun run assets:drupal:driver` packs into `assets/driver.json` */
 export interface Sibling {
 	/** the directory name, in the sibling layout and under `.siblings/` */
 	name: string;
@@ -203,7 +218,7 @@ export function resolveSiblings(
 	});
 }
 
-/** the environment `assets:driver` needs to find all three checkouts */
+/** the environment `assets:drupal:driver` needs to find all three checkouts */
 export function siblingEnv(
 	root: string,
 	env: NodeJS.ProcessEnv = process.env
@@ -272,7 +287,7 @@ function containerRowMatchesPack(root: string): boolean {
 	}
 }
 
-/** the boot image variants `assets:bootimage` publishes, each in its own directory */
+/** the boot image variants `assets:drupal:bootimage` publishes, each in its own directory */
 const BOOT_IMAGE_INDEXES = ['pack', 'claimed'].map((v) => `assets/bootimage/${v}/index.json`);
 
 /**
@@ -353,7 +368,7 @@ function newerThan(root: string, out: string, input: string): boolean {
  *   `\PhpWasmSyncFiber`, and reads a `php_storage` pin that decides whether the bake is reachable at
  *   all. Baking first produces files at paths the runtime never asks for, with nothing looking wrong.
  * - `twig` before `core`, because `bake/twig.php` writes `assets/drupal/core.list.json` -- the file
- *   list BOTH packers then read. `assets:core` runs under `PACK_INDEX=1` and takes that list verbatim,
+ *   list BOTH packers then read. `assets:drupal:core` runs under `PACK_INDEX=1` and takes that list verbatim,
  *   so on a tree with no list it has no file set at all.
  * - `core` before `pack`, because `pack/perfile.ts` reuses `core.json` rather than re-globbing, which
  *   is what keeps a repack a change of format and not a change of which files ship.
@@ -409,7 +424,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		// sibling moved; packing is cheap and writes the digest every later step reads
 		alwaysRun: true,
 		tools: ['bun'],
-		commands: () => [['bun', 'run', 'assets:driver']]
+		commands: () => [['bun', 'run', 'assets:drupal:driver']]
 	},
 	{
 		id: 'tree',
@@ -448,7 +463,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		//
 		// Through the packer's own map rather than a copy of the allow-list; a fourth copy of these
 		// modules is what created the drift `drupal/` was deleted for.
-		commands: () => [['bun', 'run', 'assets:driver', '--', '--to=drupal-src']],
+		commands: () => [['bun', 'run', 'assets:drupal:driver', '--', '--to=drupal-src']],
 		note: 'the same bytes assets/driver.json carries, written where extension discovery looks'
 	},
 	{
@@ -480,7 +495,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 			if (!existsSync(built)) {
 				throw new Error(
 					`the installer wrote no ${built}; without it sites/default cannot boot and ` +
-						'`bun run assets:twig` has no kernel'
+						'`bun run assets:drupal:twig` has no kernel'
 				);
 			}
 			copyFileSync(built, join(root, 'drupal-src/sites/default/settings.php'));
@@ -526,7 +541,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		// from a shipped one in CONTENT rather than in presence. The shipping pack's file list came
 		// from a traced run, and a trace is a recorded measurement a checkout does not have -- so the
 		// bootstrap globs every non-test file instead, which is a superset and therefore correct but
-		// larger. The next `assets:core` narrows it to whatever the bake's list says
+		// larger. The next `assets:drupal:core` narrows it to whatever the bake's list says
 		commands: () => [
 			[
 				'node',
@@ -549,7 +564,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 			'drupal-src/sites/default/settings.php'
 		],
 		tools: ['php'],
-		commands: () => [['bun', 'run', 'assets:twig']]
+		commands: () => [['bun', 'run', 'assets:drupal:twig']]
 	},
 	{
 		id: 'core',
@@ -559,7 +574,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		inputs: ['assets/drupal/core.list.json'],
 		freshAgainst: 'assets/drupal/core.list.json',
 		tools: ['node'],
-		commands: () => [['bun', 'run', 'assets:core']]
+		commands: () => [['bun', 'run', 'assets:drupal:core']]
 	},
 	{
 		id: 'pack',
@@ -572,8 +587,8 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		// real hash_salt, Workers assets serve it publicly, and a pack that is packed but not scrubbed
 		// is the state release/payload.ts refuses to publish
 		commands: () => [
-			['bun', 'run', 'assets:pack'],
-			['bun', 'run', 'assets:scrub']
+			['bun', 'run', 'assets:drupal:pack'],
+			['bun', 'run', 'assets:drupal:scrub']
 		]
 	},
 	{
@@ -606,7 +621,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		],
 		inputs: ['drupal-src/core/lib/Drupal.php'],
 		tools: ['bun'],
-		commands: () => [['bun', 'run', 'assets:static']],
+		commands: () => [['bun', 'run', 'assets:drupal:static']],
 		note:
 			'every pack SKIPs these extensions because PHP never opens them, and nothing serves a ' +
 			'file out of the MEMFS over HTTP -- so without this step every stylesheet, script and ' +
@@ -625,7 +640,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		produces: ['assets/agg/manifest.json'],
 		inputs: ['drupal-src/core/lib/Drupal.php'],
 		tools: ['bun'],
-		commands: () => [['bun', 'run', 'assets:agg']],
+		commands: () => [['bun', 'run', 'assets:drupal:agg']],
 		note: 'reads drupal-src, where the source CSS and JS exist; the pack cannot supply them'
 	},
 	{
@@ -640,7 +655,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		// machine's absolute root -- so this drives `wrangler dev --local` and reads back what the
 		// boot built
 		satisfied: (root) => containerRowMatchesPack(root),
-		commands: () => [['bun', 'run', 'assets:container']],
+		commands: () => [['bun', 'run', 'assets:drupal:container']],
 		note:
 			'boots the worker, so it needs the interpreter and the pack in place; ' +
 			'tests/node/pack/container-cid.spec.ts fails when this has not run'
@@ -651,7 +666,7 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		produces: ['assets/drupal-sql/manifest.json'],
 		inputs: ['assets/drupal/site.sqlite'],
 		tools: ['node'],
-		commands: () => [['bun', 'run', 'assets:sql']],
+		commands: () => [['bun', 'run', 'assets:drupal:sql']],
 		note:
 			'reads assets/drupal/site.sqlite, which `bun install` restores from the CDN -- so this ' +
 			'step alone works on a clone with nothing else built'
@@ -671,10 +686,40 @@ export const LOCAL_STEPS: readonly LocalStep[] = [
 		],
 		tools: ['bun'],
 		satisfied: (root) => bootImagesCurrent(root),
-		commands: () => [['bun', 'run', 'assets:bootimage']],
+		commands: () => [['bun', 'run', 'assets:drupal:bootimage']],
 		note:
 			'boots `wrangler dev` locally three times (migrate, claim, capture) and renders `/` and ' +
 			'`/user/login`; an image keyed to another interpreter, driver or pack boots every site plain'
+	},
+	{
+		id: 'wordpress',
+		title: 'fetch WordPress and bake its driver, pack and database',
+		produces: [
+			'assets/wordpress/driver.json',
+			'assets/wordpress/pf/core.pf.bin',
+			'assets/wordpress/sql/manifest.json'
+		],
+		freshAgainst: 'config/wordpress.lock.json',
+		tools: ['bun', 'node', 'php', 'tar'],
+		commands: () => [
+			['bun', 'run', 'fetch:wordpress', '--', '--force'],
+			['bun', 'run', 'assets:wordpress']
+		]
+	},
+	{
+		id: 'joomla',
+		title: 'fetch Joomla and bake its driver, pack and database',
+		produces: [
+			'assets/joomla/driver.json',
+			'assets/joomla/pf/core.pf.bin',
+			'assets/joomla/sql/manifest.json'
+		],
+		freshAgainst: 'config/joomla.lock.json',
+		tools: ['bun', 'node', 'php', 'tar'],
+		commands: () => [
+			['bun', 'run', 'fetch:joomla'],
+			['bun', 'run', 'assets:joomla']
+		]
 	},
 	{
 		id: 'prefill',
@@ -716,6 +761,8 @@ export interface PlanOptions {
 	only?: readonly StepId[];
 	/** run everything except these */
 	skip?: readonly StepId[];
+	/** build only these CMSs, plus the shared steps; every CMS when absent */
+	cms?: readonly Cms[];
 }
 
 /** whether a step's outputs are all present and, where it matters, not stale */
@@ -747,6 +794,10 @@ export function planLocalBuild(
 			return { step, run: false, reason: 'not in --only' };
 		}
 		if (skip.has(step.id)) return { step, run: false, reason: 'excluded by --skip' };
+		const cms = stepCms(step.id);
+		if (cms && opts.cms && !opts.cms.includes(cms)) {
+			return { step, run: false, reason: 'not in --cms' };
+		}
 		if (opts.force) return { step, run: true, reason: 'forced' };
 		if (step.alwaysRun) return { step, run: true, reason: 'runs on every build' };
 		if (stepSatisfied(root, step)) {
@@ -777,8 +828,9 @@ export function planLocalBuild(
 	// they are: a new core left the pack, the twig bake and the database of the old one in place
 	const replaces = decided.findIndex((p) => p.run && p.step.replacesTree === true);
 	if (replaces < 0) return decided;
+	const excluded = new Set(['not in --only', 'excluded by --skip', 'not in --cms']);
 	return decided.map((p, i) =>
-		i > replaces && !p.run && p.reason !== 'not in --only' && p.reason !== 'excluded by --skip'
+		i > replaces && !p.run && !excluded.has(p.reason) && stepCms(p.step.id) === 'drupal'
 			? { ...p, run: true, reason: `the tree ${decided[replaces]?.step.id} replaced` }
 			: p
 	);
@@ -988,8 +1040,18 @@ if (import.meta.main) {
 	const only = listArg('only', argv);
 	const skip = listArg('skip', argv);
 	assertKnownSteps([...only, ...skip]);
+	const cms = listArg('cms', argv) as string[] as Cms[];
+	const unknownCms = cms.filter((name) => !(CMS_NAMES as readonly string[]).includes(name));
+	if (unknownCms.length) {
+		throw new Error(`no such CMS: ${unknownCms.join(', ')}. Known: ${CMS_NAMES.join(', ')}`);
+	}
 
-	const planned = planLocalBuild(root, { force: argv.includes('--force'), only, skip });
+	const planned = planLocalBuild(root, {
+		force: argv.includes('--force'),
+		only,
+		skip,
+		...(cms.length ? { cms } : {})
+	});
 	const missing = missingTools(planned);
 	const willRun = planned.filter((p) => p.run);
 
@@ -1046,5 +1108,5 @@ if (import.meta.main) {
 			`\n${path} was NOT produced, and is optional at runtime.\n  ${why}\n  retry: ${how}`
 		);
 	}
-	console.log('\nnext: bun run dev, or bunx wrangler deploy -c wrangler.jsonc');
+	console.log('\nnext: bun run dev:drupal, or bunx wrangler deploy -c wrangler.jsonc');
 }

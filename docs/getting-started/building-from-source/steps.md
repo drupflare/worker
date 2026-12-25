@@ -5,6 +5,9 @@ so a re-run after a failure resumes rather than restarting. Together they produc
 release payload carries**, which `tests/node/release/build-from-source.spec.ts` asserts against the payload's
 own manifest rather than against a list.
 
+It builds Drupal, WordPress and Joomla. `--cms=drupal`, or a comma list, builds only the ones named,
+plus steps 1 to 3, which every CMS needs.
+
 | #   | step          | produces                                           | needs                 |
 | --- | ------------- | -------------------------------------------------- | --------------------- |
 | 1   | `interpreter` | `.interp/php8.5.wasm`, `.interp/php8.5-worker.mjs` | network               |
@@ -24,7 +27,9 @@ own manifest rather than against a list.
 | 15  | `container`   | the packed `cache_container` row, rekeyed          | a free port, step 12  |
 | 16  | `sql`         | `assets/drupal-sql/`                               | `node`, `site.sqlite` |
 | 17  | `bootimage`   | `assets/bootimage/{pack,claimed}/`                 | a free port, 1-16     |
-| 18  | `prefill`     | `assets/prefill.json`                              | a free port, 1-16     |
+| 18  | `wordpress`   | `assets/wordpress/`                                | `php`, `tar`, step 3  |
+| 19  | `joomla`      | `assets/joomla/`                                   | `php`, `tar`, step 3  |
+| 20  | `prefill`     | `assets/prefill.json`                              | a free port, 1-16     |
 
 ## 1-2, The Interpreter
 
@@ -42,11 +47,11 @@ it.** The Worker size limit is 64 MiB uncompressed, with no compressed limit. `b
 prints the current uncompressed figure. The interpreter travels as a raw `CompiledWasm` import, which
 took startup from 106 ms to 5 ms on a deployed free worker.
 
-`bun run release:check` also runs `bun run check:bootimage` first. It reads each published boot image's
+`bun run release:check` also runs `bun run check:bootimage:drupal` first. It reads each published boot image's
 index in `assets/bootimage/` and compares the driver digest, pack generation, interpreter identity and
 interpreter hash it records with what the tree computes, and for the pack image the module fingerprint
 and config digest too. Any difference fails the check, because a site whose context differs from the
-image's boots plain. The fix is `bun run assets:bootimage`. It needs no network and no wrangler, and it
+image's boots plain. The fix is `bun run assets:drupal:bootimage`. It needs no network and no wrangler, and it
 skips a variant with no published index.
 
 The step stays because three configs under `experiments/wrangler/` still name the brotli seam, and it

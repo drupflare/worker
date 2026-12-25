@@ -12,7 +12,7 @@ payload exists. `--payload-only` forbids the fallback; `--from-source` skips str
 
 ## Pages
 
-- [The Steps](steps.md): the eighteen build steps, from the interpreter to the assets.
+- [The Steps](steps.md): the twenty build steps, from the interpreter to the assets.
 - [Build Order and Caching](build-order.md): why the order is fixed, what is cached, and partial rebuilds.
 - [Upgrading Drupal Core](upgrading-core.md): the sequence for a core bump and what a patch release moves.
 
@@ -145,7 +145,7 @@ git clone https://github.com/drupflare/worker.git
 cd worker
 bun install     # postinstall restores the interpreter from the CDN, verified by sha256
 bun run hydrate # payload if there is one, source build if there is not
-bun run dev
+bun run dev:drupal
 ```
 
 To see what a build would do without doing it:

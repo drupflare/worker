@@ -53,7 +53,7 @@ import {
  * early failure therefore cascades; read the first failure, not the last.
  *
  *   bun run test:e2e:lifecycle          # boots its own worker on a scratch persist dir
- *   bun run dev && bun run test:e2e     # or against a worker you already have
+ *   bun run dev:drupal && bun run test:e2e     # or against a worker you already have
  */
 
 const skip = await e2eGate();

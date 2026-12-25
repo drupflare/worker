@@ -93,7 +93,7 @@ const built = !skipPack && [MANIFEST, PACK_INDEX, PACK_BLOB, SQL_DIR].every((p) 
 const suite = (name: string, fn: () => void) =>
 	built
 		? describe(name, fn)
-		: describe.skip(`${name} -- assets/ not built, run bun run assets`, fn);
+		: describe.skip(`${name} -- assets/ not built, run bun run assets:drupal`, fn);
 
 const empty = { prefix: '', templates: {} } as unknown as BakeManifest;
 const manifest: BakeManifest = built ? JSON.parse(await readFile(MANIFEST, 'utf8')) : empty;
@@ -116,7 +116,7 @@ suite('the pack carries the templates the bake produced', () => {
 		for (const key of keys) {
 			expect(
 				paths.has(TWIG_DIR + key),
-				`${key} is baked but not packed. Run: bun run assets:twig && bun run assets:core && bun run assets:pack`
+				`${key} is baked but not packed. Run: bun run assets:drupal:twig && bun run assets:drupal:core && bun run assets:drupal:pack`
 			).toBe(true);
 		}
 	});
@@ -223,7 +223,7 @@ suite('the bake targeted the interpreter that ships', () => {
 		).not.toBeNull();
 		expect(
 			manifest.targetPhp,
-			`the cache was baked for PHP ${manifest.targetPhp} and the binary is ${found?.[1]}. Run: bun run assets:twig`
+			`the cache was baked for PHP ${manifest.targetPhp} and the binary is ${found?.[1]}. Run: bun run assets:drupal:twig`
 		).toBe(found?.[1]);
 	});
 

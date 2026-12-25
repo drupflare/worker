@@ -191,7 +191,7 @@ describe('the requests an attacker sends', () => {
 	/**
 	 * The diagnostic gate decides `/sql` and `/php`, which are arbitrary execution.
 	 *
-	 * ASSERTED BOTH WAYS. `bun run dev` sets `PW_DIAGNOSTICS:1`, so a test that only demands a
+	 * ASSERTED BOTH WAYS. `bun run dev:drupal` sets `PW_DIAGNOSTICS:1`, so a test that only demands a
 	 * refusal can never pass against the lane's own worker -- it would be red for every developer
 	 * and would say nothing about the gate. Reading the flag first makes the same test meaningful
 	 * on a dev worker and on a deployed one, and it fails if the gate is ever inverted.

@@ -125,19 +125,19 @@ and the wipe stands.
 
 ## Scripts
 
-| command                      | what it does                                                |
-| ---------------------------- | ----------------------------------------------------------- |
-| `bun run dev`                | local worker with a real Durable Object                     |
-| `bun run deploy`             | deploy to Cloudflare                                        |
-| `bun run test`               | vitest: both projects, workers inside workerd               |
-| `bun run test:coverage`      | the same, with merged coverage                              |
-| `bun run test:node`          | only the node project (needs `node:sqlite`, a real PHP)     |
-| `bun run test:php`           | the Drupal database driver suite, under real PHP            |
-| `bun run typecheck`          | all three tsconfig projects; bare `tsc` covers only one     |
-| `bun run check:reachability` | which modules the edge actually imports, and which are dead |
-| `bun run assets:driver`      | repacks `assets/driver.json` from the sibling module repos  |
-| `bun run build`              | hydrate the release payload: what a deploy runs             |
-| `bun run build:local`        | build every generated artifact from source                  |
-| `bun run build:plan`         | what a source build would do, and what tools are missing    |
-| `bun run assets:sql`         | rebuild only the migration chunks                           |
-| `bun run build:site-db`      | build the packed Drupal database from nothing               |
+| command                        | what it does                                                |
+| ------------------------------ | ----------------------------------------------------------- |
+| `bun run dev:drupal`           | local worker with a real Durable Object                     |
+| `bun run deploy`               | deploy to Cloudflare                                        |
+| `bun run test`                 | vitest: both projects, workers inside workerd               |
+| `bun run test:coverage`        | the same, with merged coverage                              |
+| `bun run test:node`            | only the node project (needs `node:sqlite`, a real PHP)     |
+| `bun run test:php`             | the Drupal database driver suite, under real PHP            |
+| `bun run typecheck`            | all three tsconfig projects; bare `tsc` covers only one     |
+| `bun run check:reachability`   | which modules the edge actually imports, and which are dead |
+| `bun run assets:drupal:driver` | repacks `assets/driver.json` from the sibling module repos  |
+| `bun run build`                | hydrate the release payload: what a deploy runs             |
+| `bun run build:local`          | build every generated artifact from source                  |
+| `bun run build:plan`           | what a source build would do, and what tools are missing    |
+| `bun run assets:drupal:sql`    | rebuild only the migration chunks                           |
+| `bun run build:site-db:drupal` | build the packed Drupal database from nothing               |

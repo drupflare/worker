@@ -182,7 +182,7 @@ describe('the shipping config does not enable diagnostics', () => {
  * A single exported `const` therefore takes the whole worker down before it serves a byte. It is an
  * easy trap because exported FUNCTIONS are fine -- `bodyTooLarge` and `isNeverDrupal` sit in the
  * same file and are accepted -- so the file looks like it already proves constants are allowed.
- * Caught by `bun run dev` failing to boot, not by any test, which is why this exists.
+ * Caught by `bun run dev:drupal` failing to boot, not by any test, which is why this exists.
  */
 describe('what src/site.ts is allowed to export', () => {
 	it('exports nothing that is not a function or a class', async () => {

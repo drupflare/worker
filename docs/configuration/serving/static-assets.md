@@ -95,7 +95,7 @@ the next is built, so a token never outlives the request that carried it.
 
 Drupal's own `css.preprocess` and `js.preprocess` ship off, because the source CSS and JS files are not
 in the interpreter's filesystem and its aggregate route answers a licence header alone. `bun run
-assets:agg` reads the library definitions at build time, where the files do exist, and emits immutable
+assets:drupal:agg` reads the library definitions at build time, where the files do exist, and emits immutable
 per-library aggregates plus a file-to-library index. With `ASSET_AGGREGATES=1`, a page's contiguous run
 of tags for a library is replaced by that library's single aggregate tag as the page is stored.
 
@@ -113,7 +113,7 @@ to prevent, arriving from the other side.
 `tests/unit/runtime/assets-ignore.spec.ts` resolves every URL the substitution emits, so a page whose
 stylesheets 404 fails the test suite.
 
-Turning it on without running `assets:agg` changes nothing rather than breaking a page: an absent
+Turning it on without running `assets:drupal:agg` changes nothing rather than breaking a page: an absent
 manifest means no library matches.
 
 What it buys is render time and stored bytes, not Worker requests. An individual core stylesheet,

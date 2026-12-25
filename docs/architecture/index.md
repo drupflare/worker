@@ -94,7 +94,7 @@ it costs nothing against either free-tier ceiling.
 Drupal's own CSS and JS aggregation is off, because an aggregate has no file to read: a hash
 mismatch 301s and a match sends Drupal's optimiser at a path no pack carries.
 
-The build produces its own aggregates instead. `bun run assets:agg` reads the library definitions
+The build produces its own aggregates instead. `bun run assets:drupal:agg` reads the library definitions
 where the source files exist and emits one immutable file per library, and `ASSET_AGGREGATES=1`
 substitutes them into a page as it is stored. The substitution is all or nothing per library, so a
 partial match leaves that library's tags alone. It buys render time and a smaller stored page, not

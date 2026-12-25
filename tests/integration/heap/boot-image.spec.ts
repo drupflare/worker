@@ -404,12 +404,12 @@ describe('the boot images this tree publishes', () => {
 			const stub = freshSite();
 			await migrated(stub, { RECONCILE: '0', BOOT_IMAGE: '1' });
 			const pack = await inObject(stub, (site) => planBootImage(site as any));
-			expect(pack.reason, 'rerun `bun run assets:bootimage`').toBe(
+			expect(pack.reason, 'rerun `bun run assets:drupal:bootimage`').toBe(
 				'pack image, context equal'
 			);
 			await claim(stub, 'Some Site');
 			const claimed = await inObject(stub, (site) => planBootImage(site as any));
-			expect(claimed.reason, 'rerun `bun run assets:bootimage`').toBe(
+			expect(claimed.reason, 'rerun `bun run assets:drupal:bootimage`').toBe(
 				'claimed image, context equal, config reset'
 			);
 		},

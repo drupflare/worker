@@ -20,7 +20,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
  * `out-dir` receives the contents of `<drupal-root>/<subtree>`, so a file lands at the URL Drupal
  * already emits for it: `drupal-src/core/misc/drupal.js` -> `assets/core/misc/drupal.js` ->
  * `/core/misc/drupal.js`. It defaults to `assets/<subtree>`, and a bare name is taken as a name
- * under `assets/`. Run it once per subtree; `bun run assets:static` does both.
+ * under `assets/`. Run it once per subtree; `bun run assets:drupal:static` does both.
  *
  * NO MANIFEST, and scripts/README.md's refusal rule is still honoured: every path this writes
  * matches `SERVED` by construction, so anything in the target that does NOT is a file it did not

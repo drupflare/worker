@@ -6,8 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
  *
  *   node scripts/check/diff-site-db.ts assets/drupal/site.sqlite /tmp/built-site.sqlite
  *
- * Run under NODE, not bun: it needs `node:sqlite`, which bun does not ship. `assets:sql` and
- * `bake:container` are run the same way for the same reason.
+ * Run under NODE, not bun: it needs `node:sqlite`, which bun does not ship. `assets:drupal:sql` and
+ * `bake:drupal:container` are run the same way for the same reason.
  *
  * Structural, not a byte comparison. A Drupal install mints a random hash salt, a UUID per
  * config object, a hashed admin password and per-row timestamps, so two correct runs of

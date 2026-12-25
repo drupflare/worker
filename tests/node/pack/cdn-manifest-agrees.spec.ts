@@ -51,7 +51,7 @@ function present(): Array<Entry & { path: string }> {
 		.filter((e) => existsSync(e.path));
 }
 
-// `assets:container` rewrites `site.sqlite` in place, so a built tree legitimately disagrees with
+// `assets:drupal:container` rewrites `site.sqlite` in place, so a built tree legitimately disagrees with
 // the manifest describing the published one
 describe.skipIf(builtFromSource())('the CDN manifest against the files it would overwrite', () => {
 	it('found entries to check, or it is asserting nothing', () => {

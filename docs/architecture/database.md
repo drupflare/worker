@@ -11,7 +11,7 @@ php -d opcache.enable_cli=0 -d xdebug.mode=off \
   scripts/drupal/install-site-db.php drupal-src /tmp/site.sqlite
 ```
 
-`bun run build:site-db <output>` runs the same command with the flags already set. The script refuses to write
+`bun run build:site-db:drupal <output>` runs the same command with the flags already set. The script refuses to write
 `assets/drupal/site.sqlite` unless given `--allow-shipping-pack`, so the normal loop is build
 elsewhere and compare:
 
@@ -84,12 +84,12 @@ the config names and five row counts.
 A fresh build agrees with the shipped file on the module set, the config rows and the table set: 41
 modules, 175 config rows and every table. The remaining differences are these:
 
-| Difference                           | Direction    | Cause                                                    |
-| ------------------------------------ | ------------ | -------------------------------------------------------- |
-| `state:drupflare.router_fingerprint` | build only   | written when the module is enabled                       |
-| `state:twig_extension_hash_prefix`   | shipped only | written by `bun run assets:twig`, a later build step     |
-| `state:system.theme.files`           | shipped only | written on the first request                             |
-| six `cache_*` bins                   | shipped only | Drupal creates them on the first request, not at install |
+| Difference                           | Direction    | Cause                                                       |
+| ------------------------------------ | ------------ | ----------------------------------------------------------- |
+| `state:drupflare.router_fingerprint` | build only   | written when the module is enabled                          |
+| `state:twig_extension_hash_prefix`   | shipped only | written by `bun run assets:drupal:twig`, a later build step |
+| `state:system.theme.files`           | shipped only | written on the first request                                |
+| six `cache_*` bins                   | shipped only | Drupal creates them on the first request, not at install    |
 
 The six lazy bins and the state rows in `FIRST_REQUEST_STATE_ROWS` are named in `check/diff-site-db.ts`
 rather than tolerated by a wildcard, so a seventh missing table is a failure instead of a rounding error.
@@ -104,8 +104,8 @@ The packed database carries the current driver's routes. `tests/node/pack/driver
 the packed router lacks a route the driver declares or carries a permission the driver no longer
 declares. Existing sites are reached by the
 `router-driver-routes` step in `src/ops/reconcile.ts`, which compares a site's `router` rows against
-`DRIVER_ROUTES` and rebuilds when any are absent. After a rebuild, run `assets:twig`, `assets:core`,
-`assets:pack` and `assets:scrub`, then `assets:container`: a fresh install mints a new
+`DRIVER_ROUTES` and rebuilds when any are absent. After a rebuild, run `assets:drupal:twig`, `assets:drupal:core`,
+`assets:drupal:pack` and `assets:drupal:scrub`, then `assets:drupal:container`: a fresh install mints a new
 `twig_extension_hash_prefix` and the pack has to follow it.
 
 ## Changing One Row
@@ -119,7 +119,7 @@ Rebuilding is preferred. A surgical edit is still sometimes right, and two rules
 identical `cachetags`.** A checksum that disagrees with the destination's tags means the row is
 present and rejected, so the cost it was meant to remove is still paid and nothing looks wrong.
 
-After any change, run `bun run assets:sql` to rewrite the migration chunks the Durable Object
+After any change, run `bun run assets:drupal:sql` to rewrite the migration chunks the Durable Object
 replays, then `node scripts/check/diff-site-db.ts <previous file> assets/drupal/site.sqlite` to see what
 moved.
 
@@ -194,7 +194,7 @@ An upgrade by hand is:
 ```sh
 composer update # or bump the pin in composer.json first
 bun run fetch:drupal -- --force
-bun run build:site-db /tmp/site.sqlite
+bun run build:site-db:drupal /tmp/site.sqlite
 node scripts/check/diff-site-db.ts assets/drupal/site.sqlite /tmp/site.sqlite
 ```
 

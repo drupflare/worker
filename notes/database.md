@@ -6,7 +6,7 @@ What produces assets/drupal/site.sqlite and why a shared base has nowhere to liv
 
 `assets/drupal/site.sqlite` is **5,832,704 bytes** as of the 2026-09-30 rebuild against drupflare
 v0.5.0 and rom v0.4.0, and `scripts/drupal/install-site-db.php` builds it
-from nothing. `docs/architecture/database.md` is the recipe; `bun run build:site-db` runs it and
+from nothing. `docs/architecture/database.md` is the recipe; `bun run build:site-db:drupal` runs it and
 `node scripts/check/diff-site-db.ts` is the acceptance check. Measured 2026-09-09, a fresh build against
 the shipped file agrees on **41 modules of 41 and 175 config rows of 175**, with every remaining
 difference attributed.
@@ -62,7 +62,7 @@ Two things not to get wrong when reading that:
 - **Honouring `no-store` is not the bug.** Storing a response Drupal marked `private` and replaying it
   is the uid-1 leak this project already shipped once. The value has to be right at the SOURCE.
 - **The fix is a surgical sqlite edit, not a repack**, exactly as this section says: unserialize the
-  `system.performance` blob, change the one key, reserialize, then `bun run assets:sql`.
+  `system.performance` blob, change the one key, reserialize, then `bun run assets:drupal:sql`.
   `tests/node/cache/page-cacheable.spec.ts` reads the shipped row and fails at 0.
 
 The general form is worth carrying: **the pack inherits Drupal's opinions about a deployment that is

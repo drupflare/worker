@@ -137,7 +137,7 @@ function checkout(seam: string, ignore?: string): string {
 	// shipping its own css or js used to 404 on every page that included it
 	mkdirSync(join(root, 'assets/modules/contrib/token/css'), { recursive: true });
 	writeFileSync(join(root, 'assets/modules/contrib/token/css/token.css'), '.t{}');
-	// and the theme half, which `assets:static` built and neither list carried
+	// and the theme half, which `assets:drupal:static` built and neither list carried
 	mkdirSync(join(root, 'assets/themes/contrib/example/css'), { recursive: true });
 	writeFileSync(join(root, 'assets/themes/contrib/example/css/example.css'), '.e{}');
 	writeFileSync(join(root, 'assets/drupal-pf/core.pf.json'), '[]');
@@ -279,7 +279,7 @@ describe('expanding the plan to files', () => {
 	it('names the producer of anything missing rather than shipping short', () => {
 		const root = checkout(SEAM_85);
 		rmSync(join(root, 'assets/drupal-pf/core.pf.bin'));
-		expect(() => expandPlan(root, payloadPlan(root))).toThrow(/bun run assets:pack/);
+		expect(() => expandPlan(root, payloadPlan(root))).toThrow(/bun run assets:drupal:pack/);
 	});
 
 	it('names the producer of a missing interpreter too', () => {

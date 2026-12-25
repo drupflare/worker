@@ -1,7 +1,7 @@
 import type { PagedImageIndex } from '../../src/do/paged-image.ts';
 
 /**
- * The paged variant's step in `assets:bootimage`. The default run never fails on it: a capture
+ * The paged variant's step in `assets:drupal:bootimage`. The default run never fails on it: a capture
  * that does not run logs why and leaves any paged image already published. `--only=paged` asks for
  * the variant, and then its failure is the exit status.
  */

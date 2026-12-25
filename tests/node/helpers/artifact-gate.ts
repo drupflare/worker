@@ -7,14 +7,14 @@ import { existsSync } from 'node:fs';
  * Every build artifact a spec might depend on, with the command that produces it.
  */
 const PRODUCED_BY: Record<string, string> = {
-	'assets/driver.json': 'bun run assets:driver',
-	'assets/drupal/twig-bake.json': 'bun run assets:twig',
-	'assets/drupal-pf/core.pf.json': 'bun run assets:pack',
-	'assets/drupal-pf/core.pf.bin': 'bun run assets:pack',
+	'assets/driver.json': 'bun run assets:drupal:driver',
+	'assets/drupal/twig-bake.json': 'bun run assets:drupal:twig',
+	'assets/drupal-pf/core.pf.json': 'bun run assets:drupal:pack',
+	'assets/drupal-pf/core.pf.bin': 'bun run assets:drupal:pack',
 	// structurally equivalent, NOT byte-identical: an install mints a fresh hash salt and UUIDs
 	'assets/drupal/site.sqlite':
-		'bun run build:site-db <out> (verify with bun run check:site-db <out>)',
-	'assets/drupal-sql': 'bun run assets:sql',
+		'bun run build:site-db:drupal <out> (verify with bun run check:site-db:drupal <out>)',
+	'assets/drupal-sql': 'bun run assets:drupal:sql',
 	'.interp/php8.5-worker.tuned.mjs': 'bun run restore:artifacts',
 	'.interp/php8.5.tuned.wasm': 'bun run restore:artifacts',
 	'.interp/php8.5.unified.wasm': 'bun run restore:artifacts',
@@ -56,7 +56,7 @@ export function artifactGate(paths: string[]): boolean {
  *
  * `build/local.ts` produces a SUPERSET of the published pack -- 19.74 MB against 11.49 -- because the
  * shipped file list came from a traced run a checkout does not have, so the bootstrap globs every
- * non-test file. `assets:container` then rewrites `assets/drupal/site.sqlite` in place, which is a
+ * non-test file. `assets:drupal:container` then rewrites `assets/drupal/site.sqlite` in place, which is a
  * TRACKED artifact with a `cdn-manifest.json` entry.
  *
  * Both are correct for that lane and neither is true of a released tree, so a spec whose subject is

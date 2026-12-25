@@ -172,8 +172,8 @@ matched composer's `VERSIONS_HASH`, which a sibling change never moves, while pr
 the SHIPPING digest as the container's. So a `#[Hook]` added after the last bake was invisible on
 every fresh site and nothing said so. The bake now records the digest it baked with in
 `src/ops/container-digest.ts`, skips only when that matches `DRIVER_DIGEST`, and provisioning stamps
-that recorded digest, so a stale bake reads as owed. **Run `bun run assets:container` after
-`assets:driver`** whenever a sibling changed, then update `cdn-manifest.json`, which the spec will
+that recorded digest, so a stale bake reads as owed. **Run `bun run assets:drupal:container` after
+`assets:drupal:driver`** whenever a sibling changed, then update `cdn-manifest.json`, which the spec will
 name. Once a changed `assets/drupal/site.sqlite` is committed, `bun run backup:cdn` publishes it,
 archives the old object and records the archive in the manifest; otherwise the scheduled backup
 verify goes red with a size mismatch, which it did on 2026-09-26.
@@ -219,8 +219,8 @@ throwaways, retention on and off, one object each: provisioning rendered fine, a
 after ~75 s idle was reset for memory at 921-1,280 ms of CPU, 8 of 8, with the visitor waiting.
 The packed router lagged the driver -- 4 of its 6 routes and the pre-tier permissions -- so
 `router-driver-routes` was owed on EVERY fresh site and ran a PHP router rebuild on that first cold
-alarm. Rebuilding the pack database against the current driver (`bun run assets:driver --
---to=drupal-src`, then `bun run build:site-db`) took two more throwaways to 6 of 6 first-and-later
+alarm. Rebuilding the pack database against the current driver (`bun run assets:drupal:driver --
+--to=drupal-src`, then `bun run build:site-db:drupal`) took two more throwaways to 6 of 6 first-and-later
 cold visits at 200 and 0 resets. Three hypotheses died first, each by an instrument rather than an
 argument: two interpreters booting in one object (the gate serialises them, one cold boot counted),
 a second object sharing the isolate (the reset held with only the hostname object touched), and an
@@ -229,8 +229,8 @@ uncollected interpreter from the provisioning incarnation (`boot-beside-resident
 route or carries a permission the driver no longer declares.
 
 **The rebuild moves the Twig prefix, so the pack has to follow it.** A fresh install mints a new
-`twig_extension_hash_prefix`; after `build:site-db` run `assets:twig` -> `assets:core` ->
-`assets:pack` -> `assets:scrub`, then `assets:container`. `twig-bake.spec.ts` names the prefix when
+`twig_extension_hash_prefix`; after `build:site-db:drupal` run `assets:drupal:twig` -> `assets:drupal:core` ->
+`assets:drupal:pack` -> `assets:drupal:scrub`, then `assets:drupal:container`. `twig-bake.spec.ts` names the prefix when
 this is skipped, and the first fill otherwise compiles every template it should have loaded.
 
 **The update path gets the split, since nothing reproduced its reset.** On an update (a recorded
@@ -266,7 +266,7 @@ specs caught the drift instead, by magnitude, naming nothing. Pack against datab
 
 **The cid cannot be retargeted by editing it.** A compiled container embeds the absolute root it was
 built against; a natively baked row carries 27 build-machine paths. The row has to come from a boot
-where the root IS `/drupal`, which is why `bun run assets:container` drives `wrangler dev --local`
+where the root IS `/drupal`, which is why `bun run assets:drupal:container` drives `wrangler dev --local`
 rather than baking one with `php`. Two traps in that capture: `/fill` on an empty queue returns in
 milliseconds having booted nothing, so a serve must queue the path first; and `hex(data)` on a 482 KB
 row drops the connection, so it is read in 64 KiB slices.
@@ -448,7 +448,7 @@ forgets is the one that made the `max_age` fix inert on every site. A unit test 
 **The container step is the general close for a hook added after the bake.**
 `DrupalKernel::getContainerCacheKey()` is composer's `VERSIONS_HASH` plus the PHP version and the OS,
 and none of those moves when `assets/driver.json` changes -- which is why `DeferredCron` has never run
-anywhere. `bun run assets:driver` now also writes `src/ops/driver-digest.ts`, and the step drops
+anywhere. `bun run assets:drupal:driver` now also writes `src/ops/driver-digest.ts`, and the step drops
 `cache_container` when a site's recorded digest disagrees, so the next boot rediscovers.
 
 Every applied step drops the SNAPSHOT, not just the image meta key. The generation is the pack plus

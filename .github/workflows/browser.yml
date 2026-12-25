@@ -110,10 +110,10 @@ jobs:
 
       - name: Build the Pack From Source
         if: ${{ !env.HAVE_PAYLOAD }}
-        run: bun run build:local
+        run: bun run build:local -- --cms=drupal
 
       - name: Pack the Drupal Modules
-        run: bun run assets:driver
+        run: bun run assets:drupal:driver
 
       - name: Cache the Playwright Browsers
         uses: actions/cache@v6
@@ -139,7 +139,7 @@ jobs:
           exit 1
 
       - name: Run the Browser Lane
-        run: bun run test:browser
+        run: bun run test:browser:drupal
         env:
           CFW_BROWSER_REQUIRE_OIDC: '1'
           CFW_BROWSER_WORKER_LOG: /tmp/browser-worker.log
@@ -173,7 +173,7 @@ jobs:
               echo "Hydrated from \`$RESOLVED_TAG\` and drove chromium against a real worker."
             else
               echo "No payload_tag was given, so the pack was built from the latest source with"
-              echo "\`bun run build:local\` and chromium drove a real worker against it."
+              echo "\`bun run build:local -- --cms=drupal\` and chromium drove a real worker against it."
               echo
               echo "A source-built pack is a superset of a shipped one: the file list comes from a"
               echo "traced run the checkout does not have, so the bootstrap globs every non-test file."

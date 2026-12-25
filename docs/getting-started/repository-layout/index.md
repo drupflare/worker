@@ -52,7 +52,7 @@ docker/              the integration rig and the VPS comparison arm
 ## Data Risk
 
 `assets/drupal/site.sqlite` is the packed Drupal database. `scripts/drupal/install-site-db.php` builds
-it from nothing (`bun run build:site-db`, with `docs/architecture/database.md` as the recipe), and it is tracked,
+it from nothing (`bun run build:site-db:drupal`, with `docs/architecture/database.md` as the recipe), and it is tracked,
 so the copy in the tree is the one that ships. Two other lineages exist in the `drupflare-cdn`
 bucket: `.pack-backup/site.sqlite.bak`, which is the rollback point for an earlier lineage, and an
 older hand-trimmed artifact from a different one. The SQLite header change counter is what orders
@@ -72,7 +72,7 @@ the ones you want to keep before the first delete.
 ## `.pack-backup/`
 
 7.2 MB, one file, and it stays. It is the rollback point for an earlier lineage of the packed
-database (7,585,792 bytes, against 5,832,704 for the current one), and `bun run bake:pack`
+database (7,585,792 bytes, against 5,832,704 for the current one), and `bun run bake:drupal:pack`
 **overwrites it on its next run** (the `snapshot` step of `scripts/bake/pack.ts`). Its content is also in the
 bucket at `snapshots/site.sqlite.064105ca7223`.
 

@@ -154,7 +154,7 @@ if (installedVersion() !== want) {
 
 // `fetch:drupal --force` deletes drupal-src whole, and the driver mount goes with it
 console.error('\n[refresh] mount: the driver siblings, which --force deletes');
-run('bun', ['run', 'assets:driver', '--', '--to=drupal-src']);
+run('bun', ['run', 'assets:drupal:driver', '--', '--to=drupal-src']);
 
 // #endregion
 

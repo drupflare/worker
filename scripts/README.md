@@ -40,7 +40,7 @@ tree, which is how the non-PHP rule in `pack/wordpress.ts` is checked.
 
 ### Node Rather Than Bun
 
-`assets:sql` and `assets:core` are the two `package.json` entries that do not say `bun`.
+`assets:drupal:sql` and `assets:drupal:core` are the two `package.json` entries that do not say `bun`.
 
 `pack/sql.ts` needs `node:sqlite`, which bun does not ship (`No such built-in module`).
 `pack/drupal.ts` writes `core.bin.gz` from `gzipSync(blob, { level: 9 })`, and the two runtimes emit
@@ -49,7 +49,7 @@ different sha256. Running it under bun moves a shipped asset with nothing report
 
 ### The Twig Bake
 
-`bake/twig.php` (`assets:twig`) is PHP for the reason `scripts/drupal/` is: it needs a real Drupal
+`bake/twig.php` (`assets:drupal:twig`) is PHP for the reason `scripts/drupal/` is: it needs a real Drupal
 kernel to reach `\Drupal::service('twig')` and the container's `%twig_extension_hash%`. It bakes the
 precompiled Twig cache into `drupal-src/sites/default/files/php/twig/`, writes
 `assets/drupal/twig-bake.json` as the build record, and writes `assets/drupal/core.list.json` -- the
@@ -67,16 +67,16 @@ in `scripts/*.php`. `tests/node/pack/drupal-tree.spec.ts` fails if a second prod
 
 `pack/static.ts` is a copy rather than a pack. The three packers skip `css|js|woff2|...` because PHP
 never opens them, and nothing serves a file out of the PHP MEMFS over HTTP, so those URLs 404ed until
-`assets:static` mirrored `drupal-src/core` into `assets/core` for the Workers Assets layer to answer.
+`assets:drupal:static` mirrored `drupal-src/core` into `assets/core` for the Workers Assets layer to answer.
 No index and no compression: Assets content-hashes and compresses what it serves, and a hit never
 reaches the Worker. It runs anywhere after `fetch:drupal`, refuses a target holding a file it could
 not have written, and prunes what the tree no longer has.
 
 ### Command Order
 
-`assets:twig` -> `assets:core` -> `assets:pack`, which is the order `bun run assets` runs them in.
+`assets:drupal:twig` -> `assets:drupal:core` -> `assets:drupal:pack`, which is the order `bun run assets:drupal` runs them in.
 
-`assets:pack` writes **`assets/drupal-pf`**, the prefix `mountDrupalLazy()` reads
+`assets:drupal:pack` writes **`assets/drupal-pf`**, the prefix `mountDrupalLazy()` reads
 (`src/runtime/lazy-fs.ts:186`). It used to write `assets/drupal/core.pf.*`, which nothing fetches, so
 the pack the canonical `LAZY_MOUNT=1` config mounted was whatever was last left in `drupal-pf` -- in
 practice a copy two days stale and missing 14 files.

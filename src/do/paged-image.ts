@@ -7,7 +7,7 @@ import { loadPagedStreaming, PagedStreamError } from './paged-stream';
 /** the op the image's pages and root live under, apart from the continuation's `cut` */
 export const PAGED_IMAGE_OP = 'image';
 
-/** where `assets:bootimage` publishes the paged variant, under the asset root */
+/** where `assets:drupal:bootimage` publishes the paged variant, under the asset root */
 export const PAGED_IMAGE_DIR = 'bootimage/paged';
 
 /**

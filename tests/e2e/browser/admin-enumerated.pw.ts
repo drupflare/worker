@@ -26,7 +26,7 @@ const MAX_PAGES = Number(process.env.CFW_BROWSER_ADMIN_MAX ?? 25);
  * every failure downstream of it. Both halves are true: those pages render, and driving them is not
  * hermetic. A sweep belongs in a run of its own.
  *
- *   CFW_BROWSER_ENUMERATE=1 bun run test:browser -- admin-enumerated
+ *   CFW_BROWSER_ENUMERATE=1 bun run test:browser:drupal -- admin-enumerated
  */
 const ENUMERATE = process.env.CFW_BROWSER_ENUMERATE === '1';
 

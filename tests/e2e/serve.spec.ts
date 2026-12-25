@@ -19,7 +19,7 @@ import { ENDPOINT, SITE, e2eGate, serve } from './helpers/endpoint';
  *   - a render with no cache-tier header, so which tier served it is unknowable after the fact.
  *   - a second request that renders again instead of hitting the cache it just filled.
  *
- * Run it with `bun run test:e2e` after `bun run dev`. It SKIPS when no worker is reachable,
+ * Run it with `bun run test:e2e` after `bun run dev:drupal`. It SKIPS when no worker is reachable,
  * except under CI where the gate throws -- see `helpers/endpoint.ts` for why.
  */
 

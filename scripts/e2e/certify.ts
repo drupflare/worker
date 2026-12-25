@@ -373,7 +373,7 @@ async function certify(args: string[]): Promise<number> {
 	} finally {
 		if (digestOf(packDb) !== digestOf(packBackup)) {
 			copyFileSync(packBackup, packDb);
-			run('bun', ['run', 'assets:sql']);
+			run('bun', ['run', 'assets:drupal:sql']);
 		}
 		await teardownByName(name, ROOT).catch((e) => {
 			residue = `teardown threw: ${e instanceof Error ? e.message : String(e)}`;

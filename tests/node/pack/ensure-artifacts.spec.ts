@@ -17,7 +17,7 @@ import {
  *
  * A metrics run on a clean checkout reported 8 of 17 checks skipped and still said PASS. Two causes:
  * `bun run hydrate` was reaching for a release payload that does not exist and falling back to a
- * source build, and that build died in `assets:sql` with `table sqlite_master may not be modified`
+ * source build, and that build died in `assets:drupal:sql` with `table sqlite_master may not be modified`
  * -- node 24.19 turns `SQLITE_DBCONFIG_DEFENSIVE` on by default and the 24.11 on this machine does
  * not, so it failed only on the runner.
  *
@@ -124,7 +124,7 @@ describe('the shipped artifact list', () => {
 		// the one that CI was skipping; its input is in the repository, so a clean checkout can
 		// always make it and a skipped indexAudit means something else broke
 		const sql = ARTIFACTS.find((a) => a.name === 'drupal-sql')!;
-		expect(sql.producer?.script).toBe('assets:sql');
+		expect(sql.producer?.script).toBe('assets:drupal:sql');
 		expect(sql.producer?.needs).toEqual(['assets/drupal/site.sqlite']);
 		expect(existsSync(join(ROOT, 'assets/drupal/site.sqlite'))).toBe(true);
 	});

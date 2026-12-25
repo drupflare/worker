@@ -302,7 +302,9 @@ describe('the assets the box serves', () => {
 	it('refuse a tree missing a path the plan requires, naming it and what builds it', () => {
 		const root = checkout();
 		rmSync(join(root, 'assets/driver.json'));
-		expect(() => boxAssetFiles(root)).toThrow('assets/driver.json <- bun run assets:driver');
+		expect(() => boxAssetFiles(root)).toThrow(
+			'assets/driver.json <- bun run assets:drupal:driver'
+		);
 	});
 
 	it('refuse a plan that disagrees with the ignore file', () => {

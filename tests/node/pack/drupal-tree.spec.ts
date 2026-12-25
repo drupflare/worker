@@ -15,7 +15,7 @@ import { readLock } from '../../../scripts/lock';
  * `drupal-src/` has one producer, and the workflow uses it too.
  *
  * The tree is what phpstan, an IDE and the sibling PHP suites resolve `\Drupal\Core\...` against, and
- * what `assets:twig`, `assets:core` and `assets:pack` read. It had no local producer at all: the
+ * what `assets:drupal:twig`, `assets:drupal:core` and `assets:drupal:pack` read. It had no local producer at all: the
  * `.gitignore` comment named `scripts/vendor.ts`, which never touched it, and CI carried its own
  * inline `curl` line. Two descriptions of one artifact, one of them false.
  *

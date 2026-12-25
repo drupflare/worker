@@ -183,26 +183,26 @@ const steps: Array<{ name: string; note: string; run: () => string }> = [
 	},
 	{
 		name: 'pack',
-		note: 'assets:pack; writes assets/drupal-pf, which is the prefix the runtime mounts',
+		note: 'assets:drupal:pack; writes assets/drupal-pf, which is the prefix the runtime mounts',
 		run() {
-			run('bun', ['run', 'assets:pack']);
+			run('bun', ['run', 'assets:drupal:pack']);
 			return `core.pf.bin ${sizeOf(join(ROOT, 'assets/drupal-pf/core.pf.bin'))} bytes`;
 		}
 	},
 	{
 		name: 'sql',
-		note: 'assets:sql; the chunked migration, regenerated from site.sqlite',
+		note: 'assets:drupal:sql; the chunked migration, regenerated from site.sqlite',
 		run() {
-			const out = run('bun', ['run', 'assets:sql']);
+			const out = run('bun', ['run', 'assets:drupal:sql']);
 			const m = /chunks\s+(\d+)/.exec(out);
 			return `${m?.[1] ?? '?'} chunks`;
 		}
 	},
 	{
 		name: 'driver',
-		note: 'assets:driver; the packed PHP modules, the copy that executes',
+		note: 'assets:drupal:driver; the packed PHP modules, the copy that executes',
 		run() {
-			run('bun', ['run', 'assets:driver']);
+			run('bun', ['run', 'assets:drupal:driver']);
 			return `${sizeOf(join(ROOT, 'assets/driver.json'))} bytes`;
 		}
 	}
@@ -227,7 +227,7 @@ for (const step of steps) {
 		console.log('.pack-backup/site.sqlite.bak and R2 has a copy at');
 		console.log('drupflare-cdn/assets/drupal/site.sqlite');
 		console.log(
-			'It can also be rebuilt now: bun run build:site-db <out> && bun run check:site-db <out>'
+			'It can also be rebuilt now: bun run build:site-db:drupal <out> && bun run check:site-db:drupal <out>'
 		);
 		// the exit handler releases the lock, so a failed bake does not leave the pack claimed
 		process.exit(1);
@@ -248,7 +248,7 @@ console.log('  bunx wrangler dev -c wrangler.jsonc --port 8801 --var PW_DIAGNOST
 console.log('  curl "localhost:8801/migrate?site=bake"   # repeat until done:true');
 console.log('  curl -o /dev/null "localhost:8801/serve?site=bake&path=/"');
 console.log('  bun scripts/bake/pack.ts --from-runtime   # lifts via node, bun lacks node:sqlite');
-console.log('  bun run assets:sql\n');
+console.log('  bun run assets:drupal:sql\n');
 console.log('# acceptance, and it is NOT a render\n');
 console.log(
 	'A cache hit and a cache miss render the same 12,304 bytes. Boot a FRESH site, then in'

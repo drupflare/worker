@@ -21,8 +21,10 @@ import {
 	planLocalBuild,
 	resolveSiblings,
 	siblingEnv,
+	stepCms,
 	stepSatisfied,
 	TOOL_HINTS,
+	type Cms,
 	type LocalStep,
 	type StepId,
 	type ToolId
@@ -45,8 +47,8 @@ import { PAYLOAD_ASSETS, payloadName } from '../../../scripts/release/payload.ts
  * A clean checkout can build itself, and the ORDER is the product.
  *
  * The pipeline's failure mode is not a step that errors -- it is a step that succeeds against the
- * wrong inputs. `assets:core` runs under `PACK_INDEX=1` and takes its file set verbatim from
- * `assets/drupal/core.list.json`, which `assets:twig` writes; run in the other order it packs from a
+ * wrong inputs. `assets:drupal:core` runs under `PACK_INDEX=1` and takes its file set verbatim from
+ * `assets/drupal/core.list.json`, which `assets:drupal:twig` writes; run in the other order it packs from a
  * stale list, or from none, and nothing reports it. So the ordering assertions here are the point and
  * the plumbing assertions are the support.
  *
@@ -105,6 +107,8 @@ function satisfiedTree(): string {
 		mkdirSync(join(root, dirname(path)), { recursive: true });
 		writeFileSync(join(root, path), 'x');
 	};
+	write('config/wordpress.lock.json');
+	write('config/joomla.lock.json');
 	for (const step of LOCAL_STEPS) for (const path of step.produces) write(path);
 	// the rewrites land LAST, which is the order a finished build leaves them in: `core` repacks
 	// after the bake, and `pack` runs after that. Writing them in table order would model a tree
@@ -204,7 +208,7 @@ describe('the pipeline order, which is what a from-source build gets wrong', () 
 		expect(at('patch')).toBeLessThan(at('twig'));
 		// bake/twig.php builds core.list.json out of an EXISTING core.json, so one has to exist first
 		expect(at('bootstrap')).toBeLessThan(at('twig'));
-		// assets:twig writes core.list.json, which PACK_INDEX=1 assets:core takes verbatim
+		// assets:drupal:twig writes core.list.json, which PACK_INDEX=1 assets:drupal:core takes verbatim
 		expect(at('twig')).toBeLessThan(at('core'));
 		// pack/perfile reuses core.json rather than re-globbing the tree
 		expect(at('core')).toBeLessThan(at('pack'));
@@ -315,6 +319,17 @@ describe('planning is pure, so the resume decision is one testable function', ()
 		expect(planned.map((p) => p.step.id)).toEqual(LOCAL_STEPS.map((s) => s.id));
 	});
 
+	it('builds one CMS and the shared steps under --cms', () => {
+		const running = (cms: Cms[]) =>
+			planLocalBuild(scratch(), { cms })
+				.filter((p) => p.run)
+				.map((p) => p.step.id);
+		expect(running(['wordpress'])).toEqual(['interpreter', 'frame', 'siblings', 'wordpress']);
+		expect(running(['drupal'])).toEqual(
+			LOCAL_STEPS.map((s) => s.id).filter((id) => id !== 'wordpress' && id !== 'joomla')
+		);
+	});
+
 	it('skips every step but the three that always run against a tree that already has the artifacts', () => {
 		const planned = planLocalBuild(satisfiedTree());
 		const running = planned.filter((p) => p.run).map((p) => p.step.id);
@@ -352,7 +367,7 @@ describe('planning is pure, so the resume decision is one testable function', ()
 		expect(planned[at]?.run).toBe(true);
 		// the pack, the twig bake and the database were all built from the tree that is going away,
 		// and their outputs are on disk, so presence alone would have skipped them
-		for (const p of planned.slice(at + 1)) {
+		for (const p of planned.slice(at + 1).filter((p) => stepCms(p.step.id) === 'drupal')) {
 			expect(p.run, `${p.step.id}: ${p.reason}`).toBe(true);
 		}
 		const before = planned.slice(0, at).filter((p) => p.step.id !== 'driver');
@@ -908,7 +923,7 @@ describe('refresh rebuilds everything downstream of the database', () => {
 		const after = LOCAL_STEPS.slice(packAt + 1)
 			.map((s) => s.id)
 			// the prefill boots the whole worker and refresh leaves it to a later build
-			.filter((id) => id !== 'prefill');
+			.filter((id) => id !== 'prefill' && stepCms(id) === 'drupal');
 		const missing = after.filter((id) => !only.has(id));
 		expect(missing, 'a repack invalidates these and refresh would not rebuild them').toEqual(
 			[]

@@ -110,7 +110,7 @@ const PROFILE = [
 	{ path: '/usr/local/lib/php/prepend.php' }
 ];
 
-/** a pack-index-shaped list, keyed `p`, which is what `assets:core` feeds the packer */
+/** a pack-index-shaped list, keyed `p`, which is what `assets:drupal:core` feeds the packer */
 const INDEX_LIST = [
 	{ p: 'core/modules/system/system.module', o: 0, l: 1, m: 1 },
 	{ p: 'core/themes/claro/claro.info.yml', o: 1, l: 1, m: 1 },

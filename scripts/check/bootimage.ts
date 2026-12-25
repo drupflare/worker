@@ -192,7 +192,7 @@ if (import.meta.main) {
 	for (const p of problems) console.error(p);
 	if (problems.length > 0) {
 		console.error(
-			'a stale boot image makes every site boot plain: run `bun run assets:bootimage`'
+			'a stale boot image makes every site boot plain: run `bun run assets:drupal:bootimage`'
 		);
 		process.exit(1);
 	}

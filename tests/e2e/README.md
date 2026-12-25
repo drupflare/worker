@@ -6,7 +6,7 @@ exactly the one that talks to a real external service while `Integration` uses r
 with the outside mocked.
 
 ```bash
-bun run dev                                  # in one terminal
+bun run dev:drupal                           # in one terminal
 curl "localhost:8787/migrate?site=e2e&all=1" # once, to populate the site
 curl "localhost:8787/fill?site=e2e&path=/"   # once, to render the front page
 CFW_E2E_SITE=e2e bun run test:e2e
@@ -39,11 +39,11 @@ somewhere deletable. It never touches `.wrangler/state/`, `vendor/` or `assets/d
 
 ## The browser lane's own rig
 
-`bun run test:browser` needs no container. `tests/e2e/browser/sso-journey.pw.ts` does:
+`bun run test:browser:drupal` needs no container. `tests/e2e/browser/sso-journey.pw.ts` does:
 
 ```bash
 docker compose -f docker/compose.yml up -d keycloak
-bun run test:browser -- sso-journey
+bun run test:browser:drupal -- sso-journey
 ```
 
 With the container down those four specs SKIP, on the same asymmetry as the HTTP lane. Both
@@ -139,7 +139,7 @@ reaches: that a message LEAVES. Everything else stops at `cfw_mail_queue`.
 
 ```bash
 docker compose -f docker/compose.yml up -d # GreenMail on 3025, its API on 8080
-MAIL_TRANSPORT=smtp SMTP_HOST=127.0.0.1 SMTP_PORT=3025 SMTP_TLS=off bun run dev
+MAIL_TRANSPORT=smtp SMTP_HOST=127.0.0.1 SMTP_PORT=3025 SMTP_TLS=off bun run dev:drupal
 CFW_E2E_SITE=e2e bun run test:e2e
 ```
 
@@ -153,7 +153,7 @@ GreenMail and pinned by digest the same way.
 
 ```bash
 docker compose -f docker/compose.yml up -d redis syslog
-REDIS_URL=redis://:testpass@127.0.0.1:6379/0 SYSLOG_URL=syslog://127.0.0.1:5514 bun run dev
+REDIS_URL=redis://:testpass@127.0.0.1:6379/0 SYSLOG_URL=syslog://127.0.0.1:5514 bun run dev:drupal
 CFW_E2E_SITE=e2e bun run test:e2e
 ```
 

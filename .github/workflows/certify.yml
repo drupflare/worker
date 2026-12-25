@@ -139,9 +139,9 @@ jobs:
             assets/prefill.json
           key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
       - name: Build the Pack From Source
-        run: bun run build:local
+        run: bun run build:local -- --cms=drupal
       - name: Pack the Drupal Modules
-        run: bun run assets:driver
+        run: bun run assets:drupal:driver
       - name: Check Out anachron
         if: ${{ matrix.anachron }}
         uses: actions/checkout@v7
@@ -191,7 +191,7 @@ jobs:
           DRANGLER: ${{ github.workspace }}/.siblings/drangler/src/cli.ts
         run: |
           code=0
-          bun scripts/e2e/certify.ts --fixture=${{ matrix.fixture }} --sha=${{ matrix.sha }} --out=certified-records/paid --plan=paid --cpu-ms=300000 --run=${{ matrix.run }}${{ matrix.anachron && '--anachron' || '' }} || code=$?
+          bun scripts/e2e/certify.ts --fixture=${{ matrix.fixture }} --sha=${{ matrix.sha }} --out=certified-records/paid --plan=paid --cpu-ms=300000 --run=${{ matrix.run }} ${{ matrix.anachron && '--anachron' || '' }} || code=$?
           if [ "$code" = 3 ]; then
             echo "::warning::the account had no budget left for ${{ matrix.fixture }}, so no record was written"
           elif [ "$code" != 0 ]; then

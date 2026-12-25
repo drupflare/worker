@@ -47,7 +47,7 @@ async function rigReachable(): Promise<boolean> {
 /**
  * Whether the WORKER is wired to the rig, which is a different question from whether the rig is up.
  *
- * `bun run dev` sets no `REDIS_URL`/`SYSLOG_URL`, so with `js/edgeport`'s compose project already
+ * `bun run dev:drupal` sets no `REDIS_URL`/`SYSLOG_URL`, so with `js/edgeport`'s compose project already
  * holding the ports the collector answered, the gate opened, and four tests then failed on
  * `redis is not configured; set REDIS_URL`. A gate that probes one end of the path passes while the
  * path is broken.

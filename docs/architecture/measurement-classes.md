@@ -145,7 +145,7 @@ bun scripts/build/ensure-artifacts.ts --dry-run # what a lane can and cannot mea
 
 `bun scripts/build/ensure-artifacts.ts` produces what the collectors read, and CI runs it before the
 collector. Three of the four inputs need no release payload: `assets/drupal/site.sqlite` is tracked
-so `assets:sql` always works, the modules come from the sibling checkouts, and the interpreter comes
+so `assets:drupal:sql` always works, the modules come from the sibling checkouts, and the interpreter comes
 from the public CDN with no credential. Only `assets/drupal-pf` needs a payload, and no gated metric
 reads it, so a clean checkout gates every Class A metric, and a metric reporting itself as not
 collected means something broke.

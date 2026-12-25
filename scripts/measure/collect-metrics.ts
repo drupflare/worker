@@ -211,7 +211,7 @@ export async function collectIndexAudit(root: string): Promise<Metric<IndexAudit
 	const dir = join(root, 'assets/drupal-sql');
 	if (!existsSync(dir)) {
 		return {
-			skipped: 'assets/drupal-sql is absent; run bun run hydrate or bun run assets:sql'
+			skipped: 'assets/drupal-sql is absent; run bun run hydrate or bun run assets:drupal:sql'
 		};
 	}
 	const audit = auditSchema(await loadPack(dir));
@@ -260,7 +260,9 @@ export function collectFreeEnvelope(): FreeEnvelopeMetric {
 export function collectPackShape(root: string): Metric<PackShapeMetric> {
 	const path = join(root, 'assets/drupal-sql/manifest.json');
 	if (!existsSync(path)) {
-		return { skipped: 'assets/drupal-sql/manifest.json is absent; run bun run assets:sql' };
+		return {
+			skipped: 'assets/drupal-sql/manifest.json is absent; run bun run assets:drupal:sql'
+		};
 	}
 	// `source` is an absolute path on the packing machine, so it is not carried
 	const manifest = JSON.parse(readFileSync(path, 'utf8')) as {
@@ -286,7 +288,7 @@ export function collectPackShape(root: string): Metric<PackShapeMetric> {
 /**
  * The packed Drupal modules, which are the copy that executes on the edge.
  *
- * The one artifact-derived metric a clean checkout can produce, because `bun run assets:driver`
+ * The one artifact-derived metric a clean checkout can produce, because `bun run assets:drupal:driver`
  * rebuilds it from `drupal/` with no Docker, no native PHP and no release payload. Without it a CI
  * run with no payload would have nothing but constants left to gate, and a gate that can only skip
  * is worse than no gate.
@@ -294,7 +296,7 @@ export function collectPackShape(root: string): Metric<PackShapeMetric> {
 export function collectDriverPack(root: string): Metric<DriverPackMetric> {
 	const path = join(root, 'assets/driver.json');
 	if (!existsSync(path)) {
-		return { skipped: 'assets/driver.json is absent; run bun run assets:driver' };
+		return { skipped: 'assets/driver.json is absent; run bun run assets:drupal:driver' };
 	}
 	const text = readFileSync(path, 'utf8');
 	const pack = JSON.parse(text) as Record<string, string>;

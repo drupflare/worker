@@ -354,7 +354,7 @@ export async function fillOne(
 		judge(false) === undefined &&
 		storableStatus;
 	// aggregates applied at store time, so the saving lands in the row (needs `ASSET_AGGREGATES=1`
-	// and `bun run assets:agg`)
+	// and `bun run assets:drupal:agg`)
 	if (!cacheable && typeof result.html === 'string' && site.env?.ASSET_AGGREGATES === '1') {
 		site.lastAggregation = {
 			path,

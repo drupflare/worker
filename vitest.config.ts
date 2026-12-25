@@ -71,7 +71,7 @@ if (!existsSync(SHIPPING_GLUE) && existsSync(PRISTINE_GLUE)) {
 /**
  * The packed Drupal tree and the migration chunks, which a clean checkout cannot build.
  *
- * `bun run assets:pack` needs a native-PHP Drupal bake plus `assets/drupal/site.sqlite`, whose trim
+ * `bun run assets:drupal:pack` needs a native-PHP Drupal bake plus `assets/drupal/site.sqlite`, whose trim
  * recipe is written down nowhere -- so unlike the interpreter these cannot be restored from the CDN
  * either. They arrive only in a published release payload, via `bun run hydrate`.
  */
@@ -81,7 +81,7 @@ const PACK_INDEX = 'assets/drupal-pf/core.pf.json';
  * The browser-fetchable core tree, which `tests/unit/runtime/assets-ignore.spec.ts` fetches through
  * the real ASSETS binding.
  *
- * Its own lane boundary: `bun run assets:static` copies it out of `drupal-src`, which a clean
+ * Its own lane boundary: `bun run assets:drupal:static` copies it out of `drupal-src`, which a clean
  * checkout does not have either, so it arrives with the pack rather than with `bun install`.
  */
 const STATIC_TREE = 'assets/core/misc/drupal.js';
@@ -193,7 +193,7 @@ if (!haveArtifacts && !listAll) {
 			`${haveStatic ? 'have' : 'no'} static tree).\n` +
 			'         `bun install` restores the interpreter; the pack needs `bun run hydrate`,\n' +
 			'         which needs a published release payload. The static tree ships in that\n' +
-			'         payload too, or comes from `bun run assets:static` against a fetched tree.'
+			'         payload too, or comes from `bun run assets:drupal:static` against a fetched tree.'
 	);
 }
 

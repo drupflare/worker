@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
  * A developer machine has `vendor/`, `assets/` and the sibling repos, so every one of these passes
  * locally whatever their state. CI has none of them, and the first push failed four jobs on exactly
  * this: three `.mjs` specifiers that no ambient declaration covered, and three workflows that ran
- * `assets:driver` without checking out the modules it packs.
+ * `assets:drupal:driver` without checking out the modules it packs.
  *
  * Both checks are pure text over files in this repo, so they need no artifacts themselves. A guard
  * that needed the thing it guards could not run in the lane that fails.
@@ -81,7 +81,7 @@ describe('every workflow that packs the Drupal modules can reach them', () => {
 	];
 
 	const packing = files.filter((f) =>
-		readFileSync(join(WORKFLOWS, f), 'utf8').includes('assets:driver')
+		readFileSync(join(WORKFLOWS, f), 'utf8').includes('assets:drupal:driver')
 	);
 
 	it('finds the workflows that pack at all, so an empty list cannot pass', () => {

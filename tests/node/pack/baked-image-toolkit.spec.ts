@@ -89,9 +89,10 @@ describe.skipIf(!have)('the baked image toolkit', () => {
 		const rows = packedRows();
 		expect(rows.map((r) => r.table).sort()).toEqual(['cache_config', 'config']);
 		for (const row of rows) {
-			expect(toolkitOf(row.data), `${row.table} chunk; run \`bun run assets:sql\``).toBe(
-				'cfw_images'
-			);
+			expect(
+				toolkitOf(row.data),
+				`${row.table} chunk; run \`bun run assets:drupal:sql\``
+			).toBe('cfw_images');
 		}
 	});
 

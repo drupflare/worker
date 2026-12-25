@@ -117,15 +117,15 @@ describe('rows per run', () => {
 describe('one rotation', () => {
 	const opts = { window: 7, quota: 100_000, paidOnly: new Set<string>(), fallback: true };
 
-	it('packs a rotation of four into two days of two runs', () => {
+	it('packs a rotation of eight into two days of four runs', () => {
 		const plan = planCycle(
-			[cost('a', 60_000), cost('b', 10_000), cost('c', 50_000), cost('d', 20_000)],
+			['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => cost(id, 10_000)),
 			opts
 		);
 		expect(plan.periodDays).toBe(2);
-		expect(plan.days.map((d) => d.free.length + d.paid.length)).toEqual([2, 2]);
+		expect(plan.days.map((d) => d.free.length + d.paid.length)).toEqual([4, 4]);
 		const all = plan.days.flatMap((d) => [...d.free, ...d.paid]).sort();
-		expect(all).toEqual(['a', 'b', 'c', 'd']);
+		expect(all).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']);
 	});
 
 	it('reruns the runs that do not fit the free quota on paid', () => {
@@ -139,10 +139,10 @@ describe('one rotation', () => {
 			opts
 		);
 		const day = plan.days.find((d) => d.overflow.includes('c'))!;
-		expect(day.free).toEqual(['b']);
-		expect(day.overflow).toEqual(['c']);
+		expect(day.free).toEqual(['a']);
+		expect(day.overflow).toEqual(['b', 'c', 'd']);
 		expect(day.freeRows).toBe(100_000);
-		expect(day.paidRows).toBe(80_000);
+		expect(day.paidRows).toBe(210_000);
 	});
 
 	it('marks a run failed when it does not fit and there is no fallback', () => {
@@ -151,7 +151,7 @@ describe('one rotation', () => {
 			{ ...opts, fallback: false }
 		);
 		const day = plan.days.find((d) => d.failed.includes('c'))!;
-		expect(day.failed).toEqual(['c']);
+		expect(day.failed).toEqual(['b', 'c', 'd']);
 		expect(day.paidRows).toBe(0);
 	});
 

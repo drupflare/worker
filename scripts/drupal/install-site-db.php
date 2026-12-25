@@ -244,6 +244,8 @@ $configEdits = [
 	// core ships `gd`, and the shim defines imagegd2, so GDToolkit reads as available and a site no
 	// claim has touched would build every derivative eagerly instead of through delivery
 	'system.image' => ['toolkit' => 'cfw_images'],
+	// 11.5's standard profile points the front page at /admin/welcome, which anonymous is refused
+	'system.site' => ['page.front' => '/node'],
 ];
 $factory = Drupal::configFactory();
 foreach ($configEdits as $name => $values) {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { drupalOp } from '../../../src/drupal/php/site';
 import { writeCursor, type StoredCursor } from '../../../src/ops/cron';
 import { DEFAULT_CRON_BUDGET, driveCron } from '../../../src/ops/cron-drive';
+import { enableToEnd } from '../../helpers/enable';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 /**
@@ -104,6 +105,15 @@ foreach (\Drupal::service('system.manager')->listRequirements() as $key => $row)
   ];
 }
 $out['report'] = $rows;
+$hooks = \Drupal::service('update.update_hook_registry');
+$pending = \Drupal::service('update.post_update_registry')->getPendingUpdateFunctions();
+foreach (array_keys(\Drupal::moduleHandler()->getModuleList()) as $module) {
+  $available = $hooks->getAvailableUpdates($module);
+  if ($available && max($available) > $hooks->getInstalledVersion($module)) {
+    $pending[] = $module . ':' . $hooks->getInstalledVersion($module) . '<' . max($available);
+  }
+}
+$out['pending'] = array_values($pending);
 $out['modules'] = array_keys(\Drupal::moduleHandler()->getModuleList());
 $out['cronLast'] = (int) \Drupal::state()->get('system.cron_last', 0);
 $out['ok'] = true;`
@@ -195,6 +205,7 @@ async function imagedSite(name: string) {
 type Report = {
 	report: Record<string, { severity: number; value: string }>;
 	modules: string[];
+	pending: string[];
 	cronLast: number;
 };
 
@@ -232,9 +243,7 @@ describe('a module install converges, on a site with a heap image', () => {
 				(site as unknown as { php: unknown }).php = undefined;
 				const stale = (await site.runJson(STALE_CRON)) as Payload;
 				const before = await readReport(site);
-				const enabled = (await (
-					await site.fetch(new Request('https://do.local/__enable?module=token'))
-				).json()) as Payload;
+				const enabled = (await enableToEnd(site, '/__enable?module=token')) as Payload;
 
 				// TWO FIRINGS, which is what "run cron twice" means and is what the closed item
 				// asserted. Kept as its own reading because it is the difference between the
@@ -301,7 +310,10 @@ describe('a module install converges, on a site with a heap image', () => {
 
 			// the report reads healthy: no row an operator has to act on, and no row that was fine
 			// before the install has become one
-			expect(at(out.afterAll, ERROR), 'the status report carries an error row').toEqual([]);
+			expect(
+				at(out.afterAll, ERROR).map((key) => `${key}: ${out.afterAll.report[key]?.value}`),
+				`the status report carries an error row; pending updates: ${out.afterAll.pending}`
+			).toEqual([]);
 			const grew = at(out.afterAll, WARNING).filter(
 				(key) => !at(out.before, WARNING).includes(key)
 			);
@@ -323,11 +335,7 @@ describe('a module install converges, on a site with a heap image', () => {
 				const installs: Payload[] = [];
 				for (const module of Object.keys(THREE_SERVICES)) {
 					installs.push(
-						(await (
-							await site.fetch(
-								new Request(`https://do.local/__enable?module=${module}`)
-							)
-						).json()) as Payload
+						(await enableToEnd(site, `/__enable?module=${module}`)) as Payload
 					);
 				}
 				const drained = await drive(site, undefined, 40);
@@ -367,7 +375,10 @@ describe('a module install converges, on a site with a heap image', () => {
 			);
 			expect(out.drained.more, 'the cron chain never drained').toBe(false);
 			expect(out.after.report['cron']?.severity).toBe(INFO);
-			expect(at(out.after, ERROR), 'three installs left an error row').toEqual([]);
+			expect(
+				at(out.after, ERROR).map((key) => `${key}: ${out.after.report[key]?.value}`),
+				`three installs left an error row; pending updates: ${out.after.pending}`
+			).toEqual([]);
 			const grew = at(out.after, WARNING).filter(
 				(key) => !at(out.before, WARNING).includes(key)
 			);

@@ -60,6 +60,49 @@ describe('the shipped pack carries no history of the bake', () => {
 		expect(stamped).toEqual([]);
 	});
 
+	it('records the no-op core post-update as run, inside a well-formed list', (ctx) => {
+		if (!ready) return ctx.skip();
+		const held = readdirSync(PACK)
+			.filter((file) => file.endsWith('.json') && file !== 'manifest.json')
+			.flatMap(
+				(file) =>
+					(
+						JSON.parse(readFileSync(resolve(PACK, file), 'utf8')) as {
+							statements?: Array<{ p?: unknown[] }>;
+						}
+					).statements ?? []
+			)
+			.filter((entry) => entry.p?.[0] === 'post_update' && entry.p[1] === 'existing_updates')
+			.map((entry) => String(entry.p?.[2]));
+		expect(held).toHaveLength(1);
+		expect(held[0]).toContain('"system_post_update_mark_installation_finished"');
+		const count = Number(/^a:(\d+):/.exec(held[0] as string)?.[1]);
+		expect([...(held[0] as string).matchAll(/i:\d+;s:\d+:"/g)]).toHaveLength(count);
+	});
+
+	it('records the newest drupflare update as applied, so a new site owes none', (ctx) => {
+		if (!ready) return ctx.skip();
+		const driver = JSON.parse(
+			readFileSync(resolve(ROOT, 'assets', 'driver.json'), 'utf8')
+		) as Record<string, string>;
+		const source = driver['modules/custom/drupflare/drupflare.install'] ?? '';
+		const latest = Math.max(
+			...[...source.matchAll(/function drupflare_update_(\d+)\(/g)].map((m) => Number(m[1]))
+		);
+		const rows = readdirSync(PACK)
+			.filter((file) => file.endsWith('.json') && file !== 'manifest.json')
+			.flatMap(
+				(file) =>
+					(
+						JSON.parse(readFileSync(resolve(PACK, file), 'utf8')) as {
+							statements?: Array<{ p?: unknown[] }>;
+						}
+					).statements ?? []
+			)
+			.filter((entry) => entry.p?.[0] === 'system.schema' && entry.p[1] === 'drupflare');
+		expect(rows.map((entry) => entry.p?.[2])).toEqual([`i:${latest};`]);
+	});
+
 	it('still creates the watchdog TABLE, so this did not pass by dropping the schema', (ctx) => {
 		if (!ready) return ctx.skip();
 		const created = statements().filter((s) =>

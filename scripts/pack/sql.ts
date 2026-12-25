@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { copyFile, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -140,8 +141,11 @@ async function openRewritten(path: string) {
 	db.exec(`PRAGMA schema_version=${Number(before) + 1}`);
 	db.exec('PRAGMA writable_schema=OFF');
 	const dropped = drupalSteps ? dropBakeHistory(db) : { watchdog: 0, state: 0 };
-	if (drupalSteps)
+	if (drupalSteps) {
+		recordOwnUpdates(db);
+		recordNoopPostUpdates(db);
 		for (const index of UNREAD_NODE_INDEXES) db.exec(`DROP INDEX IF EXISTS ${index}`);
+	}
 	db.close();
 	return {
 		db: new DatabaseSync(tmp, { readOnly: true }),
@@ -149,6 +153,55 @@ async function openRewritten(path: string) {
 		collationsRewritten: affected,
 		bakeRowsDropped: dropped
 	};
+}
+
+/**
+ * Records every update the packed drupflare module ships as applied in the COPY. Its updates only
+ * reapply what `hook_install` does, so a new site owes none; the database predates them.
+ */
+function recordOwnUpdates(db: DatabaseSync): void {
+	const driver = JSON.parse(
+		readFileSync(resolve(import.meta.dirname, '../../assets/driver.json'), 'utf8')
+	) as Record<string, string>;
+	const source = driver['modules/custom/drupflare/drupflare.install'] ?? '';
+	const latest = Math.max(
+		0,
+		...[...source.matchAll(/function drupflare_update_(\d+)\(/g)].map((m) => Number(m[1]))
+	);
+	try {
+		db.prepare(
+			"UPDATE key_value SET value = ? WHERE collection = 'system.schema' AND name = 'drupflare' AND CAST(substr(value, 3) AS INTEGER) < ?"
+		).run(`i:${latest};`, latest);
+	} catch {
+		// a database with no key_value table has no schema to record
+	}
+}
+
+/**
+ * Core post-updates that change nothing on a new site: the install is already `done` there, and the
+ * claim stamps `install_time`. Named one by one, so any other pending update still shows.
+ */
+const NOOP_POST_UPDATES = ['system_post_update_mark_installation_finished'];
+
+/** records {@link NOOP_POST_UPDATES} as run in the COPY, which a database older than them owes */
+function recordNoopPostUpdates(db: DatabaseSync): void {
+	const where = "WHERE collection = 'post_update' AND name = 'existing_updates'";
+	let held: unknown;
+	try {
+		held = db.prepare(`SELECT value FROM key_value ${where}`).get()?.value;
+	} catch {
+		return;
+	}
+	if (typeof held !== 'string') return;
+	let list = held;
+	for (const name of NOOP_POST_UPDATES) {
+		if (list.includes(`"${name}"`)) continue;
+		const keys = [...list.matchAll(/i:(\d+);s:\d+:/g)].map((m) => Number(m[1]));
+		list = list
+			.replace(/^a:(\d+):\{/, (_, count) => `a:${Number(count) + 1}:{`)
+			.replace(/\}$/, `i:${Math.max(-1, ...keys) + 1};s:${name.length}:"${name}";}`);
+	}
+	db.prepare(`UPDATE key_value SET value = ? ${where}`).run(list);
 }
 
 /**

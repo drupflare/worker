@@ -1,21 +1,21 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+	chunksPerInvocation,
+	decodeParam,
+	ensureMigrateTable,
 	FREE_CHUNKS_PER_INVOCATION,
 	FREE_SUBREQUEST_LIMIT,
 	MIGRATE_TABLE,
 	MigrationChunkError,
 	MigrationGenerationError,
-	SqlMigrator,
-	chunksPerInvocation,
-	decodeParam,
-	ensureMigrateTable,
-	readMigrateCursor
+	readMigrateCursor,
+	SqlMigrator
 } from '../../../src/db/dump/migrate';
 
 const CHUNK_DIR = resolve(import.meta.dirname, '../../../assets/drupal-sql');
@@ -298,6 +298,29 @@ async function openSourceRewritten(): Promise<{ db: DatabaseSync; tmp: string }>
 	db.exec(
 		"DELETE FROM key_value WHERE collection = 'state' AND name IN ('install_time', 'system.cron_last')"
 	);
+	// the update records the packer adds, which `history.spec.ts` asserts; taken from the pack here
+	const recorded = readdirSync(CHUNK_DIR)
+		.filter((file) => file.endsWith('.json') && file !== 'manifest.json')
+		.flatMap(
+			(file) =>
+				(
+					JSON.parse(readFileSync(join(CHUNK_DIR, file), 'utf8')) as {
+						statements?: Array<{ p?: unknown[] }>;
+					}
+				).statements ?? []
+		);
+	for (const [collection, name] of [
+		['system.schema', 'drupflare'],
+		['post_update', 'existing_updates']
+	]) {
+		const value = recorded.find((s) => s.p?.[0] === collection && s.p?.[1] === name)?.p?.[2];
+		if (typeof value !== 'string') continue;
+		db.prepare('UPDATE key_value SET value = ? WHERE collection = ? AND name = ?').run(
+			value,
+			collection as string,
+			name as string
+		);
+	}
 	db.close();
 	return { db: new DatabaseSync(tmp, { readOnly: true }), tmp };
 }

@@ -9,7 +9,7 @@
         "@drupflare/cartridge": "^1.0.0",
         "@drupflare/durabledb": "^1.1.0",
         "@drupflare/spool": "^1.0.0",
-        "@drupflare/untarl": "^0.1.1",
+        "@drupflare/untarl": "^0.2.0",
         "@gmitch215/folio": "^1.3.1",
         "@gmitch215/tinyimg": "^1.2.0",
         "@noble/ciphers": "^2.5.0",
@@ -116,7 +116,7 @@
 
     "@drupflare/spool": ["@drupflare/spool@1.0.0", "", { "peerDependencies": { "@nuxt/kit": "^4.6.0", "nuxt": "^4.6.0", "vite": "^7.0.0 || ^8.0.0" }, "optionalPeers": ["@nuxt/kit", "nuxt", "vite"] }, "sha512-xDaeePkTCoZD/cp8ep9fQe7BsisI61r4rpz/6EaRrysT/mbpD1hbVenSYtYghpsXPhK49SICgEeP7r5gXmiQKQ=="],
 
-    "@drupflare/untarl": ["@drupflare/untarl@0.1.1", "", {}, "sha512-ftI3pVDCDY0k9BUSCjJWJD/aDHSaxWAWMwnW/7gViyVENg4Olxg4w1ACwExquAuXzx+wehNwc1QROna6YyUgcQ=="],
+    "@drupflare/untarl": ["@drupflare/untarl@0.2.0", "", {}, "sha512-ha6gHQMfhZl8kxvrWeIiGtBq17wG61QOTZlNPypLTMc4/11exQyxFvrtjfKtTT13NzBaWqrKXfs8MNryFpQ9jg=="],
 
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 

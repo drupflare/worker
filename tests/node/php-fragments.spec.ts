@@ -18,6 +18,7 @@ import {
 	exportDatabase,
 	firstRunConfig,
 	GUZZLE_HANDLER_CHECK,
+	harvestShell,
 	invalidateTags,
 	leakOutputBuffer,
 	MB_CHECK,
@@ -25,8 +26,10 @@ import {
 	OPS_REGISTRY,
 	packConsistencyRun,
 	PROBE_RUNTIME,
+	renderFragments,
 	renderPage,
 	saveNode,
+	submissionProbe,
 	WRITE_WORKLOADS,
 	writeWorkload
 } from '../../src/drupal/php/site';
@@ -53,6 +56,7 @@ import { XMLWRITER_FIX } from '../../src/site/shims/xmlwriter-fix';
 import { ZLIB_FIX } from '../../src/site/shims/zlib-fix';
 import { ZSTD_FIX } from '../../src/site/shims/zstd-fix';
 import { hoistUses, phpRender, phpScript, phpWhen } from '../../src/util/php';
+import { wordpressClaim } from '../../src/wordpress/claim';
 
 /** repo root, so the file guards below read the real sources rather than a copy */
 const ROOT = new URL('../..', import.meta.url).pathname;
@@ -377,6 +381,36 @@ describe('the Fiber stand-in', () => {
 			expect(fragment.match(/class PhpWasmSyncFiber\b/g)?.length).toBe(
 				fragment.split(FIBER_SHIM).length - 1
 			);
+		}
+	});
+});
+
+// PHP runs `{$expr}` inside double quotes, so a value from outside must reach it escaped
+describe.skipIf(!php)('a value from outside is data in every fragment that carries it', () => {
+	const HOSTILE = '/?q={${print(6*7)}}$x';
+	const BUILDERS: [string, () => string][] = [
+		['drupalRequest path', () => drupalRequest(HOSTILE)],
+		['renderPage path', () => renderPage(HOSTILE, [], false)],
+		['harvestShell path', () => harvestShell(HOSTILE)],
+		['renderFragments path', () => renderFragments(HOSTILE)],
+		['firstRunConfig password', () => firstRunConfig({ adminPass: HOSTILE })],
+		['saveNode title', () => saveNode({ title: HOSTILE })],
+		['createUser password', () => createUser({ name: 'a', pass: HOSTILE })],
+		['submissionProbe body', () => submissionProbe({ body: HOSTILE })],
+		['tcpLive message', () => tcpLive({ protocol: 'syslog', message: HOSTILE })],
+		['updbUnit sandbox', () => updbUnit({ sandbox: HOSTILE })],
+		['wordpressClaim password', () => wordpressClaim({ origin: 'a', adminPass: HOSTILE })]
+	];
+
+	it.each(BUILDERS)('%s', (_name, build) => {
+		const literals = (build().match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g) ?? []).filter(
+			(literal) => literal.includes('print(6*7)')
+		);
+		expect(literals.length, 'the value is not in the fragment at all').toBeGreaterThan(0);
+		for (const literal of literals) {
+			const out = execFileSync('php', ['-n', '-r', `echo ${literal};`], { encoding: 'utf8' });
+			expect(out).toContain('print(6*7)');
+			expect(out).not.toContain('42');
 		}
 	});
 });

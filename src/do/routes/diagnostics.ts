@@ -13,7 +13,7 @@ import { deferredKey } from '../../ops/deferred-post';
 import type { SitePhpDurableObject } from '../../site-do';
 import { DIAG_EXTENSIONS_PHP, DIAG_NATIVE_FETCH_PHP } from '../../site/generated/assets';
 import { errorMessage } from '../../util/errors';
-import { phpRender, phpScript } from '../../util/php';
+import { phpDouble, phpRender, phpScript } from '../../util/php';
 import { jsonError } from '../../util/reply';
 import { firstRow } from '../../util/sql';
 import type { Row } from '../types';
@@ -140,9 +140,7 @@ export async function nativefetch(
 ): Promise<Response> {
 	const target = url.searchParams.get('url') ?? 'https://example.com/native-probe';
 	try {
-		const raw = await site.run(
-			phpRender(DIAG_NATIVE_FETCH_PHP, { TARGET: JSON.stringify(target) })
-		);
+		const raw = await site.run(phpRender(DIAG_NATIVE_FETCH_PHP, { TARGET: phpDouble(target) }));
 		return Response.json({ survived: true, raw: raw.slice(0, 400) });
 	} catch (e) {
 		return Response.json({

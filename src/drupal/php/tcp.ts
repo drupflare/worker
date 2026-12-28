@@ -1,6 +1,6 @@
 import { TCP_LIVE_PHP } from '../../site/generated/assets';
 import { HOST_HELPERS } from '../../site/shims/host-helpers';
-import { phpRender } from '../../util/php';
+import { phpDouble, phpRender } from '../../util/php';
 
 /** what one `tcpLive()` run is asked to do */
 export interface TcpLiveOptions {
@@ -23,6 +23,6 @@ export function tcpLive(options: TcpLiveOptions): string {
 	});
 	return phpRender(TCP_LIVE_PHP, {
 		HOST_HELPERS,
-		PAYLOAD: JSON.stringify(payload)
+		PAYLOAD: phpDouble(payload)
 	});
 }

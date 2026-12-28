@@ -233,7 +233,7 @@ export function drupalRequest(
 		FIBER_SHIM,
 		HOST_HELPERS,
 		PW_SERVE_INLINE,
-		PATH: JSON.stringify(safePath),
+		PATH: phpDouble(safePath),
 		REPEAT: String(safeRepeat),
 		BINS: JSON.stringify(safeBins),
 		RESET_CID: resetCid ? 'true' : 'false'
@@ -397,7 +397,7 @@ export function renderPage(
 		FIBER_SHIM,
 		HOST_HELPERS,
 		PW_SERVE_INLINE,
-		PATH: JSON.stringify(safePath),
+		PATH: phpDouble(safePath),
 		ORIGIN: phpDouble(JSON.stringify(origin)),
 		BINS: JSON.stringify(safeBins),
 		SERVE_ARGS: `${safeDestruct}${requestArgs}`
@@ -475,13 +475,14 @@ const CLAIM_BOOT = CLAIM_BOOT_PHP;
  * rolls back every write (Thunder's claim died at 32 s of CPU on each attempt). Both halves are
  * idempotent, so the claim repeats them as no-ops.
  */
-export function packConsistencyRun(): string {
+export function packConsistencyRun(lightModules = false): string {
 	return phpRender(PACK_CONSISTENCY_RUN_PHP, {
 		FIBER_SHIM,
 		HOST_HELPERS,
 		CLAIM_BOOT,
 		SCHEMA_REPAIR,
-		PACK_CONSISTENCY
+		PACK_CONSISTENCY,
+		LIGHT_MODULES: String(lightModules)
 	});
 }
 
@@ -517,6 +518,8 @@ export type FirstRunOptions = {
 	claimedAt?: number;
 	/** claim a site that already has an administrator and a site identity, changing neither */
 	migrated?: boolean;
+	/** install the driver and drupflare without `ModuleInstaller::install()`, after a claim lost its slices */
+	lightModules?: boolean;
 };
 
 /** a node to create on the write path, which is the path renders never exercise */
@@ -545,12 +548,13 @@ export function firstRunConfig(options: FirstRunOptions = {}): string {
 			typeof options.claimedAt === 'number' && Number.isFinite(options.claimedAt)
 				? Math.floor(options.claimedAt)
 				: null,
-		migrated: options.migrated === true
+		migrated: options.migrated === true,
+		lightModules: options.lightModules === true
 	});
 	return phpRender(FIRST_RUN_CONFIG_PHP, {
 		FIBER_SHIM,
 		HOST_HELPERS,
-		PAYLOAD: JSON.stringify(payload),
+		PAYLOAD: phpDouble(payload),
 		CLAIM_BOOT,
 		SCHEMA_REPAIR,
 		PACK_CONSISTENCY
@@ -574,7 +578,7 @@ export function saveNode(options: SaveNodeOptions = {}): string {
 		FIBER_SHIM,
 		HOST_HELPERS,
 		PW_SERVE_INLINE,
-		PAYLOAD: JSON.stringify(payload),
+		PAYLOAD: phpDouble(payload),
 		SCHEMA_REPAIR
 	});
 }
@@ -614,7 +618,7 @@ export function submissionProbe(options: {
 	body?: string;
 	contentType?: string;
 }): string {
-	const safe = JSON.stringify(
+	const safe = phpDouble(
 		JSON.stringify({
 			path: options.path ?? '/node/add/page',
 			method: (options.method ?? 'POST').toUpperCase(),
@@ -746,7 +750,7 @@ export function createUser(options: { name: string; pass: string; roles?: string
 	return phpRender(CREATE_USER_PHP, {
 		FIBER_SHIM,
 		HOST_HELPERS,
-		PAYLOAD: JSON.stringify(payload),
+		PAYLOAD: phpDouble(payload),
 		SCHEMA_REPAIR
 	});
 }
@@ -796,7 +800,7 @@ export function writeWorkload(op: WriteWorkload, options: WriteWorkloadOptions):
 	return phpRender(WRITE_WORKLOAD_PHP, {
 		FIBER_SHIM,
 		HOST_HELPERS,
-		PAYLOAD: JSON.stringify(payload),
+		PAYLOAD: phpDouble(payload),
 		SCHEMA_REPAIR
 	});
 }
@@ -831,7 +835,7 @@ export function harvestShell(path = '/', request: ShellRequest = {}): string {
 		FIBER_SHIM,
 		HOST_HELPERS,
 		PW_SERVE_INLINE,
-		PATH: JSON.stringify(safePath),
+		PATH: phpDouble(safePath),
 		COOKIE: phpDouble(JSON.stringify(cookie)),
 		ORIGIN: phpDouble(JSON.stringify(origin))
 	});
@@ -861,7 +865,7 @@ export function renderFragments(
 		FIBER_SHIM,
 		HOST_HELPERS,
 		PW_SERVE_INLINE,
-		PATH: JSON.stringify(safePath),
+		PATH: phpDouble(safePath),
 		COOKIE: phpDouble(JSON.stringify(cookie)),
 		ORIGIN: phpDouble(JSON.stringify(origin)),
 		RECIPES: safeRecipes

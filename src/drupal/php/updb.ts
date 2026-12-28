@@ -13,7 +13,7 @@ import {
 	UPDB_VERIFY_PHP
 } from '../../site/generated/assets';
 import { FIBER_SHIM } from '../../site/shims/fiber-shim';
-import { phpRender } from '../../util/php';
+import { phpDouble, phpRender } from '../../util/php';
 
 /**
  * Boots (or reuses) the kernel and loads what the update runners need, as plain PHP so a stack
@@ -135,7 +135,7 @@ export function updbUnit(unit: UpdbUnitSpec = {}): string {
 	});
 	return phpRender(UPDB_UNIT_PHP, {
 		FIBER_SHIM,
-		PAYLOAD: JSON.stringify(payload),
+		PAYLOAD: phpDouble(payload),
 		UPDB_PREAMBLE
 	});
 }

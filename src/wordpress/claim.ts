@@ -1,6 +1,6 @@
 import { WORDPRESS_CLAIM_PHP } from '../site/generated/assets';
 import { HOST_HELPERS } from '../site/shims/host-helpers';
-import { phpRender } from '../util/php';
+import { phpDouble, phpRender } from '../util/php';
 import { WORDPRESS_LAYOUT } from './generated/layout';
 import { coreDir, coreUrl, webRoot } from './layout';
 import { phpQuoted } from './site-php';
@@ -41,6 +41,6 @@ export function wordpressClaim(options: WordpressClaim, layout = WORDPRESS_LAYOU
 		WEB_ROOT: phpQuoted(webRoot('/wordpress', layout)),
 		CORE_DIR: phpQuoted(coreDir('/wordpress', layout)),
 		CORE_URL: phpQuoted(coreUrl(layout)),
-		PAYLOAD: JSON.stringify(payload)
+		PAYLOAD: phpDouble(payload)
 	});
 }

@@ -25,7 +25,6 @@ declare namespace Cloudflare {
 		PW_DIAGNOSTICS?: string;
 		RENDER_BUDGET_MS?: string;
 		GEN_BUCKET_MS?: string;
-		PLAN?: string;
 	}
 }
 

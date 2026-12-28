@@ -1401,10 +1401,17 @@ describe('a restore onto a warm, claimed site ends fresh', () => {
 			const html = `<html><body>${booted} ${path}</body></html>`;
 			return { ...pageFor(path), html, bytes: html.length };
 		});
+		// parkState() boots a real interpreter when php is unset; declare the stand-in first
+		const standIn = () => {
+			site.php = { stubbed: true, binary: {} };
+			site.parkInstall = { state: 'ready', armed: [] };
+			booted = String(sql.exec('SELECT name FROM site_config').toArray()[0]?.name);
+			boots.push(booted);
+		};
 		site.php = { stubbed: true, binary: {} };
 		const first = await serveDirect(site, '/', '&lane=gate&inline=1&edge=0');
 		expect(first.status).toBe(200);
-		return { doc, sql, boots };
+		return { doc, sql, boots, standIn };
 	}
 
 	/** fires the alarm until the import reads applied, and not once more */
@@ -1423,7 +1430,7 @@ describe('a restore onto a warm, claimed site ends fresh', () => {
 
 	it('renders the restored config on the first request, with a generation above both', async () => {
 		const out = await inObject(freshSite(), async (site) => {
-			const { doc, sql, boots } = await warm(site, 5);
+			const { doc, sql, boots, standIn } = await warm(site, 5);
 			const pages = () =>
 				Number(sql.exec('SELECT COUNT(*) AS c FROM cfw_page').toArray()[0]?.c);
 			const before = { generation: doc.generation(), pages: pages() };
@@ -1434,6 +1441,7 @@ describe('a restore onto a warm, claimed site ends fresh', () => {
 			await applyAll(site);
 			const applied = (await state(site)).import?.state;
 			const settled = { generation: doc.generation(), pages: pages(), php: doc.php };
+			standIn();
 			const first = await serveDirect(site, '/', '&lane=gate&inline=1&edge=0');
 			return { before, applied, settled, boots, first, meta: doc.metaGet('last_bump') };
 		});
@@ -1470,13 +1478,14 @@ describe('a restore onto a warm, claimed site ends fresh', () => {
 
 	it('stops serving a page stored before, including one a dump did not drop', async () => {
 		const out = await inObject(freshSite(), async (site) => {
-			await warm(site, 4);
+			const { standIn } = await warm(site, 4);
 			seedPage(site, '/old', '<p>pre-restore</p>');
 			await post(site, '/__restore?label=pages', {
 				method: 'POST',
 				body: dumpNamed('after', 4)
 			});
 			await applyAll(site);
+			standIn();
 			return serveDirect(site, '/old', '&lane=gate&inline=1&edge=0');
 		});
 		expect(out.body).not.toContain('pre-restore');
@@ -1523,7 +1532,7 @@ describe('a restore onto a warm, claimed site ends fresh', () => {
 			at += s.length;
 		}
 		const out = await inObject(freshSite(), async (site) => {
-			const { doc } = await warm(site, 5);
+			const { doc, standIn } = await warm(site, 5);
 			const begun = (await (
 				await post(site, '/__restore-parts?action=begin&label=paged-1', {
 					method: 'POST',
@@ -1545,6 +1554,7 @@ describe('a restore onto a warm, claimed site ends fresh', () => {
 				`/__restore-parts?action=commit&upload=${begun.upload}`
 			);
 			await applyAll(site);
+			standIn();
 			const first = await serveDirect(site, '/', '&lane=gate&inline=1&edge=0');
 			return { commit: commit.status, generation: doc.generation(), first };
 		});

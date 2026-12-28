@@ -1,5 +1,7 @@
 import { evictDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
+import { settleFence } from '../../../src/do/fence';
+import type { SitePhpDurableObject } from '../../../src/site-do';
 import {
 	type ServeDo,
 	driveAlarms,
@@ -98,6 +100,8 @@ describe('a site that has never migrated asks to be built', () => {
 	it('pulls the alarm in to the next tick rather than the keep-warm interval', async () => {
 		const stub = freshSite();
 		const out = await inObject(stub, async (site) => {
+			// a new object publishes to the keeper first, long enough for a one tick alarm to fire
+			await settleFence(site as unknown as SitePhpDurableObject);
 			await serveDirect(site, '/');
 			return { alarmAt: await site.ctx.storage.getAlarm(), now: Date.now() };
 		});

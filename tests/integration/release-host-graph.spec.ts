@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RetentionHost } from '../../src/do/host';
+import { markPagedInterpreter } from '../../src/do/isolate';
 import { adoptRetained, resetPhp, retainInterpreter, retire } from '../../src/do/retention';
 import { freshSite, inObject } from '../helpers/serve-do';
 
@@ -158,6 +159,19 @@ describe('the retained copy', () => {
 		expect(adopter.lastRetention).toMatchObject({ adopted: false, reason: 'stale' });
 		expect(m.released()).toBe(true);
 		expect(releases()).toBe(1);
+	});
+
+	it('is not kept for a paged interpreter, so no later instance adopts it', () => {
+		const m = mount();
+		const earlier = fakeHost('paged-id', on, 1);
+		earlier.php = m.instance;
+		earlier.phpOwner = { current: earlier };
+		markPagedInterpreter(m.instance);
+		retainInterpreter(asHost(earlier));
+		const adopter = fakeHost('paged-id', on, 1);
+		adoptRetained(asHost(adopter));
+		expect(adopter.php).toBeUndefined();
+		expect(adopter.lastRetention).toBeUndefined();
 	});
 
 	it('is kept when the earlier instance still holds parked sockets', () => {

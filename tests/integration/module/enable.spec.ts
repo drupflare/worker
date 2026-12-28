@@ -3,6 +3,75 @@ import { BOOT_KERNEL } from '../../../src/drupal/php/site';
 import { enableToEnd } from '../../helpers/enable';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
+const ORIGIN = 'https://do.local';
+
+/** the owner token a claimed site answers `/modify` with; the firstrun reply carries it once the run applied */
+async function ownerToken(site: ServeDo): Promise<string> {
+	await site.fetch(new Request(`${ORIGIN}/__migrate?all=1&prefill=0`));
+	const res = await site.fetch(
+		new Request(`${ORIGIN}/__firstrun`, {
+			method: 'POST',
+			body: JSON.stringify({ adminPass: 'cfw-Modify-Pass-3318', siteName: 'Enable' }),
+			headers: { 'content-type': 'application/json' }
+		})
+	);
+	return String(((await res.json()) as { ownerToken?: string }).ownerToken ?? '');
+}
+
+/**
+ * Delivers one module the way an upload does: declare, send the bytes the site lacks, commit. Files
+ * written straight into the interpreter do not survive a resumed slice, because a continuation
+ * checkpoint carries only the site's files and /tmp; a committed revision is mounted at each boot.
+ */
+async function deliverModule(
+	site: ServeDo,
+	token: string,
+	name: string,
+	sources: Record<string, string>
+): Promise<void> {
+	const call = async (action: string, params: Record<string, string>, body?: unknown) => {
+		const url = new URL(`${ORIGIN}/__modify`);
+		url.searchParams.set('action', action);
+		url.searchParams.set('package', name);
+		for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+		const res = await site.fetch(
+			new Request(url, {
+				method: 'POST',
+				headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+				body: JSON.stringify(body ?? {})
+			})
+		);
+		return (await res.json()) as { want?: string[]; rev?: string };
+	};
+	const files = await Promise.all(
+		Object.entries(sources).map(async ([path, source]) => {
+			const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source));
+			const hash = [...new Uint8Array(digest)]
+				.map((b) => b.toString(16).padStart(2, '0'))
+				.join('');
+			return { path, source, hash, bytes: new TextEncoder().encode(source).length };
+		})
+	);
+	const plan = await call('plan', {}, { files });
+	const wanted = new Set(plan.want ?? []);
+	await call(
+		'blobs',
+		{},
+		{
+			blobs: files
+				.filter((f) => wanted.has(f.hash))
+				.map((f) => ({ hash: f.hash, source: f.source }))
+		}
+	);
+	const commit = await call(
+		'commit',
+		{ label: name, origin: '/local' },
+		{ files: files.map((f) => ({ path: f.path, hash: f.hash })) }
+	);
+	if (commit.rev === undefined)
+		throw new Error(`deliver ${name}: ${JSON.stringify(commit).slice(0, 300)}`);
+}
+
 /**
  * Enabling a Drupal module, and what one costs.
  *
@@ -236,6 +305,195 @@ describe('a module enable in the workers pool lane', () => {
 		},
 		REQUEST_TIMEOUT
 	);
+
+	/**
+	 * A module and the dependencies it still needs are one install() call, one stepped job step.
+	 *
+	 * Per-module steps paid a kernel boot and a container rebuild for every dependency, and Drupal
+	 * already groups a list by `container_rebuild_required`, so the list is the unit to hand it.
+	 * Counted from the job's own `job-end` trace, which reports the steps each invocation ran.
+	 */
+	it(
+		'installs a module and its uninstalled dependencies as one step',
+		async () => {
+			const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			try {
+				const out = await inObject(freshSite(), async (site) => {
+					await migrate(site);
+					const target = site.env as unknown as Record<string, string | undefined>;
+					target['KEEL_TRACE'] = '1';
+					const enabled = await enable(site, 'pathauto');
+					delete target['KEEL_TRACE'];
+					return enabled;
+				});
+				const added = (out['added'] as string[] | undefined) ?? [];
+				expect(out['ok'], JSON.stringify(out).slice(0, 500)).toBe(true);
+				expect(
+					added,
+					'the plan needs a dependency; the fixture has nothing to batch'
+				).toEqual(expect.arrayContaining(['pathauto', 'token']));
+				const steps = log.mock.calls
+					.map((c: unknown[]) => String(c[0]))
+					.filter((l: string) => l.startsWith('keel: '))
+					.map((l: string) => JSON.parse(l.slice(6)) as Record<string, unknown>)
+					.filter(
+						(r: Record<string, unknown>) =>
+							r['at'] === 'job-end' &&
+							r['name'] === 'pathauto' &&
+							r['kind'] === 'enable'
+					)
+					.reduce(
+						(n: number, r: Record<string, unknown>) => n + Number(r['steps'] ?? 0),
+						0
+					);
+				expect(steps, `${added.length} modules took ${steps} steps`).toBe(1);
+			} finally {
+				log.mockRestore();
+			}
+		},
+		REQUEST_TIMEOUT
+	);
+
+	/**
+	 * A cut inside the one install() resumes where it stopped and commits the step once.
+	 *
+	 * `CONTINUATION_POLLS` is set low so the install cuts; the reply must list each module once, and
+	 * the job must have committed its one step, which only a resume that repeats nothing can do.
+	 */
+	it(
+		'resumes a cut install without committing its step twice',
+		async () => {
+			const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			try {
+				const out = await inObject(freshSite(), async (site) => {
+					await migrate(site);
+					const target = site.env as unknown as Record<string, string | undefined>;
+					target['KEEL_TRACE'] = '1';
+					target['CONTINUATION_POLLS'] = '8000';
+					// a call answers 202 with done false while slices are left; the poll resumes the job
+					let enabled = await enable(site, 'pathauto');
+					// the finished reply carries no `done` key, so the loop stops on `done: false` only
+					for (let polls = 0; enabled['done'] === false && polls < 40; polls++) {
+						enabled = await enable(site, 'pathauto');
+					}
+					delete target['KEEL_TRACE'];
+					delete target['CONTINUATION_POLLS'];
+					return enabled;
+				});
+				const added = (out['added'] as string[] | undefined) ?? [];
+				const ends = log.mock.calls
+					.map((c: unknown[]) => String(c[0]))
+					.filter((l: string) => l.startsWith('keel: '))
+					.map((l: string) => JSON.parse(l.slice(6)) as Record<string, unknown>)
+					.filter(
+						(r: Record<string, unknown>) =>
+							r['at'] === 'job-end' &&
+							r['name'] === 'pathauto' &&
+							r['kind'] === 'enable'
+					);
+				expect(
+					ends.some((r: Record<string, unknown>) => r['state'] === 'more'),
+					'no cut'
+				).toBe(true);
+				expect(out['ok'], JSON.stringify(out).slice(0, 500)).toBe(true);
+				expect(new Set(added).size).toBe(added.length);
+				expect(added).toEqual(expect.arrayContaining(['pathauto', 'token']));
+				const steps = ends.reduce(
+					(n: number, r: Record<string, unknown>) => n + Number(r['steps'] ?? 0),
+					0
+				);
+				expect(steps).toBe(1);
+			} finally {
+				log.mockRestore();
+			}
+		},
+		REQUEST_TIMEOUT
+	);
+
+	/**
+	 * The figure the batching is judged on: a chain of twenty modules, each requiring the one before.
+	 *
+	 * Prints invocations, install() calls, rows, router statements and wall time for the one enable.
+	 * The install count is the one the change moves: a step per dependency before, one step now.
+	 */
+	it(
+		'enables a chain of twenty modules as one install() call',
+		async () => {
+			const chain = Array.from(
+				{ length: 20 },
+				(_, i) => `cfw_chain${String(i + 1).padStart(2, '0')}`
+			);
+			const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			try {
+				const t0 = Date.now();
+				const out = await inObject(freshSite(), async (site) => {
+					await migrate(site);
+					const token = await ownerToken(site);
+					for (const [i, name] of chain.entries()) {
+						const requires = i === 0 ? '' : `dependencies:\n  - ${chain[i - 1]}\n`;
+						await deliverModule(site, token, name, {
+							[`modules/custom/${name}/${name}.info.yml`]: `name: '${name}'\ntype: module\ncore_version_requirement: ^11\n${requires}`,
+							[`modules/custom/${name}/${name}.module`]: '<?php\n'
+						});
+					}
+					const target = site.env as unknown as Record<string, string | undefined>;
+					target['KEEL_TRACE'] = '1';
+					const enabled = await enableToEnd(
+						site,
+						`/__enable?module=${chain[chain.length - 1]}&keep=1`
+					);
+					delete target['KEEL_TRACE'];
+					return enabled;
+				});
+				const wall = Date.now() - t0;
+				const traces = log.mock.calls
+					.map((c: unknown[]) => String(c[0]))
+					.filter((l: string) => l.startsWith('keel: '))
+					.map((l: string) => JSON.parse(l.slice(6)) as Record<string, unknown>);
+				const last = chain[chain.length - 1];
+				const ends = traces.filter(
+					(r: Record<string, unknown>) => r['at'] === 'job-end' && r['name'] === last
+				);
+				const boots = traces.filter(
+					(r: Record<string, unknown>) =>
+						r['at'] === 'container-row' &&
+						r['phase'] === 'enter' &&
+						r['module'] === last
+				);
+				const steps = ends.reduce(
+					(n: number, r: Record<string, unknown>) => n + Number(r['steps'] ?? 0),
+					0
+				);
+				const added = (out['added'] as string[] | undefined) ?? [];
+				log.mockRestore();
+				// the last invocation's tally only; byTable is not summed across the chain
+				const byTable = (out['byTable'] ?? []) as { table: string; statements: number }[];
+				const containerWrites =
+					byTable.find((t) => t.table === 'cache_container')?.statements ?? 0;
+				console.log(
+					`[enable-chain] ${added.length} modules: ${ends.length} invocations, ${boots.length} ` +
+						`container-row entries, ${steps} install() steps, ${Number(out['rowsWritten'] ?? 0)} rows, ` +
+						`${Number(out['routerStatements'] ?? 0)} router statements, ${wall} ms wall; ` +
+						`router dumps ${Number(out['routerDumps'] ?? 0)} (skipped ${Number(out['routerSkips'] ?? 0)}), ` +
+						`cache_container statements in the last invocation ${containerWrites}`
+				);
+				expect(
+					out['ok'],
+					JSON.stringify({
+						throwClass: out['throwClass'],
+						throwMessage: out['throwMessage'],
+						throwAt: out['throwAt'],
+						rolledBack: out['rolledBack']
+					}).slice(0, 1500)
+				).toBe(true);
+				expect(added).toEqual(expect.arrayContaining(chain));
+				expect(steps).toBe(1);
+			} finally {
+				log.mockRestore();
+			}
+		},
+		REQUEST_TIMEOUT
+	);
 });
 
 describe('a theme delivered after the site first rendered', () => {
@@ -244,30 +502,18 @@ describe('a theme delivered after the site first rendered', () => {
 		async () => {
 			const out = await inObject(freshSite(), async (site) => {
 				await migrate(site);
+				const token = await ownerToken(site);
 				// the scan a site that rendered anything before the install already holds
 				await site.runJson(BOOT_KERNEL);
 				await site.runJson(
 					"<?php \\Drupal::service('extension.list.theme')->reset()->getList(); echo '{}';"
 				);
-				const { binary } = await (
-					site as unknown as {
-						ensurePhp(): Promise<{
-							binary: {
-								FS: {
-									mkdirTree(p: string): void;
-									writeFile(p: string, d: string): void;
-								};
-							};
-						}>;
-					}
-				).ensurePhp();
-				binary.FS.mkdirTree('/drupal/themes/contrib/cfw_late_theme');
-				binary.FS.writeFile(
-					'/drupal/themes/contrib/cfw_late_theme/cfw_late_theme.info.yml',
-					"name: 'Late Theme'\ntype: theme\nbase theme: false\ncore_version_requirement: ^11\n"
-				);
+				await deliverModule(site, token, 'cfw_late_theme', {
+					'themes/custom/cfw_late_theme/cfw_late_theme.info.yml':
+						"name: 'Late Theme'\ntype: theme\nbase theme: false\ncore_version_requirement: ^11\n"
+				});
 				// keep=1 enables on the live interpreter; without it the route boots a fresh one
-				return call(site, '/__enable?module=cfw_late_theme&keep=1');
+				return enableToEnd(site, '/__enable?module=cfw_late_theme&keep=1');
 			});
 			expect(out['kind'], JSON.stringify(out).slice(0, 400)).toBe('theme');
 		},

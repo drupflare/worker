@@ -538,23 +538,83 @@ describe('POST /install-lock', () => {
 		});
 	});
 
-	it('refuses a lock built for another core, naming both', async () => {
+	it('installs a lock built for another core and puts anachron on the site', async () => {
 		await inObject(freshSite(), async (site) => {
 			const c = await claimed(site);
+			const held = () =>
+				site.sql
+					.exec(
+						'SELECT 1 FROM cfw_package_autoload WHERE package = ?',
+						'drupflare/anachron'
+					)
+					.toArray().length;
+			await c.call('POST', '', { packages: [core()] });
+			expect(held()).toBe(0);
 			const out = await c.call('POST', '', { packages: [core('10.3.1')] });
-			expect(out.status).toBe(422);
-			expect(out.body).toMatchObject({ lockCore: '10.3.1', siteCore: SHIPPED_CORE_VERSION });
-			const none = await c.call('POST', '', { packages: [pkg('acme/mod')] });
-			expect(none.status).toBe(422);
+			expect(out.status).toBe(200);
+			expect(held()).toBe(1);
 		});
 	});
 
-	it('accepts a patch-level difference in core', async () => {
-		await inObject(freshSite(), async (site) => {
-			const c = await claimed(site);
-			const [major, minor] = SHIPPED_CORE_VERSION.split('.');
-			const out = await c.call('POST', '', { packages: [core(`${major}.${minor}.0`)] });
-			expect(out.status).toBe(200);
+	it('patches the packed core with files fetched at the shipped version', async () => {
+		const path = 'modules/node/node.info.yml';
+		const source = `https://git.drupalcode.org/project/drupal/-/raw/${SHIPPED_CORE_VERSION}/core/${path}`;
+		const diff = [
+			`diff --git a/core/${path} b/core/${path}`,
+			`--- a/core/${path}`,
+			`+++ b/core/${path}`,
+			'@@ -1 +1 @@',
+			'-name: Node',
+			'+name: Patched',
+			'diff --git a/core/misc/autocomplete.js b/core/misc/autocomplete.js',
+			'--- a/core/misc/autocomplete.js',
+			'+++ b/core/misc/autocomplete.js',
+			'@@ -1 +1 @@',
+			'-a',
+			'+b',
+			''
+		].join('\n');
+		const served = {
+			[source]: bytes('name: Node\n'),
+			'https://patch.test/core.patch': bytes(diff)
+		};
+		await withArchives(served, async () => {
+			await inObject(freshSite(), async (site) => {
+				const c = await claimed(site);
+				const rows = () =>
+					c.real.sql
+						.exec<{ path: string; source: string }>(
+							'SELECT path, source FROM cfw_module_file WHERE package = ?',
+							'drupal/core'
+						)
+						.toArray();
+				const out = await c.call('POST', '', {
+					packages: [core()],
+					patches: {
+						'drupal/core': [
+							{
+								url: 'https://patch.test/core.patch',
+								sha256: hex(await crypto.subtle.digest('SHA-256', bytes(diff))),
+								depth: 2,
+								description: 'core'
+							}
+						]
+					}
+				});
+				expect(out.body['patches']['applied']).toBe(0);
+				expect(out.body['patches']['skipped']).toEqual([]);
+				expect(out.body['patches']['failed']).toEqual([
+					{
+						package: 'drupal/core',
+						description: 'core',
+						reason: expect.stringContaining('partly applied: core/misc/autocomplete.js')
+					}
+				]);
+				expect(rows().map((r) => r.path)).toEqual([`core/${path}`]);
+				expect(sourceBytes(String(rows()[0]!.source))).toEqual(bytes('name: Patched\n'));
+				installLockRollback(c.real, String(out.body['session']));
+				expect(rows()).toEqual([]);
+			});
 		});
 	});
 
@@ -748,16 +808,14 @@ describe('POST /install-lock with patches', () => {
 				const out = await c.call('POST', '', lock);
 				expect(out.status).toBe(200);
 				expect(out.body['patches']['applied']).toBe(1);
+				// the core patch names a file core does not ship
 				expect(out.body['patches']['failed']).toEqual([
+					expect.objectContaining({ package: 'drupal/core', description: 'core' }),
 					expect.objectContaining({ package: 'acme/mod', description: 'miss' })
 				]);
-				expect(out.body['patches']['failed'][0]['reason']).toContain('does not match');
+				expect(out.body['patches']['failed'][1]['reason']).toContain('does not match');
 				expect(out.body['patches']['skipped']).toEqual(
 					expect.arrayContaining([
-						expect.objectContaining({
-							package: 'drupal/core',
-							reason: 'drupal/core ships in the pack'
-						}),
 						expect.objectContaining({
 							package: 'acme/ghost',
 							reason: 'the lock does not name this package'
@@ -774,6 +832,47 @@ describe('POST /install-lock with patches', () => {
 					)
 					.toArray();
 				expect(stored[0]?.source).toContain('name: Patched Mod');
+			});
+		});
+	});
+
+	it('applies the shipped hunks of a patch and reports its test-file hunk as not needed, not failed', async () => {
+		const MIXED = `${RENAME}diff --git a/tests/Mod.php b/tests/Mod.php\n--- a/tests/Mod.php\n+++ b/tests/Mod.php\n@@ -1 +1 @@\n-x\n+y\n`;
+		const TESTS_ONLY = '--- a/tests/Mod.php\n+++ b/tests/Mod.php\n@@ -1 +1 @@\n-x\n+y\n';
+		const served = {
+			...archives,
+			'https://patch.test/mixed.patch': bytes(MIXED),
+			'https://patch.test/tests.patch': bytes(TESTS_ONLY)
+		};
+		await withArchives(served, async () => {
+			await inObject(freshSite(), async (site) => {
+				const c = await claimed(site);
+				const out = await c.call('POST', '', {
+					packages: await goodPackages(),
+					patches: {
+						'acme/mod': [
+							await patchEntry('https://patch.test/mixed.patch', MIXED, 'mixed'),
+							await patchEntry('https://patch.test/tests.patch', TESTS_ONLY, 'tests')
+						]
+					}
+				});
+				expect(out.status).toBe(200);
+				expect(out.body['patches']['applied']).toBe(1);
+				expect(out.body['patches']['failed']).toEqual([]);
+				expect(out.body['patches']['notNeeded']).toEqual([
+					expect.objectContaining({
+						package: 'acme/mod',
+						description: 'mixed',
+						reason: expect.stringContaining('tests/Mod.php'),
+						whole: false
+					}),
+					expect.objectContaining({
+						package: 'acme/mod',
+						description: 'tests',
+						reason: expect.stringContaining('tests/Mod.php'),
+						whole: true
+					})
+				]);
 			});
 		});
 	});
@@ -844,7 +943,12 @@ describe('POST /install-lock with patches', () => {
 			await inObject(freshSite(), async (site) => {
 				const c = await claimed(site);
 				const out = await c.call('POST', '', { packages: [core()], patches: {} });
-				expect(out.body['patches']).toEqual({ applied: 0, failed: [], skipped: [] });
+				expect(out.body['patches']).toEqual({
+					applied: 0,
+					failed: [],
+					skipped: [],
+					notNeeded: []
+				});
 			});
 		});
 	});

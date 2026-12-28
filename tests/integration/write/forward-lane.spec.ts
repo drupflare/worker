@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { COMMIT_SEQ_KEY } from '../../../src/do/keys';
+import { ReplicaRequiresPrimary } from '../../../src/ops/replica/policy';
 import { replicaName } from '../../../src/ops/replica/routing';
 import {
 	ID_PARTITION_LANES,
@@ -20,6 +22,20 @@ const SITE = 'fwlane.example';
 
 function role(site: ServeDo, as: 'primary' | 'replica'): void {
 	(site.env as Record<string, unknown>).REPLICA_READ_ONLY = as === 'replica' ? '1' : '0';
+}
+
+/**
+ * Stamps a lane as caught up, so its batch is built on the generation the primary is at.
+ *
+ * A fresh lane reads generation 0. Once earlier tests have moved the shared primary, that batch
+ * is a conflict and the lane hands it back, which is the correct answer and not the case these
+ * tests measure.
+ */
+async function caughtUp(lane: ServeDo): Promise<void> {
+	const head = (await (
+		await namedSite(SITE).fetch(new Request('https://do.local/__replica'))
+	).json()) as { generation: number };
+	lane.metaSet(COMMIT_SEQ_KEY, head.generation);
 }
 
 /** the payload shape `cfwSqlTxn` is handed, which is what the guard passes to the collector */
@@ -154,6 +170,7 @@ describe('a lane lands its writes on the primary', () => {
 			const status = await inObject(namedSite(replicaName(SITE, 6)), async (lane) => {
 				role(lane, 'replica');
 				lane.ensureServeTables();
+				await caughtUp(lane);
 				lane.collectForward(
 					['UPDATE node_field_data SET title = ?'],
 					txn('UPDATE node_field_data SET title = ? WHERE nid = 1', ['kept'])
@@ -161,6 +178,93 @@ describe('a lane lands its writes on the primary', () => {
 				return (await lane.fetch(new Request('https://do.local/__serve-stats'))).status;
 			});
 			expect(status).toBe(200);
+		},
+		TIMEOUT
+	);
+
+	// a lane reads at generation g; a commit that lands before its forward must survive the forward
+	it(
+		'a batch built on an older read does not overwrite a commit made after it',
+		async () => {
+			await preparePrimary();
+			const out = await inObject(namedSite(replicaName(SITE, 8)), async (lane) => {
+				role(lane, 'replica');
+				lane.ensureServeTables();
+				lane.collectForward(
+					['UPDATE node_field_data SET title = ?'],
+					txn('UPDATE node_field_data SET title = ? WHERE nid = 1', ['stale'])
+				);
+				const parent = (lane as unknown as { forwardParent?: number }).forwardParent;
+				// the newer commit lands through the primary's forward route, as another lane's would
+				const primary = namedSite(SITE);
+				const head = (await (
+					await primary.fetch(new Request('https://do.local/__replica'))
+				).json()) as { generation: number };
+				const newer = await primary.fetch(
+					new Request('https://do.local/__replica?action=forward', {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: JSON.stringify({
+							statements: [
+								{
+									sql: 'UPDATE node_field_data SET title = ? WHERE nid = 1',
+									params: ['newer'],
+									table: 'node_field_data'
+								}
+							],
+							parent: head.generation
+						})
+					})
+				);
+				const newerBody = (await newer.json()) as { generation: number };
+				const flushed = await lane.flushForward();
+				return {
+					parent,
+					newerStatus: newer.status,
+					generation: newerBody.generation,
+					flushed
+				};
+			});
+
+			expect(out.newerStatus).toBe(200);
+			// the precondition: the lane's batch was built on a generation the primary has moved past
+			expect(out.parent).toBeLessThan(out.generation);
+
+			const title = await inObject(namedSite(SITE), (site) => {
+				const row = site.sql
+					.exec('SELECT title FROM node_field_data WHERE nid = 1')
+					.toArray()[0] as { title: string };
+				return row.title;
+			});
+			expect(title, 'the newer commit is not overwritten by the stale batch').toBe('newer');
+			expect(out.flushed?.action).toBe('conflict');
+		},
+		TIMEOUT
+	);
+
+	// the request goes to the primary and runs there, so a batch left behind would land a second time
+	it(
+		'drops the writes of a run that threw, instead of sending them with the next request',
+		async () => {
+			await preparePrimary();
+			const out = await inObject(namedSite(replicaName(SITE, 7)), async (lane) => {
+				role(lane, 'replica');
+				lane.ensureServeTables();
+				const handle = lane.handle.bind(lane);
+				lane.handle = async () => {
+					lane.collectForward(
+						['UPDATE node_field_data SET title = ?'],
+						txn('UPDATE node_field_data SET title = ? WHERE nid = 1', ['orphan'])
+					);
+					throw new ReplicaRequiresPrimary('cfwSendMail', 'mail is the primary');
+				};
+				await lane.fetch(new Request('https://do.local/__serve-stats'));
+				lane.handle = handle;
+				await lane.fetch(new Request('https://do.local/__serve-stats'));
+				return (lane as unknown as { lastForward?: unknown }).lastForward;
+			});
+
+			expect(out).toBeUndefined();
 		},
 		TIMEOUT
 	);
@@ -237,6 +341,7 @@ describe('what a lane knows about the ids it has already minted', () => {
 				);
 				const maxBefore = maxNid(lane);
 
+				await caughtUp(lane);
 				lane.collectForward(
 					['INSERT INTO node_field_data (nid, title) VALUES (5, ?)'],
 					txn('INSERT INTO node_field_data (nid, title) VALUES (5, ?)', ['minted'])
@@ -278,6 +383,7 @@ describe('what a lane knows about the ids it has already minted', () => {
 				inObject(namedSite(replicaName(SITE, 6)), async (lane) => {
 					role(lane, 'replica');
 					lane.ensureServeTables();
+					await caughtUp(lane);
 					lane.collectForward([insert], payload);
 					return lane.flushForward();
 				});
@@ -337,7 +443,7 @@ describe('the lane identity the driver mints from', () => {
 			// THE DEFECT. This read `replicaCount(env)`, and the canonical `wrangler.jsonc` sets no
 			// `REPLICA_COUNT` -- so a real lane came back `lanes: 0`, the driver's
 			// `$lane >= 1 && $lanes >= 1` was false, and it strided on nothing. Every deployed pool
-			// ran with no partition at all, which is the property a conflict retry rests on, while
+			// ran with no partition at all, which is the property forwarded ids rest on, while
 			// the cases below passed on a count set by hand
 			const out = await partition(replicaName('fwid.unset', 2), { WRITE_FORWARD: '1' });
 			expect(out).toEqual({ lane: 2, lanes: ID_PARTITION_LANES });
@@ -426,12 +532,11 @@ describe('the lane identity the driver mints from', () => {
 	);
 
 	it(
-		'a retried batch carries an id no other writer could have taken meanwhile',
+		'a forwarded batch carries an id no other writer could have taken meanwhile',
 		async () => {
-			// `flushForward()` retries a conflict by re-sending the SAME statements, supplied rowids
-			// included, against a generation the primary has moved to. That is safe ONLY because the
-			// residue classes are disjoint across every writer -- otherwise whatever committed in
-			// between could have taken one of these ids. The property was an argument until here
+			// a forwarded batch keeps the rowids the lane supplied, and the primary commits them as sent.
+			// That is safe ONLY because the residue classes are disjoint across every writer -- otherwise
+			// a writer that committed first could have taken one of these ids.
 			const env = { WRITE_FORWARD: '1' };
 			const writers = await Promise.all([
 				partition(replicaName('retry.pool', 1), env),
@@ -439,7 +544,7 @@ describe('the lane identity the driver mints from', () => {
 				partition(replicaName('retry.pool', 3), env)
 			]);
 
-			// every OTHER writer, minting from the same base the retrying lane read at
+			// every OTHER writer, minting from the same base the lane read at
 			const lane = writers[0]!;
 			const mine = nextLaneId(5, lane.lane, lane.lanes);
 			const theirs = writers

@@ -14,16 +14,13 @@ import {
 import { cspMode, LEVER_DOMAINS, leverRefusal, OWNER_ONLY_LEVERS } from '../../../src/ops/plan';
 
 describe('the CSP mode follows the lever, then the plan', () => {
-	it('is off on free and report-only on paid when nothing is set', () => {
-		expect(cspMode({})).toBe('off');
-		expect(cspMode({ PLAN: 'free' })).toBe('off');
-		expect(cspMode({ PLAN: 'paid' })).toBe('report-only');
-		expect(cspMode(undefined)).toBe('off');
+	it('is report-only when nothing is set', () => {
+		expect(cspMode({})).toBe('report-only');
+		expect(cspMode(undefined)).toBe('report-only');
 	});
 
-	it.each(CSP_MODES)('honours an explicit %s on either plan', (mode) => {
-		expect(cspMode({ PLAN: 'free', CSP_MODE: mode })).toBe(mode);
-		expect(cspMode({ PLAN: 'paid', CSP_MODE: mode })).toBe(mode);
+	it.each(CSP_MODES)('honours an explicit %s', (mode) => {
+		expect(cspMode({ CSP_MODE: mode })).toBe(mode);
 	});
 
 	it('reads the value case-insensitively and trimmed', () => {
@@ -31,10 +28,9 @@ describe('the CSP mode follows the lever, then the plan', () => {
 	});
 
 	it.each(['', 'on', 'report', 'ENFORCED', 1])(
-		'falls back to the plan default for %j, so a typo does not switch a paid site off',
+		'falls back to the default for %j, so a typo does not switch the site off',
 		(value) => {
-			expect(cspMode({ PLAN: 'paid', CSP_MODE: value })).toBe('report-only');
-			expect(cspMode({ PLAN: 'free', CSP_MODE: value })).toBe('off');
+			expect(cspMode({ CSP_MODE: value })).toBe('report-only');
 		}
 	);
 

@@ -45,8 +45,8 @@ import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
  * clock advances where a deployed one does not. What it pins is the clock SOURCE and the int
  * width, neither of which the platform changes: PHP's time comes through the emscripten glue's
  * `_emscripten_date_now = () => Date.now()`, so a frozen edge reading is the same value, held
- * still. `/clock` on `src/probes/min.ts` reports `absoluteS` and `jsAbsoluteMs` for the deployed
- * reading.
+ * still. `/clock` on the probe worker `src/probes/min.ts` (deleted 2026-12-26; in git history)
+ * reported `absoluteS` and `jsAbsoluteMs` for the deployed reading.
  */
 
 type Clock = Record<string, unknown>;

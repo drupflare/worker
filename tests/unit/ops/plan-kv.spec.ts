@@ -3,20 +3,14 @@ import { idleBounds, keepWarmMs, warmCeilingMs, warmIntervalMs } from '../../../
 import { kvReadFallbacks, KvReadRefused } from '../../../src/ops/deployment-site';
 import {
 	canWriteKv,
-	isPaid,
 	KV_OVERRIDABLE,
 	LEVER_DOMAINS,
 	leverRefusal,
-	PLAN_KV_KEY,
-	PLAN_MEMO_MS,
-	resetPlanMemo,
 	resetSettingsMemo,
-	resolvePlan,
 	resolveSettings,
 	SETTINGS_KV_KEY,
-	withPlan,
+	SETTINGS_MEMO_MS,
 	withSettings,
-	writePlan,
 	writeSettings,
 	type PlanKv
 } from '../../../src/ops/plan';
@@ -29,108 +23,6 @@ import {
  */
 
 const kvOf = (value: string | null): PlanKv => ({ get: async () => value });
-
-beforeEach(() => resetPlanMemo());
-
-describe('resolvePlan', () => {
-	it('prefers KV over the deployed var', async () => {
-		const out = await resolvePlan({ PLAN: 'free' }, kvOf('paid'));
-		expect(out).toEqual({ plan: 'paid', source: 'kv' });
-	});
-
-	it('lets KV downgrade too, not just upgrade', async () => {
-		expect(await resolvePlan({ PLAN: 'paid' }, kvOf('free'))).toEqual({
-			plan: 'free',
-			source: 'kv'
-		});
-	});
-
-	it('falls back to the var when KV holds nothing', async () => {
-		expect(await resolvePlan({ PLAN: 'paid' }, kvOf(null))).toEqual({
-			plan: 'paid',
-			source: 'var'
-		});
-	});
-
-	it('falls back to the var when no namespace is bound at all', async () => {
-		// the shipping default: CONFIG_KV is optional, so an unprovisioned namespace is normal
-		expect(await resolvePlan({ PLAN: 'paid' }, undefined)).toEqual({
-			plan: 'paid',
-			source: 'var'
-		});
-	});
-
-	it('SURVIVES a KV error rather than failing the request', async () => {
-		// this runs on the serving path; a KV blip must not take a paid site to free, and must
-		// certainly not throw
-		const angry: PlanKv = {
-			get: async () => {
-				throw new Error('kv unavailable');
-			}
-		};
-		expect(await resolvePlan({ PLAN: 'paid' }, angry)).toEqual({ plan: 'paid', source: 'var' });
-	});
-
-	it('ignores an unrecognised KV value instead of guessing upward', async () => {
-		for (const raw of ['PRO', 'enterprise', '1', 'true', '']) {
-			resetPlanMemo();
-			expect((await resolvePlan({ PLAN: 'free' }, kvOf(raw))).plan, raw).toBe('free');
-		}
-	});
-
-	it('accepts the value case-insensitively and trimmed, because a human types it', async () => {
-		expect((await resolvePlan({ PLAN: 'free' }, kvOf('  PAID \n'))).plan).toBe('paid');
-	});
-
-	it('reports `default` when neither KV nor the var says anything', async () => {
-		expect(await resolvePlan({}, undefined)).toEqual({ plan: 'free', source: 'default' });
-	});
-
-	it('memoises, so KV is not read once per request', async () => {
-		// KV free allows 100,000 reads/day, the same order as the Worker-request ceiling: a read per
-		// request would spend one binding meter to consult another
-		let reads = 0;
-		const counting: PlanKv = {
-			get: async () => {
-				reads++;
-				return 'paid';
-			}
-		};
-		await resolvePlan({ PLAN: 'free' }, counting, 1_000);
-		await resolvePlan({ PLAN: 'free' }, counting, 1_000 + PLAN_MEMO_MS - 1);
-		expect(reads).toBe(1);
-	});
-
-	it('re-reads once the memo expires, so an upgrade actually lands', async () => {
-		let reads = 0;
-		const counting: PlanKv = {
-			get: async () => {
-				reads++;
-				return 'paid';
-			}
-		};
-		await resolvePlan({ PLAN: 'free' }, counting, 1_000);
-		await resolvePlan({ PLAN: 'free' }, counting, 1_000 + PLAN_MEMO_MS);
-		expect(reads).toBe(2);
-	});
-});
-
-describe('withPlan', () => {
-	it('overlays the resolved plan so every existing isPaid() call site agrees', () => {
-		const env = { PLAN: 'free', OTHER: 'kept' } as Record<string, string>;
-		const out = withPlan(env, { plan: 'paid', source: 'kv' });
-		expect(isPaid(out)).toBe(true);
-		expect(out.OTHER).toBe('kept');
-		// the original is not mutated: the caller may still want to report what was deployed
-		expect(isPaid(env)).toBe(false);
-	});
-});
-
-describe('the KV key', () => {
-	it('is a stable name an operator can set by hand', () => {
-		expect(PLAN_KV_KEY).toBe('plan');
-	});
-});
 
 describe('the lever overrides, and the boundary they must not cross', () => {
 	beforeEach(() => resetSettingsMemo());
@@ -145,10 +37,6 @@ describe('the lever overrides, and the boundary they must not cross', () => {
 		);
 		expect(out).not.toHaveProperty('PW_DIAGNOSTICS');
 		expect(out.RENDER_BUDGET_MS).toBe('9000');
-	});
-
-	it('refuses PLAN too, because it has its own key and selects a whole profile', async () => {
-		expect(await resolveSettings(kvJson({ PLAN: 'paid' }))).not.toHaveProperty('PLAN');
 	});
 
 	it('refuses anything not on the list, including bindings and secrets', async () => {
@@ -202,9 +90,9 @@ describe('the lever overrides, and the boundary they must not cross', () => {
 			}
 		};
 		await resolveSettings(counting, 1_000);
-		await resolveSettings(counting, 1_000 + PLAN_MEMO_MS - 1);
+		await resolveSettings(counting, 1_000 + SETTINGS_MEMO_MS - 1);
 		expect(reads).toBe(1);
-		await resolveSettings(counting, 1_000 + PLAN_MEMO_MS);
+		await resolveSettings(counting, 1_000 + SETTINGS_MEMO_MS);
 		expect(reads).toBe(2);
 	});
 });
@@ -250,7 +138,7 @@ describe('writing the levers', () => {
 		expect(out.written.MIRROR_LIMIT).toBe('9');
 		expect(out.refused).toEqual([]);
 		expect(stored(held).MIRROR_LIMIT).toBe('9');
-		// the memo is dropped, or the isolate serves the old value for up to PLAN_MEMO_MS and the
+		// the memo is dropped, or the isolate serves the old value for up to SETTINGS_MEMO_MS and the
 		// write reads as having been ignored
 		expect((await resolveSettings(kv)).MIRROR_LIMIT).toBe('9');
 	});
@@ -296,27 +184,6 @@ describe('writing the levers', () => {
 
 		expect(out.cleared).toEqual(['MIRROR_LIMIT']);
 		expect(stored(held).MIRROR_LIMIT).toBeUndefined();
-	});
-
-	/** `PLAN` has its own key and its own function; it must not be settable as a lever */
-	it('refuses PLAN through the lever writer, because it is a different authorisation', async () => {
-		const { held, kv } = kvStore();
-		const out = await writeSettings(kv, { PLAN: 'paid' });
-
-		expect(out.refused).toEqual(['PLAN']);
-		expect(held.get(PLAN_KV_KEY)).toBeUndefined();
-		expect(stored(held).PLAN).toBeUndefined();
-	});
-
-	it('writes the plan through its own door, and clearing it returns to the var', async () => {
-		const { held, kv } = kvStore();
-		expect(await writePlan(kv, 'paid')).toEqual({ plan: 'paid', source: 'kv' });
-		expect(held.get(PLAN_KV_KEY)).toBe('paid');
-		expect(await resolvePlan({ PLAN: 'free' }, kv)).toEqual({ plan: 'paid', source: 'kv' });
-
-		await writePlan(kv, undefined);
-		// an empty override is not `free`; it defers, so the deployed var comes back into force
-		expect(await resolvePlan({ PLAN: 'paid' }, kv)).toEqual({ plan: 'paid', source: 'var' });
 	});
 
 	it('refuses an idle bound outside its domain at the writer, and stores an in-domain pair', async () => {
@@ -542,43 +409,17 @@ describe('a KV read that never settles', () => {
 
 	beforeEach(() => resetSettingsMemo());
 
-	it('resolves the plan to the deployed var when the site never read one', async () => {
-		const timer = firesAtOnce();
-		const before = kvReadFallbacks.plan;
-		try {
-			expect(await resolvePlan({ PLAN: 'paid' }, { get: hang }, 0, 'never-read')).toEqual({
-				plan: 'paid',
-				source: 'var'
-			});
-			expect(kvReadFallbacks.plan).toBe(before + 1);
-		} finally {
-			timer.mockRestore();
-		}
-	}, 1_000);
-
-	it('resolves the plan to the last one this site read, however old', async () => {
-		await resolvePlan({ PLAN: 'free' }, kvOf('paid'), 0, 'read-once');
-		const timer = firesAtOnce();
-		try {
-			const later = PLAN_MEMO_MS + 1;
-			expect(await resolvePlan({ PLAN: 'free' }, { get: hang }, later, 'read-once')).toEqual({
-				plan: 'paid',
-				source: 'kv'
-			});
-		} finally {
-			timer.mockRestore();
-		}
-	}, 1_000);
-
 	it('resolves the overrides to the last ones this site read, however old', async () => {
 		const stored = JSON.stringify({ ARGON2: 1 });
 		const kv = { get: async (key: string) => (key === SETTINGS_KV_KEY ? stored : null) };
 		expect(await resolveSettings(kv, 0, 'read-once')).toEqual({ ARGON2: '1' });
 		const timer = firesAtOnce();
 		try {
-			expect(await resolveSettings({ get: hang }, PLAN_MEMO_MS + 1, 'read-once')).toEqual({
-				ARGON2: '1'
-			});
+			expect(await resolveSettings({ get: hang }, SETTINGS_MEMO_MS + 1, 'read-once')).toEqual(
+				{
+					ARGON2: '1'
+				}
+			);
 		} finally {
 			timer.mockRestore();
 		}

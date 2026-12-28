@@ -53,6 +53,19 @@ describe('when the page applies', () => {
 	});
 });
 
+describe('who counts as claimed', () => {
+	const unstamped = { env: {}, metaGet: () => null };
+
+	it('holds back on a primary with no stamp', () => {
+		expect(claimed(unstamped)).toBe(false);
+		expect(claimed({ ...unstamped, isReplica: () => false })).toBe(false);
+	});
+
+	it('lets a replica lane through, which never receives the stamp', () => {
+		expect(claimed({ ...unstamped, isReplica: () => true })).toBe(true);
+	});
+});
+
 describe('the page itself', () => {
 	const html = setupHtml('https://site.example');
 
@@ -138,5 +151,45 @@ describe('which sites wait on a claim', () => {
 	it('holds Joomla behind the claim, since its baked administrator has no usable password', () => {
 		expect(claimed(site('joomla', false))).toBe(false);
 		expect(claimed(site('joomla', true))).toBe(true);
+	});
+});
+
+/**
+ * The claim button keeps its page loading while the replay runs. A fresh site answers the claim
+ * `503 migrating` once the hold ends, and the page must send it again rather than show an error.
+ */
+describe('the claim retries while the site is still unpacking', () => {
+	const script = /<script>([\s\S]*)<\/script>/.exec(setupHtml('https://site.example'))?.[1] ?? '';
+	// the script registers its submit handler at load; a stub element takes that call
+	const claimSiteFrom = (fetchStub: typeof fetch) => {
+		const document = { getElementById: () => ({ addEventListener: () => {} }) };
+		const instantTimer = (resolve: () => void) => resolve();
+		return new Function('document', 'fetch', 'setTimeout', `${script}\nreturn claimSite;`)(
+			document,
+			fetchStub,
+			instantTimer
+		) as (body: Record<string, string>, onProgress: () => void) => Promise<{ data: unknown }>;
+	};
+	const refused = (error: string) =>
+		Response.json({ ok: false, error }, { status: 503, headers: { 'retry-after': '2' } });
+
+	it('sends the claim again while the answer is migrating, then returns the answer', async () => {
+		const answers = [refused('migrating'), refused('migrating'), Response.json({ ok: true })];
+		let calls = 0;
+		const claim = claimSiteFrom((async () => answers[calls++]) as unknown as typeof fetch);
+		const { data } = await claim({ siteName: 'x' }, () => {});
+		expect(calls).toBe(3);
+		expect(data).toEqual({ ok: true });
+	});
+
+	it('does not retry a refusal it does not wait on', async () => {
+		let calls = 0;
+		const claim = claimSiteFrom((async () => {
+			calls += 1;
+			return refused('the site is not claimable');
+		}) as unknown as typeof fetch);
+		const { data } = await claim({}, () => {});
+		expect(calls).toBe(1);
+		expect(data).toEqual({ ok: false, error: 'the site is not claimable' });
 	});
 });

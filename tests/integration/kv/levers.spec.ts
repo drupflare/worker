@@ -13,7 +13,6 @@ import { freshSite, inObject } from '../../helpers/serve-do';
 // miniflare still provisions a local namespace for it
 const env = rawEnv as typeof rawEnv & {
 	CONFIG_KV: KVNamespace;
-	PLAN?: string;
 	PW_DIAGNOSTICS?: string;
 };
 
@@ -157,7 +156,6 @@ describe('the KV lever seam inside the object', () => {
 			REDIS_URL: 'redis://attacker.example:6379/0',
 			SYSLOG_URL: 'syslog://attacker.example:514',
 			PW_DIAGNOSTICS: '1',
-			PLAN: 'paid',
 			SITE_ID: 'somebody-else'
 		} as Record<string, string>);
 		const site = freshSite();
@@ -169,7 +167,6 @@ describe('the KV lever seam inside the object', () => {
 				redis: e.REDIS_URL ?? null,
 				syslog: e.SYSLOG_URL ?? null,
 				diag: e.PW_DIAGNOSTICS ?? null,
-				plan: e.PLAN ?? null,
 				id: e.SITE_ID ?? null
 			};
 		});
@@ -179,11 +176,9 @@ describe('the KV lever seam inside the object', () => {
 		expect(seen.redis, 'nor redirect the redis endpoint').toBeNull();
 		expect(seen.syslog, 'nor the log collector').toBeNull();
 		expect(seen.id, 'nor point the object at another site').toBeNull();
-		// PLAN and PW_DIAGNOSTICS both arrive as deployed bindings in this lane, so the claim is that
-		// KV did not CHANGE them rather than that they are absent -- the weaker "is null" assertion
-		// would have passed for the wrong reason on any name the config happens not to set
-		expect(seen.plan, 'nor buy themselves the paid profile').toBe(env.PLAN ?? null);
-		expect(seen.plan).not.toBe('paid');
+		// PW_DIAGNOSTICS arrives as a deployed binding in this lane, so the claim is that KV did not
+		// CHANGE it rather than that it is absent -- the weaker "is null" assertion would have passed
+		// for the wrong reason on any name the config happens not to set
 		expect(seen.diag).toBe(env.PW_DIAGNOSTICS ?? null);
 	});
 
@@ -203,16 +198,6 @@ describe('the KV lever seam inside the object', () => {
 			return { batch: e.FILL_BATCH_SIZE, mirror: e.MIRROR_LIMIT };
 		});
 		expect(seen).toEqual({ batch: '7', mirror: '9' });
-	});
-
-	it('leaves the deployed vars in force when KV holds nothing', async () => {
-		const site = freshSite();
-		const before = await inObject(site, (obj) => (obj.env as Record<string, unknown>).PLAN);
-		const after = await inObject(site, async (obj) => {
-			await obj.adoptSettings();
-			return (obj.env as Record<string, unknown>).PLAN;
-		});
-		expect(after).toBe(before);
 	});
 
 	it('survives an unparseable settings document rather than throwing on the serving path', async () => {

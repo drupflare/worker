@@ -163,26 +163,21 @@ describe('coldPackEnv', () => {
 	});
 
 	it.each([
-		['Drupal on free', { CMS: 'drupal', PLAN: 'free' }, true],
-		['Drupal with no CMS or plan named', {}, true],
-		['Drupal on paid', { CMS: 'drupal', PLAN: 'paid' }, true],
-		['WordPress on free', { CMS: 'wordpress', PLAN: 'free' }, false],
-		['WordPress with no plan named', { CMS: 'wordpress' }, false],
-		['WordPress on paid', { CMS: 'wordpress', PLAN: 'paid' }, true],
-		['WordPress on free with COLD_PACK=1', { CMS: 'wordpress', COLD_PACK: '1' }, true],
-		['Drupal on paid with COLD_PACK=0', { CMS: 'drupal', PLAN: 'paid', COLD_PACK: '0' }, false]
-	])('stages the pack by default for %s: %s', (_name, vars, expected) => {
-		expect(coldPackEnabled(vars)).toBe(expected);
+		['unset', undefined, true],
+		['COLD_PACK=1', '1', true],
+		['COLD_PACK=0', '0', false]
+	])('stages the pack by default when COLD_PACK is %s', (_name, value, expected) => {
+		expect(coldPackEnabled({ COLD_PACK: value })).toBe(expected);
 	});
 
-	it('hands WordPress on free its own env back and WordPress on paid a source', async () => {
+	it('hands WordPress a source by default and its own env back when COLD_PACK=0', async () => {
 		const bytes = packBytes(CHUNK);
 		const out = await inObject(freshSite(), async (obj) => {
-			const free = { ASSETS: fakeAssets(bytes).assets, CMS: 'wordpress' } as ColdPackEnv;
-			const paid = { ...free, PLAN: 'paid' } as ColdPackEnv;
+			const on = { ASSETS: fakeAssets(bytes).assets, CMS: 'wordpress' } as ColdPackEnv;
+			const off = { ...on, COLD_PACK: '0' } as ColdPackEnv;
 			return [
-				coldPackEnv(siteOf(obj, free), free) === free,
-				coldPackEnv(siteOf(obj, paid), paid) !== paid
+				coldPackEnv(siteOf(obj, on), on) !== on,
+				coldPackEnv(siteOf(obj, off), off) === off
 			];
 		});
 		expect(out).toEqual([true, true]);

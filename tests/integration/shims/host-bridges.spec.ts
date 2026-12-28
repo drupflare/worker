@@ -328,6 +328,45 @@ describe('the openssl symmetric, key-detail and certificate half, from PHP', () 
 	}, 900_000);
 });
 
+describe('the bcrypt bridge and PHP read each other', () => {
+	it('verifies each way, and PHP sees nothing to rehash', async () => {
+		const out = await run(`<?php
+			$host = cfw_bcrypt_hash('a password', 4);
+			$php = password_hash('a password', PASSWORD_BCRYPT, ['cost' => 4]);
+			echo json_encode([
+				'phpReadsHost' => password_verify('a password', $host),
+				'hostReadsPhp' => cfw_bcrypt_verify('a password', $php),
+				'wrong' => cfw_bcrypt_verify('another', $php),
+				'rehash' => password_needs_rehash($host, PASSWORD_BCRYPT, ['cost' => 4]),
+			]);`);
+
+		expect(out.phpReadsHost).toBe(true);
+		expect(out.hostReadsPhp).toBe(true);
+		expect(out.wrong).toBe(false);
+		expect(out.rehash).toBe(false);
+	}, 900_000);
+
+	it('writes the cost core writes by default, both ways', async () => {
+		const out = await run(`<?php
+			$host = cfw_bcrypt_hash('a password', PASSWORD_BCRYPT_DEFAULT_COST);
+			$php = password_hash('a password', PASSWORD_DEFAULT);
+			echo json_encode([
+				'defaultCost' => PASSWORD_BCRYPT_DEFAULT_COST,
+				'hostCost' => password_get_info($host)['options']['cost'] ?? null,
+				'phpCost' => password_get_info($php)['options']['cost'] ?? null,
+				'phpReadsHost' => password_verify('a password', $host),
+				'hostReadsPhp' => cfw_bcrypt_verify('a password', $php),
+				'rehash' => password_needs_rehash($host, PASSWORD_DEFAULT),
+			]);`);
+
+		expect(out.hostCost).toBe(out.defaultCost);
+		expect(out.phpCost).toBe(out.defaultCost);
+		expect(out.phpReadsHost).toBe(true);
+		expect(out.hostReadsPhp).toBe(true);
+		expect(out.rehash).toBe(false);
+	}, 900_000);
+});
+
 describe('the argon2id bridge is LIVE, and does not shadow a built-in', () => {
 	it('declares helpers rather than password_hash, which PHP always provides', async () => {
 		const out = await run(`<?php

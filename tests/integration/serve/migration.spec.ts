@@ -345,16 +345,6 @@ describe('prefill is opt-in, because it changes what a MISS means', () => {
 		expect(out.first.status).toBe(200);
 	});
 
-	it('stays OFF for paid, because a paid operator can afford to render', async () => {
-		const stub = freshSite();
-		const out = await inObject(stub, async (site) => {
-			site.env = { ...site.env, PLAN: 'paid' };
-			return migrate(site, '?all=1');
-		});
-		expect(out.prefilled).toBe(0);
-		expect(out.prefillNote).toBe('prefill disabled; default is on for free, off for paid');
-	});
-
 	it('honours an explicit opt-out, so the cold contract is still reachable', async () => {
 		// most specific wins: ?prefill=0 beats the per-plan default
 		const stub = freshSite();

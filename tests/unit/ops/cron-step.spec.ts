@@ -269,13 +269,12 @@ describe('the warm re-arm has to beat the hibernation threshold', () => {
 		expect(HIBERNATION_IDLE_MS).toBe(10_000);
 	});
 
-	it('is on by default on paid and left to the thermal policy on free', () => {
-		expect(siteWarmEnabled(undefined, true)).toBe(true);
-		expect(siteWarmEnabled(undefined)).toBe(false);
+	it('is on by default, and SITE_WARM=0 turns it off', () => {
+		expect(siteWarmEnabled(undefined)).toBe(true);
 		expect(siteWarmEnabled({ SITE_WARM: '1' })).toBe(true);
-		expect(siteWarmEnabled({ SITE_WARM: '0' }, true)).toBe(false);
-		expect(idleRearmMs({}, true, true)).toBe(8000);
-		expect(idleRearmMs({})).toBe(240000);
+		expect(siteWarmEnabled({ SITE_WARM: '0' })).toBe(false);
+		expect(idleRearmMs({}, true)).toBe(8000);
+		expect(idleRearmMs({})).toBe(8000);
 	});
 
 	it('an explicitly unwarmed site keeps the slow idle re-arm', () => {
@@ -313,11 +312,10 @@ describe('the warm re-arm has to beat the hibernation threshold', () => {
 		expect(warmIntervalMs({ WARM_INTERVAL_MS: '9000000' })).toBe(WARM_INTERVAL_MAX_MS);
 	});
 
-	it('forces warming on paid, leaves free to the thermal policy, and lets SITE_WARM win', () => {
-		expect(warmForced({}, true)).toBe(true);
-		expect(warmForced({}, false)).toBeUndefined();
-		expect(warmForced({ SITE_WARM: '0' }, true)).toBe(false);
-		expect(warmForced({ SITE_WARM: '1' }, false)).toBe(true);
+	it('forces warming by default, and lets SITE_WARM win', () => {
+		expect(warmForced({})).toBe(true);
+		expect(warmForced({ SITE_WARM: '0' })).toBe(false);
+		expect(warmForced({ SITE_WARM: '1' })).toBe(true);
 	});
 
 	it('ignores nonsense rather than producing 0 or NaN', () => {

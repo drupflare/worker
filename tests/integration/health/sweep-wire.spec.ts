@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { freshSite, inObject, seedDailyRows, type ServeDo } from '../../helpers/serve-do';
+import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 /**
  * The sweep, driven through the real object rather than through its planner.
@@ -106,30 +106,6 @@ describe('the addressable sweep, wired', () => {
 				(out.forced as Payload).ran,
 				'a forced call inside the interval did nothing'
 			).toBe(true);
-		},
-		TIMEOUT
-	);
-
-	it(
-		'reports a refusal with its reason rather than looking like an empty sweep',
-		async () => {
-			const sweep = await inObject(freshSite(), async (site: ServeDo) => {
-				await site.fetch(new Request(`${ORIGIN}/__migrate?all=1&prefill=0`));
-				const env = site.env as Record<string, unknown>;
-				env.SWEEP = '1';
-				// spend the day, so the governor's floor is the thing under test rather than an empty
-				// candidate set
-				seedDailyRows(site, 99_000);
-				const report = await sweepReport(site, true);
-				return (report.sweep ?? null) as Payload | null;
-			});
-
-			expect(sweep, 'the sweep reported nothing at all').not.toBeNull();
-			expect(sweep?.error ?? null).toBeNull();
-			// a refusal has to be legible: "it queued nothing" and "it refused because the day is
-			// nearly spent" must not read the same
-			expect(Number(sweep?.queued ?? 0)).toBe(0);
-			expect(String(sweep?.reason ?? ''), JSON.stringify(sweep)).not.toBe('');
 		},
 		TIMEOUT
 	);

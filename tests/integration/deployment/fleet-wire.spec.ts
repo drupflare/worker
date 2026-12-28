@@ -55,7 +55,7 @@ describe('the fleet inventory, written through the real binding', () => {
 			const row = out.first.find((r) => r.packGeneration === 'fleet-wire-gen');
 			expect(row).toBeDefined();
 			expect(row?.coreVersion).toMatch(/^\d+\.\d+/);
-			expect(row?.plan).toBe('free');
+			expect(row?.plan).toBe('paid');
 
 			// the second call may not add a row and must not change the one that is there
 			expect(out.second.length).toBe(out.first.length);

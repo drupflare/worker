@@ -87,31 +87,6 @@ describe('the capabilities Drupal admin pages read', () => {
 		});
 	});
 
-	it('refuses PLAN at every spelling, and anything off the allow-list', async () => {
-		await inObject(freshSite(), async (site: ServeDo) => {
-			await (site as unknown as { adoptSettings(): Promise<void> }).adoptSettings();
-			const view = call(site, 'cfwSettings', {
-				action: 'set',
-				patch: {
-					PLAN: 'paid',
-					plan: 'paid',
-					Plan: 'paid',
-					PW_DIAGNOSTICS: '1',
-					RENDER_BUDGET_MS: '250'
-				}
-			});
-			if (unwritable(view)) return;
-			expect(view.ok).toBe(true);
-			// the one legitimate lever goes through and nothing else does
-			expect(view.accepted).toEqual(['RENDER_BUDGET_MS']);
-			// REPORTED rather than silently dropped: a writer that merely ignored unknown keys
-			// would pass the line above, and an operator would never learn their edit was void
-			expect((view.refused ?? []).sort()).toEqual(
-				['PLAN', 'PW_DIAGNOSTICS', 'Plan', 'plan'].sort()
-			);
-		});
-	});
-
 	// the guard switch exists for the rig, so it is the operator's binding alone: a site
 	// administrator, an owner-route caller and a planted KV document must all fail to move it
 	it('cannot switch the outbound guard off through PHP, the owner route or a KV document', async () => {

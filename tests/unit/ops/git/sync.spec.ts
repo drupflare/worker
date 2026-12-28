@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkingFile } from '../../../../src/ops/git/smart';
 import {
-	DEFAULT_POLL_MINUTES,
-	MIN_POLL_MINUTES,
-	backoffMs,
-	clampInterval,
 	detectConflicts,
-	duePolls,
 	lineDelta,
 	moduleRoots,
 	mountFor,
@@ -374,84 +369,5 @@ describe('conflicts', () => {
 	it('does not treat a name that merely contains the carried prefix as carried', () => {
 		const owners = new Map([['a.php', 'notmigrated/x']]);
 		expect(detectConflicts([sel('a.php', 'y')], owners, 'me')).toHaveLength(1);
-	});
-});
-
-describe('polling cadence', () => {
-	it('floors an interval at the minimum and keeps zero as off', () => {
-		expect(clampInterval(1)).toBe(MIN_POLL_MINUTES);
-		expect(clampInterval(0)).toBe(0);
-		expect(clampInterval(-5)).toBe(0);
-		expect(clampInterval(Number.NaN)).toBe(0);
-		expect(clampInterval(90)).toBe(90);
-	});
-
-	it('defaults to an hour, which is 12 polls a day per remote', () => {
-		expect(DEFAULT_POLL_MINUTES).toBe(60);
-	});
-
-	const state = (id: string, over: Partial<Parameters<typeof duePolls>[0][number]> = {}) => ({
-		id,
-		intervalMinutes: 60,
-		lastCheckedMs: 0,
-		backoffUntilMs: 0,
-		...over
-	});
-
-	it('picks only what is due', () => {
-		const now = 10 * 60 * 60_000;
-		const due = duePolls(
-			[state('a'), state('b', { lastCheckedMs: now - 60_000 }), state('c')],
-			now
-		);
-		expect(due).toEqual(['a', 'c']);
-	});
-
-	it('never polls a remote whose interval is off', () => {
-		expect(duePolls([state('a', { intervalMinutes: 0 })], 1e12)).toEqual([]);
-	});
-
-	it('honours a backoff window', () => {
-		const now = 1e12;
-		expect(duePolls([state('a', { backoffUntilMs: now + 1000 })], now)).toEqual([]);
-		expect(duePolls([state('a', { backoffUntilMs: now - 1000 })], now)).toEqual(['a']);
-	});
-
-	it('takes the oldest first and caps the batch, so one remote cannot starve the rest', () => {
-		const now = 1e12;
-		const due = duePolls(
-			[
-				state('new', { lastCheckedMs: 100 }),
-				state('old', { lastCheckedMs: 1 }),
-				state('mid', { lastCheckedMs: 50 })
-			],
-			now,
-			2
-		);
-		expect(due).toEqual(['old', 'mid']);
-	});
-});
-
-describe('backoff', () => {
-	it('doubles per attempt', () => {
-		expect(backoffMs(1)).toBe(60_000);
-		expect(backoffMs(2)).toBe(120_000);
-		expect(backoffMs(4)).toBe(480_000);
-	});
-
-	it('prefers Retry-After when the provider sends one', () => {
-		// GitLab rate-limits the archive endpoint at 5/minute and does say how long to wait
-		expect(backoffMs(1, 30)).toBe(30_000);
-		expect(backoffMs(9, 12)).toBe(12_000);
-	});
-
-	it('caps at an hour either way', () => {
-		expect(backoffMs(40)).toBe(3_600_000);
-		expect(backoffMs(1, 99_999)).toBe(3_600_000);
-	});
-
-	it('ignores a Retry-After that says nothing', () => {
-		expect(backoffMs(1, 0)).toBe(60_000);
-		expect(backoffMs(1, null)).toBe(60_000);
 	});
 });

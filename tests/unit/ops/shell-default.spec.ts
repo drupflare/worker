@@ -12,22 +12,20 @@ import { shellAssemblyEnabled } from '../../../src/site-do';
  * cannot absorb.
  */
 describe('shellAssemblyEnabled', () => {
-	it('is on by default on either plan, because one site is the case to price for', () => {
-		expect(shellAssemblyEnabled({ PLAN: 'paid' } as SiteEnv)).toBe(true);
-		expect(shellAssemblyEnabled({ PLAN: 'free' } as SiteEnv)).toBe(true);
+	it('is on by default, because one site is the case to price for', () => {
+		expect(shellAssemblyEnabled({} as SiteEnv)).toBe(true);
 		expect(shellAssemblyEnabled(undefined)).toBe(true);
 	});
 
 	it.each([
-		['an explicit 0 turns it off for a free site', 'free', '0', false],
-		['an explicit 0 turns it off for a paid site', 'paid', '0', false],
-		['an explicit 1 is still honoured', 'free', '1', true]
-	])('%s', (_label, plan, set, want) => {
-		expect(shellAssemblyEnabled({ PLAN: plan, SHELL_ASSEMBLY: set } as SiteEnv)).toBe(want);
+		['an explicit 0 turns it off', '0', false],
+		['an explicit 1 is still honoured', '1', true]
+	])('%s', (_label, set, want) => {
+		expect(shellAssemblyEnabled({ SHELL_ASSEMBLY: set } as SiteEnv)).toBe(want);
 	});
 
 	// KV hands back '' for a key an operator cleared, and '' is not a decision
 	it('treats an empty override as absent rather than as off', () => {
-		expect(shellAssemblyEnabled({ PLAN: 'paid', SHELL_ASSEMBLY: '' } as SiteEnv)).toBe(true);
+		expect(shellAssemblyEnabled({ SHELL_ASSEMBLY: '' } as SiteEnv)).toBe(true);
 	});
 });

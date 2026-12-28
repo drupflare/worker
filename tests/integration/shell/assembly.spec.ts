@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { GrowthRefused } from '../../../src/do/growth/cap';
 import {
 	createUser,
 	harvestShell,
@@ -390,6 +391,103 @@ describe('the object stores and serves a shell', () => {
 			expect(seen.carriesAlice).toBe(false);
 			// and the lever is real rather than decorative
 			expect(seen.leverOff).not.toBe('ASSEMBLED');
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+describe('a shell render the growth cap refuses', () => {
+	it(
+		'answers the inline render, not a growth refusal',
+		async () => {
+			const seen = await inObject(freshSite(), async (site: ServeDo) => {
+				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+				await site.fetch(
+					new Request('https://do.local/__firstrun', {
+						method: 'POST',
+						body: JSON.stringify({ adminPass: PASS, siteName: 'Refused' }),
+						headers: { 'content-type': 'application/json' }
+					})
+				);
+				await site.runJson(createUser({ name: 'alice', pass: PASS }));
+				const aliceJar = jarOf(
+					(await site.runJson(
+						renderPage('/user/login', [], false, {
+							...form(
+								`name=alice&pass=${encodeURIComponent(PASS)}&form_id=user_login_form&op=Log+in`
+							),
+							origin: 'https://do.local'
+						})
+					)) as Payload
+				);
+				site.env.SHELL_ASSEMBLY = '1';
+				// the fragment render the shell lookup runs is the one the cap refuses
+				site.assembleFor = async () => {
+					throw new GrowthRefused(undefined, new Error('fragment render refused'), true);
+				};
+				const res = await site.fetch(
+					new Request('https://do.local/__serve?path=/', {
+						headers: { cookie: aliceJar }
+					})
+				);
+				await res.text();
+				return { status: res.status, refused: res.headers.get('x-cfw-growth-refused') };
+			});
+			expect(seen.refused).toBeNull();
+			expect(seen.status).toBe(200);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'looks up no shell on a report page, and does on the module list and front page',
+		async () => {
+			const seen = await inObject(freshSite(), async (site: ServeDo) => {
+				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+				await site.fetch(
+					new Request('https://do.local/__firstrun', {
+						method: 'POST',
+						body: JSON.stringify({ adminPass: PASS, siteName: 'Admin' }),
+						headers: { 'content-type': 'application/json' }
+					})
+				);
+				const adminJar = jarOf(
+					(await site.runJson(
+						renderPage('/user/login', [], false, {
+							...form(
+								`name=admin&pass=${encodeURIComponent(PASS)}&form_id=user_login_form&op=Log+in`
+							),
+							origin: 'https://do.local'
+						})
+					)) as Payload
+				);
+				site.env.SHELL_ASSEMBLY = '1';
+				let calls = 0;
+				site.assembleFor = async () => {
+					calls += 1;
+					return undefined;
+				};
+				const get = (path: string) =>
+					site.fetch(
+						new Request(`https://do.local/__serve?path=${encodeURIComponent(path)}`, {
+							headers: { cookie: adminJar }
+						})
+					);
+				await (await get('/admin/reports/status')).text();
+				const adminCalls = calls;
+				calls = 0;
+				await (await get('/admin/modules')).text();
+				const moduleCalls = calls;
+				calls = 0;
+				await (await get('/')).text();
+				return { adminCalls, moduleCalls, frontCalls: calls };
+			});
+			expect(
+				seen.frontCalls,
+				'control: the front page reaches the shell lookup'
+			).toBeGreaterThanOrEqual(1);
+			expect(seen.adminCalls).toBe(0);
+			expect(seen.moduleCalls).toBeGreaterThanOrEqual(1);
 		},
 		REQUEST_TIMEOUT
 	);

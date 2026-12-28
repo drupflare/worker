@@ -246,8 +246,7 @@ describe('the alarm chain fills what a MISS queued, unattended', () => {
 		expect(await idleRearmMs(false)).toBeGreaterThan(60_000);
 	});
 
-	it('refuses to warm a site whose traffic does not pay for it', async () => {
-		// unset SITE_WARM is the predictor's call; 96 renders a day is below the measured crossing of 505
+	it('warms a site with SITE_WARM unset, whatever its traffic', async () => {
 		const stub = await provisionedSite();
 		await inObject(stub, (site) => {
 			delete (site.env as Record<string, unknown>).SITE_WARM;
@@ -260,8 +259,8 @@ describe('the alarm chain fills what a MISS queued, unattended', () => {
 			now: Date.now(),
 			decision: (site as unknown as { lastWarmDecision?: { warm: boolean } }).lastWarmDecision
 		}));
-		expect(out.decision?.warm).toBe(false);
-		expect(Number(out.alarmAt) - out.now).toBeGreaterThan(60_000);
+		expect(out.decision?.warm).toBe(true);
+		expect(Number(out.alarmAt) - out.now).toBeLessThan(10_000);
 	});
 });
 
@@ -990,9 +989,11 @@ describe('a site nobody has claimed serves a setup page', () => {
 	});
 
 	// order matters: a site still replaying its migration must not be told to claim itself
+	// a page navigation gets the 200 loading page, not a 503 (no-503 change, 2026-12-27)
 	it('yields to the migration placeholder on a site that is still replaying', async () => {
 		const res = await inObject(freshSite(), (site) => site.fetch(browser('/')));
-		expect(res.status).toBe(503);
+		expect(res.status).toBe(200);
+		expect(res.headers.get('x-cfw-loading')).toBe('1');
 		expect(res.headers.get('x-cfw-setup')).toBeNull();
 		expect(res.headers.get('x-cfw-migrate')).not.toBeNull();
 	});

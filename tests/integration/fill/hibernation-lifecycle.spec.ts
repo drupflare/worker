@@ -48,6 +48,13 @@ const ADMISSION_WAIT = /^src\/do\/admission\.ts:\d+: timer: setTimeout\(\(\) => 
 
 /** waits a running request awaits or clears, so none is left armed when the object goes idle */
 const REQUEST_WAITS = [
+	/^src\/do\/arena\.ts:\d+: await new Promise\(\(resolve\) => setTimeout\(resolve, ARENA_POLL_MS\)\);$/,
+	// cleared when the work settles, and fired within the bound when it does not
+	/^src\/do\/private-page\.ts:\d+: const timer = setTimeout\(\(\) => resolve\(undefined\), ms\);$/,
+	// held by waitUntil and fires before the render it delays
+	/^src\/do\/private-page\.ts:\d+: const work = new Promise\(\(resolve\) => setTimeout\(resolve, 10\)\)$/,
+	// a request held while known work finishes
+	/^src\/do\/(?:hold|fetch)\.ts:\d+: await new Promise<void>\(\(resolve\) => setTimeout\(resolve, HOLD_POLL_MS\)\);$/,
 	/^src\/do\/continuation\.ts:\d+: wait: \(\) => new Promise\(\(resolve\) => setTimeout\(resolve, 250\)\),$/,
 	/^src\/do\/deadline\.ts:\d+: timer = setTimeout\(\(\) => reject\(new SliceStalled\(phase, ms\)\), ms\);$/,
 	/^src\/do\/slice-lease\.ts:\d+: await new Promise<void>\(\(resolve\) => setTimeout\(resolve, LEASE_POLL_MS\)\);$/,

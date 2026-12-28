@@ -539,6 +539,38 @@ describe('a copy interrupted by the primary', () => {
 		TIMEOUT
 	);
 
+	// the alarm copies outside the gate, so a save can land between two pages of one step; the lane
+	// then held the row at a generation before it and refused that record on UNIQUE for good
+	it(
+		'tears a step that a save lands inside',
+		async () => {
+			const primary = await installed('provision.torn.midstep');
+			const out = await inObject(namedSite(primary), async (site) => {
+				role(site, 'primary');
+				const read = site.snapshotRows.bind(site);
+				let saved = false;
+				site.snapshotRows = (table, offset, limit) => {
+					const page = read(table, offset, limit);
+					if (!saved) {
+						saved = true;
+						site.execSql(
+							"UPDATE key_value SET value = value WHERE collection = 'state'",
+							[]
+						);
+					}
+					return page;
+				};
+				const res = await site.fetch(
+					new Request('https://do.local/__replica?action=provision&lane=1')
+				);
+				site.snapshotRows = read;
+				return (await res.json()) as ProvisionOutcome;
+			});
+			expect(out).toMatchObject({ ok: false, torn: true, done: false });
+		},
+		TIMEOUT
+	);
+
 	it(
 		'starts a fresh copy over a lane an interrupted one left markers on',
 		async () => {

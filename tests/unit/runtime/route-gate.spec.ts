@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import binary85Source from '../../../src/runtime/php-binary-85.ts?raw';
-import binaryO2Source from '../../../src/runtime/php-binary-o2.ts?raw';
 import binaryRawSource from '../../../src/runtime/php-binary-raw.ts?raw';
 import wranglerSource from '../../../wrangler.jsonc?raw';
 import { frontText, sourceOf } from '../../helpers/source-raw';
@@ -99,7 +98,6 @@ describe('the route gate lets a visitor in and keeps a shell out', () => {
 
 /** every seam the alias is allowed to name, so a new one has to be registered here */
 const SEAM_SOURCES: Record<string, string> = {
-	'src/runtime/php-binary-o2.ts': binaryO2Source,
 	'src/runtime/php-binary-85.ts': binary85Source,
 	// the shipping seam since 2026-09-04, when Cloudflare removed the compressed bundle limit: the
 	// interpreter travels as a raw `CompiledWasm` import rather than a brotli frame
@@ -130,8 +128,7 @@ describe('the shipping config does not enable diagnostics', () => {
 			.split('\n')
 			.filter((l) => !l.trim().startsWith('//'))
 			.join('\n');
-		// the INVARIANT is the binary, not the filename: two seams ship `vendor/static-o2`, one as a
-		// CompiledWasm import and one as a zstd frame, and pinning the name failed when the second
+		// the INVARIANT is the binary, not the filename: pinning the name failed when a second seam
 		// arrived even though the shipped interpreter never changed. What must never ship is a probe
 		// build -- `static-free-v1` measured 586,923 OVER the ceiling
 		const target =
@@ -141,10 +138,9 @@ describe('the shipping config does not enable diagnostics', () => {
 		expect(target).not.toBeNull();
 		const seam = SEAM_SOURCES[target![1]!];
 		expect(seam, `no seam source registered for ${target![1]}`).toBeDefined();
-		// the invariant is a SANCTIONED binary, not one hardcoded path. `vendor/static-o2` is the
-		// shipping 8.3; `.interp/php8.5` is a phasm artifact, and it lives outside vendor/ because
-		// vendor/ holds unreproducible hand-built binaries and is never written to
-		expect(seam).toMatch(/vendor\/static-o2\/|\.interp\/php8\.5/);
+		// the invariant is a SANCTIONED binary, not one hardcoded path. `.interp/php8.5` is the
+		// unified build the fetch script writes
+		expect(seam).toMatch(/\.interp\/php8\.5/);
 		// what must never ship is a probe build; `static-free-v1` measured 586,923 OVER the ceiling
 		for (const probe of [
 			'static-free-v1',

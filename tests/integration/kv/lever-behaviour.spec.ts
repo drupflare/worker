@@ -13,7 +13,6 @@ import { imageEngine } from '../../../src/ops/image/transform';
 import { mailDrainLimit, resolveMailTransport, type MailEnv } from '../../../src/ops/mail';
 import {
 	KV_OVERRIDABLE,
-	resetPlanMemo,
 	resetSettingsMemo,
 	SETTINGS_KV_KEY,
 	writeSettings
@@ -243,17 +242,14 @@ describe('the fixture covers the allow-list', () => {
  * `x-cfw-inline-budget-ms` is what `inlineBudgetMs()` decided, and the plan chooses its default --
  * so one response carries both the profile lever and the number that overrides it.
  */
-describe('PLAN and RENDER_BUDGET_MS move the inline budget', () => {
-	it('gives both plans the same budget, because it bounds patience rather than spend', async () => {
-		// free was 2,000 and is 10,000. `inlineBudgetMs` is not a billed resource -- wall time is
-		// not charged against the CPU budget (4 ms of Worker CPU against 827 ms of wall, measured)
-		// -- so it bounds how long a VISITOR waits, and a free visitor's patience is not smaller
-		// than a paid one's. What it was really doing was refusing a cold boot, against an
-		// alternative measured at 19,004 ms
-		const free = await missWith({}, '/lever-plan-free', { render: true });
-		const paid = await missWith({ PLAN: 'paid' }, '/lever-plan-paid', { render: true });
-		expect(free.budgetMs).toBe(10_000);
-		expect(paid.budgetMs).toBe(10_000);
+describe('RENDER_BUDGET_MS moves the inline budget', () => {
+	it('gives every site the 10 s budget, because it bounds patience rather than spend', async () => {
+		// `inlineBudgetMs` is not a billed resource -- wall time is not charged against the CPU budget
+		// (4 ms of Worker CPU against 827 ms of wall, measured) -- so it bounds how long a VISITOR
+		// waits. What it was really doing was refusing a cold boot, against an alternative measured
+		// at 19,004 ms
+		const site = await missWith({}, '/lever-plan-default', { render: true });
+		expect(site.budgetMs).toBe(10_000);
 	});
 
 	it('takes an explicit budget over the plan default', async () => {
@@ -261,10 +257,8 @@ describe('PLAN and RENDER_BUDGET_MS move the inline budget', () => {
 		const set = await missWith({ RENDER_BUDGET_MS: '7777' }, '/lever-budget-set');
 		expect(fallback.budgetMs).toBe(10_000);
 		expect(set.budgetMs).toBe(7777);
-		// the same response names the plan the budget came from, so a free arm cannot read as paid.
-		// `x-cfw-account-plan` since header version 2; `x-cfw-plan` is the edge-plan tier and always
-		// was on the front worker, which is what made one name carry two answers
-		expect(fallback.header('x-cfw-account-plan')).toBe('free');
+		// PLAN is gone, so no response names a plan any more
+		expect(fallback.header('x-cfw-account-plan')).toBeNull();
 	});
 });
 
@@ -289,11 +283,11 @@ describe('FILL_BATCH_SIZE bounds one alarm firing', () => {
 		});
 	};
 
-	it('fills the plan default, and fewer when the lever says fewer', async () => {
+	it('fills eight by default, and fewer when the lever says fewer', async () => {
 		const fallback = await filled({});
 		const set = await filled({ FILL_BATCH_SIZE: '2' });
-		// free's profile is 5, so one of the six is left; at 2 four are
-		expect(fallback).toBe(1);
+		// the default is 8, so all six fill; at 2 four are left
+		expect(fallback).toBe(0);
 		expect(set).toBe(4);
 	});
 });
@@ -331,9 +325,9 @@ describe('HTTP_DRAIN_LIMIT bounds what one alarm fetches', () => {
 		return stats.lastHttpDrain?.drained?.length ?? 0;
 	};
 
-	it('drains the plan default, and fewer when the lever says fewer', async () => {
-		// free's profile is 3
-		expect(await fetched('drain-default.test', {})).toBe(3);
+	it('drains every queued fetch by default, and fewer when the lever says fewer', async () => {
+		// the default is 15, so the five queued all drain
+		expect(await fetched('drain-default.test', {})).toBe(5);
 		expect(await fetched('drain-set.test', { HTTP_DRAIN_LIMIT: '1' })).toBe(1);
 	});
 });
@@ -359,12 +353,12 @@ describe('MIRROR_LIMIT bounds one mirror pass', () => {
 		});
 	};
 
-	it('sends the plan default, and more when the lever says more', async () => {
+	it('sends the default, and the count the lever sets when it sets one', async () => {
 		const fallback = await mirrored('fallback', {});
 		const set = await mirrored('set', { MIRROR_LIMIT: '5' });
 		expect(fallback.noBucket, 'no FILES bucket, so nothing was measured').toBeUndefined();
-		// free's profile is 2
-		expect(fallback.mirrored).toBe(2);
+		// the default is 10, so all six go
+		expect(fallback.mirrored).toBe(6);
 		expect(set.mirrored).toBe(5);
 	});
 });
@@ -392,8 +386,8 @@ describe('R2_WRITES_PER_MONTH stops the mirrors when it is spent', () => {
 			queueFiles(site, 'budget');
 			return [await pass(site), await pass(site), await pass(site)];
 		});
-		// free's mirror limit is 2, so the second pass is cut to the one write left
-		expect(passes.map((p) => p.mirrored ?? 0)).toEqual([2, 1, 0]);
+		// the default limit is 10, so the budget cuts pass one to three and the rest stay queued
+		expect(passes.map((p) => p.mirrored ?? 0)).toEqual([3, 0, 0]);
 		expect(passes[2]?.budgetSpent).toBe(true);
 		expect(passes[2]?.r2).toMatchObject({ used: 3, budget: 3, left: 0 });
 		expect(passes[2]?.pending).toHaveLength(3);
@@ -454,19 +448,13 @@ describe('PREFILL decides whether a site starts warm', () => {
 		});
 	};
 
-	it('seeds the serving table on free, and seeds nothing when the lever is off', async () => {
+	it('seeds the serving table by default, and seeds nothing when the lever is off', async () => {
 		const fallback = await prefill({});
 		const off = await prefill({ PREFILL: '0' });
 		expect(fallback.out.prefilled).toBe(1);
 		expect(fallback.rows).toBe(1);
 		expect(off.out.prefilled).toBe(0);
 		expect(off.rows).toBe(0);
-	});
-
-	it('is off by default on paid, which is the plan branch under the lever', async () => {
-		const paid = await prefill({ PLAN: 'paid' });
-		expect(paid.out.prefilled).toBe(0);
-		expect(paid.rows).toBe(0);
 	});
 });
 
@@ -734,29 +722,28 @@ describe('SITE_WARM decides the idle re-arm', () => {
 		});
 	};
 
-	it('re-arms inside the hibernation threshold only when warming is asked for', async () => {
+	it('re-arms inside the hibernation threshold unless SITE_WARM=0 declines it', async () => {
 		const fallback = await rearm({});
 		const on = await rearm({ SITE_WARM: '1' });
-		// declined by the policy: the cheapest re-arm; past hibernation 30 s adopted 36% and 60-120 s
-		// 14-15% on 12 rotated deployed workers, so a shorter default buys a host lottery
-		expect(fallback).toBe(240_000);
+		const off = await rearm({ SITE_WARM: '0' });
+		expect(fallback).toBe(8_000);
 		expect(on).toBe(8_000);
+		// declined: the cheapest re-arm; past hibernation 30 s adopted 36% and 60-120 s
+		// 14-15% on 12 rotated deployed workers, so a shorter default buys a host lottery
+		expect(off).toBe(240_000);
 		// a Durable Object hibernates at 10 s, so the two sit either side of staying resident
-		expect(on).toBeLessThan(10_000);
-		expect(fallback).toBeGreaterThan(10_000);
+		expect(fallback).toBeLessThan(10_000);
+		expect(off).toBeGreaterThan(10_000);
 	});
 
-	it('warms an idle paid site by default and leaves an idle free one to the thermal policy', async () => {
-		expect(await rearm({ PLAN: 'paid' })).toBe(8_000);
-		expect(await rearm({ PLAN: 'free' })).toBe(240_000);
-		// an explicit choice still wins on either plan, and an operator's no gets the cheapest re-arm
-		expect(await rearm({ PLAN: 'paid', SITE_WARM: '0' })).toBe(240_000);
+	it('warms an idle site by default, and SITE_WARM=0 gets the cheapest re-arm', async () => {
+		expect(await rearm({})).toBe(8_000);
+		expect(await rearm({ SITE_WARM: '0' })).toBe(240_000);
 	});
 
 	it('agrees with the interval the cron module resolves', () => {
-		expect(siteWarmEnabled({}, true)).toBe(true);
-		expect(siteWarmEnabled({})).toBe(false);
-		expect(siteWarmEnabled({ SITE_WARM: '0' }, true)).toBe(false);
+		expect(siteWarmEnabled({})).toBe(true);
+		expect(siteWarmEnabled({ SITE_WARM: '0' })).toBe(false);
 		expect(idleRearmMs({ SITE_WARM: '1' })).toBe(8_000);
 		expect(idleRearmMs({ SITE_WARM: '0' })).toBe(240_000);
 	});
@@ -766,20 +753,20 @@ describe('SITE_WARM decides the idle re-arm', () => {
 		const wed = (hour: number, minute = 0) => Date.UTC(2026, 10, 18, hour, minute);
 		const window = 'mon-fri 06:00-22:00 America/New_York';
 		const env = { WARM_WINDOW: window };
-		expect(siteWarmEnabled(env, false, wed(15))).toBe(true);
-		expect(siteWarmEnabled(env, false, wed(3))).toBe(false);
+		expect(siteWarmEnabled(env, wed(15))).toBe(true);
+		expect(siteWarmEnabled(env, wed(3))).toBe(false);
 		// the edges: the start is inside, the end is outside
-		expect(siteWarmEnabled(env, false, wed(11, 0))).toBe(true);
-		expect(siteWarmEnabled(env, false, wed(10, 59))).toBe(false);
-		expect(siteWarmEnabled(env, false, wed(2, 59))).toBe(true);
-		// weekends are outside a weekday window, and a paid plan does not override a closed window
+		expect(siteWarmEnabled(env, wed(11, 0))).toBe(true);
+		expect(siteWarmEnabled(env, wed(10, 59))).toBe(false);
+		expect(siteWarmEnabled(env, wed(2, 59))).toBe(true);
+		// weekends are outside a weekday window, and SITE_WARM=0 wins inside one
 		const sat = Date.UTC(2026, 10, 21, 15);
-		expect(siteWarmEnabled(env, true, sat)).toBe(false);
-		expect(siteWarmEnabled({ ...env, SITE_WARM: '0' }, true, wed(15))).toBe(false);
-		expect(idleRearmMs(env, true, false, wed(15))).toBe(8_000);
-		expect(idleRearmMs(env, true, true, sat)).toBe(240_000);
+		expect(siteWarmEnabled(env, sat)).toBe(false);
+		expect(siteWarmEnabled({ ...env, SITE_WARM: '0' }, wed(15))).toBe(false);
+		expect(idleRearmMs(env, true, wed(15))).toBe(8_000);
+		expect(idleRearmMs(env, true, sat)).toBe(240_000);
 		// a window that does not parse is ignored rather than turning warming off
-		expect(siteWarmEnabled({ WARM_WINDOW: 'sometimes' }, true, wed(3))).toBe(true);
+		expect(siteWarmEnabled({ WARM_WINDOW: 'sometimes' }, wed(3))).toBe(true);
 	});
 
 	/**
@@ -851,7 +838,8 @@ describe('SITE_WARM decides the idle re-arm', () => {
 			queued = false
 		) =>
 			inObject(freshSite(), async (site) => {
-				site.env = { ...site.env, ...overrides };
+				// the fade is the unwarmed branch, so SITE_WARM=0 unless a case says otherwise
+				site.env = { ...site.env, SITE_WARM: '0', ...overrides };
 				markProvisioned(site);
 				const obj = site as unknown as FadeObj;
 				arrange(obj);
@@ -923,7 +911,7 @@ describe('SITE_WARM decides the idle re-arm', () => {
 
 		it('reports the interval in force and why at /serve-stats, after a real firing', async () => {
 			const seen = await inObject(freshSite(), async (site) => {
-				site.env = { ...site.env, IDLE_CEILING_MS: '3600000' };
+				site.env = { ...site.env, SITE_WARM: '0', IDLE_CEILING_MS: '3600000' };
 				markProvisioned(site);
 				(site as unknown as FadeObj).lastRenderAtMs = site.nowMs() - 7_200_000;
 				await site.alarm();
@@ -1141,7 +1129,7 @@ describe('OPCACHE_MODE and ARGON2 resolve before the interpreter is built', () =
 		expect(opcacheIni(opcacheMode('nonsense'))).toEqual(fallback);
 	});
 
-	it('keeps argon2 off until an operator asks, because enabling it rehashes every login', () => {
+	it('keeps argon2 off until an operator asks', () => {
 		expect(argon2Enabled(siteEnv({}))).toBe(false);
 		expect(argon2Enabled(siteEnv({ ARGON2: '1' }))).toBe(true);
 		expect(argon2Enabled(siteEnv({ ARGON2: '0' }))).toBe(false);
@@ -1179,29 +1167,22 @@ describe('FILL_SETTLE_MS holds background PHP off a young interpreter', () => {
 describe('CSP_MODE sets a baseline policy at the front worker', () => {
 	const html = { 'content-type': 'text/html; charset=UTF-8' };
 
-	// the plan is memoised per site for a window, so one arm's `PLAN` would answer for the next
 	beforeEach(() => {
-		resetPlanMemo();
 		resetSettingsMemo();
 	});
 
-	it('sends none on free, report-only on paid, and the enforcing header when asked', async () => {
-		const free = await through('/csp-free');
-		expect(free.res.headers.has('content-security-policy')).toBe(false);
-		expect(free.res.headers.has('content-security-policy-report-only')).toBe(false);
-
-		resetPlanMemo();
-		const paid = await through('/csp-paid', { PLAN: 'paid' });
-		expect(paid.res.headers.get('content-security-policy-report-only')).toBe(CSP_BASELINE);
-		expect(paid.res.headers.has('content-security-policy')).toBe(false);
+	it('reports only by default, and sends the enforcing header when asked', async () => {
+		const reported = await through('/csp-default');
+		expect(reported.res.headers.get('content-security-policy-report-only')).toBe(CSP_BASELINE);
+		expect(reported.res.headers.has('content-security-policy')).toBe(false);
 
 		const enforced = await through('/csp-enforce', { CSP_MODE: 'enforce' });
 		expect(enforced.res.headers.get('content-security-policy')).toBe(CSP_BASELINE);
 		expect(enforced.res.headers.has('content-security-policy-report-only')).toBe(false);
 	});
 
-	it('lets off switch it off on a paid site', async () => {
-		const { res } = await through('/csp-paid-off', { PLAN: 'paid', CSP_MODE: 'off' });
+	it('lets off switch it off', async () => {
+		const { res } = await through('/csp-off', { CSP_MODE: 'off' });
 		expect(res.headers.has('content-security-policy-report-only')).toBe(false);
 	});
 

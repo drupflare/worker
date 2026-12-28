@@ -163,10 +163,10 @@ describe('and it REFUSES rather than mounting something that will break', () => 
 		expect(plan.problems.join(' ')).toContain(CORE);
 	});
 
-	it('refuses an unjudgeable core constraint, because unknown is not a yes', () => {
+	it('refuses a core constraint that names a branch, which a release cannot satisfy', () => {
 		const plan = planInstall(CATALOG, 'drupal/weird', CORE, PHP);
 		expect(plan.ok).toBe(false);
-		expect(plan.problems.join(' ')).toContain('cannot decide');
+		expect(plan.problems.join(' ')).toContain('dev-main');
 	});
 
 	it('refuses when a DEPENDENCY is missing from the catalog', () => {
@@ -261,7 +261,7 @@ describe('the php constraint', () => {
 		expect(planInstall(CATALOG, 'drupal/phpjunk', CORE, PHP).ok).toBe(true);
 	});
 
-	it('refuses an unjudgeable constraint rather than guessing, matching core', () => {
+	it('refuses a branch constraint, matching composer', () => {
 		const catalog = parseCatalog({
 			builtAt: 'x',
 			entries: [
@@ -276,7 +276,7 @@ describe('the php constraint', () => {
 		});
 		const plan = planInstall(catalog, 'drupal/odd', CORE, PHP);
 		expect(plan.ok).toBe(false);
-		expect(plan.problems[0]).toContain('cannot decide whether php');
+		expect(plan.problems[0]).toContain('dev-main as 8.3');
 	});
 
 	it('leaves a module with no php constraint alone', () => {

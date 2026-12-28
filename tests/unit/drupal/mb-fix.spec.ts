@@ -263,6 +263,15 @@ describe('mb-fix: the controls', () => {
 		expect(MB_FIX).toContain('cfw_mb_patch');
 	});
 
+	// voku/portable-utf8 calls it as it loads, which Joomla 4.4 and 5.4 ship
+	it('declares the mbregex encoding accessor and no mbregex matcher', () => {
+		// its own guard: the mbstring-wide one is false on the shipping build
+		expect(MB_FIX).toMatch(
+			/if \(!function_exists\('mb_regex_encoding'\)\) \{\nfunction mb_regex_encoding\(/
+		);
+		expect(MB_FIX).not.toContain('function mb_ereg(');
+	});
+
 	// the other direction, and the one that is easy to get wrong: sanitising is NOT a
 	// free win everywhere. Native mb_str_pad pads to a width it measures on the RAW
 	// bytes, and the two detectors must see the original, so wrapping these three

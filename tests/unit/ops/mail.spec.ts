@@ -800,31 +800,15 @@ describe("Cloudflare's per-message limits are named, not discovered at the relay
 });
 
 describe('a Cloudflare rejection says which thing it is, not just a status', () => {
-	it('names the plan on free, because that is the cause a config check cannot find', async () => {
-		const { deps } = recordingFetch({ ok: false, status: 403, body: 'forbidden' });
-		await expect(sendViaApi(API, message(), deps, 'free')).rejects.toThrow(
-			/no outbound Email Sending except to verified destination addresses/
-		);
-		// and it says what to do about it rather than leaving the owner stuck
-		await expect(sendViaApi(API, message(), deps, 'free')).rejects.toThrow(
-			/MAIL_TRANSPORT=smtp/
-		);
-	});
-
-	it('drops the free sentence on paid, where it is noise', () => {
-		expect(cloudflareFailureHint(403, 'paid')).not.toContain('Workers Free');
-		expect(cloudflareFailureHint(403, 'paid')).toContain('onboarded');
-	});
-
 	it('names onboarding, verification and the token for a 401/403, in that order', () => {
-		const hint = cloudflareFailureHint(401, 'paid');
+		const hint = cloudflareFailureHint(401);
 		expect(hint.indexOf('onboarded')).toBeLessThan(hint.indexOf('verified destination'));
 		expect(hint).toContain('Email Sending: Edit');
 	});
 
 	it('names the quota for a 429 and the message for a 400', () => {
-		expect(cloudflareFailureHint(429, 'paid')).toContain('quota');
-		expect(cloudflareFailureHint(400, 'paid')).toContain('un-onboarded sending domain');
+		expect(cloudflareFailureHint(429)).toContain('quota');
+		expect(cloudflareFailureHint(400)).toContain('un-onboarded sending domain');
 	});
 
 	it('attaches the same hint to a binding refusal, which throws instead of returning a status', async () => {

@@ -36,6 +36,18 @@ describe('the per-file pack fetch cache', () => {
 		expect(await second.json()).toBe(parsed);
 	});
 
+	it('answers driver.json from the copy the first boot fetched', async () => {
+		const calls: Calls = [];
+		const assets = assetsFor(calls, () => new Response('{"a.php":"<?php"}'));
+		const cached = packCachedEnv({ ASSETS: assets });
+		const url = 'https://a.local/driver.json';
+
+		await cached.ASSETS.fetch(url);
+		const second = await cached.ASSETS.fetch(url);
+		expect(calls).toEqual([url]);
+		expect(await second.json()).toEqual({ 'a.php': '<?php' });
+	});
+
 	it('passes every other path straight through to the binding', async () => {
 		const calls: Calls = [];
 		const cached = packCachedEnv({
@@ -84,11 +96,12 @@ describe('the asset request counts', () => {
 		await cached.ASSETS.fetch('https://assets.local/count/core.pf.json');
 		await cached.ASSETS.fetch('https://assets.local/count/core.pf.bin');
 		await cached.ASSETS.fetch('https://assets.local/count/driver.json');
+		await cached.ASSETS.fetch('https://assets.local/count/other.js');
 		const after = assetRequestCounts();
-		expect(after.packFetched - before.packFetched).toBe(2);
+		expect(after.packFetched - before.packFetched).toBe(3);
 		expect(after.packReused - before.packReused).toBe(1);
 		expect(after.other - before.other).toBe(1);
 		// a reused member is not a subrequest: the binding saw only the fetched ones and the passthrough
-		expect(calls).toHaveLength(3);
+		expect(calls).toHaveLength(4);
 	});
 });

@@ -34,7 +34,8 @@ import {
 import { takeSpareMemory } from '../../../src/do/isolate';
 import { serveStatsSync } from '../../../src/do/stats';
 import type { SiteEnv } from '../../../src/env';
-import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
+import { elasticArm as unifiedArm } from '../../../src/runtime/elastic-binary';
+import { freshSite, inObject, provisionedSite, type ServeDo } from '../../helpers/serve-do';
 
 const MIB = 1_048_576;
 const PAGE = 65_536;
@@ -84,39 +85,47 @@ describe('the cap growthCapBytes chooses', () => {
 		expect(BOOT_LINEAR_BYTES).toBe(1024 * PAGE);
 		expect(STEADY_HEADROOM_BYTES).toBe(36 * MIB);
 		expect(DEFAULT_GROWTH_MARGIN_BYTES).toBe(4 * MIB);
-		// 64 + 36 - 4
-		expect(growthCapBytes(env({}), AT_MEASUREMENT)).toBe(96 * MIB);
+		// 64 + 36 - 4 = 96, clamped to the 80 MiB ceiling
+		expect(growthCapBytes(env({}), AT_MEASUREMENT)).toBe(80 * MIB);
 		expect(
 			growthCapBytes(
 				env({ GROWTH_HEADROOM_BYTES: 40 * MIB, GROWTH_MARGIN_BYTES: 8 * MIB }),
 				AT_MEASUREMENT
 			)
-		).toBe(96 * MIB);
+		).toBe(80 * MIB);
+		// the knobs move the cap under the ceiling: 64 + 16 - 4 = 76
+		expect(growthCapBytes(env({ GROWTH_HEADROOM_BYTES: 16 * MIB }), AT_MEASUREMENT)).toBe(
+			76 * MIB
+		);
 		// a zero margin is a margin, not an absent one
-		expect(growthCapBytes(env({ GROWTH_MARGIN_BYTES: 0 }), AT_MEASUREMENT)).toBe(100 * MIB);
-		expect(growthCapBytes(env({ GROWTH_MARGIN_BYTES: '' }), AT_MEASUREMENT)).toBe(96 * MIB);
+		expect(
+			growthCapBytes(
+				env({ GROWTH_HEADROOM_BYTES: 16 * MIB, GROWTH_MARGIN_BYTES: 0 }),
+				AT_MEASUREMENT
+			)
+		).toBe(80 * MIB);
+		expect(growthCapBytes(env({ GROWTH_MARGIN_BYTES: '' }), AT_MEASUREMENT)).toBe(80 * MIB);
 	});
 
 	it('is 18.3 MiB of JS side at the measurement, from the parts it names', () => {
 		expect(JS_SIDE_AT_MEASUREMENT_BYTES / MIB).toBeCloseTo(18.3, 1);
 	});
 
-	it('rises by the bytes a smaller ledger frees and falls by the bytes a larger resident set adds', () => {
+	it('stays at the ceiling while a smaller ledger frees room, and falls once a larger one leaves less', () => {
 		const stock = { jsSideBytes: JS_SIDE_AT_MEASUREMENT_BYTES };
 		const blob = 13_012_361;
 		const base = growthCapBytes(env({}), stock) as number;
-		expect(growthCapBytes(env({}), { jsSideBytes: stock.jsSideBytes - 6 * MIB })).toBe(
-			base + 6 * MIB
-		);
-		// 6 MiB more resident files than at the measurement
-		const heavier = { jsSideBytes: JS_SIDE_AT_MEASUREMENT_BYTES + 6 * MIB };
-		expect(growthCapBytes(env({}), heavier)).toBe(base - 6 * MIB);
-		// a freshly booted stock Drupal reads 0.92 MiB resident, so its cap is higher than 96
+		// 96 MiB derived, clamped to the ceiling
+		expect(growthCapBytes(env({}), { jsSideBytes: stock.jsSideBytes - 6 * MIB })).toBe(base);
+		// 22 MiB more resident files than at the measurement: 64 + 36 - 22 - 4 = 74
+		const heavier = { jsSideBytes: JS_SIDE_AT_MEASUREMENT_BYTES + 22 * MIB };
+		expect(growthCapBytes(env({}), heavier)).toBe(74 * MIB);
+		// a freshly booted stock Drupal reads 0.92 MiB resident; 100 MiB derived, clamped
 		const booted = growthLedger({
 			blobBytes: blob,
 			inflateStats: { residentBytes: 1_000_707 }
 		} as never);
-		expect(growthCapBytes(env({}), booted)).toBeGreaterThan(base);
+		expect(growthCapBytes(env({}), booted)).toBe(base);
 	});
 
 	it('stops at the ceiling when a staged pack frees more than the cliff allows, and only then', () => {
@@ -125,22 +134,24 @@ describe('the cap growthCapBytes chooses', () => {
 		const staged = { jsSideBytes: JS_SIDE_AT_MEASUREMENT_BYTES - blob - 1_980_912 };
 		const stock = { jsSideBytes: JS_SIDE_AT_MEASUREMENT_BYTES };
 		const base = growthCapBytes(env({}), stock) as number;
-		// the formula alone gives 110.3 MiB here, past the 108 to 112 MiB cliff
+		// the formula alone gives 110.3 MiB here, past the ceiling
 		expect(base + blob + 1_980_912).toBeGreaterThan(GROWTH_CAP_CEILING_BYTES);
-		expect(GROWTH_CAP_CEILING_BYTES).toBe(113_246_208);
+		expect(GROWTH_CAP_CEILING_BYTES).toBe(83_886_080);
 		expect(growthCapBytes(env({}), staged)).toBe(GROWTH_CAP_CEILING_BYTES);
-		// below the ceiling nothing changes, and the ceiling is not a floor
-		expect(growthCapBytes(env({}), stock)).toBe(96 * MIB);
+		// the stock ledger and a 6 MiB lighter one both derive past 80 MiB, so both read the ceiling
+		expect(growthCapBytes(env({}), stock)).toBe(GROWTH_CAP_CEILING_BYTES);
 		expect(growthCapBytes(env({}), { jsSideBytes: stock.jsSideBytes - 6 * MIB })).toBe(
-			102 * MIB
+			GROWTH_CAP_CEILING_BYTES
 		);
+		// a derived value under the ceiling passes through: 64 + 16 - 4 = 76
+		expect(growthCapBytes(env({ GROWTH_HEADROOM_BYTES: 16 * MIB }), stock)).toBe(76 * MIB);
 		// an explicit cap above the ceiling still wins, and so do the tuning vars when they stay under it
 		expect(growthCapBytes(env({ GROWTH_CAP_BYTES: 120 * MIB }), staged)).toBe(120 * MIB);
 		expect(growthCapBytes(env({ GROWTH_HEADROOM_BYTES: 90 * MIB }), staged)).toBe(
 			GROWTH_CAP_CEILING_BYTES
 		);
 		expect(growthCapBytes(env({ GROWTH_HEADROOM_BYTES: 20 * MIB }), staged)).toBe(
-			(64 + 20 - 4) * MIB + 14_993_273
+			GROWTH_CAP_CEILING_BYTES
 		);
 	});
 
@@ -803,6 +814,59 @@ describe('the phases the cap does not apply to', () => {
 			});
 			expect(seen.during).toBeGreaterThanOrEqual(1);
 			expect(seen.after).toBe(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'refuse a fill render in an alarm that passes the cap, and re-run it',
+		async () => {
+			const seen = await inObject(await provisionedSite(), async (site: ServeDo) => {
+				// a spare grown by an earlier test would lift the cap to its size, so the render never refuses
+				takeSpareMemory();
+				await site.ctx.storage.deleteAlarm();
+				site.alarmDueMs = undefined;
+				site.ensureServeTables();
+				site.sql.exec('DELETE FROM cfw_fill_queue');
+				site.sql.exec(
+					'INSERT INTO cfw_fill_queue (path, queued_at) VALUES (?, ?)',
+					'/over-cap-page',
+					1
+				);
+				const target = site.env as unknown as Record<string, string | undefined>;
+				const keys = ['GROWTH_CAP_BYTES', 'ELASTIC_TRIGGER', 'ELASTIC_FRAMES'] as const;
+				const was = keys.map((k) => target[k]);
+				target['GROWTH_CAP_BYTES'] = String(80 * MIB);
+				target['ELASTIC_TRIGGER'] = 'refusal';
+				target['ELASTIC_FRAMES'] = '1024';
+				(site as { elasticArm?: unknown }).elasticArm = unifiedArm;
+				let renders = 0;
+				(
+					site as unknown as { runJsonMaybeParked: () => Promise<unknown> }
+				).runJsonMaybeParked = async () => {
+					renders += 1;
+					if (renders === 1) await site.run(OVER_CAP);
+					return { ok: true };
+				};
+				try {
+					await (site as unknown as { alarm(): Promise<unknown> })
+						.alarm()
+						.catch(() => undefined);
+				} finally {
+					keys.forEach((k, i) => {
+						if (was[i] === undefined) delete target[k];
+						else target[k] = was[i];
+					});
+				}
+				return {
+					renders,
+					refusals: site.growthRefusals ?? 0,
+					exemptAfter: site.growthExempt
+				};
+			});
+			expect(seen.refusals).toBeGreaterThanOrEqual(1);
+			expect(seen.renders).toBeGreaterThanOrEqual(2);
+			expect(seen.exemptAfter).toBe(0);
 		},
 		REQUEST_TIMEOUT
 	);

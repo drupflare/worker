@@ -481,6 +481,28 @@ describe('a lane that cannot see the session hands back', () => {
 		},
 		TIMEOUT
 	);
+
+	// no guard exists before the first boot, which read as "may have mutated" and answered 500
+	it(
+		'hands back on a lane that has booted nothing',
+		async () => {
+			const lane = namedSite(replicaName(SITE, 8));
+			const out = await inObject(lane, async (site: ServeDo) => {
+				markProvisioned(site);
+				site.metaSet('replica_stage', 'SERVING');
+				site.sql.exec('CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY)');
+				const res = await site.fetch(
+					new Request(
+						'https://do.local/__serve?path=/no-session',
+						asBrowser(`${SESSION_COOKIE}=nobody`)
+					)
+				);
+				return { status: res.status, booted: site.php !== undefined };
+			});
+			expect(out).toEqual({ status: 421, booted: false });
+		},
+		TIMEOUT
+	);
 });
 
 /**

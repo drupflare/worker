@@ -14,6 +14,7 @@ import {
 	visitorHoldUntil,
 	visitorQuietMs
 } from '../../../src/do/levers';
+import { backgroundHold } from '../../../src/do/run';
 import type { SiteEnv } from '../../../src/env';
 
 const env = (vars: Record<string, unknown>) => vars as unknown as SiteEnv;
@@ -27,6 +28,18 @@ describe('the background PHP hold', () => {
 	it('does not hold without a boot time or with the hold turned off', () => {
 		expect(backgroundPhpHold(undefined, 5, 60_000)).toBeUndefined();
 		expect(backgroundPhpHold(1_000, 1_001, 0)).toBeUndefined();
+	});
+
+	it('keeps holding after the interpreter was dropped', () => {
+		const host = (nowMs: number) =>
+			({
+				php: undefined,
+				phpBootedAt: 1_000,
+				nowMs: () => nowMs,
+				env: {}
+			}) as unknown as Parameters<typeof backgroundHold>[0];
+		expect(backgroundHold(host(1_500))).toBe(61_000);
+		expect(backgroundHold(host(61_000))).toBeUndefined();
 	});
 });
 
@@ -62,10 +75,9 @@ describe('the visitor quiet window', () => {
 });
 
 describe('prefill and argon2 defaults', () => {
-	it('prefills on free and not on paid, and an explicit PREFILL wins either way', () => {
+	it('prefills by default, and an explicit PREFILL wins either way', () => {
 		expect(prefillDefault(env({}))).toBe(true);
-		expect(prefillDefault(env({ PLAN: 'paid' }))).toBe(false);
-		expect(prefillDefault(env({ PLAN: 'paid', PREFILL: '1' }))).toBe(true);
+		expect(prefillDefault(env({ PREFILL: '1' }))).toBe(true);
 		expect(prefillDefault(env({ PREFILL: '0' }))).toBe(false);
 	});
 

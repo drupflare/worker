@@ -210,14 +210,11 @@ describe('reading the lock and the payload', () => {
 });
 
 describe('the refusal names the conflict', () => {
-	it('blocks a module needing a core version this site does not have', () => {
-		const { conflicts } = checkRequirements({ 'drupal/core': '^10' }, INSTALLED);
-		expect(conflicts).toHaveLength(1);
-		expect(conflicts[0]!.reason).toBe('version');
-		// the operator learns WHICH package and WHICH constraint
-		expect(conflicts[0]!.detail).toContain('drupal/core');
-		expect(conflicts[0]!.detail).toContain('11.4.5');
-		expect(conflicts[0]!.detail).toContain('^10');
+	it('never refuses on a core constraint, and says anachron covers it', () => {
+		const out = checkRequirements({ 'drupal/core': '^10' }, INSTALLED);
+		expect(out.conflicts).toEqual([]);
+		expect(out.satisfied.join()).toContain('^10');
+		expect(out.satisfied.join()).toContain('anachron covers it');
 	});
 
 	it('meets a virtual package a locked package provides, and still checks its version', () => {
@@ -324,11 +321,10 @@ describe('the refusal names the conflict', () => {
 		expect(satisfied).toHaveLength(5);
 	});
 
-	it('reports an unjudgeable constraint as unverifiable, NOT as satisfied', () => {
-		const { conflicts } = checkRequirements({ 'drupal/core': 'dev-main as 11' }, INSTALLED);
+	it('reports a branch constraint as a conflict, NOT as satisfied', () => {
+		const { conflicts } = checkRequirements({ php: 'dev-main as 11' }, INSTALLED);
 		expect(conflicts).toHaveLength(1);
-		expect(conflicts[0]!.reason).toBe('unverifiable');
-		expect(conflicts[0]!.detail).toContain('cannot decide');
+		expect(conflicts[0]!.reason).toBe('version');
 	});
 });
 
@@ -388,11 +384,11 @@ describe('the whole check, end to end over an injected fetch', () => {
 		expect(out.note).toContain('transitive');
 	});
 
-	it('reports blocked with the named conflict for a core mismatch', async () => {
+	it('installs a release written for another core', async () => {
 		const meta = p2('drupal/old', [{ version: '6.2.0', require: { 'drupal/core': '^10' } }]);
 		const out = await checkInstallable(fetcherFor(meta), 'drupal/old', INSTALLED);
-		expect(out.verdict).toBe('blocked');
-		expect(out.conflicts[0]!.detail).toContain('^10');
+		expect(out.verdict).toBe('installable');
+		expect(out.satisfied.join()).toContain('^10');
 	});
 
 	it('satisfies ext-curl and ext-zip through the stand-ins, and says so', async () => {
@@ -427,8 +423,8 @@ describe('the whole check, end to end over an injected fetch', () => {
 	it('scores the version a constraint picks, not the newest release', async () => {
 		// symfony/cache 8.x needs a symfony this site does not ship; ^7.3 is the one asked for
 		const meta = p2('vendor/lib', [
-			{ version: 'v8.1.0', require: { 'drupal/core': '^12' } },
-			{ version: 'v7.4.2', require: { 'drupal/core': '^11' } }
+			{ version: 'v8.1.0', require: { 'ext-gd': '*' } },
+			{ version: 'v7.4.2', require: { php: '>=8' } }
 		]);
 		const newest = await checkInstallable(fetcherFor(meta), 'vendor/lib', INSTALLED);
 		expect(newest.verdict).toBe('blocked');

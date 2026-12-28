@@ -8,7 +8,7 @@ import headersFile from '../../../assets/_headers?raw';
 import stubFile from '../../../assets/spool-sw.js?raw';
 import type { MysqlBridge } from '../../../src/do/mysql-bridge';
 import type { SiteBinary } from '../../../src/do/types';
-import { resetPlanMemo, resetSettingsMemo } from '../../../src/ops/plan';
+import { resetSettingsMemo } from '../../../src/ops/plan';
 import {
 	pathTagFor,
 	resetSpoolBudget,
@@ -171,7 +171,7 @@ async function through(
 	return { res, bytes, body: new TextDecoder().decode(bytes), asked: spy.asked };
 }
 
-const PAID = { PLAN: 'paid' };
+const PAID = {};
 
 describe('the version vector the object keeps', () => {
 	it('names the tags and the pages a scoped purge changed, at cursors above the one before it', async () => {
@@ -262,13 +262,11 @@ describe('the version vector the object keeps', () => {
 
 describe('spool at the front worker', () => {
 	beforeEach(() => {
-		resetPlanMemo();
 		resetSettingsMemo();
 		resetSpoolBudget();
 		resetSpoolMemo();
 	});
 	afterEach(() => {
-		resetPlanMemo();
 		resetSettingsMemo();
 	});
 
@@ -283,13 +281,11 @@ describe('spool at the front worker', () => {
 		expect(asked.filter((entry) => entry.startsWith('/__spool'))).toEqual([]);
 	});
 
-	it('is on for a free site and a paid one, and off on either when SPOOL is 0', async () => {
-		const free = await through('/page-free', { PLAN: 'free' });
-		expect(free.body).toContain(GATE);
-		resetPlanMemo();
-		const freeOff = await through('/page-free-off', { PLAN: 'free', SPOOL: '0' });
-		expect(freeOff.body).not.toContain(GATE);
-		resetPlanMemo();
+	it('is on with no plan set, and off when SPOOL is 0', async () => {
+		const on = await through('/page-on', {});
+		expect(on.body).toContain(GATE);
+		const onOff = await through('/page-on-off', { SPOOL: '0' });
+		expect(onOff.body).not.toContain(GATE);
 		const off = await through('/page-paid-off', { ...PAID, SPOOL: '0' });
 		expect(off.body).not.toContain(GATE);
 	});
@@ -321,7 +317,6 @@ describe('spool at the front worker', () => {
 	it('leaves a request with a cookie, a write and an owner route alone', async () => {
 		const cookie = await through('/page-cookie', PAID, { headers: { cookie: 'SESS0123=abc' } });
 		expect(cookie.body).not.toContain(GATE);
-		resetPlanMemo();
 		const post = await through('/page-post', PAID, {
 			method: 'POST',
 			body: 'a=1',
@@ -336,7 +331,6 @@ describe('spool at the front worker', () => {
 		expect(on.res.headers.get('content-type')).toMatch(/javascript/);
 		expect(on.body.length).toBeGreaterThan(1_000);
 		expect(on.asked).toEqual([]);
-		resetPlanMemo();
 		const off = await through('/spool-sw.js', { ...PAID, SPOOL: '0' });
 		expect(off.res.headers.get('content-type') ?? '').toMatch(/text\/html/);
 	});
@@ -354,7 +348,6 @@ describe('spool at the front worker', () => {
 		const device = { headers: { 'spool-vector-seen': '3' } };
 		const vector = { cursor: spoolCursorFloor(7) + 1, changed: { 'node:2': 9 }, reset: false };
 		const first = await through('/piggyback-a', shadowless, device, vector);
-		resetPlanMemo();
 		const second = await through('/piggyback-b', shadowless, device, vector);
 		expect(first.asked.filter((entry) => entry.startsWith('/__spool'))).toEqual([
 			'/__spool?op=diff&from=3'
@@ -401,7 +394,6 @@ describe('spool at the front worker', () => {
 		expect(refused.res.status).toBe(429);
 		expect(refused.res.headers.get('retry-after')).toBe('60');
 		expect(refused.asked).toEqual([]);
-		resetPlanMemo();
 		const other = await through('/.spool/sync?from=0', PAID, from('203.0.113.10'));
 		expect(other.res.status).toBe(200);
 	});
@@ -452,7 +444,6 @@ describe('spool at the front worker', () => {
 
 	it('answers a failure of the pipeline as it would without spool, and not with a 502 of its own', async () => {
 		const without = await through('/boom-a', { ...PAID, SPOOL: '0' });
-		resetPlanMemo();
 		const withSpool = await through('/boom-b', PAID);
 		expect(withSpool.res.status).toBe(without.res.status);
 		expect(withSpool.res.status).not.toBe(502);
@@ -461,7 +452,6 @@ describe('spool at the front worker', () => {
 
 describe('the media features', () => {
 	beforeEach(() => {
-		resetPlanMemo();
 		resetSettingsMemo();
 		resetSpoolBudget();
 		resetSpoolMemo();
@@ -475,7 +465,6 @@ describe('the media features', () => {
 		expect(converted.res.headers.get('x-spool-image')).not.toBeNull();
 		expect(converted.res.headers.get('vary') ?? '').toMatch(/accept/i);
 		expect(converted.bytes.length).toBeLessThan(IMAGE.length);
-		resetPlanMemo();
 		const plain = await through('/pictures/photo.png', PAID, {
 			headers: { accept: 'image/png' }
 		});
@@ -487,10 +476,8 @@ describe('the media features', () => {
 		const off = await through('/pictures/photo.png', { ...PAID, SPOOL_IMAGES: '0' }, webp);
 		expect(off.res.headers.get('content-type')).toBe('image/png');
 		expect(off.bytes.length).toBe(IMAGE.length);
-		resetPlanMemo();
 		const page = await through('/media-hints', { ...PAID, SPOOL_IMAGES: '0' });
 		expect(page.res.headers.get('accept-ch')).toBeNull();
-		resetPlanMemo();
 		const hinted = await through('/media-hints-on', PAID);
 		expect(hinted.res.headers.get('accept-ch')).toMatch(/sec-ch-width/i);
 	});
@@ -498,7 +485,6 @@ describe('the media features', () => {
 	it('stops a video from preloading, and stops doing it when SPOOL_VIDEO is 0', async () => {
 		const on = await through('/media-video', PAID);
 		expect(on.body).toMatch(/<video[^>]*preload="none"/);
-		resetPlanMemo();
 		const off = await through('/media-video-off', { ...PAID, SPOOL_VIDEO: '0' });
 		expect(off.body).not.toMatch(/preload=/);
 	});
@@ -506,7 +492,6 @@ describe('the media features', () => {
 	it('swaps a YouTube iframe for a facade, and stops doing it when SPOOL_EMBEDS is 0', async () => {
 		const on = await through('/media-embed', PAID);
 		expect(on.body).toContain('srcdoc=');
-		resetPlanMemo();
 		const off = await through('/media-embed-off', { ...PAID, SPOOL_EMBEDS: '0' });
 		expect(off.body).not.toContain('srcdoc=');
 		expect(off.body).toContain('youtube.com/embed/dQw4w9WgXcQ');
@@ -516,23 +501,20 @@ describe('the media features', () => {
 		const off = await through('/media-all-off', { ...PAID, SPOOL: '0' });
 		expect(off.body).not.toMatch(/preload=/);
 		expect(off.body).not.toContain('srcdoc=');
-		resetPlanMemo();
 		const image = await through('/pictures/photo.png', { ...PAID, SPOOL: '0' }, webp);
 		expect(image.res.headers.get('content-type')).toBe('image/png');
 	});
 });
 
-const WP = { PLAN: 'paid', CMS: 'wordpress', WORDPRESS_PAGE_CACHE: '1' };
+const WP = { CMS: 'wordpress', WORDPRESS_PAGE_CACHE: '1' };
 
 /** runs a request with the plan memo cleared, so each call reads the overrides it was given */
 async function afresh(...args: Parameters<typeof through>) {
-	resetPlanMemo();
 	return through(...args);
 }
 
 describe('what spool replicates, by CMS', () => {
 	beforeEach(() => {
-		resetPlanMemo();
 		resetSettingsMemo();
 		resetSpoolBudget();
 		resetSpoolMemo();
@@ -633,7 +615,6 @@ describe('what spool replicates, by CMS', () => {
 
 describe('the static tier', () => {
 	beforeEach(() => {
-		resetPlanMemo();
 		resetSettingsMemo();
 		resetSpoolBudget();
 		resetSpoolMemo();
@@ -703,7 +684,6 @@ describe('the static tier', () => {
 
 describe('a device that holds an earlier library version', () => {
 	beforeEach(() => {
-		resetPlanMemo();
 		resetSettingsMemo();
 		resetSpoolBudget();
 		resetSpoolMemo();

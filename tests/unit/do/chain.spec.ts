@@ -10,11 +10,13 @@ import {
 	chainWallMs,
 	keelEnv
 } from '../../../src/do/keel-switch';
+import { STEP_JOB_KEY } from '../../../src/do/keys';
 import { advanceStepJob, clearStepJob, readStepJob } from '../../../src/do/stepper';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 const CHAIN_KEYS = [
 	'KEEL_CHAIN_MAX',
+	'KEEL_CHAIN_NOWAIT',
 	'KEEL_CHAIN_POLLS',
 	'KEEL_CHAIN_REFUSALS',
 	'KEEL_CHAIN_SPAN_POLLS',
@@ -247,7 +249,7 @@ describe('chained cut slices', () => {
 		expect(pending.n).toBe(1);
 	});
 
-	it('a slice with many refused polls confirms before the next one starts', async () => {
+	it('a slice with many refused polls starts its commit and the next slice runs with it in flight', async () => {
 		const first = counted();
 		const last = counted();
 		const out = await inObject(freshSite(), async (site: ServeDo) => {
@@ -260,13 +262,13 @@ describe('chained cut slices', () => {
 			return { state: outcome.state, calls: run.calls };
 		});
 		expect(out.state).toBe('done');
-		expect(out.calls[1]!.unconfirmed).toBeUndefined();
+		expect(out.calls[1]!.unconfirmed).toBe(true);
 		expect(first.n).toBe(1);
 		expect(chainRefusals({} as never)).toBe(20_000);
 		expect(chainRefusals({ KEEL_CHAIN_REFUSALS: '5' } as never)).toBe(5);
 	});
 
-	it('the span rule confirms before the next slice and then carries on', async () => {
+	it('the span rule starts its commit and carries on', async () => {
 		const first = counted();
 		const last = counted();
 		const out = await inObject(freshSite(), async (site: ServeDo) => {
@@ -286,6 +288,126 @@ describe('chained cut slices', () => {
 		expect(keelStats.chained).toBeUndefined();
 	});
 
+	it('a span confirm starts its commit, and the next slice runs before that commit lands', async () => {
+		let committed = false;
+		const lands = () =>
+			new Promise<number>((resolve) =>
+				setTimeout(() => {
+					committed = true;
+					resolve(0);
+				}, 50)
+			);
+		const out = await inObject(freshSite(), async (site: ServeDo) => {
+			setup(site, { KEEL_CHAIN_SPAN_POLLS: '1' });
+			const seen: boolean[] = [];
+			const run = scripted(cut({ polls: 1000, pending: lands }), (step: any) => {
+				seen.push(committed);
+				return finish()(step);
+			});
+			const outcome = await advance(site, run.continued);
+			return { state: outcome.state, seen, unconfirmed: run.calls[1]!.unconfirmed };
+		});
+		expect(out).toEqual({ state: 'done', seen: [false], unconfirmed: true });
+		expect(keelStats.chainConfirms).toBe(1);
+	});
+
+	it('a render chain saves its pages once, when it ends, and a new invocation starts over', async () => {
+		let saves = 0;
+		const deferring: Script = (step: any) => {
+			const out = cut()(step) as any;
+			const unsaved = { ...out.cont, unsaved: true as const };
+			step.onCut(unsaved);
+			return {
+				...out,
+				cont: unsaved,
+				save: () => {
+					saves += 1;
+					step.onCut(out.cont);
+					return out.cont;
+				}
+			};
+		};
+		const out = await inObject(freshSite(), async (site: ServeDo) => {
+			setup(site, { KEEL_CHAIN_MAX: '3' });
+			const seen: { defer: unknown; cont: unknown }[] = [];
+			const run = scripted((step: any) => {
+				seen.push({ defer: step.deferSave, cont: step.cont?.slices });
+				return deferring(step);
+			});
+			const render = () =>
+				advanceStepJob(
+					site as never,
+					'op',
+					async () => ['a'],
+					() => '',
+					undefined,
+					{
+						continued: run.continued,
+						kind: 'render'
+					}
+				);
+			await render();
+			const ended = readStepJob(site as never, 'op')?.cont;
+			// the invocation that cut them is gone, as after a kill
+			site.metaSet(
+				STEP_JOB_KEY,
+				JSON.stringify({
+					...readStepJob(site as never, 'op'),
+					cont: { ...ended, unsaved: true }
+				})
+			);
+			seen.length = 0;
+			await render();
+			return { ended, first: seen[0] };
+		});
+		expect(saves).toBe(2);
+		expect((out.ended as { unsaved?: true }).unsaved).toBeUndefined();
+		expect(out.first).toEqual({ defer: true, cont: undefined });
+	});
+
+	it('a second span confirm does not wait for the first, and the step ends with both checked', async () => {
+		let landed = 0;
+		const lands = () =>
+			new Promise<number>((resolve) => setTimeout(() => resolve(++landed), 50));
+		const out = await inObject(freshSite(), async (site: ServeDo) => {
+			setup(site, { KEEL_CHAIN_SPAN_POLLS: '1' });
+			const seen: number[] = [];
+			const run = scripted(
+				cut({ polls: 1000, pending: lands }),
+				cut({ polls: 1000, pending: lands }),
+				(step: any) => {
+					seen.push(landed);
+					return finish()(step);
+				}
+			);
+			const outcome = await advance(site, run.continued);
+			return { state: outcome.state, seen };
+		});
+		expect(out).toEqual({ state: 'done', seen: [0] });
+		expect(landed).toBe(2);
+	});
+
+	it('a span commit rejected after the next slice ran retries from the checkpoint its own slice started from', async () => {
+		const out = await inObject(freshSite(), async (site: ServeDo) => {
+			setup(site, {});
+			const rejects = async () => {
+				throw new SliceCommitRejected('the sync failed');
+			};
+			const run = scripted(cut({ polls: 1_000_000, pending: rejects }), cut(), finish());
+			const outcome = await advance(site, run.continued);
+			const job = readStepJob(site as never, 'op');
+			return {
+				state: outcome.state,
+				why: outcome.state === 'more' ? outcome.why : null,
+				cont: job?.cont?.slices ?? null,
+				attempt: job?.attempt !== undefined,
+				calls: run.calls.length
+			};
+		});
+		expect(out).toEqual({ state: 'more', why: 'lost', cont: null, attempt: true, calls: 3 });
+		expect(keelStats.chainLost).toBe(1);
+	});
+
 	it('a rejected chain commit is a lost slice; the job keeps the chain start checkpoint', async () => {
 		const out = await inObject(freshSite(), async (site: ServeDo) => {
 			setup(site, {});
@@ -303,6 +425,99 @@ describe('chained cut slices', () => {
 			};
 		});
 		expect(out).toEqual({ state: 'more', why: 'lost', cont: 1, attempt: true });
+		expect(keelStats.chainLost).toBe(1);
+	});
+});
+
+/** a commit the test holds open until it releases it, so a spec can see whether the stepper waited */
+function gated(over: { fail?: boolean } = {}) {
+	let open!: () => void;
+	const held = new Promise<void>((resolve) => {
+		open = resolve;
+	});
+	const c = {
+		n: 0,
+		released: false,
+		release: () => {
+			c.released = true;
+			open();
+		},
+		fn: async () => {
+			c.n += 1;
+			await held;
+			if (over.fail) throw new SliceCommitRejected('the sync failed');
+			return 0;
+		}
+	};
+	return c;
+}
+
+describe('chain commit left running (KEEL_CHAIN_NOWAIT)', () => {
+	beforeEach(resetKeelStats);
+
+	it('the chain end starts its commit and the reply does not wait on it', async () => {
+		const held = gated();
+		const out = await inObject(freshSite(), async (site: ServeDo) => {
+			setup(site, { KEEL_CHAIN_MAX: '2', KEEL_CHAIN_NOWAIT: '1' });
+			const run = scripted(cut(), cut({ pending: held.fn }), cut());
+			const outcome = await advance(site, run.continued);
+			return {
+				state: outcome.state,
+				why: outcome.state === 'more' ? outcome.why : null,
+				calls: run.calls.length
+			};
+		});
+		held.release();
+		expect(out).toEqual({ state: 'more', why: 'continuation', calls: 2 });
+		expect(held.n).toBe(1);
+	});
+
+	it('the next invocation settles the carried commit before its step ends', async () => {
+		const carried = gated();
+		const last = counted();
+		const out = await inObject(freshSite(), async (site: ServeDo) => {
+			setup(site, { KEEL_CHAIN_MAX: '2', KEEL_CHAIN_NOWAIT: '1' });
+			await advance(site, scripted(cut(), cut({ pending: carried.fn }), cut()).continued);
+			carried.release();
+			const run = scripted(cut(), finish({ pending: last.fn }));
+			const outcome = await advance(site, run.continued);
+			return { state: outcome.state, unconfirmed: run.calls[0]!.unconfirmed };
+		});
+		expect(out).toEqual({ state: 'done', unconfirmed: true });
+		expect(carried.n).toBe(1);
+		expect(last.n).toBe(1);
+		expect(keelStats.chainLost).toBeUndefined();
+	});
+
+	it('a carried commit that fails resumes the step from the checkpoint its slice started from', async () => {
+		const carried = gated({ fail: true });
+		const after = counted();
+		const out = await inObject(freshSite(), async (site: ServeDo) => {
+			setup(site, { KEEL_CHAIN_MAX: '2', KEEL_CHAIN_NOWAIT: '1' });
+			await advance(site, scripted(cut(), cut({ pending: carried.fn }), cut()).continued);
+			carried.release();
+			const lost = await advance(
+				site,
+				scripted(cut(), finish({ pending: after.fn })).continued
+			);
+			const job = readStepJob(site as never, 'op');
+			const resumed = scripted(finish());
+			const done = await advance(site, resumed.continued);
+			return {
+				lost: {
+					state: lost.state,
+					why: lost.state === 'more' ? lost.why : null,
+					next: job?.next ?? null,
+					attempt: job?.attempt !== undefined
+				},
+				done: done.state,
+				resumeCalls: resumed.calls.length
+			};
+		});
+		expect(out.lost).toEqual({ state: 'more', why: 'lost', next: 0, attempt: true });
+		expect(after.n).toBe(0);
+		expect(out.done).toBe('done');
+		expect(out.resumeCalls).toBe(1);
 		expect(keelStats.chainLost).toBe(1);
 	});
 });

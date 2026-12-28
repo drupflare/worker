@@ -538,7 +538,7 @@ describe('the onboarding stage reports a short permission as one', () => {
 	it('names no token at all before it names a permission', () => {
 		const none = onboardState({ ...base, zoneId: null, hasToken: false });
 		expect(none.stage).toBe('no-token');
-		expect(none.waitingOn).toContain('Deploy');
+		expect(none.waitingOn).toContain('Mail screen');
 	});
 });
 

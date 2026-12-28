@@ -5,6 +5,11 @@ import { objectResetPage, resetRecovery } from '../../../src/site';
 import { writesOnGet } from '../../../src/site/guards';
 import { sendHop } from '../../../src/site/hop';
 
+/** a request for the reset page: a GET unless told otherwise */
+function page(method = 'GET', headers: Record<string, string> = {}): Request {
+	return new Request('https://site.test/', { method, headers });
+}
+
 /**
  * What the front worker does when the hop to a site's object throws.
  *
@@ -62,14 +67,16 @@ describe('a GET that runs cron is not sent again on its own', () => {
 	});
 
 	it('shows the "may not have been saved" page for it, since the first try may have run', async () => {
-		expect(await objectResetPage('GET', true).text()).toContain('may not have been saved');
-		expect(await objectResetPage('GET', false).text()).not.toContain('may not have been saved');
+		expect(await objectResetPage(page(), true).text()).toContain('may not have been saved');
+		expect(await objectResetPage(page(), false).text()).not.toContain(
+			'may not have been saved'
+		);
 	});
 });
 
 describe('the page a visitor gets instead of a 1101', () => {
 	it('asks for a retry and is never cached', async () => {
-		const res = objectResetPage('GET');
+		const res = objectResetPage(page());
 		expect(res.status).toBe(503);
 		expect(res.headers.get('retry-after')).toBe('2');
 		expect(res.headers.get('cache-control')).toBe('no-store');
@@ -77,8 +84,20 @@ describe('the page a visitor gets instead of a 1101', () => {
 		expect(await res.text()).not.toContain('may not have been saved');
 	});
 
+	it('gives a navigation the loading page as its first paint, not a 503', async () => {
+		const res = objectResetPage(page('GET', { accept: 'text/html' }));
+		expect(res.status).toBe(200);
+		expect(res.headers.get('x-cfw-loading')).toBe('1');
+		expect(res.headers.get('x-robots-tag')).toBe('noindex');
+		expect(res.headers.get('x-cfw-object-reset')).toBe('1');
+	});
+
+	it('keeps a cron GET on the 503, since the loading page would refresh and run it again', async () => {
+		expect(objectResetPage(page('GET', { accept: 'text/html' }), true).status).toBe(503);
+	});
+
 	it('warns that a form may not have been saved', async () => {
-		expect(await objectResetPage('POST').text()).toContain('may not have been saved');
+		expect(await objectResetPage(page('POST')).text()).toContain('may not have been saved');
 	});
 });
 

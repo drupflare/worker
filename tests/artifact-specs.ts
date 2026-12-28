@@ -24,10 +24,7 @@ export const ARTIFACT_SPECS = [
 	'tests/integration/rows/autoincrement.spec.ts',
 	'tests/integration/rows/cache-bin-rowid.spec.ts',
 	'tests/integration/ops/capability-contract.spec.ts',
-	'tests/integration/module/contrib-generic.spec.ts',
-	'tests/integration/module/contrib-verify.spec.ts',
 	'tests/integration/health/cron-wire.spec.ts',
-	'tests/integration/shims/crossings.spec.ts',
 	'tests/integration/crud-journey.spec.ts',
 	'tests/integration/forms/csrf.spec.ts',
 	// the ROUTE token rather than the form token; it signs in twice and renders a real admin page
@@ -37,13 +34,9 @@ export const ARTIFACT_SPECS = [
 	'tests/integration/wordpress/boot.spec.ts',
 	'tests/integration/wordpress/tags.spec.ts',
 	'tests/integration/wordpress/shims.spec.ts',
-	'tests/integration/wordpress/platform.spec.ts',
 	'tests/integration/wordpress/packages.spec.ts',
-	'tests/integration/wordpress/rows-per-fill.spec.ts',
 	'tests/integration/deployment/env.spec.ts',
 	'tests/integration/replica/effect-census.spec.ts',
-	'tests/integration/module/enable-memory.spec.ts',
-	'tests/integration/fill/bins.spec.ts',
 	// the populated-site instruments: a real render per filled page, a real install per module,
 	// and a heap image needs a booted interpreter
 	'tests/integration/fill/fills-per-save.spec.ts',
@@ -54,7 +47,6 @@ export const ARTIFACT_SPECS = [
 	'tests/integration/owner/git-remotes.spec.ts',
 	'tests/integration/shims/guzzle-handler.spec.ts',
 	'tests/integration/heap/growth.spec.ts',
-	'tests/integration/heap/image-storage.spec.ts',
 	'tests/integration/shims/host-bridges.spec.ts',
 	'tests/integration/image/toolkit.spec.ts',
 	'tests/integration/shims/sodium-standin.spec.ts',
@@ -70,7 +62,6 @@ export const ARTIFACT_SPECS = [
 	// six-days-red shape CLAUDE.md records -- every dev machine has the pack, so nothing local says so
 	'tests/integration/image/metadata.spec.ts',
 	'tests/integration/heap/restore-autoload.spec.ts',
-	'tests/integration/shims/inherited-extensions.spec.ts',
 	'tests/integration/shims/mb-native.spec.ts',
 	'tests/integration/module/modify-upload.spec.ts',
 	'tests/integration/shims/mysql-bridge.spec.ts',
@@ -81,23 +72,18 @@ export const ARTIFACT_SPECS = [
 	'tests/integration/park/oidc.spec.ts',
 	// drives two real renders to prove the tally moves with them and only with them
 	'tests/integration/park/totals.spec.ts',
-	'tests/integration/rows/seed-cache-cost.spec.ts',
 	'tests/integration/forms/session-gc.spec.ts',
 	// both read the pack's index before they decide to skip for the rig
 	'tests/integration/strata/f3.spec.ts',
 	'tests/integration/strata/r2.spec.ts',
-	'tests/integration/interpreter/recycle.spec.ts',
 	'tests/integration/render/lazy-fs-budget.spec.ts',
-	'tests/integration/heap/linear-memory.spec.ts',
 	'tests/integration/shims/loaded-extensions.spec.ts',
-	'tests/integration/interpreter/long64-abi.spec.ts',
 	'tests/integration/mail/drupal.spec.ts',
 	'tests/integration/module/behaviour.spec.ts',
 	'tests/integration/module/enable.spec.ts',
 	'tests/integration/forms/multipart-submit.spec.ts',
 	// real Drupal over a file held only in R2; found by CI, which runs it where no pack exists
 	'tests/integration/strata/offloaded-file-reads.spec.ts',
-	'tests/integration/interpreter/opcache-ab.spec.ts',
 	'tests/integration/ops/surface.spec.ts',
 	'tests/integration/boot/cold-pack.spec.ts',
 	'tests/integration/pack/consistency.spec.ts',
@@ -120,12 +106,10 @@ export const ARTIFACT_SPECS = [
 	// and this one imports `scripts/bench/pw/plan-replay.php?raw`, which is UNTRACKED rather than
 	// gitignored, so a clean checkout could not COLLECT it either -- the same shape as
 	// `render/buckets.spec.ts` above and equally invisible while the gate never ran the file
-	'tests/integration/render/plan-arms.spec.ts',
 	// imports `assets/probe/pw-probe.php?raw`, which is gitignored, so a clean checkout cannot
 	// COLLECT it even though the spec itself is gated on DRUPFLARE_MEASURE and never runs
 	'tests/integration/render/buckets.spec.ts',
 	'tests/integration/render/origin.spec.ts',
-	'tests/integration/rows/per-fill-audit.spec.ts',
 	'tests/integration/serve/chain.spec.ts',
 	'tests/integration/serve/invalidation.spec.ts',
 	'tests/integration/serve/lanes.spec.ts',
@@ -137,7 +121,6 @@ export const ARTIFACT_SPECS = [
 	'tests/integration/shell/verify.spec.ts',
 	'tests/integration/shell/assembly.spec.ts',
 	'tests/integration/heap/snapshot-dedup.spec.ts',
-	'tests/integration/heap/snapshot-delta.spec.ts',
 	'tests/integration/write/speculative-replay.spec.ts',
 	'tests/integration/render/statement-census.spec.ts',
 	'tests/integration/forms/static-sweep.spec.ts',
@@ -172,11 +155,7 @@ export const ARTIFACT_SPECS = [
 	'tests/integration/replica/failover.spec.ts',
 	'tests/integration/replica/fence.spec.ts',
 	'tests/integration/serve/decision.spec.ts',
-	'tests/integration/serve/edge.spec.ts',
 	'tests/integration/serve/provision.spec.ts',
-	'tests/integration/interpreter/unicode-runtime.spec.ts',
-	'tests/node/release/build-from-source.spec.ts',
-	'tests/node/pack/container-cid.spec.ts',
 	// six joined 2026-09-26, each written since the last green push and each reaching a real render;
 	// CI's clean checkout failed all six with the same 404, and hiding core.pf.json reproduced it
 	'tests/integration/image/derivatives.spec.ts',
@@ -187,11 +166,15 @@ export const ARTIFACT_SPECS = [
 	'tests/integration/owner/tiers.spec.ts',
 	'tests/integration/ops/status-page.spec.ts',
 	// a bake and a restore both boot a real kernel from the pack
-	'tests/integration/heap/boot-image.spec.ts'
+	'tests/integration/heap/boot-image.spec.ts',
+	// the held render boots the real interpreter from the pack
+	'tests/integration/prerender/held-render.spec.ts',
+	// the WordPress plan boots WordPress from its pack
+	'tests/integration/prerender/wordpress.spec.ts'
 ];
 
-/** the paged arm's glue, built only where a folio checkout is present */
-const ELASTIC_GLUE = '.interp/php8.5-worker.elastic.mjs';
+/** the unified module's glue, which the paged integration specs import */
+const UNIFIED_GLUE = '.interp/php8.5-worker.unified.mjs';
 
 /**
  * Specs that import an artifact of their own at COLLECTION time, and the file that has to exist.
@@ -208,11 +191,10 @@ const ELASTIC_GLUE = '.interp/php8.5-worker.elastic.mjs';
  */
 export const PROBE_IMPORTS: Record<string, string> = {
 	'tests/integration/render/buckets.spec.ts': 'assets/probe/pw-probe.php',
-	'tests/integration/render/plan-arms.spec.ts': 'scripts/bench/pw/plan-replay.php',
-	'tests/integration/paged/boot-session.spec.ts': ELASTIC_GLUE,
-	'tests/integration/paged/continuation.spec.ts': ELASTIC_GLUE,
-	'tests/integration/paged/rebuild-step.spec.ts': ELASTIC_GLUE,
-	'tests/integration/paged/serve.spec.ts': ELASTIC_GLUE,
-	'tests/integration/paged/slice-concurrency.spec.ts': ELASTIC_GLUE,
-	'tests/integration/paged/slice-retry.spec.ts': ELASTIC_GLUE
+	'tests/integration/paged/boot-session.spec.ts': UNIFIED_GLUE,
+	'tests/integration/paged/continuation.spec.ts': UNIFIED_GLUE,
+	'tests/integration/paged/rebuild-step.spec.ts': UNIFIED_GLUE,
+	'tests/integration/paged/serve.spec.ts': UNIFIED_GLUE,
+	'tests/integration/paged/slice-concurrency.spec.ts': UNIFIED_GLUE,
+	'tests/integration/paged/slice-retry.spec.ts': UNIFIED_GLUE
 };

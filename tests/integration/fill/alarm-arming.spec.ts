@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { settleFence } from '../../../src/do/fence';
+import { strikeFillHead } from '../../../src/do/fill';
 import { alarmDelayMs } from '../../../src/do/levers';
 import { ensureUpdbTables } from '../../../src/ops/updb';
+import type { SitePhpDurableObject } from '../../../src/site-do';
 import {
 	asBrowser,
 	inObject,
@@ -306,9 +309,16 @@ describe('a firing that ends at a gate', () => {
 	it(
 		'keeps the idle re-arm over an arm made earlier in a firing that reaches the end',
 		async () => {
-			const seen = await inObject(await provisionedSite(), (site: ServeDo) =>
-				fireOnce(site, () => {})
-			);
+			const seen = await inObject(await provisionedSite(), async (site: ServeDo) => {
+				const env = site.env as unknown as Record<string, unknown>;
+				// an unset SITE_WARM warms, and the warm re-arm is under the hibernation threshold
+				env.SITE_WARM = '0';
+				try {
+					return await fireOnce(site, () => {});
+				} finally {
+					delete env.SITE_WARM;
+				}
+			});
 
 			expect(seen.alarm).not.toBeNull();
 			expect(seen.alarm as number).toBeGreaterThanOrEqual(seen.before + 10_000);
@@ -692,6 +702,9 @@ describe('alarm shape', () => {
 			site.metaSet('first_run_at', String(Date.now()));
 			site.ensureServeTables();
 			stubRender(site, (call) => pageFor(call.path));
+			// a new object publishes to the keeper before its first answer, long enough for a one tick
+			// alarm to fire before it is read
+			await settleFence(site as unknown as SitePhpDurableObject);
 			await clearAlarm(site);
 			const standing = site.nowMs() + standingMs;
 			await withShape(site, { shape: 'head' }, () => site.setAlarmAt(standing));
@@ -1072,6 +1085,37 @@ describe('alarm shape', () => {
 			expect(moved.alarmMoves).toBe(1);
 			expect(moved.alarmLastDistanceMs as number).toBeGreaterThan(3_500);
 			expect(moved.alarmLastDistanceMs as number).toBeLessThanOrEqual(5_000);
+		},
+		REQUEST_TIMEOUT
+	);
+});
+
+describe('a fill head that killed or threw its alarm', () => {
+	it(
+		'goes behind the rest of the queue, so the retry renders another page first',
+		async () => {
+			const head = await inObject(await provisionedSite(), async (site: ServeDo) => {
+				markProvisioned(site);
+				await clearAlarm(site);
+				site.ensureServeTables();
+				site.sql.exec('DELETE FROM cfw_fill_queue');
+				site.sql.exec(
+					'INSERT INTO cfw_fill_queue (path, queued_at) VALUES (?, ?), (?, ?)',
+					'/killed-page',
+					1,
+					'/next-page',
+					2
+				);
+				strikeFillHead(
+					site as unknown as SitePhpDurableObject,
+					'the alarm died mid-batch (retry 1)'
+				);
+				const rows = site.sql
+					.exec('SELECT path FROM cfw_fill_queue ORDER BY priority, queued_at LIMIT 1')
+					.toArray() as { path: string }[];
+				return rows[0]?.path;
+			});
+			expect(head).toBe('/next-page');
 		},
 		REQUEST_TIMEOUT
 	);

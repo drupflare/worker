@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parkState } from '../../../src/do/outbound';
 import {
 	PARK_PROBE,
 	PARK_TRAPS,
@@ -21,6 +22,7 @@ import {
 	classifyParkOp,
 	drivePark,
 	parkResumeBytes,
+	parkResumeJson,
 	parkResumeValue,
 	parkRun,
 	parseParkFetch,
@@ -548,6 +550,15 @@ describe('the fragments the loop composes', () => {
 		expect(parkResumeValue(false)).toContain('cfw_park_resume(false)');
 	});
 
+	it('resumes a JSON reply as a single-quoted literal PHP reads back byte for byte', () => {
+		const json = JSON.stringify({ h: `it's a \\ "q" $x`, n: 'a\nb', u: 'é' });
+		const code = parkResumeJson(new TextEncoder().encode(json));
+		const literal = /cfw_park_resume\('(.*)'\); echo/s.exec(code)![1]!;
+		// php single quotes: only \\ and \' are escapes
+		expect(literal.replace(/\\([\\'])/g, '$1')).toBe(json);
+		expect(literal).not.toMatch(/(^|[^\\])(\\\\)*'/);
+	});
+
 	/** the id is read before the resume, because the resume may park again on the next trip */
 	it('reads the pending call with resources as ids and strings as base64', async () => {
 		expect(PARK_PENDING).toContain('get_resource_id');
@@ -807,7 +818,7 @@ describe('the drive loop', () => {
 		const binary = parkingBinary([
 			['cfw_park_run', '{"state":"PARKED"}'],
 			['cfw_park_pending', `{"fn":"stream_socket_client","args":[{"b64":"${sleepTarget}"}]}`],
-			['cfw_park_resume(base64_decode(', '{"state":"DONE"}']
+			['cfw_park_resume(\'{"slept":60,', '{"state":"DONE"}']
 		]);
 		const budget = { remainingMs: 100 };
 		const t0 = Date.now();
@@ -832,7 +843,7 @@ describe('the drive loop', () => {
 				'cfw_park_pending',
 				`{"fn":"stream_socket_client","args":[{"b64":"${btoa('cfwpark+sleep://5000')}"}]}`
 			],
-			['cfw_park_resume(base64_decode(', '{"state":"DONE"}']
+			['cfw_park_resume(\'{"slept":0,', '{"state":"DONE"}']
 		]);
 		const budget = { remainingMs: 0 };
 		const t0 = Date.now();
@@ -1086,5 +1097,37 @@ describe('a parked fetch bounded by the caller', () => {
 		expect(parseParkFetch(pack({ maxBytes: 4096.9 }))?.maxBytes).toBe(4096);
 		expect(parseParkFetch(pack({ maxBytes: 0 }))?.maxBytes).toBeUndefined();
 		expect(parseParkFetch(pack({ maxBytes: '9' }))?.maxBytes).toBeUndefined();
+	});
+});
+
+describe('the park record a site keeps', () => {
+	const siteWith = (php: unknown, state: 'ready' | 'failed') => {
+		let probes = 0;
+		const site = {
+			php,
+			// no traps wanted, so one install is one interpreter run
+			env: { PARK: '0' },
+			parkInstall: { state, armed: [] },
+			run: async () => (probes++, '{"park":true}')
+		};
+		return { site: site as unknown as Parameters<typeof parkState>[0], probes: () => probes };
+	};
+
+	it('is reused while its interpreter is live', async () => {
+		const { site, probes } = siteWith({}, 'ready');
+		await parkState(site);
+		expect(probes()).toBe(0);
+	});
+
+	it('is taken again once the interpreter is gone', async () => {
+		const { site, probes } = siteWith(undefined, 'ready');
+		await parkState(site);
+		expect(probes()).toBe(1);
+	});
+
+	it('is taken again after a failed probe', async () => {
+		const { site, probes } = siteWith({}, 'failed');
+		expect((await parkState(site)).state).toBe('ready');
+		expect(probes()).toBe(1);
 	});
 });

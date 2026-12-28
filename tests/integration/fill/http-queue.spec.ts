@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { alarmDelayMs } from '../../../src/do/levers';
 import { OUTBOX_POLICIES, openOutbox } from '../../../src/ops/outbox';
 import {
@@ -654,6 +654,97 @@ describe('each queued request runs through the http outbox', () => {
 				hint: expect.stringContaining('check the receiver before re-enqueueing')
 			})
 		]);
+	});
+});
+
+describe('a oneShot CMS re-drives its deferred fetch through its own fragment', () => {
+	it.each(['joomla', 'wordpress'])(
+		'%s: drains the queue, renders once more, and resets the interpreter after each render',
+		async (cms) => {
+			const stub = freshSite();
+			const fetched = stubFetch(async () => new Response('landed', { status: 200 }));
+			const out = await inObject(stub, async (site) => {
+				markProvisioned(site);
+				const env = site.env as { CMS?: string };
+				const was = env.CMS;
+				env.CMS = cms;
+				try {
+					let defer = true;
+					const calls = stubRender(site, () => {
+						if (defer) {
+							site.deferredInRender = 1;
+							defer = false;
+						}
+						return pageFor('/oneshot');
+					});
+					const resets = vi.spyOn(site, 'resetPhp');
+					site.ensureHttpTables();
+					site.queueHttp('https://oneshot.test/x');
+					await site.fillOne('/oneshot');
+					return {
+						renders: calls.length,
+						fetches: fetched('oneshot.test').length,
+						resets: resets.mock.calls.length,
+						seq: site.lastRedrive?.seq
+					};
+				} finally {
+					env.CMS = was;
+				}
+			});
+			expect(out).toEqual({ renders: 2, fetches: 1, resets: 2, seq: 1 });
+		}
+	);
+
+	it('resets the interpreter when its render throws, so the next request boots its own', async () => {
+		const stub = freshSite();
+		const out = await inObject(stub, async (site) => {
+			markProvisioned(site);
+			const env = site.env as { CMS?: string };
+			const was = env.CMS;
+			env.CMS = 'joomla';
+			try {
+				stubRender(site, () => {
+					throw new Error('render failed outside PHP');
+				});
+				const resets = vi.spyOn(site, 'resetPhp');
+				const threw = await site.fillOne('/boom').then(
+					() => false,
+					() => true
+				);
+				return { threw, resets: resets.mock.calls.length };
+			} finally {
+				env.CMS = was;
+			}
+		});
+		expect(out).toEqual({ threw: true, resets: 1 });
+	});
+});
+
+describe('a failed park probe is probed again, not memoized', () => {
+	it('replaces a failed probe on the next render, and keeps a settled one', async () => {
+		const stub = freshSite();
+		const out = await inObject(stub, async (site) => {
+			const failed = {
+				state: 'failed' as const,
+				armed: [],
+				why: 'probe before the interpreter ran'
+			};
+			site.parkInstall = failed;
+			const replaced = await site.parkState();
+			const settled = { state: 'ready' as const, armed: [] };
+			site.parkInstall = settled;
+			const kept = await site.parkState();
+			// a one-shot CMS drops its interpreter here, and the traps go with it
+			site.resetPhp();
+			site.parkInstall = settled;
+			const after = await site.parkState();
+			return {
+				replaced: replaced !== failed,
+				kept: kept === settled,
+				probedAgain: after !== settled
+			};
+		});
+		expect(out).toEqual({ replaced: true, kept: true, probedAgain: true });
 	});
 });
 

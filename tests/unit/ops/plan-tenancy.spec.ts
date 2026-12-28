@@ -1,13 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-	PLAN_KV_KEY,
 	SETTINGS_KV_KEY,
-	resetPlanMemo,
 	resetSettingsMemo,
-	resolvePlan,
 	resolveSettings,
 	siteScopedKey,
-	writePlan,
 	writeSettings
 } from '../../../src/ops/plan';
 
@@ -40,13 +36,11 @@ class FakeKv {
 
 describe('the KV documents are per site', () => {
 	beforeEach(() => {
-		resetPlanMemo();
 		resetSettingsMemo();
 	});
 
 	it('scopes a key by site, and leaves it alone when there is no site', () => {
 		expect(siteScopedKey(SETTINGS_KV_KEY, 'alpha')).toBe('settings:alpha');
-		expect(siteScopedKey(PLAN_KV_KEY, 'beta')).toBe('plan:beta');
 		expect(siteScopedKey(SETTINGS_KV_KEY, '')).toBe(SETTINGS_KV_KEY);
 		expect(siteScopedKey(SETTINGS_KV_KEY, undefined)).toBe(SETTINGS_KV_KEY);
 	});
@@ -66,25 +60,6 @@ describe('the KV documents are per site', () => {
 		resetSettingsMemo();
 		expect(await resolveSettings(kv, Date.now(), 'beta')).toEqual({});
 		expect(kv.store.has(SETTINGS_KV_KEY)).toBe(false);
-	});
-
-	it('does not let one site write another site plan', async () => {
-		const kv = new FakeKv();
-		await writePlan(kv, 'paid', 'alpha');
-
-		resetPlanMemo();
-		expect(await resolvePlan({ PLAN: 'free' }, kv, Date.now(), 'alpha')).toMatchObject({
-			plan: 'paid',
-			source: 'kv'
-		});
-
-		// beta stays on the plan its own configuration says, so one tenant cannot move an
-		// account-wide limits profile on behalf of every other one
-		resetPlanMemo();
-		expect(await resolvePlan({ PLAN: 'free' }, kv, Date.now(), 'beta')).toMatchObject({
-			plan: 'free'
-		});
-		expect(kv.store.has(PLAN_KV_KEY)).toBe(false);
 	});
 
 	it('still reads a deployment-wide default, with the site document winning', async () => {

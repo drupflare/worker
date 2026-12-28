@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GrowthRefused, syncGrowthCap } from '../../../src/do/growth/cap';
-import { readGrowthLog, recordGrowthRefusal } from '../../../src/do/growth/log';
+import { readGrowthLog, recordGrowthRefusal, setGrowthVerdict } from '../../../src/do/growth/log';
 import {
 	EFFECT_CAPABILITIES,
 	GROWTH_RETRY_BODY_MAX_BYTES,
@@ -21,15 +21,17 @@ const REQUEST_TIMEOUT = 300_000;
 const env = (vars: Record<string, string | number>) => vars as unknown as SiteEnv;
 
 describe('the cap a repeat runs under', () => {
-	it('is the computed cap plus 8 MiB, never past 104 MiB, never below the computed cap', () => {
-		expect(retryCap(env({}), 96 * MIB)).toBe(104 * MIB);
-		expect(retryCap(env({}), 100 * MIB)).toBe(104 * MIB);
+	it('is the computed cap plus 8 MiB, never past 88 MiB, never below the computed cap', () => {
+		expect(retryCap(env({}), 80 * MIB)).toBe(88 * MIB);
+		expect(retryCap(env({}), 84 * MIB)).toBe(88 * MIB);
 		expect(retryCap(env({}), 70 * MIB)).toBe(78 * MIB);
+		// 96 MiB is above the 88 MiB ceiling, so no allowance
+		expect(retryCap(env({}), 96 * MIB)).toBe(96 * MIB);
 		// an explicit cap above the ceiling is left alone, not lowered
 		expect(retryCap(env({}), 110 * MIB)).toBe(110 * MIB);
-		expect(retryCap(env({ GROWTH_RETRY_ALLOWANCE_BYTES: 2 * MIB }), 96 * MIB)).toBe(98 * MIB);
+		expect(retryCap(env({ GROWTH_RETRY_ALLOWANCE_BYTES: 2 * MIB }), 80 * MIB)).toBe(82 * MIB);
 		expect(retryCap(env({ GROWTH_RETRY_CEILING_BYTES: 100 * MIB }), 96 * MIB)).toBe(100 * MIB);
-		expect(retryCap(env({ GROWTH_RETRY_ALLOWANCE_BYTES: 0 }), 96 * MIB)).toBe(96 * MIB);
+		expect(retryCap(env({ GROWTH_RETRY_ALLOWANCE_BYTES: 0 }), 80 * MIB)).toBe(80 * MIB);
 	});
 
 	it('is on unless GROWTH_RETRY is 0', () => {
@@ -41,14 +43,14 @@ describe('the cap a repeat runs under', () => {
 	it('applies only while the request is the repeat', () => {
 		const site = (retry: boolean, vars: Record<string, string | number> = {}) => {
 			const s = {
-				env: env({ GROWTH_CAP_BYTES: 96 * MIB, ...vars }),
+				env: env({ GROWTH_CAP_BYTES: 80 * MIB, ...vars }),
 				growthRetry: retry
 			} as never;
 			syncGrowthCap(s);
 			return (s as { growthCap?: number }).growthCap;
 		};
-		expect(site(false)).toBe(96 * MIB);
-		expect(site(true)).toBe(104 * MIB);
+		expect(site(false)).toBe(80 * MIB);
+		expect(site(true)).toBe(88 * MIB);
 		// the governor off means no cap, so there is nothing to add to
 		expect(site(true, { GROWTH_GOVERNOR: '0', GROWTH_CAP_BYTES: 0 })).toBeUndefined();
 	});
@@ -221,7 +223,7 @@ describe('what the object reports on a refusal', () => {
 	it(
 		'gives the allowance to a request carrying the header and to nothing else, up to the ceiling',
 		async () => {
-			const cap = { GROWTH_CAP_BYTES: 96 * MIB };
+			const cap = { GROWTH_CAP_BYTES: 80 * MIB };
 			const plain = await refused(start, {}, cap);
 			const repeat = await refused(start, { 'x-cfw-retried': 'growth' }, cap);
 			const other = await refused(start, { 'x-cfw-retried': 'reset' }, cap);
@@ -237,11 +239,11 @@ describe('what the object reports on a refusal', () => {
 				{ 'x-cfw-retried': 'growth' },
 				{ GROWTH_CAP_BYTES: 110 * MIB }
 			);
-			expect(plain.capDuring).toBe(96 * MIB);
-			expect(repeat.capDuring).toBe(104 * MIB);
-			expect(other.capDuring).toBe(96 * MIB);
-			expect(aborted.capDuring).toBe(104 * MIB);
-			expect(off.capDuring).toBe(96 * MIB);
+			expect(plain.capDuring).toBe(80 * MIB);
+			expect(repeat.capDuring).toBe(88 * MIB);
+			expect(other.capDuring).toBe(80 * MIB);
+			expect(aborted.capDuring).toBe(88 * MIB);
+			expect(off.capDuring).toBe(80 * MIB);
 			expect(high.capDuring).toBe(110 * MIB);
 		},
 		REQUEST_TIMEOUT
@@ -261,12 +263,20 @@ describe('the refusal log keeps both attempts', () => {
 			const out = await inObject(freshSite(), async (site: ServeDo) => {
 				const sql = site.sql as never as SqlStorage;
 				const host = (retry: boolean) => ({ ...log(retry), sql });
-				recordGrowthRefusal(host(false), { fromBytes: 1, toBytes: 2, capBytes: 3 }, true);
+				const first = recordGrowthRefusal(
+					host(false),
+					{ fromBytes: 1, toBytes: 2, capBytes: 3 },
+					true
+				);
 				recordGrowthRefusal(host(true), { fromBytes: 4, toBytes: 5, capBytes: 6 }, true);
-				const rows = readGrowthLog(sql).map((r) => r.attempt);
-				return rows;
+				setGrowthVerdict(sql, first, 'retry');
+				setGrowthVerdict(sql, undefined, 'killed-before');
+				return readGrowthLog(sql).map((r) => [r.attempt, r.verdict]);
 			});
-			expect(out).toEqual([2, 1]);
+			expect(out).toEqual([
+				[2, 'none'],
+				[1, 'retry']
+			]);
 
 			const migrated = await inObject(freshSite(), async (site: ServeDo) => {
 				const sql = site.sql as never as SqlStorage;
@@ -287,9 +297,13 @@ describe('the refusal log keeps both attempts', () => {
 						"SELECT COUNT(*) AS n FROM pragma_table_info('cfw_growth_log') WHERE name = 'attempt'"
 					)
 					.toArray()[0]!['n'];
-				return { columns, attempts: readGrowthLog(sql).map((r) => r.attempt) };
+				return {
+					columns,
+					attempts: readGrowthLog(sql).map((r) => r.attempt),
+					verdicts: readGrowthLog(sql).map((r) => r.verdict)
+				};
 			});
-			expect(migrated).toEqual({ columns: 1, attempts: [2, 1] });
+			expect(migrated).toEqual({ columns: 1, attempts: [2, 1], verdicts: ['none', 'none'] });
 		},
 		REQUEST_TIMEOUT
 	);

@@ -3,6 +3,7 @@ import { CONTAINER_DROP_KEY } from '../../../src/do/keys';
 import { changeModuleFiles, renameModulePackage } from '../../../src/do/module-files';
 import { drupalOp } from '../../../src/drupal/php/site';
 import { updbUnit } from '../../../src/drupal/php/updb';
+import { bytesToBase64 } from '../../../src/ops/module/bytes';
 import {
 	digestSource,
 	integrityReport,
@@ -265,25 +266,24 @@ describe('an uploaded revision lands the way a git pull does', () => {
 			const call = modify(site, token);
 			const good = await upload(call, moduleTree('<?php\n// good\n'), 'good');
 			// enabled first, so the boot actually loads the file the next revision breaks
-			const enabled = await site.fetch(
-				new Request(`${ORIGIN}/__enable?module=${PACKAGE}`, { method: 'POST' })
-			);
+			// an enable is a continuation by default, so the control follows it to its end
+			const enabled = await enableToEnd(site, `/__enable?module=${PACKAGE}`);
 			const bad = await upload(call, moduleTree(BROKEN_MODULE), 'bad');
 			const status = await call('status', { package: PACKAGE });
 			const revisions = await call('revisions', { package: PACKAGE });
 			const files = site
 				.execSql('SELECT path, source FROM cfw_module_file WHERE package = ?', [PACKAGE])
 				.rows.map((row) => String(row['source']));
-			return { good, bad, status, revisions, files, enabled: enabled.status };
+			return { good, bad, status, revisions, files, enabled: enabled['ok'] };
 		});
 		console.log(
-			`[modify-rollback] enable=${seen.enabled} ${JSON.stringify(seen.bad.commit.body)}`
+			`[modify-rollback] enabled=${seen.enabled} ${JSON.stringify(seen.bad.commit.body)}`
 		);
 
 		expect(seen.good.commit.body).toMatchObject({ ok: true, applied: true });
 		// the control: without an enabled module the boot loads nothing and the case below
 		// would pass for the wrong reason
-		expect(seen.enabled).toBe(200);
+		expect(seen.enabled).toBe(true);
 		expect(seen.bad.commit.status).toBe(409);
 		expect(seen.bad.commit.body).toMatchObject({ applied: false, rolledBack: true });
 		expect(String(seen.bad.commit.body['error'])).toContain('rolled back');
@@ -310,6 +310,37 @@ describe('an uploaded revision lands the way a git pull does', () => {
 		// a broken revision that is not verified lands; the caller owes the one boot check after the batch
 		expect(seen.bad.commit.status).toBe(200);
 		expect(seen.bad.commit.body).toMatchObject({ ok: true, applied: true, verified: false });
+	}, 900_000);
+
+	it('unmounts a first install and can activate it again, but not while it is enabled', async () => {
+		const seen = await inObject(freshSite(), async (site: ServeDo) => {
+			const token = await ownerToken(site);
+			const call = modify(site, token);
+			const files = () =>
+				site.execSql('SELECT path FROM cfw_module_file WHERE package = ?', [PACKAGE]).rows
+					.length;
+			const first = await upload(call, moduleTree('<?php\n// v1\n'), 'first');
+			const gone = await call('unmount', { package: PACKAGE });
+			const afterGone = files();
+			const again = await call('unmount', { package: PACKAGE });
+			const back = await call('activate', {
+				package: PACKAGE,
+				rev: String(first.commit.body['rev'])
+			});
+			await site.fetch(
+				new Request(`${ORIGIN}/__enable?module=${PACKAGE}`, { method: 'POST' })
+			);
+			const refused = await call('unmount', { package: PACKAGE });
+			return { gone, afterGone, again, back, refused, afterRefused: files() };
+		});
+
+		expect(seen.gone.body).toMatchObject({ ok: true, applied: true });
+		expect(seen.afterGone).toBe(0);
+		expect(seen.again.status).toBe(404);
+		expect(seen.back.status).toBe(200);
+		expect(seen.refused.status).toBe(409);
+		expect(seen.refused.body['error']).toBe(`uninstall ${PACKAGE} first`);
+		expect(seen.afterRefused).toBeGreaterThan(0);
 	}, 900_000);
 
 	it('activates a stored revision with no bytes on the wire, and refuses one it does not have', async () => {
@@ -567,6 +598,80 @@ describe('a revision may carry binary files and keep the ones it does not name',
 		// without keep a commit is still the whole package
 		expect(seen.whole.body).toMatchObject({ ok: true, applied: true });
 		expect(seen.afterWhole).toBe(1);
+	}, 900_000);
+});
+
+describe('a file over one row is uploaded in parts and read back', () => {
+	const BIG_PATH = 'themes/custom/cfw_probe_theme/big.bin';
+	const THEME_INFO = 'themes/custom/cfw_probe_theme/cfw_probe_theme.info.yml';
+	const info =
+		'name: Probe theme\ntype: theme\nbase theme: false\ncore_version_requirement: ^11\n';
+	const PART = 1024 * 1024;
+
+	it('stores three slices, commits the file, and reads the same bytes through PHP and the front worker', async () => {
+		// not a multiple of PART, so the last slice is short and the file is not UTF-8
+		const big = new Uint8Array(3 * PART - 17);
+		for (let at = 0; at < big.length; at++) big[at] = (at * 31 + (at >> 8)) & 0xff;
+		const hash = await sha256Bytes(big);
+		const slices = Array.from({ length: 3 }, (_, seq) => ({
+			hash,
+			seq,
+			parts: 3,
+			encoding: 'base64',
+			source: bytesToBase64(big.subarray(seq * PART, (seq + 1) * PART))
+		}));
+		const seen = await inObject(freshSite(), async (site: ServeDo) => {
+			const call = modify(site, await ownerToken(site));
+			const infoHash = await sha256(info);
+			const plan = await call(
+				'plan',
+				{ package: 'cfw_probe_theme' },
+				{ files: [{ path: BIG_PATH, hash, bytes: big.length }] }
+			);
+			const blobs = await call('blobs', { package: 'cfw_probe_theme' }, { blobs: slices });
+			await call(
+				'blobs',
+				{ package: 'cfw_probe_theme' },
+				{ blobs: [{ hash: infoHash, source: info }] }
+			);
+			const commit = await call(
+				'commit',
+				{ package: 'cfw_probe_theme', label: 'big' },
+				{
+					files: [
+						{ path: THEME_INFO, hash: infoHash },
+						{ path: BIG_PATH, hash }
+					]
+				}
+			);
+			site.php = undefined;
+			const digest = (await site.runJson(
+				`<?php echo json_encode(['sha' => hash_file('sha256', '/drupal/${BIG_PATH}')]);`
+			)) as { sha: string };
+			const asset = await site.fetch(
+				new Request(`${ORIGIN}/__moduleasset?path=${encodeURIComponent(BIG_PATH)}`)
+			);
+			return {
+				plan: plan.body,
+				blobs: blobs.body,
+				commit: commit.body,
+				digest: digest.sha,
+				served: new Uint8Array(await asset.arrayBuffer()),
+				row: site.execSql('SELECT source FROM cfw_module_file WHERE path = ?', [BIG_PATH])
+					.rows[0],
+				parts: site.execSql('SELECT count(*) AS n FROM cfw_source_part').rows[0],
+				stats: integrityReport((site as unknown as SitePhpDurableObject).moduleIntegrity)
+			};
+		});
+		expect(seen.plan).toMatchObject({ partBytes: PART, maxParts: 8 });
+		expect(seen.blobs).toMatchObject({ stored: 1, rejected: [], partRows: 3 });
+		expect(seen.commit).toMatchObject({ ok: true, applied: true });
+		expect(seen.digest).toBe(hash);
+		expect(await sha256Bytes(seen.served)).toBe(hash);
+		expect(String(seen.row?.['source']).startsWith('\u0001cfw-parts\u0001')).toBe(true);
+		expect(seen.parts).toEqual({ n: 3 });
+		// a claimed site holds every file to its record, so a wrong digest would read as empty here
+		expect(seen.stats).toMatchObject({ mode: 'enforcing', refused: 0 });
 	}, 900_000);
 });
 
@@ -879,6 +984,7 @@ function ${PACKAGE}_schema() {
 			drupalOp(`$m = \\Drupal::config('core.extension')->get('module') ?: [];
 				$out['listed'] = isset($m['${PACKAGE}']);
 				$out['table'] = \\Drupal::database()->schema()->tableExists('cfw_probe_rows');
+					$out['contd'] = \\Drupal::database()->schema()->tableExists('cfw_contd_rows');
 				$out['config'] = \\Drupal::configFactory()->get('${PACKAGE}.settings')->get('mode');
 				$out['schema'] = \\Drupal::keyValue('system.schema')->get('${PACKAGE}');`)
 		) as Promise<Record<string, unknown>>;
@@ -895,8 +1001,17 @@ function ${PACKAGE}_schema() {
 		});
 		expect(seen.failed['ok']).toBe(false);
 		expect(String(seen.failed['throwMessage'])).toContain('install stopped halfway');
-		expect(seen.failed['rolledBack']).toMatchObject({ tables: ['cfw_probe_rows'], errors: [] });
-		expect(seen.afterFail).toMatchObject({ listed: false, table: false, config: null });
+		// the stepped job's own cfw_contd_* tables are rolled back with the module's
+		expect(seen.failed['rolledBack']).toMatchObject({
+			tables: expect.arrayContaining(['cfw_probe_rows']),
+			errors: []
+		});
+		expect(seen.afterFail).toMatchObject({
+			listed: false,
+			table: false,
+			config: null,
+			contd: false
+		});
 		expect(seen.afterFail['schema']).toBeFalsy();
 		expect(String(seen.retried['throwMessage'] ?? '')).toBe('');
 		expect(seen.retried['ok']).toBe(true);
@@ -940,7 +1055,7 @@ function ${PACKAGE}_schema() {
 		expect(seen.failed['rolledBack']).toBeDefined();
 		expect(seen.afterFail).toBe(1);
 		expect(seen.failPending).toBe(1);
-		expect(seen.good['ok']).toBe(true);
+		expect(seen.good['ok'], JSON.stringify(seen.good).slice(0, 600)).toBe(true);
 		expect(seen.afterGood).toBe(1);
 	}, 900_000);
 });
@@ -1136,12 +1251,10 @@ describe('enabling modules together', () => {
 				},
 				'pair'
 			);
-			const res = await site.fetch(
-				new Request(`${ORIGIN}/__enable?module=${PACKAGE}&with=cfw_probe_two`, {
-					method: 'POST'
-				})
+			const enabled = await enableToEnd(
+				site,
+				`/__enable?module=${PACKAGE}&with=cfw_probe_two`
 			);
-			const enabled = (await res.json()) as Record<string, unknown>;
 			const probe = (await site.runJson(
 				drupalOp(`$m = \\Drupal::config('core.extension')->get('module') ?: [];
 					$out['both'] = isset($m['${PACKAGE}'], $m['cfw_probe_two']);`)

@@ -41,6 +41,21 @@ async function sweep(site: ServeDo, passes: number) {
 
 describe('the cron wire, against a real interpreter', () => {
 	it(
+		'loads module files on a fragment boot, so a procedural hook in one can be called',
+		async () => {
+			const out = (await inObject(freshSite(), async (site) => {
+				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+				return site.runJson(
+					`<?php\n${kernelBoot(JSON.stringify(JSON.stringify('')))}\n` +
+						`echo json_encode(['loaded' => Drupal::moduleHandler()->isLoaded()]);`
+				);
+			})) as Payload;
+			expect(out['loaded']).toBe(true);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
 		'discovers Drupal cron handlers and invokes them across several firings',
 		async () => {
 			const out = await inObject(freshSite(), async (site) => {
@@ -97,6 +112,32 @@ describe('the cron wire, against a real interpreter', () => {
 			const total = runs.reduce((n, r) => n + r.rowsWritten, 0);
 			console.log(`[cron] 8 firings wrote ${total} charged rows`);
 			expect(total).toBeGreaterThanOrEqual(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'runs on the next alarm when an owner asks, without waiting for the interval',
+		async () => {
+			const out = await inObject(freshSite(), async (site) => {
+				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+				// a pass that just ran, so nothing is due for an interval
+				await site.storage.put('cronLastRunMs', Date.now());
+				const asked = (await site
+					.fetch(new Request('https://do.local/__cron', { method: 'POST' }))
+					.then((r) => r.json())) as Payload;
+				// a young interpreter holds cron back for a firing or two
+				let after: unknown = true;
+				for (let i = 0; i < 10 && after !== undefined; i++) {
+					await site.alarm();
+					after = await (site.storage as unknown as DurableObjectStorage).get(
+						'cronForce'
+					);
+				}
+				return { asked, after };
+			});
+			expect(out.asked).toMatchObject({ ok: true, enabled: true, queued: true });
+			expect(out.after).toBeUndefined();
 		},
 		REQUEST_TIMEOUT
 	);

@@ -19,7 +19,6 @@ import {
 	DROP,
 	expandMinified,
 	fallbackMetadataUrl,
-	ignoresCore,
 	isMetapackage,
 	KEEP,
 	metadataUrl,
@@ -242,7 +241,7 @@ describe('picking a version', () => {
 		expect(pickVersion(ctx, 'drupal/tool', undefined, '11.4.7')?.version).toBe('2.0.0');
 	});
 
-	it('takes a release that declares an older core only when asked to ignore core', () => {
+	it('falls back to a release for another core when none admits this one', () => {
 		const legacy = {
 			packages: {
 				'drupal/group': [
@@ -255,19 +254,12 @@ describe('picking a version', () => {
 				]
 			}
 		};
-		expect(pickVersion(legacy, 'drupal/group', '^1.0', '11.4.7')).toBeUndefined();
-		expect(pickVersion(legacy, 'drupal/group', '^1.0', '11.4.7', 'stable', true)?.version).toBe(
-			'1.6.0'
+		expect(pickVersion(legacy, 'drupal/group', '^1.0', '11.4.7')?.version).toBe('1.6.0');
+		expect(pickVersion(legacy, 'drupal/group', '^1.0', '9.5.0')?.version).toBe('1.6.0');
+		expect(pickVersion(legacy, 'drupal/context', undefined, '9.5.0')?.version).toBe('4.1.0');
+		expect(pickVersion(legacy, 'drupal/context', undefined, '11.4.7')?.version).toBe(
+			'5.0.0-rc2'
 		);
-		expect(pickVersion(legacy, 'drupal/group', '^1.0', '9.5.0', 'stable', true)?.version).toBe(
-			'1.6.0'
-		);
-		expect(
-			pickVersion(legacy, 'drupal/context', undefined, '9.5.0', 'stable', true)?.version
-		).toBe('4.1.0');
-		expect(
-			pickVersion(legacy, 'drupal/context', undefined, '11.4.7', 'stable', true)?.version
-		).toBe('5.0.0-rc2');
 	});
 
 	it('reads a stability flag the way composer does, for that package only', () => {
@@ -631,6 +623,22 @@ describe('unpacking', () => {
 		expect(out.files.map((f) => f.path)).toEqual([
 			'modules/contrib/jquery_ui/jquery_ui.libraries.data.json'
 		]);
+	});
+
+	it('keeps the vite manifest a built library reads, and still drops other dot paths', () => {
+		const out = unpackZip(
+			zipSync({
+				'canvas-1.0/ui/dist/.vite/manifest.json': bytes('{}'),
+				'canvas-1.0/ui/dist/assets/app.js': bytes('// js'),
+				'canvas-1.0/.gitignore': bytes('dist')
+			}),
+			'modules/contrib/canvas'
+		);
+		expect(out.files.map((f) => f.path).sort()).toEqual([
+			'modules/contrib/canvas/ui/dist/.vite/manifest.json',
+			'modules/contrib/canvas/ui/dist/assets/app.js'
+		]);
+		expect(out.skipped.map((s) => s.path)).toEqual(['.gitignore']);
 	});
 
 	it('keeps the data files a module reads, from a tarball and a zip alike', () => {
@@ -1145,7 +1153,6 @@ describe('installing a package with what it requires', () => {
 						c: string,
 						b: undefined,
 						s: undefined,
-						i: undefined,
 						repositories: unknown[]
 					): Promise<Record<string, unknown>[]>;
 				};
@@ -1154,7 +1161,6 @@ describe('installing a package with what it requires', () => {
 					'composer',
 					'acme/forked',
 					`dev-php-update#${sha}`,
-					undefined,
 					undefined,
 					undefined,
 					[
@@ -1568,14 +1574,7 @@ describe('the autoload a build delivers with a vendor package', () => {
 	});
 });
 
-describe('bypassing core version gate', () => {
-	it('lets an explicit parameter win and otherwise follows the anachron package', () => {
-		expect(ignoresCore('1', [])).toBe(true);
-		expect(ignoresCore('0', [ANACHRON_PACKAGE_NAME])).toBe(false);
-		expect(ignoresCore(null, [ANACHRON_PACKAGE_NAME])).toBe(true);
-		expect(ignoresCore(null, ['acme/app'])).toBe(false);
-	});
-
+describe('a release written for another core', () => {
 	describe('on the install route', () => {
 		const realFetch = globalThis.fetch;
 		const archive = zipSync({
@@ -1624,16 +1623,12 @@ describe('bypassing core version gate', () => {
 			}
 		}
 
-		it('refuses a release that excludes this core on a site without anachron', async () => {
-			expect(await install_(false, '')).toBe(502);
+		it('takes it on a site without anachron, which the install then delivers', async () => {
+			expect(await install_(false, '')).toBe(200);
 		});
 
 		it('takes it on a site that holds the anachron package', async () => {
 			expect(await install_(true, '')).toBe(200);
-		});
-
-		it('refuses it again when the caller turns the bypass off', async () => {
-			expect(await install_(true, '&ignore_core=0')).toBe(502);
 		});
 	});
 });

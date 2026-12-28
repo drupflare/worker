@@ -30,26 +30,24 @@ import { druplicon } from '../../fixtures/png';
 
 describe('whether spool runs', () => {
 	it('is on for a paid site and for a free one, with no lever set', () => {
-		expect(spoolEnabled({ PLAN: 'paid' })).toBe(true);
-		expect(spoolEnabled({ PLAN: 'free' })).toBe(true);
+		expect(spoolEnabled({})).toBe(true);
+		expect(spoolEnabled({})).toBe(true);
 		expect(spoolEnabled({})).toBe(true);
 	});
 
 	it('turns off with SPOOL=0 on either plan, and treats an empty value as unset', () => {
-		expect(spoolEnabled({ PLAN: 'paid', SPOOL: '0' })).toBe(false);
-		expect(spoolEnabled({ PLAN: 'free', SPOOL: '0' })).toBe(false);
-		expect(spoolEnabled({ PLAN: 'free', SPOOL: '1' })).toBe(true);
-		expect(spoolEnabled({ PLAN: 'free', SPOOL: '' })).toBe(true);
+		expect(spoolEnabled({ SPOOL: '0' })).toBe(false);
+		expect(spoolEnabled({ SPOOL: '0' })).toBe(false);
+		expect(spoolEnabled({ SPOOL: '1' })).toBe(true);
+		expect(spoolEnabled({ SPOOL: '' })).toBe(true);
 	});
 
 	it('leaves each feature on until its own lever is 0, and never without spool', () => {
 		for (const name of ['SPOOL_IMAGES', 'SPOOL_VIDEO', 'SPOOL_EMBEDS'] as const) {
-			expect(spoolFeature({ PLAN: 'paid' }, name)).toBe(true);
-			expect(spoolFeature({ PLAN: 'paid', [name]: '1' }, name)).toBe(true);
-			expect(spoolFeature({ PLAN: 'paid', [name]: '0' }, name)).toBe(false);
-			expect(spoolFeature({ PLAN: 'paid', SPOOL: '0' }, name)).toBe(false);
-			expect(spoolFeature({ PLAN: 'free' }, name)).toBe(true);
-			expect(spoolFeature({ PLAN: 'free', SPOOL: '0' }, name)).toBe(false);
+			expect(spoolFeature({}, name)).toBe(true);
+			expect(spoolFeature({ [name]: '1' }, name)).toBe(true);
+			expect(spoolFeature({ [name]: '0' }, name)).toBe(false);
+			expect(spoolFeature({ SPOOL: '0' }, name)).toBe(false);
 		}
 	});
 
@@ -170,6 +168,10 @@ describe('what each CMS keeps out of spool', () => {
 			'/wp-cron.php',
 			'/xmlrpc.php',
 			'/wp-comments-post.php',
+			// a project keeps core in its own directory
+			'/wp/wp-admin/',
+			'/wp/wp-login.php',
+			'/wp/wp-includes/a.js',
 			'/feed/',
 			'/category/news/feed/atom/',
 			'/?feed=rss2',

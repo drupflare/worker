@@ -75,6 +75,58 @@ describe('first-run pack consistency', () => {
 	);
 
 	it(
+		'reloads the driver module when the config row names it and the kept container does not have it',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
+				await site.fetch(
+					new Request('https://do.local/__firstrun?phase=consistency', {
+						method: 'POST',
+						body: '{}'
+					})
+				);
+				// the stale state: the stored container is compiled without the module, then the row is put back
+				await site.runJson(
+					drupalOp(`\\Drupal::configFactory()->getEditable('core.extension')->clear('module.cfw_do_sqlite')->save();
+						\\Drupal::service('kernel')->rebuildContainer();
+						$out['ok'] = true;`)
+				);
+				await site.runJson(
+					drupalOp(`\\Drupal::configFactory()->getEditable('core.extension')->set('module.cfw_do_sqlite', 0)->save();
+						$out['ok'] = true;`)
+				);
+				const before = (await site.runJson(
+					drupalOp(`$out['row'] = array_key_exists('cfw_do_sqlite', \\Drupal::config('core.extension')->get('module') ?: []);
+						$out['on'] = \\Drupal::moduleHandler()->moduleExists('cfw_do_sqlite');`)
+				)) as Record<string, unknown>;
+				const res = await site.fetch(
+					new Request('https://do.local/__firstrun?phase=consistency', {
+						method: 'POST',
+						body: '{}'
+					})
+				);
+				const body = (await res.json()) as Record<string, unknown>;
+				const after = (await site.runJson(
+					drupalOp(
+						`$out['on'] = \\Drupal::moduleHandler()->moduleExists('cfw_do_sqlite');`
+					)
+				)) as Record<string, unknown>;
+				return {
+					before,
+					fixed: (body['packConsistency'] ?? []) as string[],
+					after: after['on']
+				};
+			});
+			// the precondition: the row names the module and the container the update boots does not have it
+			expect(out.before['row']).toBe(true);
+			expect(out.before['on']).toBe(false);
+			expect(out.fixed.filter((f) => f.includes('-failed:'))).toEqual([]);
+			expect(out.after).toBe(true);
+		},
+		TIMEOUT
+	);
+
+	it(
 		'installs the platform module on a site that never had it, the shape a migrated database has',
 		async () => {
 			const out = await inObject(freshSite(), async (site: ServeDo) => {

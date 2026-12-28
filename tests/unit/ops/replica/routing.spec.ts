@@ -5,13 +5,16 @@ import {
 	DEFAULT_REPLICA_LAG_MS,
 	LANES_TRUST_MS,
 	originationRoute,
+	refusedStale,
 	rememberLanes,
 	replicaCount,
 	replicaLagMs,
 	replicaName,
 	replicaOf,
 	resetLaneBeliefs,
-	shouldFailover
+	shouldFailover,
+	writeFenceFrom,
+	writeGenerationCookie
 } from '../../../../src/ops/replica/routing';
 import { ID_PARTITION_LANES, idStride } from '../../../../src/ops/replica/write-forwarding';
 import { encodeSiteId } from '../../../../src/ops/site/id';
@@ -387,5 +390,36 @@ describe('when a refusal may be retried on the primary', () => {
 		expect(shouldFailover(res(500, { 'x-cfw-retry-safe': '1' }))).toBe(false);
 		expect(shouldFailover(res(421, { 'x-cfw-retry-safe': '1' }))).toBe(false);
 		expect(shouldFailover(res(200, {}))).toBe(false);
+	});
+});
+
+describe('the generation a session last wrote at', () => {
+	const res = (status: number, headers: Record<string, string>) => ({
+		status,
+		headers: { get: (n: string) => headers[n] ?? null }
+	});
+
+	it('is read back from the cookie a write response sets', () => {
+		const pair = writeGenerationCookie(412).split(';')[0];
+		expect(writeFenceFrom(pair)).toBe(412);
+	});
+
+	it('reads its own cookie among others and not a name that merely ends the same way', () => {
+		expect(writeFenceFrom('a=1; cfw_wgen=57; b=2')).toBe(57);
+		expect(writeFenceFrom('xcfw_wgen=57')).toBeUndefined();
+		expect(writeFenceFrom('cfw_wgen=57x')).toBeUndefined();
+	});
+
+	it('is absent, not zero, when the value is missing or unreadable', () => {
+		expect(writeFenceFrom(null)).toBeUndefined();
+		expect(writeFenceFrom('a=1')).toBeUndefined();
+		expect(writeFenceFrom('cfw_wgen=')).toBeUndefined();
+		expect(writeFenceFrom('cfw_wgen=0')).toBeUndefined();
+	});
+
+	it('names a lane refusal for a generation it has not applied, and nothing else', () => {
+		expect(refusedStale(res(503, { 'x-cfw-cache': 'STALE' }))).toBe(true);
+		expect(refusedStale(res(503, { 'x-cfw-cache': 'MISS' }))).toBe(false);
+		expect(refusedStale(res(200, { 'x-cfw-cache': 'STALE' }))).toBe(false);
 	});
 });

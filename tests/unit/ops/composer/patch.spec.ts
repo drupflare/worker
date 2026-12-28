@@ -1,5 +1,6 @@
+import { applyPatch, parseUnifiedDiff, stripPath } from '@drupflare/buildsmith/archive';
 import { describe, expect, it } from 'vitest';
-import { applyPatch, parseUnifiedDiff, stripPath } from '../../../../src/ops/composer/patch';
+import { splitByFile } from '../../../../src/ops/composer/package-install';
 import aiPatch from '../../../fixtures/patches/ai--2026-11-18--3586873--mr-2204.patch?raw';
 import ginPatch from '../../../fixtures/patches/gin--2026-11-18--3583491--mr-785.patch?raw';
 import aiSlice from '../../../fixtures/patches/targets/ai-assistant-form.slice.php.txt?raw';
@@ -42,6 +43,35 @@ describe('parseUnifiedDiff', () => {
 
 	it('refuses text with no file changes', () => {
 		expect(parseUnifiedDiff('')).toEqual({ ok: false, reason: 'no file changes found' });
+	});
+});
+
+describe('splitByFile', () => {
+	const two = [
+		'diff --git a/core/lib/A.php b/core/lib/A.php',
+		'--- a/core/lib/A.php',
+		'+++ b/core/lib/A.php',
+		'@@ -1 +1 @@',
+		'-a',
+		'+b',
+		'',
+		'diff --git a/core/tests/B.php b/core/tests/B.php',
+		'--- a/core/tests/B.php',
+		'+++ b/core/tests/B.php',
+		'@@ -1 +1 @@',
+		'-x',
+		'+y',
+		''
+	].join('\n');
+
+	it('splits a git patch into one piece per file, each with the path it changes after the depth', () => {
+		const pieces = splitByFile(two, 2);
+		expect(pieces.map((p) => p.path)).toEqual(['lib/A.php', 'tests/B.php']);
+		expect(pieces.map((p) => p.text).join('')).toBe(two);
+	});
+
+	it('leaves the path undefined for a piece it cannot read, so applyPatch refuses it', () => {
+		expect(splitByFile('not a patch\n', 1)).toEqual([{ text: 'not a patch\n' }]);
 	});
 });
 

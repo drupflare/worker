@@ -5,13 +5,14 @@ import {
 	containerRebuildHold,
 	markContainerDrop
 } from '../../../src/do/container-drop';
-import { CONTAINER_DROP_KEY } from '../../../src/do/keys';
+import { CONTAINER_DROP_KEY, STEP_JOB_KEY } from '../../../src/do/keys';
 import {
 	containerAffectedBy,
 	dropCompiledContainer,
 	extensionOfPath,
 	wiredExtensions
 } from '../../../src/do/packages';
+import { startRebuild } from '../../../src/do/rebuild';
 
 /** an in-memory `SiteStore` whose clock the test moves */
 function store() {
@@ -103,6 +104,19 @@ describe('a drop of the compiled container', () => {
 		dropCompiledContainer(host);
 		expect(statements).toEqual([]);
 		expect(containerDropPending(host)).toBe(true);
+	});
+});
+
+describe('a claim start and the container drop', () => {
+	it('leaves the drop owed through a claim, and the next container job clears it', () => {
+		const s = store();
+		const host = { ...(s.host as object), hasTable: () => false } as never;
+		markContainerDrop(host);
+		expect(startRebuild(host, 'claim').ok).toBe(true);
+		expect(containerDropPending(host)).toBe(true);
+		s.meta.delete(STEP_JOB_KEY);
+		expect(startRebuild(host, 'container').ok).toBe(true);
+		expect(containerDropPending(host)).toBe(false);
 	});
 });
 

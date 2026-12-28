@@ -421,7 +421,7 @@ describe('the ids a forwarded batch spent', () => {
  * clamps at 32, and `ID_PARTITION_LANES` is 32. Two of those carry docblocks saying they are
  * DERIVED from the router's clamp and neither imports it. Raise the clamp to 48 -- which
  * `replica/demand.ts` cites a measurement at -- and lanes 33 to 48 fall outside the residue
- * partition, which is the disjointness the forwarded-id conflict retry rests on. Nothing compared
+ * partition, which is the disjointness forwarded ids rest on. Nothing compared
  * them, so the drift would have been silent and the failure would have been two lanes minting the
  * same id.
  */

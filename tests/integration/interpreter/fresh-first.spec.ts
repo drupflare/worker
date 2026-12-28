@@ -13,19 +13,23 @@ import { GrowthRefused } from '../../../src/do/growth/cap';
 import { incarnation } from '../../../src/do/isolate';
 import { serveStatsSync } from '../../../src/do/stats';
 import type { SiteEnv } from '../../../src/env';
+import { drupalSessionRowId } from '../../../src/ops/replica/policy';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 const REQUEST_TIMEOUT = 300_000;
 const FLUSH = '/admin/config/development/performance';
 const ABORT = { FRESH_FIRST_ROUTES: 'abort' };
 const env = (vars: Record<string, string>) => vars as unknown as SiteEnv;
+const SESSION = 'signed-in-session';
+const COOKIE = 'SESS0123456789abcdef0123456789abcdef';
 
 describe('the registry modes', () => {
-	it('is abort mode on the built-in route unless turned off, and a list replaces the route', () => {
+	it('is off unless the word abort turns the built-in route on, and a list replaces the route', () => {
 		const on = { mode: 'abort', routes: FRESH_FIRST_DEFAULT };
-		expect(freshFirstConfig(env({}))).toEqual(on);
+		const off = { mode: 'off', routes: [] };
+		expect(freshFirstConfig(env({}))).toEqual(off);
+		expect(freshFirstConfig(undefined)).toEqual(off);
 		expect(freshFirstConfig(env(ABORT))).toEqual(on);
-		expect(freshFirstConfig(undefined)).toEqual(on);
 		for (const value of ['0', '', ' ', ',']) {
 			expect(freshFirstConfig(env({ FRESH_FIRST_ROUTES: value })), value).toEqual({
 				mode: 'off',
@@ -55,13 +59,20 @@ describe('the registry modes', () => {
 		expect(m('/admin/config/development/performance/extra')).toBe(false);
 		expect(m('/en/admin/config/development')).toBe(false);
 		expect(m(FLUSH, 'GET')).toBe(false);
-		expect(freshFirstMatch(env({}), 'POST', FLUSH)).toBe(true);
+		expect(freshFirstMatch(env(ABORT), 'POST', FLUSH)).toBe(true);
 		expect(freshFirstMatch(env({ FRESH_FIRST_ROUTES: '0' }), 'POST', FLUSH)).toBe(false);
 		// a prefix is dropped for the request only, so a custom entry is not widened by it
 		expect(
 			freshFirstMatch(env({ FRESH_FIRST_ROUTES: 'abort, POST /cms/x' }), 'POST', '/x')
 		).toBe(false);
 		expect(pathForms('/en/x/')).toEqual(['/en/x', '/x']);
+	});
+
+	it('covers both built-in heavy posts, the flush and the cron run', () => {
+		const cron = '/admin/config/system/cron';
+		expect(freshFirstMatch(env(ABORT), 'POST', cron)).toBe(true);
+		expect(freshFirstMatch(env(ABORT), 'GET', cron)).toBe(false);
+		expect(freshFirstMatch(env(ABORT), 'POST', FLUSH)).toBe(true);
 	});
 
 	it('decides an abort only for a registered route, with an interpreter, and no repeat header', () => {
@@ -77,7 +88,7 @@ describe('the registry modes', () => {
 		expect(due(ABORT, FLUSH, null, false)).toBe(false);
 		expect(due(ABORT, '/admin/config/system/site-information')).toBe(false);
 		expect(due(ABORT, FLUSH, null, true, 'GET')).toBe(false);
-		expect(due({})).toBe(true);
+		expect(due({})).toBe(false);
 		expect(due({ FRESH_FIRST_ROUTES: '0' })).toBe(false);
 	});
 });
@@ -86,7 +97,11 @@ describe('the abort mode on a real object', () => {
 	const post = (headers: Record<string, string> = {}) =>
 		new Request(`https://do.local/__serve?path=${encodeURIComponent(FLUSH)}`, {
 			method: 'POST',
-			headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+			headers: {
+				'content-type': 'application/x-www-form-urlencoded',
+				cookie: `${COOKIE}=${SESSION}`,
+				...headers
+			},
 			body: 'op=Save'
 		});
 	const page = { html: '', status: 200, contentType: 'text/plain', setCookie: [] };
@@ -100,6 +115,10 @@ describe('the abort mode on a real object', () => {
 		return inObject(freshSite(), async (site: ServeDo) => {
 			await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
 			await site.ensurePhp();
+			site.sql.exec(
+				"INSERT INTO sessions (uid, sid, hostname, timestamp, session) VALUES (1, ?, '', 0, '')",
+				await drupalSessionRowId(SESSION)
+			);
 			site.env = { ...site.env, ...vars };
 			const aborts: unknown[] = [];
 			const ctx = (site as unknown as { ctx: { abort: (reason?: unknown) => void } }).ctx;
@@ -169,6 +188,19 @@ describe('the abort mode on a real object', () => {
 	);
 
 	it(
+		'does not reset the object for a visitor, with no cookie or a made up one',
+		async () => {
+			const out = await object(ABORT, ok, async (site, aborts) => {
+				await site.fetch(post({ cookie: '' }));
+				await site.fetch(post({ cookie: `${COOKIE}=forged` }));
+				return aborts.length;
+			});
+			expect(out).toBe(0);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
 		'completes the record for a repeat the governor refuses, and for any other error',
 		async () => {
 			const endOf = async (render: () => Promise<unknown>) =>
@@ -211,9 +243,9 @@ describe('the abort mode on a real object', () => {
 	);
 
 	it(
-		'aborts a registered route with an interpreter resident under a default env',
+		'aborts a registered route with an interpreter resident when the word abort is set',
 		async () => {
-			const out = await object({}, ok, async (site, aborts) => {
+			const out = await object(ABORT, ok, async (site, aborts) => {
 				const thrown = await site.fetch(post()).then(
 					() => undefined,
 					(e: unknown) => e

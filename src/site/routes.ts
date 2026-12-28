@@ -2,7 +2,7 @@ import { CSP_REPORT_PATH } from '../ops/csp';
 import { IMAGE_ROUTE_PREFIX } from '../ops/image/runtime';
 import { RECOVER_PATH } from '../ops/owner/recovery';
 import { isSpoolPath } from '../ops/spool';
-import { ADMIN_PAGES, LOGIN_PATH, LOGOUT_PATH, SURFACE_PREFIX } from '../ui/admin';
+import { LEGACY_PATHS, LOGIN_PATH, LOGOUT_PATH, SURFACE_PREFIX } from '../ui/admin';
 
 /**
  * Routes reachable without diagnostics and without a credential.
@@ -123,6 +123,8 @@ export const OWNER_ROUTES = new Set([
 	'/enable',
 	// compiles the container or flushes every cache as a stepped job; writes the site's own caches
 	'/rebuild',
+	// reads when cron last ran, or asks the next alarm for one pass
+	'/cron',
 	// site maintenance (cache purge, migration, fill); the owner token is per site, the flag is not
 	'/armfill',
 	'/invalidate',
@@ -188,12 +190,14 @@ export const OWNER_ROUTES = new Set([
 	'/deployment',
 	// wipes one site's object and forgets it; answered in the Worker (CONFIG_KV and FLEET_DB)
 	'/retire',
-	// the product surfaces; `PW_DIAGNOSTICS` does not reach them (they install code)
-	...ADMIN_PAGES.map((p) => p.path)
+	// the recovery page; `PW_DIAGNOSTICS` does not reach it (it installs code)
+	SURFACE_PREFIX,
+	// retired pages, answered with a redirect to their CMS screen before the credential check
+	...LEGACY_PATHS
 ]);
 
 /** an owner route that a browser reaches as a page, so a refusal is a redirect rather than a 401 */
-export const SURFACE_ROUTES = new Set<string>(ADMIN_PAGES.map((p) => p.path));
+export const SURFACE_ROUTES = new Set<string>([SURFACE_PREFIX]);
 
 /**
  * Every path this Worker answers.
@@ -246,6 +250,7 @@ export const DO_ROUTE: Record<string, string> = {
 	'/sql': '/__sql',
 	'/txnprobe': '/__txnprobe',
 	'/armfill': '/__armfill',
+	'/cron': '/__cron',
 	'/keepwarm': '/__keepwarm',
 	'/serve': '/__serve',
 	'/setup/cf': '/__cfoauth',

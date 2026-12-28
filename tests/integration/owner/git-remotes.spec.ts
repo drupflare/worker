@@ -191,13 +191,17 @@ describe('a delivery', () => {
 			headers
 		});
 
-	async function withRemote(site: DurableObjectStub, secret: string): Promise<string> {
-		const id = 'github:o/r@main';
+	async function withRemote(
+		site: DurableObjectStub,
+		secret: string,
+		provider = 'github'
+	): Promise<string> {
+		const id = `${provider}:o/r@main`;
 		await inObject(site, async (obj) => {
 			obj.ensureServeTables();
 			obj.metaSet(
 				'git_remotes',
-				JSON.stringify([{ id, provider: 'github', repo: 'o/r', branch: 'main' }])
+				JSON.stringify([{ id, provider, repo: 'o/r', branch: 'main' }])
 			);
 			obj.metaSet(`git_hooksecret_${id}`, secret);
 		});
@@ -281,6 +285,146 @@ describe('a delivery', () => {
 		});
 		const stored = await inObject(site, async (obj) => obj.metaGet(`git_head_${id}`));
 		expect(stored).toBe('keep-me');
+	});
+
+	async function signStandard(key: string, id: string, timestamp: string, body: string) {
+		const hmac = await crypto.subtle.importKey(
+			'raw',
+			new TextEncoder().encode(key),
+			{ name: 'HMAC', hash: 'SHA-256' },
+			false,
+			['sign']
+		);
+		const mac = await crypto.subtle.sign(
+			'HMAC',
+			hmac,
+			new TextEncoder().encode(`${id}.${timestamp}.${body}`)
+		);
+		return `v1,${btoa(String.fromCharCode(...new Uint8Array(mac)))}`;
+	}
+
+	// the route answers an event it does not act on with the parsed event, so the event is what is read
+	it('does not read a Bitbucket tag named main as a push to main', async () => {
+		const site = freshSite();
+		const id = await withRemote(site, 'hook-secret', 'bitbucket');
+		const body = JSON.stringify({
+			push: {
+				changes: [
+					{
+						new: { type: 'tag', name: 'main', target: { hash: 'a'.repeat(40) } },
+						old: null
+					}
+				]
+			}
+		});
+		const res = await deliver(site, id, body, {
+			'x-event-key': 'repo:push',
+			'x-hub-signature': await sign('hook-secret', body)
+		});
+		expect(await res.json()).toMatchObject({ events: [{ kind: 'other' }], synced: false });
+	});
+
+	it('names a deleted Bitbucket branch by its name, not its commit', async () => {
+		const site = freshSite();
+		const id = await withRemote(site, 'hook-secret', 'bitbucket');
+		const body = JSON.stringify({
+			push: {
+				changes: [
+					{
+						new: null,
+						old: { type: 'branch', name: 'feature', target: { hash: 'b'.repeat(40) } }
+					}
+				]
+			}
+		});
+		const res = await deliver(site, id, body, {
+			'x-event-key': 'repo:push',
+			'x-hub-signature': await sign('hook-secret', body)
+		});
+		expect(await res.json()).toMatchObject({
+			events: [{ kind: 'push', branch: 'feature', deleted: true }]
+		});
+	});
+
+	it('acts on the main branch when a Bitbucket push moves it after another branch', async () => {
+		const site = freshSite();
+		const id = await withRemote(site, 'hook-secret', 'bitbucket');
+		const branch = (name: string, hash: string) => ({
+			new: { type: 'branch', name, target: { hash } },
+			old: null
+		});
+		const body = JSON.stringify({
+			push: { changes: [branch('feature', 'c'.repeat(40)), branch('main', 'd'.repeat(40))] }
+		});
+		await deliver(site, id, body, {
+			'x-event-key': 'repo:push',
+			'x-hub-signature': await sign('hook-secret', body)
+		});
+		const stored = await inObject(site, async (obj) => obj.metaGet(`git_head_${id}`));
+		expect(stored).toBe('d'.repeat(40));
+	});
+
+	it('does not read a GitHub tag push as a branch push', async () => {
+		const site = freshSite();
+		const id = await withRemote(site, 'hook-secret');
+		const body = JSON.stringify({ ref: 'refs/tags/main', after: 'e'.repeat(40) });
+		const res = await deliver(site, id, body, {
+			'x-github-event': 'push',
+			'x-hub-signature-256': await sign('hook-secret', body)
+		});
+		expect(await res.json()).toMatchObject({ events: [{ kind: 'other' }], synced: false });
+	});
+
+	it('refuses a Bitbucket signature whose method is neither sha256 nor sha1', async () => {
+		const site = freshSite();
+		const id = await withRemote(site, 'hook-secret', 'bitbucket');
+		const body = '{}';
+		const sent = (await sign('hook-secret', body)).replace('sha256=', 'md5=');
+		const res = await deliver(site, id, body, {
+			'x-event-key': 'repo:push',
+			'x-hub-signature': sent
+		});
+		expect(res.status).toBe(401);
+	});
+
+	it('refuses a Standard Webhooks delivery outside the timestamp tolerance', async () => {
+		const site = freshSite();
+		const id = await withRemote(site, `whsec_${btoa('hook-key')}`, 'gitlab');
+		const timestamp = String(Math.floor(Date.now() / 1000) - 3600);
+		const body = '{}';
+		const res = await deliver(site, id, body, {
+			'webhook-id': 'msg_old',
+			'webhook-timestamp': timestamp,
+			'webhook-signature': await signStandard('hook-key', 'msg_old', timestamp, body)
+		});
+		expect(res.status).toBe(401);
+	});
+
+	it('refuses a Standard Webhooks delivery whose secret is not base64', async () => {
+		const site = freshSite();
+		const id = await withRemote(site, 'whsec_!!!', 'gitlab');
+		const timestamp = String(Math.floor(Date.now() / 1000));
+		const body = '{}';
+		const res = await deliver(site, id, body, {
+			'webhook-id': 'msg_bad',
+			'webhook-timestamp': timestamp,
+			'webhook-signature': await signStandard('hook-key', 'msg_bad', timestamp, body)
+		});
+		expect(res.status).toBe(401);
+	});
+
+	it('does not process a redelivered push a second time', async () => {
+		const site = freshSite();
+		const id = await withRemote(site, 'hook-secret');
+		const body = JSON.stringify({ ref: 'refs/heads/topic', after: 'other-sha' });
+		const headers = {
+			'x-github-event': 'push',
+			'x-github-delivery': 'delivery-1',
+			'x-hub-signature-256': await sign('hook-secret', body)
+		};
+		await deliver(site, id, body, headers);
+		const again = await deliver(site, id, body, headers);
+		expect(await again.json()).toMatchObject({ ok: true, duplicate: true });
 	});
 });
 
@@ -945,6 +1089,30 @@ describe('a provider token sent with one call', () => {
 		expect(kept.remote).toMatchObject({ tokenless: true });
 		expect(kept.rows).not.toContain(TOKEN);
 		// the control: the header did reach the provider, so the empty token above is a choice
+		expect(seen.some((call) => call.auth === basic(TOKEN))).toBe(true);
+	});
+
+	it('keeps a token sent in the stored-token header, so a browser puts none in the URL', async () => {
+		const site = freshSite();
+		const seen: { url: string; auth: string }[] = [];
+		const head = await fakeCommit(MODULE);
+		recordingFetch(
+			{ refs: { 'refs/heads/main': head.sha }, packs: { [head.sha]: head.pack } },
+			seen
+		);
+		const added = await inObject(site, async (obj) => {
+			const res = await obj.fetch(
+				new Request('https://do.local/__git?action=add&provider=github&repo=o/r', {
+					headers: { 'x-drupflare-git-stored-token': TOKEN }
+				})
+			);
+			return {
+				body: (await res.json()) as { ok?: boolean; error?: string },
+				token: obj.readSecret(`git_token_${ID}`)
+			};
+		});
+		expect(added.body.ok, String(added.body.error)).toBe(true);
+		expect(added.token).toBe(TOKEN);
 		expect(seen.some((call) => call.auth === basic(TOKEN))).toBe(true);
 	});
 

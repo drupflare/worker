@@ -105,6 +105,17 @@ describe('the /__cfoauth route', () => {
 		expect(left).not.toBeNull();
 	});
 
+	it('sends a browser return to the CMS mail screen, carrying the outcome', async () => {
+		const site = freshSite();
+		await call(site, 'action=connect&client_id=abc123');
+		const url = 'https://site.example/__cfoauth?action=callback&code=c&state=wrong';
+		const res = await inObject(site, (obj) =>
+			obj.handle(new Request(url, { headers: { accept: 'text/html' } }), new URL(url))
+		);
+		expect(res.status).toBe(303);
+		expect(res.headers.get('location')).toMatch(/^\/admin\/config\/drupflare\/mail\?error=/);
+	});
+
 	it('reports a disconnect that could not revoke, rather than claiming success', async () => {
 		const site = freshSite();
 		const res = await call(site, 'action=disconnect');

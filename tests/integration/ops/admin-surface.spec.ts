@@ -2,29 +2,14 @@ import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:
 import { describe, expect, it } from 'vitest';
 import { ADMIN_COOKIE } from '../../../src/ops/owner/admin-session';
 import worker, { routeTable } from '../../../src/site';
-import {
-	ADMIN_PAGES,
-	LOGIN_PATH,
-	LOGOUT_PATH,
-	OPERATE_ACTIONS,
-	SURFACE_PREFIX,
-	renderOperate,
-	renderShell
-} from '../../../src/ui/admin';
+import { LOGIN_PATH, LOGOUT_PATH, OPERATE_ACTIONS, SURFACE_PREFIX } from '../../../src/ui/admin';
 
 /**
- * The seven `/_cfw` pages, driven through the front worker rather than through their renderers.
+ * The recovery page and its retired addresses, driven through the front worker.
  *
- * NOTHING TESTED THESE AT THE ROUTE LEVEL AND ONE OF THEM WAS BROKEN ON EVERY INPUT. The Extend page
- * proxies to `/__installable`; it sent `name` and the route has always read `module`, so every query
- * ran against the empty string, `checkInstallable('')` failed the name check, and the page answered
- * `not-found` for every package that exists. It also read `body.newest` where `InstallVerdict` names
- * the field `version`, so the version column was permanently blank.
- *
- * `tests/unit/ui/admin.spec.ts` covers the renderers with hand-built rows and passed throughout. This
- * is the same shape as the `/fleet` defect the serve-edge spec already pins: every function green,
- * the route answering nothing to every caller. A renderer test cannot see a field-name mismatch in
- * the proxy that feeds it.
+ * The page proxies owner routes and redirects the pages it replaced, and a renderer test cannot see a
+ * field-name mismatch in the proxy or a redirect the router never reaches. So these go through
+ * `worker.fetch`, the same path a browser takes.
  */
 
 const DIAG = { ...env, PW_DIAGNOSTICS: '1' } as unknown as typeof env;
@@ -52,8 +37,7 @@ function objectSpy(answers: Record<string, unknown> = {}) {
 							status: r.headers.get('authorization') === `Bearer ${TOKEN}` ? 200 : 401
 						});
 					}
-					const body = answers[url.pathname] ?? {};
-					return Response.json(body);
+					return Response.json(answers[url.pathname] ?? {});
 				}
 			})
 		}
@@ -89,53 +73,79 @@ async function page(path: string, namespace: unknown, options: PageOptions = {})
 	};
 }
 
-describe('every admin page answers', () => {
-	it.each(ADMIN_PAGES.map((p) => [p.label, p.path] as const))(
-		'%s renders HTML with its own nav',
-		async (label, path) => {
-			const spy = objectSpy();
-			const out = await page(path, spy.namespace);
-			expect(out.status).toBe(200);
-			expect(out.body).toContain('<!doctype html>');
-			// the shell carries a link to every other page, so a page that rendered an error string
-			// with a 200 fails here rather than passing on the status alone
-			for (const other of ADMIN_PAGES) expect(out.body).toContain(other.path);
-			expect(out.body).toContain(label);
-		}
-	);
+const signIn = (next: string) =>
+	page(LOGIN_PATH, objectSpy().namespace, {
+		token: null,
+		method: 'POST',
+		body: new URLSearchParams({ token: TOKEN, next }).toString()
+	});
 
-	it('reaches the object as the owner rather than anonymously', async () => {
-		// the Git page's remotes and the Access page's issuer both come from routes that check the
-		// token again inside the object; without the header they answered 401 and the pages rendered
-		// "No remotes yet" and "Not Configured", which is a wrong answer that looks like a state
+describe('the recovery page answers', () => {
+	it('renders HTML, and asks the object as the owner', async () => {
 		const spy = objectSpy({ '/__git': { ok: true, remotes: [] } });
-		await page(`${SURFACE_PREFIX}/git`, spy.namespace);
-		const asked = spy.seen.findIndex((u) => u.pathname === '/__git');
-		expect(asked, 'the page never reached /__git').toBeGreaterThanOrEqual(0);
-		expect(spy.auth[asked]).toBe(`Bearer ${TOKEN}`);
+		const out = await page(SURFACE_PREFIX, spy.namespace);
+		expect(out.status).toBe(200);
+		expect(out.body).toContain('<!doctype html>');
+		for (const path of ['/__health', '/__updb', '/__git']) {
+			const asked = spy.seen.findIndex((u) => u.pathname === path);
+			expect(asked, path).toBeGreaterThanOrEqual(0);
+			expect(spy.auth[asked], path).toBe(`Bearer ${TOKEN}`);
+		}
+	});
+
+	it('reads the health the object reports', async () => {
+		const spy = objectSpy({ '/__health': { quarantined: true } });
+		const out = await page(SURFACE_PREFIX, spy.namespace);
+		expect(out.body).toContain('The site is paused after repeated failures.');
+	});
+
+	it('says a connected repository needs attention when the object reports an error', async () => {
+		const spy = objectSpy({
+			'/__git': { ok: true, remotes: [{ id: 'a', lastError: 'checkout failed' }] }
+		});
+		const out = await page(SURFACE_PREFIX, spy.namespace);
+		expect(out.body).toContain('A connected repository has an error.');
+	});
+
+	it('still renders when the object will not answer', async () => {
+		const dead = {
+			idFromName: (name: string) => ({ name, toString: () => name }),
+			newUniqueId: () => ({ toString: () => 'unique' }),
+			get: () => ({
+				fetch: async (r: Request) => {
+					if (new URL(r.url).pathname === '/__ownercheck') {
+						return new Response(null, {
+							status: r.headers.get('authorization') === `Bearer ${TOKEN}` ? 200 : 401
+						});
+					}
+					throw new Error('object unavailable');
+				}
+			})
+		};
+		const out = await page(SURFACE_PREFIX, dead);
+		expect(out.status).toBe(200);
+		expect(out.body).toContain('<!doctype html>');
+	});
+
+	it('links to the CMS admin of the CMS the site runs', async () => {
+		const out = await page(SURFACE_PREFIX, objectSpy().namespace, {
+			overrides: { CMS: 'wordpress' }
+		});
+		expect(out.body).toContain('href="/wp-admin/"');
 	});
 });
 
 /**
- * The credential, which the surface did not have.
- *
- * `PW_DIAGNOSTICS=1` was the ONLY way in, and it is one boolean that also opens `/sql` and `/php` --
- * so the pages that install code were reachable by anybody who could reach a worker with the flag on.
- * Each button then called `window.prompt('Owner token')` and sent whatever was typed as a bearer, and
- * with the flag on nothing compared it to anything, so any string worked. The Access page's Configure
- * form could not work in either state: a plain HTML POST has nowhere to put a bearer token.
+ * The credential. `PW_DIAGNOSTICS=1` is one boolean that also opens `/sql` and `/php`, so the page
+ * that installs code and restores a database cannot sit behind it.
  */
-describe('the surface takes the owner token', () => {
-	it.each(ADMIN_PAGES.map((p) => [p.label, p.path] as const))(
-		'%s redirects an operator who has not signed in',
-		async (_label, path) => {
-			const out = await page(path, objectSpy().namespace, { token: null });
-			expect(out.status).toBe(302);
-			expect(out.location).toContain(LOGIN_PATH);
-			// so the browser comes back where it was going
-			expect(out.location).toContain(encodeURIComponent(path));
-		}
-	);
+describe('the recovery page takes the owner token', () => {
+	it('redirects an operator who has not signed in, and brings them back', async () => {
+		const out = await page(SURFACE_PREFIX, objectSpy().namespace, { token: null });
+		expect(out.status).toBe(302);
+		expect(out.location).toContain(LOGIN_PATH);
+		expect(out.location).toContain(encodeURIComponent(SURFACE_PREFIX));
+	});
 
 	it('refuses a cookie carrying the wrong token', async () => {
 		const out = await page(SURFACE_PREFIX, objectSpy().namespace, { token: 'not-the-token' });
@@ -143,25 +153,17 @@ describe('the surface takes the owner token', () => {
 	});
 
 	it('is not opened by PW_DIAGNOSTICS, which opens everything else', async () => {
-		// THE HOLE. Diagnostics reaches `/sql` and `/php` by design; it must not also reach a surface
-		// whose buttons install code, or the credential is decorative wherever the flag is set
-		for (const p of ADMIN_PAGES) {
-			const out = await page(p.path, objectSpy().namespace, {
-				token: null,
-				overrides: { PW_DIAGNOSTICS: '1' }
-			});
-			expect(out.status, p.path).toBe(302);
-		}
+		const out = await page(SURFACE_PREFIX, objectSpy().namespace, {
+			token: null,
+			overrides: { PW_DIAGNOSTICS: '1' }
+		});
+		expect(out.status).toBe(302);
 	});
 
 	it('signs in with the token and hands back a cookie a script cannot read', async () => {
-		const out = await page(LOGIN_PATH, objectSpy().namespace, {
-			token: null,
-			method: 'POST',
-			body: new URLSearchParams({ token: TOKEN, next: `${SURFACE_PREFIX}/git` }).toString()
-		});
+		const out = await signIn(`${SURFACE_PREFIX}`);
 		expect(out.status).toBe(303);
-		expect(out.location).toBe(`${SURFACE_PREFIX}/git`);
+		expect(out.location).toBe(SURFACE_PREFIX);
 		expect(out.setCookie).toContain(`${ADMIN_COOKIE}=`);
 		expect(out.setCookie).toContain('HttpOnly');
 		// the CSRF defence, and it is load-bearing: `/install` acts on a GET
@@ -184,24 +186,38 @@ describe('the surface takes the owner token', () => {
 		const out = await page(LOGIN_PATH, objectSpy().namespace, { token: null });
 		expect(out.status).toBe(200);
 		expect(out.body).toContain('<form method="POST"');
-		// the nav is absent, so nothing links to a page the operator cannot open
-		expect(out.body).not.toContain(`href="${SURFACE_PREFIX}/git"`);
+		expect(out.body).not.toContain('<nav');
 	});
 
-	it('will not forward to another origin after a successful sign-in', async () => {
+	it('returns to a same-site page after sign-in, including each CMS admin', async () => {
+		for (const next of [
+			`${SURFACE_PREFIX}`,
+			'/admin/config/drupflare/code',
+			'/wp-admin/admin.php?page=drupflare-mail',
+			'/administrator/index.php'
+		]) {
+			const out = await signIn(next);
+			expect(out.status, next).toBe(303);
+			expect(out.location, next).toBe(next);
+		}
+	});
+
+	it('will not forward to another origin or to a page outside the site', async () => {
 		for (const next of [
 			'https://evil.example/',
 			'//evil.example',
 			'/\\evil.example',
-			'/user/1'
+			'/user/1',
+			'/administratorx/evil',
+			'/admin/x\r\nSet-Cookie: x=1',
+			'/admin/x y',
+			'/admin/x\ty',
+			'/admin/x\u00a0y',
+			'/admin/x\u007fy'
 		]) {
-			const out = await page(LOGIN_PATH, objectSpy().namespace, {
-				token: null,
-				method: 'POST',
-				body: new URLSearchParams({ token: TOKEN, next }).toString()
-			});
-			expect(out.status, next).toBe(303);
-			expect(out.location, next).toBe(SURFACE_PREFIX);
+			const out = await signIn(next);
+			expect(out.status, JSON.stringify(next)).toBe(303);
+			expect(out.location, JSON.stringify(next)).toBe(SURFACE_PREFIX);
 		}
 	});
 
@@ -228,149 +244,49 @@ describe('the surface takes the owner token', () => {
 	});
 });
 
-describe('the Extend page asks the object a question it can answer', () => {
-	const verdict = {
-		name: 'drupal/pathauto',
-		version: '1.13.0',
-		verdict: 'installable',
-		conflicts: [],
-		satisfied: ['drupal/token']
-	};
-
-	it('sends the parameter the route reads', async () => {
-		const spy = objectSpy({ '/__installable': verdict });
-		await page(`${SURFACE_PREFIX}/extend?q=drupal%2Fpathauto`, spy.namespace);
-
-		const asked = spy.seen.find((u) => u.pathname === '/__installable');
-		expect(asked, 'the page never reached /__installable').toBeDefined();
-		// THE DEFECT. `module` is what the route reads; `name` was what the page sent
-		expect(asked?.searchParams.get('module')).toBe('drupal/pathauto');
-	});
-
-	it('renders the verdict it was given rather than a blank not-found row', async () => {
-		const spy = objectSpy({ '/__installable': verdict });
-		const out = await page(`${SURFACE_PREFIX}/extend?q=drupal%2Fpathauto`, spy.namespace);
-		expect(out.body).toContain('drupal/pathauto');
-		expect(out.body).toContain('installable');
-		// the version column read `newest`, which no response has ever carried
-		expect(out.body).toContain('1.13.0');
-		expect(out.body).not.toContain('not-found');
-	});
-
-	it('still reports a real refusal', async () => {
-		const spy = objectSpy({
-			'/__installable': {
-				name: 'drupal/nope',
-				version: null,
-				verdict: 'not-found',
-				conflicts: []
-			}
+/**
+ * The pages the recovery page replaced. A retired address answers before the credential check and
+ * before the object is asked, so a stale bookmark costs nothing and reveals nothing.
+ */
+describe('retired pages send the browser to the CMS screen', () => {
+	it.each([
+		['extend', '/admin/modules/drupflare', '/wp-admin/admin.php?page=drupflare-packages'],
+		['git', '/admin/config/drupflare/code', '/wp-admin/admin.php?page=drupflare-code'],
+		['deploy', '/admin/config/drupflare/mail', '/wp-admin/admin.php?page=drupflare-mail'],
+		['access', '/admin/config/drupflare/sign-in', SURFACE_PREFIX],
+		['commands', '/admin/config/development/drupflare-ops', SURFACE_PREFIX],
+		['operate', SURFACE_PREFIX, SURFACE_PREFIX]
+	])('/_cfw/%s goes to the Drupal and WordPress screens', async (name, drupal, wordpress) => {
+		const spy = objectSpy();
+		const d = await page(`${SURFACE_PREFIX}/${name}`, spy.namespace, {
+			token: null,
+			overrides: { CMS: 'drupal' }
 		});
-		const out = await page(`${SURFACE_PREFIX}/extend?q=drupal%2Fnope`, spy.namespace);
-		expect(out.body).toContain('not-found');
+		expect(d.status, name).toBe(302);
+		expect(d.location, name).toBe(drupal);
+
+		const w = await page(`${SURFACE_PREFIX}/${name}`, spy.namespace, {
+			token: null,
+			overrides: { CMS: 'wordpress' }
+		});
+		expect(w.location, name).toBe(wordpress);
+		expect(spy.seen, 'a retired page asked the object').toHaveLength(0);
 	});
 
-	it('asks nothing with an empty query', async () => {
-		const spy = objectSpy({ '/__installable': verdict });
-		const out = await page(`${SURFACE_PREFIX}/extend`, spy.namespace);
-		expect(out.status).toBe(200);
-		expect(spy.seen.some((u) => u.pathname === '/__installable')).toBe(false);
-	});
-});
-
-/**
- * Installing, which the check tier only ever said was possible.
- *
- * `installPackage()` had no caller anywhere in `src/`, `tests/` or `scripts/`, and three comments in
- * `site-do.ts` described it as the host half of `composer require`. There was no composer path at
- * all: `/git` could deliver a module from a remote you control and nothing could fetch one from a
- * registry. `/__installable` said "the Workflow path does the installing" and no Workflow exists.
- */
-describe('the install route', () => {
-	it('is owner-gated, because it writes code the site did not ship with', async () => {
-		const ctx = createExecutionContext();
-		const res = await worker.fetch(
-			new Request('https://cfw.local/install?module=drupal/pathauto'),
-			{ ...env, PW_DIAGNOSTICS: '0', SITE: objectSpy().namespace } as unknown as typeof env,
-			ctx
-		);
-		await res.text();
-		await waitOnExecutionContext(ctx);
-		expect(res.status).toBe(401);
-	});
-
-	it.each(['/install', '/enable', '/installable'])(
-		'%s is reachable with an owner token rather than only with diagnostics',
-		(path) => {
-			// the half that was missing: a production operator could deliver a module through `/git`
-			// and had no owner-gated way to install one or to turn one on
-			const table = routeTable();
-			expect(table.owner.has(path), `${path} is not owner-reachable`).toBe(true);
-			expect(table.doRoute[path], `${path} has no DO_ROUTE entry, so it is a 404`).toBeTypeOf(
-				'string'
-			);
+	it('sends a Joomla screen it lacks, or no CMS name, to the recovery page', async () => {
+		for (const [name, CMS] of [
+			['extend', 'joomla'],
+			['git', 'unknown']
+		]) {
+			const out = await page(`${SURFACE_PREFIX}/${name}`, objectSpy().namespace, {
+				overrides: { CMS }
+			});
+			expect(out.location, CMS).toBe(SURFACE_PREFIX);
 		}
-	);
-});
-
-describe('the pages that proxy survive an object that will not answer', () => {
-	/** signs in, then throws on the route the page came for */
-	const deadProxy = {
-		idFromName: (name: string) => ({ name, toString: () => name }),
-		newUniqueId: () => ({ toString: () => 'unique' }),
-		get: () => ({
-			fetch: async (r: Request) => {
-				if (new URL(r.url).pathname === '/__ownercheck') {
-					return new Response(null, {
-						status: r.headers.get('authorization') === `Bearer ${TOKEN}` ? 200 : 401
-					});
-				}
-				throw new Error('object unavailable');
-			}
-		})
-	};
-
-	it.each(ADMIN_PAGES.map((p) => [p.label, p.path] as const))(
-		'%s still renders',
-		async (_label, path) => {
-			const out = await page(path, deadProxy);
-			expect(out.status).toBe(200);
-			expect(out.body).toContain('<!doctype html>');
-		}
-	);
-
-	it('fails the credential CLOSED when the object cannot answer at all', async () => {
-		// a migrating or quarantined object throws on `/__ownercheck` too, and an unavailable object
-		// has not said yes -- the alternative is a site whose check is skipped exactly when it is
-		// least healthy
-		const dead = {
-			idFromName: (name: string) => ({ name, toString: () => name }),
-			newUniqueId: () => ({ toString: () => 'unique' }),
-			get: () => ({
-				fetch: async () => {
-					throw new Error('object unavailable');
-				}
-			})
-		};
-		const out = await page(SURFACE_PREFIX, dead);
-		expect(out.status).toBe(302);
-		expect(out.location).toContain(LOGIN_PATH);
 	});
 });
 
-/**
- * The Operate surface, and the gap it closes.
- *
- * ELEVEN OWNER ROUTES REACHED THE PRODUCT WITH NO CONTROL ANYWHERE. Taking your own data out,
- * reading the health ledger, purging your own cache, driving the update chain and replaying the
- * pack were all owner-gated, all documented, all driven by `drangler` -- and unreachable from a
- * browser. Two more were worse: `/pitr` and `/restore` are the backup and recovery pair and sat
- * behind `PW_DIAGNOSTICS`, the same flag that opens arbitrary SQL.
- *
- * These assert the WIRING rather than the markup: every path the page offers has to be an owner
- * route with a `DO_ROUTE` entry, or the button is a 404 with a confident label on it.
- */
-describe('the Operate page reaches what it offers', () => {
+describe('the recovery page reaches what it offers', () => {
 	it('offers only paths that are owner-reachable and mapped', () => {
 		const table = routeTable();
 		for (const action of OPERATE_ACTIONS) {
@@ -378,7 +294,7 @@ describe('the Operate page reaches what it offers', () => {
 				true
 			);
 			expect(
-				table.doRoute[action.path] ?? (action.path === '/fleet' ? 'worker' : undefined),
+				table.doRoute[action.path],
 				`${action.path} has no DO_ROUTE entry, so the button is a 404`
 			).toBeTypeOf('string');
 		}
@@ -391,33 +307,15 @@ describe('the Operate page reaches what it offers', () => {
 	});
 
 	// THE OTHER HALF, and it is the control that gives the line above its meaning. `/sql` runs
-	// arbitrary SQL, so it is not an owner route. `/restore` was held back with it until v1.0.5.
+	// arbitrary SQL, so it is not an owner route.
 	it('/sql stays diagnostic-only, so the owner tier did not widen', () => {
 		expect(routeTable().owner.has('/sql')).toBe(false);
 	});
 
-	// `/restore` joined the owner tier in v1.0.5, for a backup into a new site without opening `/sql`
-	// and `/php`; it stays out of the Operate page, which offers no whole-database overwrite
-	it('/restore is an owner route but has no control on the Operate page', () => {
-		expect(routeTable().owner.has('/restore')).toBe(true);
-		expect(OPERATE_ACTIONS.some((x) => x.path === '/restore')).toBe(false);
-	});
-
-	it('renders a control for every declared action, and marks the writes', () => {
-		const html = renderOperate();
-		for (const action of OPERATE_ACTIONS) {
-			expect(html, action.label).toContain(action.label);
-			expect(html, action.path).toContain(action.path);
-		}
-		// a write has to be distinguishable, or a purge reads like a report
-		expect(OPERATE_ACTIONS.some((a) => a.writes)).toBe(true);
-		expect(OPERATE_ACTIONS.some((a) => !a.writes)).toBe(true);
-		expect(html).toContain('data-writes="1"');
-		expect(html).toContain('data-writes="0"');
-	});
-
-	it('is in the nav, so it is reachable without knowing the URL', () => {
-		expect(ADMIN_PAGES.some((p) => p.page === 'operate')).toBe(true);
-		expect(renderShell('operate', '', env)).toContain(`${SURFACE_PREFIX}/operate`);
+	it('is an owner route, not a diagnostic one, and so is every retired address', () => {
+		const table = routeTable();
+		expect(table.owner.has(SURFACE_PREFIX)).toBe(true);
+		expect(table.diagnostic.has(SURFACE_PREFIX)).toBe(false);
+		expect(table.owner.has(`${SURFACE_PREFIX}/git`)).toBe(true);
 	});
 });

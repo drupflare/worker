@@ -326,6 +326,27 @@ describe('a claimed site holds the state a replica cannot produce', () => {
 		expect(wanted.filter((name) => !present.has(name))).toEqual([]);
 	}, 900_000);
 
+	// the packed database holds the bake's key, and its chunks are public
+	it('replaces the cron key the pack shipped with', async () => {
+		const cronKey = (stub: DurableObjectStub) =>
+			inObject(stub, (site) =>
+				String(
+					site.sql
+						.exec(
+							"SELECT value FROM key_value WHERE collection = 'state' AND name = 'system.cron_key'"
+						)
+						.toArray()[0]?.['value'] ?? ''
+				)
+			);
+		const unclaimed = freshSite();
+		await unclaimed.fetch('https://do.local/__migrate?all=1&prefill=0');
+		const packed = await cronKey(unclaimed);
+		const after = await cronKey(await claimed());
+		// a pack baked without the row has no key here, which the claim has to fill either way
+		expect(after).not.toBe(packed);
+		expect(after.length).toBeGreaterThan(60);
+	}, 900_000);
+
 	// the control, and the reason the case above is not vacuous: an UNCLAIMED site does not hold it,
 	// so the claim is what produces it rather than the pack shipping it
 	it('CONTROL: a migrated but unclaimed site does not hold it', async () => {
@@ -482,5 +503,39 @@ describe('a claim reaches the object as three invocations', () => {
 			);
 			expect(seen.filter((p) => p.startsWith('/__firstrun'))).toEqual(['/__firstrun']);
 		}
+	});
+});
+
+describe('a claim runs on a fresh interpreter, not the one a visit left resident', () => {
+	it('resets the interpreter before its first PHP run', async () => {
+		const stub = freshSite();
+		await stub.fetch('https://do.local/__migrate?all=1&prefill=0');
+		await inObject(stub, (site) => {
+			const seen: string[] = [];
+			const reset = site.resetPhp.bind(site);
+			const run = site.runJson.bind(site);
+			Object.assign(site, {
+				claimSeen: seen,
+				resetPhp: () => {
+					seen.push('reset');
+					reset();
+				},
+				runJson: (code: string) => {
+					seen.push('run');
+					return run(code);
+				}
+			});
+		});
+		await stub.fetch(URL_BASE, {
+			method: 'POST',
+			body: JSON.stringify({ siteName: 'Fresh' }),
+			headers: { 'content-type': 'application/json' }
+		});
+		const seen = await inObject(
+			stub,
+			(site) => (site as unknown as { claimSeen: string[] }).claimSeen
+		);
+		expect(seen).toContain('reset');
+		expect(seen.indexOf('reset')).toBeLessThan(seen.indexOf('run'));
 	});
 });

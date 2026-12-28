@@ -1,41 +1,22 @@
 /**
- * The product surfaces, re-exported from `./admin/*`.
+ * The recovery page, re-exported from `./admin/*`.
  *
- * Limits, Extend, Commands, Operate, Git and Access drive their routes. Deploy connects and
- * disconnects an account and renders the manifest a provisioner would need; no provisioning exists.
- *
- * These pages drive privileged machinery (Commands proxies to `/__ops`), so every one takes the
- * owner token, exchanged for an `HttpOnly` cookie by {@link renderLogin}. `PW_DIAGNOSTICS` is not
- * a way in.
+ * It is for when the CMS may be down, so it drives the owner routes directly from the browser and
+ * takes the owner token, exchanged for an `HttpOnly` cookie by {@link renderLogin}. The CMS's own
+ * admin screens hold the rest of the product and call the same routes. `PW_DIAGNOSTICS` is not a way
+ * in.
  * @module
  */
 
-export { OIDC_START_PATH, renderAccess, type OidcSetupRow } from './access';
+export { DRUSH_ALIASES } from './drush-aliases';
+export { renderHome, type HomeStatus } from './home';
+export { LEGACY_PATHS, legacyTarget } from './legacy';
+export { OPERATE_ACTIONS, type OperateAction, type OperateArea } from './operate';
 export {
-	DRUSH_ALIASES,
-	parseDrush,
-	renderCommands,
-	type DrushCommand,
-	type OpsEntry
-} from './commands';
-export {
-	CFW_CALLBACK_PATH,
-	PROVISION_STEPS,
-	renderDeploy,
-	type CfAccountStatus,
-	type ProvisionStep
-} from './deploy';
-export { renderExtend, type ExtendEntry } from './extend';
-export { renderGit, type RemoteRow } from './git';
-export { renderThresholds } from './limits';
-export { OPERATE_ACTIONS, renderOperate, type OperateAction } from './operate';
-export {
-	ADMIN_PAGES,
 	LOGIN_PATH,
 	LOGOUT_PATH,
 	SURFACE_PREFIX,
 	escapeHtml,
 	renderLogin,
-	renderShell,
-	type AdminPage
+	renderShell
 } from './shell';

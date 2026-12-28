@@ -1,6 +1,7 @@
-import { isPaid, type PlanEnv } from '../../ops/plan';
 import {
 	ADMIN_ERROR_CARD_HTML,
+	ADMIN_HEADER_HTML,
+	ADMIN_ICONS_HTML,
 	ADMIN_LOGIN_HTML,
 	ADMIN_LOGIN_NAV_HTML,
 	ADMIN_NAV_TAIL_HTML,
@@ -28,12 +29,8 @@ export function fill(asset: string, vars: Readonly<Record<string, string>>): str
 	return renderTemplate(asset, vars).trimEnd();
 }
 
-/** the seven surfaces */
-export type AdminPage =
-	'thresholds' | 'extend' | 'commands' | 'operate' | 'deploy' | 'git' | 'access';
-
 /**
- * The prefix every product surface lives under.
+ * The prefix the recovery page lives under.
  *
  * Not `/admin`, which is Drupal core's own dashboard. Drupal owns the URL space, so anything this
  * Worker claims has to be somewhere Drupal will not generate.
@@ -46,39 +43,20 @@ export const LOGIN_PATH = `${SURFACE_PREFIX}/login`;
 /** where a browser gives the session cookie back */
 export const LOGOUT_PATH = `${SURFACE_PREFIX}/logout`;
 
-/** every page, with the path that renders it */
-export const ADMIN_PAGES: readonly { page: AdminPage; path: string; label: string }[] = [
-	{ page: 'thresholds', path: SURFACE_PREFIX, label: 'Limits' },
-	{ page: 'extend', path: `${SURFACE_PREFIX}/extend`, label: 'Extend' },
-	{ page: 'commands', path: `${SURFACE_PREFIX}/commands`, label: 'Commands' },
-	{ page: 'operate', path: `${SURFACE_PREFIX}/operate`, label: 'Operate' },
-	{ page: 'deploy', path: `${SURFACE_PREFIX}/deploy`, label: 'Deploy' },
-	{ page: 'git', path: `${SURFACE_PREFIX}/git`, label: 'Git' },
-	{ page: 'access', path: `${SURFACE_PREFIX}/access`, label: 'Access' }
-] as const;
-
-/** the head and body wrapper both the shell and the sign-in page use */
-function page(title: string, nav: string, body: string): string {
+/** the head, the header and the body; the recovery page and the sign-in page both use it */
+function page(title: string, tail: string, body: string): string {
 	return fill(ADMIN_PAGE_HTML, {
 		TITLE: escapeHtml(title),
 		STYLE: ADMIN_SHELL_CSS.trimEnd(),
-		NAV: nav,
+		ICONS: ADMIN_ICONS_HTML.trimEnd(),
+		HEADER: fill(ADMIN_HEADER_HTML, { PREFIX: SURFACE_PREFIX, TAIL: tail }),
 		BODY: body
 	});
 }
 
-/** wraps already-escaped body HTML in the shell; `current` marks the active nav item */
-export function renderShell(current: AdminPage, body: string, env?: PlanEnv): string {
-	const nav = ADMIN_PAGES.map(
-		(p) =>
-			`<a href="${escapeHtml(p.path)}"${p.page === current ? ' aria-current="page"' : ''}>${escapeHtml(p.label)}</a>`
-	).join('');
-	const plan = isPaid(env) ? 'paid' : 'free';
-	return page(
-		ADMIN_PAGES.find((p) => p.page === current)?.label ?? 'Admin',
-		nav + fill(ADMIN_NAV_TAIL_HTML, { PLAN: escapeHtml(plan), LOGOUT_PATH }),
-		body
-	);
+/** wraps already-escaped body HTML in the recovery page */
+export function renderShell(body: string): string {
+	return page('Recovery', fill(ADMIN_NAV_TAIL_HTML, { LOGOUT_PATH }), body);
 }
 
 /**
@@ -103,10 +81,3 @@ export function renderLogin(next: string | undefined, error: string | undefined)
 export function errorCard(message: string): string {
 	return fill(ADMIN_ERROR_CARD_HTML, { MESSAGE: escapeHtml(message) });
 }
-
-/** a status word as a coloured pill; an unknown status reads as dim */
-export const pill = (status: string) => {
-	const cls =
-		status === 'over' ? 'over' : status === 'warn' ? 'warn' : status === 'ok' ? 'ok' : 'dim';
-	return `<span class="pill ${cls}">${escapeHtml(status)}</span>`;
-};

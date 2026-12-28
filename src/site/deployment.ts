@@ -15,11 +15,8 @@ import {
 	LEVER_DOMAINS,
 	leverRefusal,
 	type PlanKv,
-	resetPlanMemo,
 	resetSettingsMemo,
-	resolvePlan,
 	resolveSettings,
-	writePlan,
 	writeSettings
 } from '../ops/plan';
 import { siteStubOptions } from '../ops/site/id';
@@ -122,9 +119,7 @@ export async function deploymentReport(env: SiteWorkerEnv): Promise<{
  * Reads and writes the runtime levers.
  *
  * GET reports every allow-listed name with the value in force and its source (kv, var or default).
- * PUT merges a JSON object; `PLAN` is accepted only under its own top-level key, because it is a
- * different authorisation (it selects a limits profile whose quotas are account-wide, where every
- * name on `KV_OVERRIDABLE` has a worst case of a slow site). A binding with no `put` answers 501.
+ * PUT merges a JSON object; a name off `KV_OVERRIDABLE` is refused. A binding with no `put` answers 501.
  */
 export async function settingsRoute(
 	request: Request,
@@ -181,45 +176,21 @@ export async function settingsRoute(
 		if (reason !== undefined)
 			return jsonError(reason, 400, { code: 'invalid_lever', name: 'WARM_WINDOW' });
 	}
-	const wantedPlan = patch['PLAN'] ?? patch['plan'];
-	let asked: string | undefined;
-	if (wantedPlan !== undefined) {
-		asked = String(wantedPlan ?? '').toLowerCase();
-		if (asked !== '' && asked !== 'free' && asked !== 'paid') {
-			return jsonError(`PLAN must be free, paid or empty; got ${asked}`, 400);
-		}
-	}
-
-	const { PLAN: _plan, plan: _lower, ...levers } = patch;
-	// first: a refused read here must leave the plan as it was
-	const written = await writeSettings(kv, levers, site);
-	let planResult = view.plan;
-	if (asked !== undefined) {
-		planResult = await writePlan(
-			kv,
-			asked === '' ? undefined : (asked as 'free' | 'paid'),
-			site
-		);
-	}
+	const written = await writeSettings(kv, patch, site);
 	await recordSettingsWrite(request, url, env, site);
 	const after = await settingsEtag(await read());
-	return Response.json({ ok: true, plan: planResult, ...written }, { headers: { etag: after } });
+	return Response.json({ ok: true, ...written }, { headers: { etag: after } });
 }
 
 /**
- * The plan and every lever with its value and source, read fresh. The memos are dropped first, so
- * the tag taken from it describes what is stored now.
+ * Every lever with its value and source, read fresh. The memos are dropped first, so the tag taken
+ * from it describes what is stored now.
  */
 async function settingsView(env: SiteWorkerEnv, kv: PlanKv | undefined, site: string) {
-	resetPlanMemo();
 	resetSettingsMemo();
-	const [plan, settings] = await Promise.all([
-		resolvePlan(env, kv, Date.now(), site),
-		resolveSettings(kv, Date.now(), site)
-	]);
+	const settings = await resolveSettings(kv, Date.now(), site);
 	return {
 		ok: true,
-		plan,
 		// every name, including the ones with no override, so a caller can render the whole surface
 		// from one response rather than having to know the list
 		levers: KV_OVERRIDABLE.map((name) => ({
@@ -262,9 +233,9 @@ export async function discoveryRoute(
 	);
 }
 
-/** a strong tag over the plan and every lever with its value and source, as GET reports them */
-async function settingsEtag(view: { plan: unknown; levers: unknown }): Promise<string> {
-	const digest = await sha256Hex(JSON.stringify([view.plan, view.levers]));
+/** a strong tag over every lever with its value and source, as GET reports them */
+async function settingsEtag(view: { levers: unknown }): Promise<string> {
+	const digest = await sha256Hex(JSON.stringify(view.levers));
 	return `"${digest.slice(0, 32)}"`;
 }
 

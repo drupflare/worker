@@ -1,0 +1,31 @@
+<div class="head">
+<span class="tile large kind"><svg class="i" aria-hidden="true"><use href="#i-__CFW_KIND__"/></svg></span>
+<div class="head-text"><div class="title"><h1>Your Site</h1>__CFW_VERDICT__</div><p>Recovery for when the CMS admin will not load. Everything else is in the CMS admin.</p></div>
+<div class="actions"><a class="btn soft" href="/" target="_blank" rel="noopener"><svg class="i" aria-hidden="true"><use href="#i-external-link"/></svg>Open Site</a>__CFW_CMS_ADMIN__</div>
+</div>
+<h2 class="group">Needs You</h2>
+__CFW_NEEDS__
+<h2 class="group">Keep It Running</h2>
+<div class="grid">
+<section class="card" data-card><div class="card-head"><span class="tile leaf"><svg class="i" aria-hidden="true"><use href="#i-heart-pulse"/></svg></span><div><h2>Health</h2><p>__CFW_HEALTH__</p><p class="dim">__CFW_UPDATES__</p></div></div>
+<div class="actions">__CFW_HEALTH_ACTIONS__</div><div data-out role="status"></div></section>
+<section class="card" data-card><div class="card-head"><span class="tile cyan"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg></span><div><h2>Database Update</h2><p>Runs the database updates your modules are waiting on. The site shows a maintenance page while it runs.</p></div></div>
+<div class="actions">__CFW_DATABASE_ACTIONS__</div><div data-out role="status"></div></section>
+<section class="card" data-card><div class="card-head"><span class="tile violet"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg></span><div><h2>Backups</h2><p>Download the whole database as one SQL file. Cloudflare keeps 30 days of changes to restore from.</p></div></div>
+<div class="actions"><a class="btn primary" href="/export?format=sql" download><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download Database</a>__CFW_BACKUP_ACTIONS__</div><div data-out role="status"></div></section>
+<section class="card" data-card><div class="card-head"><span class="tile indigo"><svg class="i" aria-hidden="true"><use href="#i-wrench"/></svg></span><div><h2>Fix a Stuck Site</h2><p>Use these when pages stop updating or the site acts up.</p></div></div>
+<div class="actions">__CFW_FIX_ACTIONS__</div><div data-out role="status"></div></section>
+</div>
+<details class="danger" data-card open><summary><svg class="i" aria-hidden="true"><use href="#i-octagon-alert"/></svg><h2>Danger Zone</h2></summary>
+<ul>__CFW_DANGER__<li><svg class="i over" aria-hidden="true"><use href="#i-history"/></svg><div><strong>Restore Database</strong><span>Replaces the database with an earlier copy. It takes effect the next time the site restarts.</span></div>
+<form id="restore-form">
+<label>Restore To<input type="datetime-local" name="at"></label>
+<details><summary>Use a Restore Code Instead</summary>
+<label>Restore Code<input type="text" name="bookmark" spellcheck="false" autocomplete="off"></label></details>
+<label>Confirm by Typing replace<input type="text" name="confirm" spellcheck="false" autocomplete="off"></label>
+<button type="submit" class="risk"><svg class="i" aria-hidden="true"><use href="#i-history"/></svg>Restore Database</button></form>
+<p id="restore-out" role="status"></p></li></ul>
+<div data-out role="status"></div></details>
+<script>
+__CFW_SCRIPT__
+</script>

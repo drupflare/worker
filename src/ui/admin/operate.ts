@@ -1,167 +1,183 @@
 import {
-	ADMIN_OPERATE_HTML,
+	ADMIN_DANGER_ITEM_HTML,
 	ADMIN_OPERATE_JS,
 	ADMIN_OPERATE_ROW_HTML
 } from '../../site/generated/assets';
-import { escapeHtml, fill, LOGIN_PATH, pill } from './shell';
+import { escapeHtml, fill, LOGIN_PATH } from './shell';
 
-/** one owner action, and what pressing it actually does */
+/** where on the recovery page a button lives */
+export type OperateArea = 'health' | 'database' | 'backups' | 'fix' | 'danger';
+
+/** one owner action, and what pressing it does */
 export interface OperateAction {
 	/** the owner route, as the front worker maps it */
 	path: string;
 	label: string;
 	/** what it does, in one sentence a site owner can act on */
 	detail: string;
+	area: OperateArea;
 	/** extra query the button sends, e.g. `action=run` */
 	query?: string;
-	/** true when it changes the site, which is what earns a confirmation */
+	/** true when the route only acts on a POST */
+	post?: boolean;
+	/** true when it changes the site */
 	writes: boolean;
+	/** the question asked first */
+	confirm?: string;
 }
 
-/**
- * Every owner route the Operate page puts a button on.
- *
- * `/pitr` and `/restore` otherwise need `PW_DIAGNOSTICS=1`, the flag that opens arbitrary SQL.
- * The list is data so the page and its test read the same thing.
- */
+/** every owner route with a button; data, so the page and its test read the same list */
 export const OPERATE_ACTIONS: readonly OperateAction[] = [
 	{
 		path: '/health',
 		label: 'Check Health',
-		detail: 'the ledger, the circuit breaker and whether anything quarantined this site',
+		detail: 'Looks for repeated failures and anything paused.',
+		area: 'health',
 		writes: false
-	},
-	{
-		path: '/serve-stats',
-		label: 'Serving Stats',
-		detail: 'cached paths, queue depth, recycles and the day’s row and request spend',
-		writes: false
-	},
-	{
-		path: '/sweep',
-		label: 'Sweep Coverage',
-		detail: 'how much of the site is pre-rendered, and what bounded the last step',
-		writes: false
-	},
-	{
-		path: '/sweep',
-		label: 'Sweep Now',
-		detail: 'take one addressable-sweep step immediately rather than waiting for the interval',
-		query: 'run=1',
-		writes: true
 	},
 	{
 		path: '/reconcile',
-		label: 'Reconcile',
-		detail: 'what this site still owes the shipping pack, and one step of paying it',
+		label: 'Update Now',
+		detail: 'Applies the next platform update without waiting.',
+		area: 'health',
 		query: 'action=run',
+		post: true,
 		writes: true
 	},
 	{
 		path: '/updb',
-		label: 'Database Updates',
-		detail: 'what the pending-update chain is doing, and which units have run',
+		label: 'Update Database',
+		detail: 'Runs the database updates your modules are waiting on.',
+		area: 'database',
+		query: 'action=prepare',
+		post: true,
+		writes: true,
+		confirm: 'Update the database? The site shows a maintenance page while it runs.'
+	},
+	{
+		path: '/updb',
+		label: 'Show Update Log',
+		detail: 'What the last database update did.',
+		area: 'database',
 		writes: false
 	},
 	{
-		path: '/updb',
-		label: 'Start Update Run',
-		detail: 'raise the maintenance fence, snapshot the bookkeeping and plan the units',
-		query: 'action=prepare',
-		writes: true
-	},
-	{
-		path: '/updb',
-		label: 'Advance One Beat',
-		detail: 'drive one beat of the pending-update chain and report the phase',
-		query: 'action=run',
-		writes: true
-	},
-	{
-		path: '/updb',
-		label: 'Roll Back Update Run',
-		detail: 'restore the bookkeeping a halted run snapshotted; content tables are the R2 export',
-		query: 'action=rollback',
-		writes: true
+		path: '/pitr',
+		label: 'Check Restore Range',
+		detail: 'Confirms how far back the database can be restored.',
+		area: 'backups',
+		writes: false
 	},
 	{
 		path: '/invalidate',
-		label: 'Purge Everything',
-		detail: 'invalidate every cached page; they regenerate as visitors ask for them',
+		label: 'Clear Cache',
+		detail: 'Every page is rebuilt as visitors ask for it.',
+		area: 'fix',
+		writes: true
+	},
+	{
+		path: '/queue',
+		label: 'Show Waiting Pages',
+		detail: 'Pages waiting to be rebuilt, and any that keep failing.',
+		area: 'fix',
+		writes: false
+	},
+	{
+		path: '/armfill',
+		label: 'Restart Page Builder',
+		detail: 'Use it when waiting pages stop being built.',
+		area: 'fix',
 		writes: true
 	},
 	{
 		path: '/bump',
-		label: 'Bump Generation',
-		detail: 'retire every stored page and edge entry at once, which is the wider hammer',
+		label: 'Discard Stored Pages',
+		detail: 'Drops every stored page at once. Stronger than Clear Cache.',
+		area: 'fix',
 		writes: true
 	},
 	{
-		path: '/armfill',
-		label: 'Wake The Fill Chain',
-		detail: 'restart regeneration on a site whose alarm chain has stopped',
-		writes: true
+		path: '/updb',
+		label: 'Undo Database Update',
+		detail: 'Puts back the update records from before a stopped update.',
+		area: 'danger',
+		query: 'action=rollback',
+		post: true,
+		writes: true,
+		confirm: 'Undo the stopped database update?'
+	},
+	{
+		path: '/queue',
+		label: 'Drop Waiting Pages',
+		detail: 'Empties the waiting list. Use it when the site keeps restarting.',
+		area: 'danger',
+		query: 'action=drop',
+		writes: true,
+		confirm: 'Drop every waiting page? They are rebuilt on the next visit.'
 	},
 	{
 		path: '/migrate',
-		label: 'Replay The Pack',
-		detail: 'replay the packed database from where the cursor stopped',
-		writes: true
-	},
-	{
-		path: '/pitr',
-		label: 'Recovery Points',
-		detail: 'the platform’s own 30-day bookmark window; there is no dashboard button for this',
-		writes: false
-	},
-	// a queue deeper than a batch resets the isolate in the alarm (103 entries, free worker)
-	{
-		path: '/queue',
-		label: 'Fill Queue',
-		detail: 'what is waiting to be regenerated, and which paths have spent their retries',
-		writes: false
-	},
-	{
-		path: '/queue',
-		label: 'Drop The Queue',
-		detail: 'empty the fill queue; a queue too deep to drain resets the object on every alarm, and this is the only way out',
-		query: 'action=drop',
-		writes: true
-	},
-	{
-		path: '/setup/mail',
-		label: 'Mail Setup',
-		detail: 'which step sending is waiting on, and whether the connected token can see enough to tell',
-		writes: false
-	},
-	{
-		path: '/setup/mail',
-		label: 'Apply Mail DNS',
-		detail: 'create the sending subdomain and write the SPF and DKIM records this site needs',
-		query: 'action=apply',
-		writes: true
+		label: 'Reload Starter Data',
+		detail: 'Resumes loading the database the site was created with.',
+		area: 'danger',
+		writes: true,
+		confirm: 'Reload the starter data into this database?'
 	}
 ];
 
-/**
- * The Operate surface.
- *
- * Reads print what came back; writes confirm first, then print. Nothing is behind a flag.
- */
-export function renderOperate(): string {
-	const row = (a: OperateAction, i: number): string =>
-		fill(ADMIN_OPERATE_ROW_HTML, {
-			LABEL: escapeHtml(a.label),
-			PATH: escapeHtml(a.path),
-			DETAIL: escapeHtml(a.detail),
-			EFFECT: a.writes ? `${pill('warn')} writes` : `${pill('ok')} read only`,
-			INDEX: String(i),
-			QUERY: escapeHtml(a.query ?? ''),
-			WRITES: a.writes ? '1' : '0'
-		});
+const inArea = (area: OperateArea) => OPERATE_ACTIONS.filter((a) => a.area === area);
 
-	return fill(ADMIN_OPERATE_HTML, {
-		ROWS: OPERATE_ACTIONS.map(row).join(''),
-		SCRIPT: fill(ADMIN_OPERATE_JS, { LOGIN_PATH })
+/** the icon on each button, by its label */
+const ICONS: Readonly<Record<string, string>> = {
+	'Check Health': 'heart-pulse',
+	'Update Now': 'refresh-cw',
+	'Update Database': 'database',
+	'Show Update Log': 'history',
+	'Check Restore Range': 'history',
+	'Clear Cache': 'eraser',
+	'Show Waiting Pages': 'list',
+	'Restart Page Builder': 'rotate-ccw',
+	'Discard Stored Pages': 'trash-2',
+	'Undo Database Update': 'rotate-ccw',
+	'Drop Waiting Pages': 'list-x',
+	'Reload Starter Data': 'database'
+};
+
+const button = (a: OperateAction, kind: string) =>
+	fill(ADMIN_OPERATE_ROW_HTML, {
+		ICON: ICONS[a.label] ?? 'play',
+		KIND: kind,
+		PATH: escapeHtml(a.path),
+		QUERY: escapeHtml(a.query ?? ''),
+		METHOD: a.post ? 'POST' : 'GET',
+		CONFIRM: escapeHtml(a.confirm ?? ''),
+		OFF: '',
+		LABEL: escapeHtml(a.label)
 	});
+
+/** the buttons of one card; the first is the primary one unless the card already has one */
+export function actionButtons(area: OperateArea, lead = true): string {
+	return inArea(area)
+		.map((a, i) => button(a, lead && i === 0 ? 'primary' : 'soft'))
+		.join('');
+}
+
+/** the danger zone's items, each with its sentence and a risk button */
+export function dangerItems(): string {
+	return inArea('danger')
+		.map((a) =>
+			fill(ADMIN_DANGER_ITEM_HTML, {
+				TONE: 'warn',
+				ICON: ICONS[a.label] ?? 'play',
+				LABEL: escapeHtml(a.label),
+				DETAIL: escapeHtml(a.detail),
+				BUTTON: button(a, 'risk')
+			})
+		)
+		.join('');
+}
+
+/** the script behind every action button and the restore form */
+export function operateScript(): string {
+	return fill(ADMIN_OPERATE_JS, { LOGIN_PATH });
 }

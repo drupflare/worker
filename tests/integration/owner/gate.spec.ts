@@ -10,6 +10,8 @@ import {
 import { KV_OVERRIDABLE, SETTINGS_KV_KEY } from '../../../src/ops/plan';
 import { OWNER_TOKEN_KEY } from '../../../src/ops/site/secrets';
 import worker, { routeTable } from '../../../src/site';
+import { ownerRoute } from '../../../src/site/entry';
+import { LEGACY_PATHS } from '../../../src/ui/admin';
 import { inObject, provisionedNamedSite } from '../../helpers/serve-do';
 
 /**
@@ -96,6 +98,11 @@ describe('an owner route refuses a caller with no credential', () => {
 				const res = await guarded(path);
 				expect(res.status, `${path} did not redirect`).toBe(302);
 				const to = res.headers.get('location') ?? '';
+				// a retired page goes straight to its CMS screen, which asks for its own sign-in
+				if (LEGACY_PATHS.includes(path)) {
+					expect(to, `${path} redirected nowhere`).not.toBe('');
+					continue;
+				}
 				expect(to, `${path} redirected nowhere useful`).toContain('next=');
 			}
 		},
@@ -273,7 +280,6 @@ describe('the runtime levers are writable, within the allow-list', () => {
 			expect(res.status).toBe(200);
 			const body = (await res.json()) as {
 				ok: boolean;
-				plan: { plan: string };
 				levers: { name: string; value: unknown; source: string }[];
 			};
 			expect(body.ok).toBe(true);
@@ -283,7 +289,6 @@ describe('the runtime levers are writable, within the allow-list', () => {
 			for (const lever of body.levers) {
 				expect(['kv', 'var', 'default'], lever.name).toContain(lever.source);
 			}
-			expect(body.plan.plan).toBeTruthy();
 		},
 		TIMEOUT
 	);
@@ -336,32 +341,6 @@ describe('the runtime levers are writable, within the allow-list', () => {
 
 			const after = (await (await settings()).json()) as { levers: { name: string }[] };
 			expect(after.levers.map((l) => l.name)).not.toContain('PW_DIAGNOSTICS');
-		},
-		TIMEOUT
-	);
-
-	/**
-	 * `PLAN` HAS ITS OWN KEY AND ITS OWN AUTHORISATION. Every other name on the list has a worst
-	 * case of "a slow site"; `PLAN` selects a whole limits profile, and the quotas it models are
-	 * ACCOUNT-WIDE while any actor setting it is one tenant.
-	 */
-	it(
-		'validates PLAN rather than storing whatever it is handed',
-		async () => {
-			const res = await put({ PLAN: 'enterprise' });
-			expect(res.status).toBe(400);
-			expect(((await res.json()) as { error: string }).error).toContain('PLAN must be');
-		},
-		TIMEOUT
-	);
-
-	it(
-		'never lets PLAN through the lever writer, at any spelling',
-		async () => {
-			await put({ plan: 'paid' });
-			const after = (await (await settings()).json()) as { levers: { name: string }[] };
-			expect(after.levers.map((l) => l.name)).not.toContain('PLAN');
-			expect(after.levers.map((l) => l.name)).not.toContain('plan');
 		},
 		TIMEOUT
 	);
@@ -642,6 +621,28 @@ describe('an owner restores a dump into a new site without diagnostics', () => {
 		return stub;
 	}
 
+	it(
+		'turns a signed-in cookie into the header on an owner route while diagnostics is on',
+		async () => {
+			await ready(SOURCE, SRC_TOKEN);
+			const through = async (cookie: string) => {
+				const url = new URL(`https://cfw.local/wp-packages?site=${SOURCE}`);
+				const entry = {
+					url,
+					request: new Request(url, { headers: { cookie } }),
+					env: { ...env, PW_DIAGNOSTICS: '1' }
+				} as unknown as Parameters<typeof ownerRoute>[0];
+				// diagnostics never refuses, with or without a credential
+				expect(await ownerRoute(entry)).toBeUndefined();
+				return entry.request.headers.get('authorization');
+			};
+			expect(await through(`cfw_admin=${SRC_TOKEN}`)).toBe(`Bearer ${SRC_TOKEN}`);
+			expect(await through('cfw_admin=not-the-token')).toBeNull();
+			expect(await through('')).toBeNull();
+		},
+		TIMEOUT
+	);
+
 	/** every chunk of `/export`, joined, the way a client pages it */
 	async function exportDump(site: string, token: string): Promise<string> {
 		let cursor = 'start';
@@ -679,6 +680,18 @@ describe('an owner restores a dump into a new site without diagnostics', () => {
 
 			const point = await inObject(target, (s) => latestImport(s.sql as never));
 			expect(point).toMatchObject({ generation: 'drill', chunks: stored.chunks });
+		},
+		TIMEOUT
+	);
+
+	it(
+		'downloads the statements themselves as site.sql with format=sql',
+		async () => {
+			await ready(SOURCE, SRC_TOKEN);
+			const res = await front(SOURCE, '/export?format=sql', { headers: bearer(SRC_TOKEN) });
+			expect(res.status).toBe(200);
+			expect(res.headers.get('content-disposition')).toBe('attachment; filename="site.sql"');
+			expect(await res.text()).toContain('CREATE TABLE');
 		},
 		TIMEOUT
 	);

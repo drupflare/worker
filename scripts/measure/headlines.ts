@@ -587,7 +587,6 @@ export function throwawayConfig(name: string, root: string): Record<string, unkn
 			LAZY_MOUNT: '1',
 			LAZY_FS_BUDGET_BYTES: '4194304',
 			GEN_BUCKET_MS: '5000',
-			PLAN: 'free',
 			ASSET_AGGREGATES: '1',
 			SITE_ID_PORTS: 'strip',
 			PW_DIAGNOSTICS: '1',

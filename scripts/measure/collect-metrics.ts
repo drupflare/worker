@@ -27,8 +27,8 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { ceilingVerdict, parseWranglerGzipBytes, parseWranglerRawBytes } from '../check/bundle';
 import { markHydrating } from '../hydrate/flag';
-import { ceilingVerdict, parseWranglerGzipBytes, parseWranglerRawBytes } from '../release/payload';
 import { SIZE_CEILING } from './bundle-size';
 import { DEFAULT_MIX, envelope, scoreWorkload } from './free-envelope';
 import { auditSchema, loadPack } from './index-audit';
@@ -150,7 +150,10 @@ export const ENVELOPE_WORKLOAD = { visitsPerMonth: 3_000_000, dynamicFraction: 0
 export function collectBundle(root: string): Metric<BundleMetric> {
 	const interp = join(root, '.interp');
 	if (!existsSync(interp)) {
-		return { skipped: '.interp/ is absent; run bun run hydrate or bun run build:wasm' };
+		return {
+			skipped:
+				'.interp/ is absent; run bun run build:local -- --cms=drupal --no-boot or bun run build:wasm'
+		};
 	}
 	const outdir = join(root, 'dist/metrics-dry-run');
 	let printed: string;
@@ -211,7 +214,8 @@ export async function collectIndexAudit(root: string): Promise<Metric<IndexAudit
 	const dir = join(root, 'assets/drupal-sql');
 	if (!existsSync(dir)) {
 		return {
-			skipped: 'assets/drupal-sql is absent; run bun run hydrate or bun run assets:drupal:sql'
+			skipped:
+				'assets/drupal-sql is absent; run bun run hydrate or bun run build:local -- --cms=drupal --no-boot'
 		};
 	}
 	const audit = auditSchema(await loadPack(dir));
@@ -261,7 +265,8 @@ export function collectPackShape(root: string): Metric<PackShapeMetric> {
 	const path = join(root, 'assets/drupal-sql/manifest.json');
 	if (!existsSync(path)) {
 		return {
-			skipped: 'assets/drupal-sql/manifest.json is absent; run bun run assets:drupal:sql'
+			skipped:
+				'assets/drupal-sql/manifest.json is absent; run bun run build:local -- --cms=drupal --no-boot'
 		};
 	}
 	// `source` is an absolute path on the packing machine, so it is not carried
@@ -288,15 +293,17 @@ export function collectPackShape(root: string): Metric<PackShapeMetric> {
 /**
  * The packed Drupal modules, which are the copy that executes on the edge.
  *
- * The one artifact-derived metric a clean checkout can produce, because `bun run assets:drupal:driver`
- * rebuilds it from `drupal/` with no Docker, no native PHP and no release payload. Without it a CI
- * run with no payload would have nothing but constants left to gate, and a gate that can only skip
- * is worse than no gate.
+ * The one artifact-derived metric a clean checkout can produce, because `build:local` writes it from
+ * the sibling checkouts with no release payload. Without it a CI run with no payload would have
+ * nothing but constants left to gate, and a gate that can only skip is worse than no gate.
  */
 export function collectDriverPack(root: string): Metric<DriverPackMetric> {
 	const path = join(root, 'assets/driver.json');
 	if (!existsSync(path)) {
-		return { skipped: 'assets/driver.json is absent; run bun run assets:drupal:driver' };
+		return {
+			skipped:
+				'assets/driver.json is absent; run bun run build:local -- --cms=drupal --no-boot'
+		};
 	}
 	const text = readFileSync(path, 'utf8');
 	const pack = JSON.parse(text) as Record<string, string>;

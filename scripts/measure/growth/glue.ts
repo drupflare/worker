@@ -203,7 +203,8 @@ export function emitTunedGlue(root = process.cwd(), abi: Abi = null): string {
 		tickClock(glue.replace(STEP_SITE, `oldSize*(1+${stepFor(abi)}/cutDown)`))
 	);
 	// the wasm64 arm passes BigInt pointers through ccall and keeps the stock 32 MiB stack
-	const strings = abi === 'wasm64' ? (g: string) => g : heapStringArgs;
+	const strings =
+		abi === 'wasm64' ? (g: string) => g : (g: string) => checkMalloc(heapStringArgs(g));
 	const out = resolve(root, tunedGlueFor(abi));
 	writeFileSync(
 		out,
@@ -220,6 +221,28 @@ export function emitTunedGlue(root = process.cwd(), abi: Abi = null): string {
 		).source
 	);
 	return out;
+}
+
+const MALLOC_SITE =
+	'var _malloc=Module["_malloc"]=a0=>(_malloc=Module["_malloc"]=wasmExports["malloc"])(a0);';
+const CHECKED_MALLOC =
+	'var _malloc=Module["_malloc"]=a0=>{var p=wasmExports["malloc"](a0);' +
+	'if(!p&&a0)throw Object.assign(new ExitStatus(1),{noMemory:true});return p};';
+
+/**
+ * Ends the run when `malloc` answers NULL to the glue.
+ *
+ * The vrzno bridge and `ccall` write a string at whatever `_malloc` returns, so a refused grow wrote
+ * a multi-megabyte reply at address 0 and the next `malloc` trapped out of bounds on its own
+ * overwritten state. The exit is the one PHP's out of memory gives, which `run()` reads as a refusal.
+ */
+export function checkMalloc(glue: string): string {
+	if (!glue.includes(MALLOC_SITE)) {
+		throw new Error(
+			'_malloc binding not found in the glue; emscripten changed its emitted form'
+		);
+	}
+	return glue.replace(MALLOC_SITE, () => CHECKED_MALLOC);
 }
 
 /** the largest string argument `ccall` still copies onto the C stack; longer ones go to the heap */

@@ -133,8 +133,12 @@ describe('the collector produces only reproducible figures', () => {
 			// a zero would be compared against a baseline and pass a noDecrease check
 			expect(JSON.stringify(metric)).not.toMatch(/:\s*0/);
 		}
-		expect(isSkipped(pack) && pack.skipped).toMatch(/bun run assets:drupal:sql/);
-		expect(isSkipped(driver) && driver.skipped).toMatch(/bun run assets:drupal:driver/);
+		expect(isSkipped(pack) && pack.skipped).toMatch(
+			/bun run build:local -- --cms=drupal --no-boot/
+		);
+		expect(isSkipped(driver) && driver.skipped).toMatch(
+			/bun run build:local -- --cms=drupal --no-boot/
+		);
 	});
 
 	it('scores the envelope from constants, so it can never skip', () => {

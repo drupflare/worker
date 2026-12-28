@@ -197,7 +197,6 @@ export interface IdentityShot {
 	status: number;
 	cache: string | null;
 	authMode: string | null;
-	authReason: string | null;
 	generation: string | null;
 	sha1: string;
 	byteLength: number;
@@ -223,7 +222,6 @@ export async function serveAs(
 		status: res.status,
 		cache: res.headers.get('x-cfw-cache'),
 		authMode: res.headers.get('x-cfw-auth-mode'),
-		authReason: res.headers.get('x-cfw-auth-reason'),
 		generation: res.headers.get('x-cfw-generation'),
 		sha1: createHash('sha1').update(buf).digest('hex'),
 		byteLength: buf.byteLength,

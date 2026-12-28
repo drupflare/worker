@@ -19,7 +19,14 @@ import {
 } from '../../scripts/e2e/corpus/cms-driver';
 import { deployedRefusal, driverFor, DRIVERS } from '../../scripts/e2e/corpus/cms-registry';
 import { crc32, joomlaDriver, pixelPng } from '../../scripts/e2e/corpus/joomla-rows';
-import { wordpressDriver } from '../../scripts/e2e/corpus/wp-rows';
+import {
+	contentOfThemes,
+	coreOfIndex,
+	refusalOf,
+	underCore,
+	wordpressDriver,
+	wpPlanFromTree
+} from '../../scripts/e2e/corpus/wp-rows';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 
@@ -46,7 +53,7 @@ function ctxWith(http: CmsHttp): RowContext {
 		http,
 		step: () => {},
 		elapsed: () => 0,
-		fixture: { id: 'fixture' } as CmsRepo,
+		fixture: { id: 'fixture', install: 'pack' } as CmsRepo,
 		plan: 'local'
 	};
 }
@@ -222,6 +229,90 @@ describe('driveRows', () => {
 		});
 	});
 
+	describe('WordPress repository delivery', () => {
+		function treeWith(composer: Record<string, unknown>, dirs: string[] = []): string {
+			const tree = mkdtempSync(join(tmpdir(), 'wp-tree-'));
+			writeFileSync(join(tree, 'composer.json'), JSON.stringify(composer));
+			for (const dir of dirs) mkdirSync(join(tree, dir), { recursive: true });
+			return tree;
+		}
+
+		it('plans the pinned package a composer file names and keeps the rest as ignored', () => {
+			const plan = wpPlanFromTree(
+				treeWith({
+					require: {
+						php: '>=8.3',
+						'roots/bedrock-autoloader': '^1.0',
+						'wp-plugin/classic-editor': '^1.0',
+						'wp-theme/twentytwentyfive': '^1.0'
+					}
+				})
+			);
+			expect(plan.packages).toEqual([
+				{ slug: 'classic-editor', kind: 'plugin', version: '1.7.0' }
+			]);
+			expect(plan.unpinned).toEqual([]);
+			expect(plan.ignored).toEqual([
+				'roots/bedrock-autoloader',
+				'wp-theme/twentytwentyfive (held by the stock pack)'
+			]);
+			expect(refusalOf('bedrock', plan)).toBeUndefined();
+		});
+
+		it('refuses a named package the registry does not pin', () => {
+			const plan = wpPlanFromTree(treeWith({ require: { 'wp-plugin/not-pinned': '^1.0' } }));
+			expect(plan.unpinned).toEqual(['wp-plugin/not-pinned']);
+			expect(refusalOf('x', plan)).toMatch(/does not pin: wp-plugin\/not-pinned/);
+		});
+
+		it('refuses code the repository carries in its own theme folder', () => {
+			expect(() =>
+				wpPlanFromTree(
+					treeWith({ require: { 'wp-theme/ipsum': '^1.0' } }, ['web/app/themes/mine'])
+				)
+			).toThrow(/web\/app\/themes holds mine/);
+		});
+
+		it('refuses a vcs repository source', () => {
+			expect(() =>
+				wpPlanFromTree(treeWith({ repositories: [{ type: 'vcs', url: 'https://x' }] }))
+			).toThrow(/vcs source/);
+		});
+
+		it('refuses a fixture that names no deliverable WordPress package', () => {
+			const plan = wpPlanFromTree(treeWith({ require: { php: '>=8.3' } }));
+			expect(refusalOf('pantheon', plan)).toMatch(/nothing to deliver/);
+		});
+	});
+
+	describe('WordPress project layout read from the site', () => {
+		it('takes the core path from the REST index and moves only core scripts under it', () => {
+			const index = { url: 'http://localhost:8/wp', home: 'http://localhost:8' };
+			expect(coreOfIndex(index)).toBe('/wp');
+			expect(coreOfIndex({ ...index, url: index.home })).toBe('');
+			expect(coreOfIndex({})).toBeUndefined();
+			expect(underCore('/wp', '/wp-admin/plugins.php')).toBe('/wp/wp-admin/plugins.php');
+			expect(underCore('/wp', '/wp-login.php')).toBe('/wp/wp-login.php');
+			expect(underCore('/wp', '/wp-json/wp/v2/posts')).toBe('/wp-json/wp/v2/posts');
+			expect(underCore('', '/wp-admin/')).toBe('/wp-admin/');
+		});
+
+		it('takes the content path from the active theme URL', () => {
+			const uri = 'http://localhost:8/app/themes/twentytwentyfive';
+			expect(contentOfThemes([{ stylesheet_uri: uri }])).toBe('/app');
+			expect(contentOfThemes([{}])).toBeUndefined();
+		});
+	});
+
+	it('leaves a pack fixture to its rows', async () => {
+		const ctx = {
+			...ctxWith(httpWith({})),
+			fixture: { id: 'stock', install: 'pack' } as CmsRepo
+		};
+		const out = await driveRows(wordpressDriver, ctx, ['install'], {});
+		expect(out['install']?.note).not.toMatch(/installs its own code/);
+	});
+
 	it('passes one context to every row, so an owner the install row sets reads in a later row', async () => {
 		let seen = '';
 		const ctx = ctxWith(httpWith({}));
@@ -294,7 +385,7 @@ describe('the cookie and token helpers', () => {
 });
 
 describe('the stub install rows', () => {
-	it('WordPress: claims, logs in, sets the owner, and reads inline with no packages named by the fixture', async () => {
+	it('WordPress: claims, logs in, sets the owner, and reads inline on the stock pack', async () => {
 		const ctx = ctxWith(
 			httpWith({
 				json: async () => reply('{"ownerToken":"owner-1"}'),
@@ -303,7 +394,7 @@ describe('the stub install rows', () => {
 		);
 		const out = await driveRows(wordpressDriver, ctx, ['install'], {});
 		expect(out['install']?.state).toBe('inline');
-		expect(out['install']?.note).toMatch(/no packages named by fixture/);
+		expect(out['install']?.note).toMatch(/the stock pack, no repository code/);
 		expect(ctx.owner).toBe('owner-1');
 		expect(ctx.http.cookie).toContain('wordpress_logged_in_abc=1');
 	});
@@ -679,7 +770,7 @@ describe('WordPress rows on a stand-in site', () => {
 			http: httpFor(),
 			step: () => {},
 			elapsed: () => 0,
-			fixture: { id: 'bedrock' } as CmsRepo,
+			fixture: { id: 'stand-in', install: 'pack' } as CmsRepo,
 			plan: 'local'
 		};
 	}
@@ -706,7 +797,7 @@ describe('WordPress rows on a stand-in site', () => {
 		const out = await run(ctx, ['install']);
 		expect(out['install']).toEqual({
 			state: 'inline',
-			note: expect.stringContaining('no packages named by bedrock')
+			note: expect.stringContaining('the stock pack, no repository code')
 		});
 		expect(ctx.http.cookie).toContain('wordpress_logged_in_x=1');
 	});
@@ -910,6 +1001,7 @@ describe('Joomla rows on a stand-in site', () => {
 		silentClear?: boolean;
 		uploadVanishes?: boolean;
 		updateFails?: boolean;
+		noLazyRun?: boolean;
 	};
 
 	/** the 403 Joomla prints when a non-GET request carries no matching token */
@@ -939,7 +1031,8 @@ describe('Joomla rows on a stand-in site', () => {
 			migrating: opts.migrating ?? 0,
 			nextId: 7,
 			articles: new Map<number, string>(),
-			files: new Map<string, string>()
+			files: new Map<string, string>(),
+			sched: { minutes: 0, runs: 0 }
 		};
 		const loginPage = page(
 			`<form><input type="hidden" name="${TOKEN}" value="1"><input name="passwd"></form>`,
@@ -973,6 +1066,16 @@ describe('Joomla rows on a stand-in site', () => {
 					'cache-control': 'private, no-store',
 					'set-cookie': 'site=1; Path=/'
 				});
+			}
+			// the lazy runner is served from the front end, so it answers before the administrator check
+			if (
+				url.pathname === '/index.php' &&
+				option === 'com_ajax' &&
+				q.get('plugin') === 'RunSchedulerLazy'
+			) {
+				if (!opts.noLazyRun && st.sched.minutes === 1 && st.sched.runs === 0)
+					st.sched.runs++;
+				return page('');
 			}
 			if (url.pathname === '/index.php' && option === 'com_users') {
 				if (task === 'user.login')
@@ -1085,10 +1188,45 @@ describe('Joomla rows on a stand-in site', () => {
 					`<table><tr class="row0"><td class="text-center"><input type="checkbox" name="cid[]" value="42"></td><td class="d-none">quickicon</td><td class="d-none d-md-table-cell">extensionupdate</td><td><a data-item-task="plugins.${st.plugin ? 'unpublish' : 'publish'}"></a></td></tr></table>`
 				);
 			}
-			if (option === 'com_scheduler')
+			if (option === 'com_scheduler') {
+				const view = q.get('view');
+				const editLocation = `${ADMIN_PATH}?option=com_scheduler&view=task&layout=edit&id=2`;
+				if (view === 'tasks')
+					return page(
+						'<table><tr class="row0"><td><input type="checkbox" name="cid[]" value="2"></td><td>Individual Task Logs</td></tr></table>'
+					);
+				if (task === 'task.edit') return redirect(editLocation);
+				if (task === 'task.apply') {
+					// Joomla refuses a disabled field that a browser never posts
+					if (f['jform[last_execution]'] !== undefined) return page(ADMIN_ERROR, {}, 500);
+					const ready =
+						f['jform[execution_rules][rule-type]'] === 'interval-minutes' &&
+						f['jform[execution_rules][interval-minutes]'] === '1' &&
+						f['jform[priority]'] !== undefined &&
+						f['jform[individual_log]'] !== undefined;
+					if (ready) st.sched.minutes = 1;
+					st.message = ready ? 'Item saved.' : 'Field required: Priority';
+					return redirect(editLocation);
+				}
+				if (view === 'task')
+					return page(
+						`<form>${takeAlert()}<input type="hidden" name="${TOKEN}" value="1">` +
+							'<input type="text" name="jform[title]" value="Individual Task Logs">' +
+							'<input type="text" name="jform[last_execution]" value="2025-12-01" disabled>' +
+							'<select name="jform[execution_rules][rule-type]"><option value="interval-days" selected>Days</option><option value="interval-minutes">Minutes</option></select>' +
+							'<input type="text" name="jform[execution_rules][interval-minutes]" value="">' +
+							'<select name="jform[priority]"><option value="0" selected>Low</option></select>' +
+							'<input type="radio" name="jform[individual_log]" value="1" checked>' +
+							'<input type="radio" name="jform[individual_log]" value="0"></form>'
+					);
+				if (st.sched.runs > 0)
+					return page(
+						`<table class="table itemList">${'<tr class="row0"><td>run</td></tr>'.repeat(st.sched.runs)}</table>`
+					);
 				return page(
 					opts.logged ? '<table class="table itemList"></table>' : 'No Matching Results'
 				);
+			}
 			return page('', {}, 404);
 		};
 		const http: CmsHttp = {
@@ -1126,7 +1264,7 @@ describe('Joomla rows on a stand-in site', () => {
 			'entity crud': 'inline',
 			'form submit': 'inline',
 			'file rw': 'inline',
-			'queue cron': 'unknown',
+			'queue cron': 'inline',
 			'outbound http': 'unsupported',
 			'cache rebuild': 'inline',
 			'module workflow': 'inline'
@@ -1301,11 +1439,30 @@ describe('Joomla rows on a stand-in site', () => {
 		expect(out['auth render']?.note).toMatch(/without its markup/);
 	});
 
-	it('reads queue cron inline when the scheduler logs carry a run, and unknown when they are empty', async () => {
-		expect((await runAll(fakeJoomla({ logged: true })))['queue cron']?.state).toBe('inline');
-		expect((await runAll(fakeJoomla()))['queue cron']?.state).toBe('unknown');
+	it('reads queue cron inline when the lazy runner logs a run after a one-minute save', async () => {
+		const out = await runAll(fakeJoomla());
+		expect(out['queue cron']?.state).toBe('inline');
+		expect(out['queue cron']?.note).toMatch(
+			/shortened to 1 minute and saved \("Item saved\."\)/
+		);
+		expect(out['queue cron']?.note).toMatch(/logs went from 0 to 1 run row/);
 	});
 
+	it('reads queue cron unsupported when the lazy runner logs no run within its wait', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+		try {
+			let done = false;
+			const pending = runAll(fakeJoomla({ noLazyRun: true })).finally(() => {
+				done = true;
+			});
+			while (!done) await vi.advanceTimersByTimeAsync(15_000);
+			const out = await pending;
+			expect(out['queue cron']?.state).toBe('unsupported');
+			expect(out['queue cron']?.note).toMatch(/no new run row \(0 before\)/);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 	it('reads file rw unsupported when the listing returns other bytes than the upload', async () => {
 		const out = await runAll(fakeJoomla({ corruptFiles: true }));
 		expect(out['file rw']?.state).toBe('unsupported');

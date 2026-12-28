@@ -9,9 +9,6 @@ import { siteDoText } from '../../helpers/source';
  */
 const WRITES = /\.ctx\.storage\.(put|delete|deleteAll|setAlarm|deleteAlarm)\b/g;
 
-/** probes are exempt: each is its own entrypoint with no rows meter, and frozen besides */
-const EXEMPT = /^src\/probes\//;
-
 function sources(dir: string): string[] {
 	const out: string[] = [];
 	for (const name of readdirSync(dir)) {
@@ -19,7 +16,7 @@ function sources(dir: string): string[] {
 		if (statSync(path).isDirectory()) out.push(...sources(path));
 		else if (name.endsWith('.ts')) out.push(path);
 	}
-	return out.filter((p) => !EXEMPT.test(p));
+	return out;
 }
 
 /** a docblock showing the old call shape is not a call; blank comments out rather than parse */
@@ -32,7 +29,8 @@ function code(text: string): string {
 describe('the rows meter can see every storage write', () => {
 	it('finds no direct ctx.storage write anywhere in src', () => {
 		const offenders: string[] = [];
-		for (const path of sources('src')) {
+		// the keeper is its own object with no site meter behind it
+		for (const path of sources('src').filter((p) => p !== join('src', 'do', 'fence.ts'))) {
 			const text = code(readFileSync(path, 'utf8'));
 			for (const hit of text.matchAll(WRITES)) {
 				const line = text.slice(0, hit.index).split('\n').length;

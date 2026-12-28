@@ -7,14 +7,14 @@ import { existsSync } from 'node:fs';
  * Every build artifact a spec might depend on, with the command that produces it.
  */
 const PRODUCED_BY: Record<string, string> = {
-	'assets/driver.json': 'bun run assets:drupal:driver',
-	'assets/drupal/twig-bake.json': 'bun run assets:drupal:twig',
-	'assets/drupal-pf/core.pf.json': 'bun run assets:drupal:pack',
-	'assets/drupal-pf/core.pf.bin': 'bun run assets:drupal:pack',
+	'assets/driver.json': 'bun run build:local -- --cms=drupal --no-boot',
+	'assets/drupal/twig-bake.json': 'bun run build:local -- --cms=drupal --no-boot',
+	'assets/drupal-pf/core.pf.json': 'bun run build:local -- --cms=drupal --no-boot',
+	'assets/drupal-pf/core.pf.bin': 'bun run build:local -- --cms=drupal --no-boot',
 	// structurally equivalent, NOT byte-identical: an install mints a fresh hash salt and UUIDs
 	'assets/drupal/site.sqlite':
 		'bun run build:site-db:drupal <out> (verify with bun run check:site-db:drupal <out>)',
-	'assets/drupal-sql': 'bun run assets:drupal:sql',
+	'assets/drupal-sql': 'bun run build:local -- --cms=drupal --no-boot',
 	'.interp/php8.5-worker.tuned.mjs': 'bun run restore:artifacts',
 	'.interp/php8.5.tuned.wasm': 'bun run restore:artifacts',
 	'.interp/php8.5.unified.wasm': 'bun run restore:artifacts',

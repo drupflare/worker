@@ -179,6 +179,8 @@ export type ServeDo = {
 	lastGoverned?: { at: number; fromBytes: number; toBytes: number; capBytes: number };
 	recycleIfOversized: (reason: 'request' | 'alarm') => boolean;
 	dropInterpreter: () => void;
+	resetPhp: () => void;
+	parkState: () => Promise<{ state: string; armed: string[] }>;
 	/** what the current interpreter's host closures resolve `this` through */
 	phpOwner?: { current: unknown };
 	parkSockets?: { size: number };

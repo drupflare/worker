@@ -36,21 +36,11 @@ const ALLOWED_OFF_EDGE = new Map<string, string>([
 	[
 		'src/ops/mutation-oracle.ts',
 		'effect census; records rather than refuses, so it is a measurement instrument and not edge code'
-	],
-	// alias targets, reached through wrangler `alias` rather than through an import
-	[
-		'src/runtime/elastic-binary-call.ts',
-		'the Folio-translated call arm, imported by the paged integration specs; no shipped config bundles it'
-	],
-	['src/runtime/php-binary-jspi.ts', 'alias target for the JSPI probe configs'],
-	['src/runtime/php-binary-o2.ts', 'alias target for the -O2 probe configs'],
-	[
-		'src/runtime/php-binary-raw.ts',
-		'the SHIPPING alias target since 2026-09-04, when the compressed bundle limit went; reached through the wrangler alias, so the import scan cannot see it'
 	]
 	// `src/runtime/php-binary-zstd.ts` was here and is DELETED. Nothing aliased it: the experiment
-	// configs name the o2, jspi and 85 seams, and the shipping one is now the raw import. The zstd
-	// PACKER survives, because `pack:wasm` still frames the 8.3 binary and the experiment arms.
+	// configs name the o2, jspi and 85 seams, and the shipping one is now the raw import.
+	// `src/runtime/php-binary-o2.ts` and `php-binary-jspi.ts` (the 8.3 probe seams) were deleted with
+	// `src/probes/` on 2026-12-26.
 	// `src/ops/tail-worker.ts` and `src/drupal/capabilities.ts` were listed here as KNOWN DEAD and
 	// have since been deleted. The stale-exemption check below is what caught the removal -- it
 	// failed with both names the moment the files went, which is the direction that is easy to get
@@ -148,17 +138,13 @@ describe('every module under src/ is reachable, or is allowed not to be by name'
 		// dormancy reads as `dead` rather than `script` because a vitest spec drives it, not a bun
 		// entrypoint -- which is accurate, and why it carries a reason above.
 		//
-		// `module/table.ts` LEFT this list by gaining a producer. `scripts/census/install.ts` reads
-		// it to install the census into `drupal-src`, so a bun entrypoint reaches it and the scan
-		// classifies it `script`. That is the direction this list is meant to move in.
+		// `module/table.ts` is generated from `config/modules.yml` and lost its one reader with the
+		// census install
 		const dead = scan().dead.map((r) => r.file);
 		expect(dead).toEqual([
 			'src/ops/dormancy.ts',
-			'src/ops/mutation-oracle.ts',
-			'src/runtime/elastic-binary-call.ts',
-			'src/runtime/php-binary-jspi.ts',
-			'src/runtime/php-binary-o2.ts',
-			'src/runtime/php-binary-raw.ts'
+			'src/ops/module/table.ts',
+			'src/ops/mutation-oracle.ts'
 		]);
 	});
 });

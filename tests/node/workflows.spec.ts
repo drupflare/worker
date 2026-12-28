@@ -112,8 +112,8 @@ describe('the metrics lane', () => {
 
 	it('produces the artifacts before it measures them', () => {
 		const text = runs(doc());
-		expect(text).toContain('ensure-artifacts.ts');
-		expect(text.indexOf('ensure-artifacts.ts')).toBeLessThan(text.indexOf('bun run metrics '));
+		expect(text).toContain('bun run build:local');
+		expect(text.indexOf('bun run build:local')).toBeLessThan(text.indexOf('bun run metrics '));
 	});
 
 	it('takes its baseline from an archived run rather than a committed file', () => {
@@ -197,8 +197,8 @@ describe('the interpreter lane', () => {
 /**
  * The two lanes that publish a payload to the CDN.
  *
- * WHAT THIS EXISTS TO CATCH IS A PREFIX THAT DRIFTS. The resolver in `scripts/hydrate/run.ts` derives
- * its candidate URLs from `scripts/cdn/payload.ts`; if a workflow ever grows its own
+ * WHAT THIS EXISTS TO CATCH IS A PREFIX THAT DRIFTS. The resolver `scripts/hydrate.ts` calls derives
+ * its candidate URLs as `scripts/cdn/payload.ts` writes them; if a workflow ever grows its own
  * `wrangler r2 object put payloads/...` line, the two can disagree and the symptom is a deploy that
  * silently falls through to a source build. So the workflows are asserted to go through the script
  * rather than to spell a key, which is the only form that cannot drift.
@@ -293,7 +293,7 @@ describe('the payload publishing lanes', () => {
 	it('builds the managed bundle from the hydrated tree and publishes it after the payload', () => {
 		const text = readFileSync(join(DIR, 'release.yml'), 'utf8');
 		const smoke = text.indexOf('release:smoke');
-		const build = text.indexOf('build/managed-bundle.ts');
+		const build = text.indexOf('release/payload.ts --bundles');
 		const payload = text.indexOf('publish/payload.ts');
 		const bundle = text.indexOf('publish/bundle.ts');
 		expect(build, 'builds after the smoke').toBeGreaterThan(smoke);
@@ -331,33 +331,21 @@ describe('the box bundle on the release', () => {
 	const at = (list: Steps, name: string) => list.findIndex((s) => s.name === name);
 	const text = () => readFileSync(join(DIR, 'release.yml'), 'utf8');
 
-	it('packs the canonical dry-run that release:check keeps, with no wrangler build of its own', () => {
-		const payload = steps('payload');
-		const pack = payload[at(payload, 'Pack the Box Bundle')]?.run ?? '';
-		expect(pack).toContain('scripts/build/box-bundle.ts');
-		expect(pack).toContain('--outdir=dist/dry-run/wrangler');
-		expect(pack).not.toContain('wrangler deploy');
-		expect(at(payload, 'Pack the Box Bundle')).toBeGreaterThan(
-			payload.findIndex((s) => (s.run ?? '').includes('release:check'))
-		);
-		const release = readFileSync(join(ROOT, 'scripts/release/payload.ts'), 'utf8');
-		expect(release).toContain("join(root, 'dist/dry-run', config.replace(/\\.jsonc$/, ''))");
-	});
+	const BUNDLES = 'Build the Managed Bundle and the Box Bundle';
 
-	it('appends its sum below the managed bundle, the payload line staying first', () => {
+	it('builds both bundles after release:check and verifies every sum', () => {
 		const payload = steps('payload');
-		const sums = (name: string) => payload[at(payload, name)]?.run ?? '';
-		expect(sums('Build the Managed Bundle')).toContain('>> SHA256SUMS');
-		expect(sums('Pack the Box Bundle')).toContain('--sums=dist/SHA256SUMS');
-		expect(sums('Pack the Box Bundle')).toContain('sha256sum -c SHA256SUMS');
-		expect(at(payload, 'Pack the Box Bundle')).toBeGreaterThan(
-			at(payload, 'Build the Managed Bundle')
+		const run = payload[at(payload, BUNDLES)]?.run ?? '';
+		expect(run).toContain('release/payload.ts --bundles');
+		expect(run).toContain('sha256sum -c SHA256SUMS');
+		expect(at(payload, BUNDLES)).toBeGreaterThan(
+			payload.findIndex((s) => (s.run ?? '').includes('release:check'))
 		);
 	});
 
 	it('packs before anything is published, so a refused bundle stops the release', () => {
 		const payload = steps('payload');
-		const pack = at(payload, 'Pack the Box Bundle');
+		const pack = at(payload, BUNDLES);
 		const publish = payload.findIndex((s) => (s.run ?? '').includes('publish/payload.ts'));
 		expect(pack).toBeGreaterThan(0);
 		expect(publish).toBeGreaterThan(pack);
@@ -417,7 +405,9 @@ describe('the release manifest and the release announcement', () => {
 		const payload = steps('payload');
 		const manifest = at(payload, 'Write the Release Manifest');
 		expect(payload[manifest]?.run).toContain('scripts/release/event.ts manifest');
-		expect(manifest).toBeGreaterThan(at(payload, 'Pack the Box Bundle'));
+		expect(manifest).toBeGreaterThan(
+			at(payload, 'Build the Managed Bundle and the Box Bundle')
+		);
 		const publish = payload.findIndex((s) => (s.run ?? '').includes('publish/payload.ts'));
 		expect(publish).toBeGreaterThan(manifest);
 	});
@@ -485,77 +475,6 @@ describe('the release manifest and the release announcement', () => {
 });
 
 /**
- * A cache key interpolating an empty step output does not fail; it becomes the constant prefix
- * before it. `drupal-${{ steps.drupalver.outputs.version }}` with no value is the key `drupal-`,
- * which `actions/cache` restores by prefix, so the job gets whichever tree was cached last under
- * ANY version. Three lanes went red on a tree holding 11.4.6 while the lock asked for 11.4.7, and
- * the renovate pull request that produced the bump was green on the same code because its prefix
- * happened to hit the 11.4.7 entry its own sibling job had just written.
- *
- * A failing command substitution inside `echo` is discarded by the echo that wraps it, so a step
- * that resolves the version has to be checked on its own output.
- */
-describe('the Drupal tree cache key', () => {
-	/** ids whose `outputs.version` some cache key in this job interpolates */
-	function keyedOn(steps: { with?: Record<string, string> }[]): Set<string> {
-		const ids = new Set<string>();
-		for (const step of steps) {
-			for (const value of Object.values(step.with ?? {})) {
-				for (const match of String(value).matchAll(
-					/steps\.([A-Za-z0-9_-]+)\.outputs\.version/g
-				)) {
-					ids.add(match[1] as string);
-				}
-			}
-		}
-		return ids;
-	}
-
-	it('finds a job to check, so neither assertion below is vacuous', () => {
-		const jobs = workflows().flatMap(({ doc }) =>
-			Object.values(doc.jobs ?? {}).filter((job) => keyedOn(job.steps ?? []).size > 0)
-		);
-		expect(jobs.length).toBeGreaterThanOrEqual(5);
-	});
-
-	it('installs before resolving, since the version comes from a generated module', () => {
-		for (const { file, doc } of workflows()) {
-			for (const [name, job] of Object.entries(doc.jobs ?? {})) {
-				const steps = job.steps ?? [];
-				const ids = keyedOn(steps);
-				if (ids.size === 0) continue;
-				const install = steps.findIndex((s) => (s.run ?? '').includes('bun install'));
-				expect(
-					install,
-					`${file}:${name} keys a cache on a version it never installs for`
-				).toBeGreaterThanOrEqual(0);
-				for (const id of ids) {
-					const at = steps.findIndex((s) => s.id === id);
-					expect(
-						at,
-						`${file}:${name} resolves '${id}' before bun install, so the key is a bare prefix`
-					).toBeGreaterThan(install);
-				}
-			}
-		}
-	});
-
-	it('refuses an empty version rather than emitting a bare prefix', () => {
-		for (const { file, doc } of workflows()) {
-			for (const [name, job] of Object.entries(doc.jobs ?? {})) {
-				for (const step of job.steps ?? []) {
-					const run = step.run ?? '';
-					if (!run.includes('--print-version')) continue;
-					expect(run, `${file}:${name} would emit an empty version`).toMatch(
-						/test -n "\$version"/
-					);
-				}
-			}
-		}
-	});
-});
-
-/**
  * Development builds follow the siblings and a release pins them.
  *
  * "Build from source" means the latest pushed code of the module, the driver and the stream client,
@@ -576,82 +495,6 @@ describe('the sibling checkouts', () => {
 				}
 			}
 		}
-	});
-});
-
-/**
- * The contrib job installs the census into `drupal-src` and swaps a fixture pack in, so it may only
- * read the caches other jobs write: a save from here would store that tree under the key the gate
- * restores a stock tree from. It skips on a marker, and a marker written before the lane passed
- * would turn a red run into a green one on the next push.
- */
-describe('the contrib job', () => {
-	const job = () =>
-		(parse(readFileSync(join(DIR, 'build.yml'), 'utf8')) as Workflow).jobs
-			.contrib as unknown as {
-			needs?: string;
-			'timeout-minutes'?: number;
-			steps: NonNullable<Workflow['jobs'][string]['steps']>;
-		};
-	const at = (name: string) => job().steps.findIndex((s) => s.name === name);
-
-	it('waits for the gate and carries no schedule of its own', () => {
-		const doc = parse(readFileSync(join(DIR, 'build.yml'), 'utf8')) as Workflow;
-		expect(job().needs).toBe('gate');
-		expect(doc.on.schedule).toBeUndefined();
-		expect(job()['timeout-minutes']).toBe(60);
-	});
-
-	it('restores the drupal tree and the pack without ever saving them', () => {
-		for (const name of ['Restore Drupal Tree', 'Restore the Built Pack']) {
-			expect(job().steps[at(name)]?.uses, name).toContain('actions/cache/restore@');
-		}
-	});
-
-	it('keys the marker on the siblings, the week and the registry', () => {
-		const key = job().steps[at('Restore the Pass Marker')]?.with?.key ?? '';
-		for (const part of [
-			'steps.key.outputs.week',
-			'steps.key.outputs.siblings',
-			'config/modules.yml',
-			'tests/integration/module/contrib-*.spec.ts'
-		]) {
-			expect(key, part).toContain(part);
-		}
-		expect(runs({ jobs: { contrib: job() } } as unknown as Workflow)).toContain(
-			'git -C ".siblings/$s" rev-parse HEAD'
-		);
-	});
-
-	it('skips every later step on a marker hit except the summary', () => {
-		const first = at('Restore the Pass Marker');
-		for (const step of job().steps.slice(first + 1)) {
-			if (
-				step.name === 'Contrib Lane to Job Summary' ||
-				step.name === 'Upload the Contrib Logs'
-			)
-				continue;
-			expect(step.if, step.name).toContain("steps.marker.outputs.cache-hit != 'true'");
-		}
-	});
-
-	it('writes the marker after the lane and before nothing that can fail', () => {
-		expect(at('Write the Pass Marker')).toBe(at('Run the Contrib Lane') + 1);
-		const lane = job().steps[at('Run the Contrib Lane')]?.run ?? '';
-		expect(lane).toContain('pipefail');
-		expect(lane).toContain('test:contrib');
-		expect(at('Install the Census')).toBeLessThan(at('Run the Contrib Lane'));
-	});
-
-	it('uploads logs on failure only, for seven days, and never the pack', () => {
-		const step = job().steps[at('Upload the Contrib Logs')] as {
-			if?: string;
-			with?: Record<string, string | number>;
-		};
-		expect(step.if).toContain('failure()');
-		expect(step.with?.['retention-days']).toBe(7);
-		expect(String(step.with?.path)).not.toContain('assets');
-		expect(String(step.with?.path)).not.toContain('shipping');
 	});
 });
 

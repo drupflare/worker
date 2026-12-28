@@ -1,3 +1,4 @@
+import { createForge, readWebhookEvents, verifyWebhook } from '@drupflare/buildsmith/git';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -5,15 +6,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-	authHeaders,
-	cloneUrl,
-	createHookRequest,
-	defaultBranchRequest,
-	pullsRequest,
-	readHookEvent,
+	forgeContext,
+	forgeOf,
+	remoteCloneUrl,
 	smartAuth,
-	statusRequest,
-	verifyHook,
 	type Remote
 } from '../../../src/ops/git/provider';
 import {
@@ -102,7 +98,7 @@ function remote(repo: string, branch = 'main', over: Partial<Remote> = {}): Remo
 
 function smart(r: Remote) {
 	const auth = smartAuth(r, { token });
-	return { url: cloneUrl(r), username: auth.username, token: auth.token };
+	return { url: remoteCloneUrl(r), username: auth.username, token: auth.token };
 }
 
 /** an authenticated push URL, which is how the fixtures get into the server at all */
@@ -233,7 +229,7 @@ afterAll(async () => {
 describe('a private repository over real smart HTTP', () => {
 	it('refuses ref discovery with no credential', async (ctx) => {
 		if (skip) return ctx.skip();
-		await expect(discoverRefs({ url: cloneUrl(remote(PRIVATE)) })).rejects.toThrow(
+		await expect(discoverRefs({ url: remoteCloneUrl(remote(PRIVATE)) })).rejects.toThrow(
 			/answered 40[13]/
 		);
 	});
@@ -284,11 +280,8 @@ describe('the provider API against a real server', () => {
 	it('reads the default branch through the endpoint this code constructs', async (ctx) => {
 		if (skip) return ctx.skip();
 		const r = remote(PRIVATE);
-		const req = defaultBranchRequest(r);
-		const res = await fetch(req.url, { headers: authHeaders(r, { token }) });
-		const body = await res.text();
-		expect(res.status, body).toBe(200);
-		expect(req.pick(JSON.parse(body))).toBe('main');
+		const branch = await createForge(forgeOf(r)!).defaultBranch(forgeContext(r, { token }));
+		expect(branch).toBe('main');
 	});
 
 	it('writes a commit status, which is the write-back this project chose over check runs', async (ctx) => {
@@ -296,20 +289,17 @@ describe('the provider API against a real server', () => {
 		const r = remote(PRIVATE);
 		const ad = await discoverRefs(smart(r));
 		const sha = refSha(ad, 'main') as string;
-		const post = statusRequest(
-			r,
+		await createForge(forgeOf(r)!).reportStatus(
 			sha,
-			'success',
-			'installed on drupflare',
-			'https://site.test'
+			{
+				state: 'success',
+				description: 'installed on drupflare',
+				targetUrl: 'https://site.test',
+				context: 'drupflare',
+				branch: 'main'
+			},
+			forgeContext(r, { token })
 		);
-		expect(post).not.toBeNull();
-		const res = await fetch((post as { url: string }).url, {
-			method: 'POST',
-			headers: { ...authHeaders(r, { token }), 'content-type': 'application/json' },
-			body: JSON.stringify((post as { body: unknown }).body)
-		});
-		expect(res.status, await res.text()).toBe(201);
 
 		const back = await api(`/repos/${USER}/${PRIVATE}/statuses/${sha}`);
 		// Gitea takes `state` on the way in and answers `status` on the way out
@@ -340,9 +330,7 @@ describe('the provider API against a real server', () => {
 		expect([201, 409], body).toContain(status);
 
 		const r = remote(PRIVATE);
-		const req = pullsRequest(r);
-		const res = await fetch(req.url, { headers: authHeaders(r, { token }) });
-		const pulls = req.pick(await res.json());
+		const pulls = await createForge(forgeOf(r)!).pullRequests(forgeContext(r, { token }));
 		expect(pulls.length).toBeGreaterThan(0);
 		expect(pulls[0]?.branch).toBe('feature/two');
 		expect(pulls[0]?.target).toBe('main');
@@ -382,16 +370,20 @@ describe('a webhook delivery, signed by the server rather than by the test', () 
 		try {
 			const secret = 'a-secret-the-server-will-sign-with';
 			const r = remote(PRIVATE);
-			const post = createHookRequest(
-				r,
-				`http://host.docker.internal:${port}/githook`,
-				secret
-			);
-			expect(post).not.toBeNull();
-			const made = await fetch((post as { url: string }).url, {
+			// buildsmith registers hooks over https only, and this rig receives over plain http, so the
+			// registration is a raw API call; the signature check below is the part under test
+			const made = await api(`/repos/${USER}/${PRIVATE}/hooks`, {
 				method: 'POST',
-				headers: { ...authHeaders(r, { token }), 'content-type': 'application/json' },
-				body: JSON.stringify((post as { body: unknown }).body)
+				body: JSON.stringify({
+					type: 'gitea',
+					active: true,
+					events: ['push', 'pull_request'],
+					config: {
+						url: `http://host.docker.internal:${port}/githook`,
+						content_type: 'json',
+						secret
+					}
+				})
 			});
 			const madeBody = await made.text();
 			expect(made.status, madeBody).toBe(201);
@@ -421,17 +413,17 @@ describe('a webhook delivery, signed by the server rather than by the test', () 
 
 			const delivery = found() as { headers: Record<string, string>; body: string };
 			const headers = new Headers(delivery.headers as Record<string, string>);
-			const verdict = await verifyHook('gitea', headers, delivery.body, secret);
+			const verdict = await verifyWebhook('gitea', headers, delivery.body, secret);
 			expect(verdict, 'the signature this server sends did not verify').toEqual({
 				ok: true,
 				proof: 'hmac-sha256'
 			});
 
-			const wrong = await verifyHook('gitea', headers, delivery.body, 'not-the-secret');
+			const wrong = await verifyWebhook('gitea', headers, delivery.body, 'not-the-secret');
 			expect(wrong.ok).toBe(false);
 
-			const event = readHookEvent('gitea', headers, JSON.parse(delivery.body));
-			expect(event.kind).toBe('push');
+			const [event] = readWebhookEvents('gitea', headers, JSON.parse(delivery.body));
+			expect(event?.kind).toBe('push');
 			expect((event as { branch: string }).branch).toBe('main');
 			expect((event as { after: string }).after).toBe(pushed);
 

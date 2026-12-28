@@ -4,6 +4,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	readlinkSync,
 	rmSync,
@@ -11,6 +12,8 @@ import {
 	symlinkSync,
 	writeFileSync
 } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,6 +22,7 @@ import { parse } from 'yaml';
 import { checkNotVerifiable, rowsFor } from '../../scripts/e2e/certification';
 import { loadCorpus } from '../../scripts/e2e/corpus/cms-driver';
 import { deployArgs } from '../../scripts/e2e/corpus/deploy';
+import { installedVersion, ownsPage, runningVersion } from '../../scripts/e2e/corpus/joomla-rows';
 import {
 	accessFileBody,
 	agreementFields,
@@ -69,6 +73,7 @@ import {
 	infoRequires,
 	inlineErrors,
 	inlineRetry,
+	installNote,
 	installUrl,
 	isMemoryFailure,
 	isRecordable,
@@ -90,12 +95,14 @@ import {
 	mergePartialRuns,
 	mergeResults,
 	messagesOf,
+	migratedPlan,
 	missingClassModule,
 	missingDependency,
 	moduleDir,
 	moduleNamesOf,
 	NATIVE_ADMIN_PASS,
 	nativeCause,
+	nativeInstall,
 	nativeLibraries,
 	nextChunkSize,
 	parseCorpusVars,
@@ -111,6 +118,7 @@ import {
 	planRows,
 	prepareOutcome,
 	projectEnv,
+	pruneWordpressTree,
 	readableNote,
 	readLaneSession,
 	readSettled,
@@ -138,7 +146,9 @@ import {
 	settleRows,
 	sha1,
 	sidecarPath,
+	sourceVersion,
 	stampRun,
+	swapPaths,
 	topoOrder,
 	unknownRows,
 	unresolvedFailure,
@@ -147,6 +157,7 @@ import {
 	updateNote,
 	UPLOAD_REQUEST_TIMEOUT_MS,
 	uploadArgs,
+	versionRows,
 	waitForTimingLock,
 	withAnachronOverride,
 	withConfigMismatch,
@@ -165,6 +176,7 @@ import {
 	type Corpus,
 	type DeployedRun,
 	type PrepareAnswer,
+	type RepoEntry,
 	type RepoResult,
 	type RowState,
 	type ServerError,
@@ -224,6 +236,25 @@ const corpus: Corpus = {
 		}
 	]
 };
+
+describe('nativeInstall with a prebuilt fixture', () => {
+	it('copies the built tree and database instead of installing in docker', () => {
+		const root = mkdtempSync(join(tmpdir(), 'fixture-out-'));
+		const built = join(root, 'built', 'thunder');
+		mkdirSync(built, { recursive: true });
+		writeFileSync(join(built, 'site.sqlite'), 'db');
+		vi.stubEnv('FIXTURE_OUT', join(root, 'built'));
+		try {
+			const out = join(root, 'out');
+			const repo = { id: 'thunder' } as Parameters<typeof nativeInstall>[0];
+			const plan = {} as Parameters<typeof nativeInstall>[3];
+			expect(nativeInstall(repo, root, out, plan)).toEqual({ ok: true, out });
+			expect(readFileSync(join(out, 'site.sqlite'), 'utf8')).toBe('db');
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+});
 
 describe('CORPUS_VARS passthrough', () => {
 	it('reads NAME:value pairs and turns a plus into a comma', () => {
@@ -1050,6 +1081,86 @@ describe('the stock pack fixture', () => {
 	});
 });
 
+describe('the stock fixtures that build their own pack', () => {
+	const drupal = parse(
+		readFileSync(resolve(process.cwd(), 'config/corpus.yml'), 'utf8')
+	) as Corpus;
+	const wordpress = parse(
+		readFileSync(resolve(process.cwd(), 'config/wp-corpus.yml'), 'utf8')
+	) as {
+		repos: { id: string; tree?: string }[];
+	};
+
+	it('names the profile arguments each Drupal stock database is built with', () => {
+		const args = (id: string) => drupal.repos.find((r) => r.id === id)?.site_db;
+		expect(args('stock-standard')).toEqual([]);
+		expect(args('stock-minimal')).toEqual([
+			'--profile=minimal',
+			'--recipes=',
+			'--extra-modules=drupflare'
+		]);
+	});
+
+	it('gives each WordPress stock entry the tree it is packed from', () => {
+		const trees = Object.fromEntries(
+			wordpress.repos.filter((r) => r.id.startsWith('stock-')).map((r) => [r.id, r.tree])
+		);
+		expect(trees).toEqual({
+			'stock-wordpress-default': 'default',
+			'stock-wordpress-bare': 'bare'
+		});
+	});
+
+	it('keeps only the default theme and no plugins in the bare WordPress tree', () => {
+		const root = mkdtempSync(join(tmpdir(), 'wp-bare-'));
+		const put = (rel: string) => {
+			mkdirSync(join(root, rel, '..'), { recursive: true });
+			writeFileSync(join(root, rel), rel);
+		};
+		put('wp-content/plugins/hello/hello.php');
+		put('wp-content/plugins/index.php');
+		put('wp-content/themes/twentytwentyfive/style.css');
+		put('wp-content/themes/twentytwentythree/style.css');
+		put('wp-content/themes/index.php');
+		pruneWordpressTree(root, 'twentytwentyfive');
+		expect(readdirSync(join(root, 'wp-content/plugins')).sort()).toEqual(['index.php']);
+		expect(readdirSync(join(root, 'wp-content/themes')).sort()).toEqual([
+			'index.php',
+			'twentytwentyfive'
+		]);
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it('puts the shipped paths back when a swap is undone', () => {
+		const root = mkdtempSync(join(tmpdir(), 'swap-stock-'));
+		mkdirSync(join(root, 'assets/drupal-sql'), { recursive: true });
+		writeFileSync(join(root, 'assets/drupal-sql/0001.json'), 'shipped');
+		writeFileSync(join(root, 'assets/site.sqlite'), 'shipped-db');
+		const paths = ['assets/drupal-sql', 'assets/site.sqlite'];
+		const restore = swapPaths(root, paths);
+		writeFileSync(join(root, 'assets/drupal-sql/0001.json'), 'stock');
+		writeFileSync(join(root, 'assets/drupal-sql/0002.json'), 'stock');
+		writeFileSync(join(root, 'assets/site.sqlite'), 'stock-db');
+		restore();
+		expect(readFileSync(join(root, 'assets/drupal-sql/0001.json'), 'utf8')).toBe('shipped');
+		expect(existsSync(join(root, 'assets/drupal-sql/0002.json'))).toBe(false);
+		expect(readFileSync(join(root, 'assets/site.sqlite'), 'utf8')).toBe('shipped-db');
+		rmSync(root, { recursive: true, force: true });
+	});
+
+	it('puts the shipped paths back before a later swap copies them, after a killed run', () => {
+		const root = mkdtempSync(join(tmpdir(), 'swap-killed-'));
+		mkdirSync(join(root, 'assets/drupal-sql'), { recursive: true });
+		writeFileSync(join(root, 'assets/drupal-sql/0001.json'), 'shipped');
+		swapPaths(root, ['assets/drupal-sql']);
+		writeFileSync(join(root, 'assets/drupal-sql/0001.json'), 'stock-from-killed-run');
+		const restore = swapPaths(root, ['assets/drupal-sql']);
+		restore();
+		expect(readFileSync(join(root, 'assets/drupal-sql/0001.json'), 'utf8')).toBe('shipped');
+		rmSync(root, { recursive: true, force: true });
+	});
+});
+
 describe('a repository that needs the Drupal 10 to 11 upgrade', () => {
 	it('is refused by a real constraint check', () => {
 		for (const core of ['10.6.15', '^10.5.6', '^10.0', '10.3.13', '8.x', '9.1.0']) {
@@ -1422,6 +1533,30 @@ describe('migrating a distribution', () => {
 		custom: [],
 		modules: [],
 		patches: 0
+	});
+
+	it('carries the patches the native site locked into the migrated plan', () => {
+		const packages = [
+			{ name: 'drupal/core', version: '11.4.15' },
+			{ name: 'drupal/gin', version: '5.0.1' }
+		];
+		const patches = {
+			'drupal/gin': [
+				{ description: 'fix', url: 'https://patch.test/a.patch', sha256: 'ab', depth: 1 }
+			]
+		};
+		const out = tree({
+			'site/composer.lock': JSON.stringify({ packages }),
+			'site/patches.lock.json': JSON.stringify({ patches })
+		});
+		const clone = tree({ 'composer.json': '{"name":"vardot/varbase"}' });
+		try {
+			const got = migratedPlan(clone, out, { id: 'varbase' } as RepoEntry, false);
+			expect(got.lockInstall).toEqual({ packages, patches });
+		} finally {
+			rmSync(out, { recursive: true, force: true });
+			rmSync(clone, { recursive: true, force: true });
+		}
 	});
 
 	it('takes the migration path for a profile install and for a project on another profile', () => {
@@ -2249,9 +2384,6 @@ describe('an anachron run', () => {
 		expect(installUrl('drupal/a', null, 'dev', true)).toBe(
 			'/install?module=drupal%2Fa&deps=1&stability=dev&force=1'
 		);
-		expect(installUrl('drupal/a', null, undefined, true, true)).toBe(
-			'/install?module=drupal%2Fa&deps=1&force=1&ignore_core=1'
-		);
 	});
 
 	it('overrides only the repositories the verified corpus refuses or records as none', () => {
@@ -2311,7 +2443,7 @@ describe('the repositories a project lists', () => {
 	});
 
 	it('goes on the install path as one repository value each', () => {
-		const url = installUrl('a/b', null, undefined, false, false, [
+		const url = installUrl('a/b', null, undefined, false, [
 			{ type: 'composer', url: 'https://asset-packagist.org' }
 		]);
 		expect(url).toContain('&repository=composer%7Chttps%3A%2F%2Fasset-packagist.org');
@@ -2389,14 +2521,7 @@ describe('the repositories a project lists', () => {
 					definition: plan.inline?.['ckeditor-plugin/iframe']
 				}
 			]);
-			const url = installUrl(
-				'ckeditor-plugin/iframe',
-				'4.15.0',
-				undefined,
-				false,
-				false,
-				again
-			);
+			const url = installUrl('ckeditor-plugin/iframe', '4.15.0', undefined, false, again);
 			expect(decodeURIComponent(url)).toContain(
 				'&repository=package|{"name":"ckeditor-plugin/iframe"'
 			);
@@ -2865,7 +2990,7 @@ describe('who refused a request that answered 5xx', () => {
 		const answers = [503, 503, 200, 503];
 		let fills = 0;
 		const got = await readSettled(
-			async () => ({ res: { status: answers.shift()! } }),
+			async () => ({ res: { status: answers.shift()!, headers: new Headers() } }),
 			async () => {
 				fills++;
 			},
@@ -2981,6 +3106,38 @@ describe('who refused a request that answered 5xx', () => {
 			async () => {}
 		);
 		expect(waited).toBe(2);
+	});
+
+	it('gives up on a rebuild job that no alarm is advancing, long before its time limit', async () => {
+		let polls = 0;
+		const stuck = { name: 'cfw_rebuild', next: 0, attempt: { k: 1 } };
+		const waited = await awaitRebuild(
+			{
+				owned: async () => {
+					polls += 1;
+					return { status: 200, json: { rebuild: { job: stuck } } } as never;
+				}
+			},
+			60 * 60_000,
+			async () => {},
+			3
+		);
+		expect(waited).toBe(3);
+		expect(polls).toBe(4);
+	});
+
+	it('keeps waiting on a job that changes between polls', async () => {
+		const jobs = [1, 2, 3, 4, 5].map((k) => ({ name: 'cfw_rebuild', attempt: { k } }));
+		const waited = await awaitRebuild(
+			{
+				owned: async () =>
+					({ status: 200, json: { rebuild: { job: jobs.shift() ?? null } } }) as never
+			},
+			60_000,
+			async () => {},
+			3
+		);
+		expect(waited).toBe(5);
 	});
 
 	it('polls the narrow route alone while it answers, and never the full stats', async () => {
@@ -3255,8 +3412,8 @@ describe('the memory readings kept around a failing row', () => {
 describe('uploading modules one at a time', () => {
 	const site = { origin: 'http://localhost:1', owner: 'token' };
 
-	it('defers the boot verify only when CORPUS_DEFER_VERIFY is 1', () => {
-		expect(deferVerify({})).toBe(false);
+	it('defers the boot verify unless CORPUS_DEFER_VERIFY is 0', () => {
+		expect(deferVerify({})).toBe(true);
 		expect(deferVerify({ CORPUS_DEFER_VERIFY: '0' })).toBe(false);
 		expect(deferVerify({ CORPUS_DEFER_VERIFY: '1' })).toBe(true);
 	});
@@ -4615,29 +4772,60 @@ describe('the lock install route in the corpus lane', () => {
 		expect(lockStalled([])).toBe(false);
 	});
 
-	it('degrades the row only for patches that did not apply, and names the first failures', () => {
+	it('degrades the row only for patches that did not apply, and names every failure', () => {
 		expect(patchNote({ applied: 5, failed: [], skipped: [] }, 5)).toEqual({
-			note: 'patches: 5 applied, 0 failed, 0 skipped (core ships in the pack: 0)',
+			note: 'patches: 5 applied, 0 failed, 0 skipped, 0 not needed (not shipped)',
 			degraded: false
 		});
 		expect(patchNote({ applied: 5, failed: [], skipped: [] }, 7)).toEqual({
-			note: 'patches: 5 applied, 0 failed, 0 skipped (core ships in the pack: 0); 2 not sent or not reached',
+			note: 'patches: 5 applied, 0 failed, 0 skipped, 0 not needed (not shipped); 2 not sent or not reached',
 			degraded: true
 		});
-		const core23 = Array.from({ length: 23 }, (_, i) => ({
-			package: 'drupal/core',
-			description: `core ${i}`,
-			reason: 'drupal/core ships in the pack'
-		}));
 		const failed = Array.from({ length: 6 }, (_, i) => ({
 			package: `a/p${i}`,
 			description: 'x',
 			reason: 'sha256 mismatch'
 		}));
-		expect(patchNote({ applied: 42, failed, skipped: core23 }, 71)).toEqual({
-			note: 'patches: 42 applied, 6 failed, 23 skipped (core ships in the pack: 23); failed: a/p0 (sha256 mismatch), a/p1 (sha256 mismatch), a/p2 (sha256 mismatch), a/p3 (sha256 mismatch) and 2 more',
+		expect(patchNote({ applied: 42, failed, skipped: [] }, 48)).toEqual({
+			note: `patches: 42 applied, 6 failed, 0 skipped, 0 not needed (not shipped); failed: ${failed.map((f) => `${f.package} "x" (sha256 mismatch)`).join(' | ')}`,
 			degraded: true
 		});
+	});
+
+	it('does not degrade the row for a hunk on a file the mount does not ship', () => {
+		const notNeeded = [
+			{
+				package: 'drupal/canvas_icon_picker',
+				description: 'readme',
+				reason: 'not needed: README.md (extension is not executable or readable here)',
+				whole: true
+			}
+		];
+		expect(patchNote({ applied: 1, failed: [], skipped: [], notNeeded }, 2)).toEqual({
+			note: 'patches: 1 applied, 0 failed, 0 skipped, 1 not needed (not shipped)',
+			degraded: false
+		});
+	});
+
+	it('counts a patch that applied its shipped hunks once, and leaves its unshipped ones out of the count', () => {
+		const notNeeded = [
+			{
+				package: 'drupal/canvas',
+				description: 'mixed',
+				reason: 'not needed: tests/a.php (not part of a mountable tree)',
+				whole: false
+			}
+		];
+		expect(patchNote({ applied: 1, failed: [], skipped: [], notNeeded }, 2)).toEqual({
+			note: 'patches: 1 applied, 0 failed, 0 skipped, 0 not needed (not shipped), 1 with unshipped hunks left out; 1 not sent or not reached',
+			degraded: true
+		});
+	});
+
+	it('keeps the patch report whole when the rest of the install note is capped', () => {
+		expect(installNote(['x'.repeat(2000)], 'failed: a "b" (c)')).toBe(
+			`${'x'.repeat(1500)}; failed: a "b" (c)`
+		);
 	});
 });
 
@@ -4654,5 +4842,140 @@ describe('the claim for a landed database', () => {
 			'utf8'
 		);
 		expect(script).toContain(`--account-pass=${NATIVE_ADMIN_PASS}`);
+	});
+});
+
+describe('the version the extensions manage view shows', () => {
+	const row = (name: string, type: string, version: string) =>
+		`<tr><td><span>${name}</span></td><td>${type}</td><td>${version}</td></tr>`;
+
+	it('finds a component by its display name, not a plugin that shares it', () => {
+		const html = [
+			row('Phoca Gallery - Button', 'Plugin', '1.0.0'),
+			row('Phoca Gallery', 'Component', '6.1.9')
+		].join('');
+		expect(installedVersion(html, 'com_phocagallery')).toBe('6.1.9');
+		expect(installedVersion(row('Gantry 5', 'Component', '5.6.10'), 'com_gantry5')).toBe(
+			'5.6.10'
+		);
+		expect(installedVersion(html, 'com_kunena')).toBeUndefined();
+	});
+
+	it('reads a two-part version such as K2 2.28', () => {
+		expect(installedVersion(row('K2', 'Component', '2.28'), 'com_k2')).toBe('2.28');
+	});
+
+	it('reads a component the manage view lists under its title, not its element', () => {
+		const jea = row('Joomla Estate Agency', 'Component', '4.0.8');
+		expect(installedVersion(jea, 'com_jea', 'Joomla Estate Agency')).toBe('4.0.8');
+		expect(installedVersion(jea, 'com_jea')).toBeUndefined();
+	});
+
+	it('takes a page as the component own only when its body class names the component', () => {
+		const page = (cls: string) => `<html><body class="${cls} view-itemlist">x</body></html>`;
+		expect(ownsPage(page('site com_k2'), 'com_k2')).toBe(true);
+		expect(ownsPage(page('admin com_jea'), 'com_jea')).toBe(true);
+		expect(ownsPage(page('site com_content'), 'com_k2')).toBe(false);
+		expect(ownsPage('<html><body>com_k2</body></html>', 'com_k2')).toBe(false);
+	});
+});
+
+describe('the Joomla version a legacy fixture runs', () => {
+	const systemRow = (label: string, value: string) =>
+		`<tr>\n<th scope="row">\n\t${label}\n</th>\n<td>\n\t${value}\n</td>\n</tr>`;
+
+	it('reads the Joomla row of the system information table, not the PHP row beside it', () => {
+		const html = [
+			systemRow('PHP Version', '8.5.12'),
+			// Version::getLongVersion(), as the page prints it
+			systemRow(
+				'Joomla! Version',
+				'Joomla! 4.4.14 Stable [ Pamoja ] 1-January-2026 16:00 GMT'
+			)
+		].join('\n');
+		expect(runningVersion(html)).toBe('4.4.14');
+	});
+
+	it('reads nothing from a page that carries no Joomla version row', () => {
+		expect(runningVersion(systemRow('PHP Version', '8.5.12'))).toBeUndefined();
+	});
+
+	it('reads the version a Version.php declares from its three constants', () => {
+		const php =
+			'final class Version {\n    public const MAJOR_VERSION = 5;\n    public const MINOR_VERSION = 4;\n    public const PATCH_VERSION = 112;\n}';
+		expect(sourceVersion(php)).toBe('5.4.112');
+		expect(sourceVersion('final class Version {}')).toBeUndefined();
+	});
+
+	const rows = {
+		install: { state: 'inline' as const, note: 'claim, then login' },
+		'anon render': { state: 'inline' as const, note: 'GET / 200' }
+	};
+
+	it('keeps every row when the site runs the version the fixture asks for', () => {
+		expect(versionRows(rows, '5.4.112', '5.4.112')).toBe(rows);
+	});
+
+	it('records every row unknown with the version the site runs when it is not the one asked', () => {
+		const out = versionRows(rows, '5.4.12', '5.4.112');
+		expect(out).toEqual({
+			install: {
+				state: 'unknown',
+				note: 'the site runs Joomla 5.4.12, not the 5.4.112 this fixture asks for'
+			},
+			'anon render': {
+				state: 'unknown',
+				note: 'the site runs Joomla 5.4.12, not the 5.4.112 this fixture asks for'
+			}
+		});
+	});
+
+	it('records every row unknown when a passing install left the version unread', () => {
+		const out = versionRows(rows, undefined, '4.4.14');
+		expect(out['anon render']).toEqual({
+			state: 'unknown',
+			note: 'the Joomla version the site runs could not be read, so 4.4.14 is not confirmed'
+		});
+	});
+
+	it('keeps the own verdicts of a failed install when there is no version to compare', () => {
+		const failed = {
+			install: { state: 'unsupported' as const, note: '/firstrun answered 409' },
+			'anon render': { state: 'unknown' as const, note: 'the lane failed' }
+		};
+		expect(versionRows(failed, undefined, '4.4.14')).toBe(failed);
+	});
+});
+
+describe('a request the lane and live-deploy make', () => {
+	async function serve(handler: Parameters<typeof createServer>[1]) {
+		const server = createServer(handler);
+		await new Promise<void>((done) => server.listen(0, '127.0.0.1', () => done()));
+		const { port } = server.address() as AddressInfo;
+		return { url: `http://127.0.0.1:${port}/probe`, close: () => server.closeAllConnections() };
+	}
+
+	it('fails with its own name and the bound when the server never answers', async () => {
+		const { within } = await import('../../scripts/e2e/live-deploy');
+		const hung = await serve(() => {});
+		try {
+			await expect(within('GET /probe', hung.url, {}, 200)).rejects.toThrow(
+				/^GET \/probe: .+ \(bound 200 ms\)$/
+			);
+		} finally {
+			hung.close();
+		}
+	});
+
+	it('answers with the whole body, so a stalled body is bounded too', async () => {
+		const { within } = await import('../../scripts/e2e/live-deploy');
+		const ok = await serve((_req, res) => res.end('{"done":true}'));
+		try {
+			const res = await within('GET /probe', ok.url, {}, 5_000);
+			expect(res.status).toBe(200);
+			expect(await res.json()).toEqual({ done: true });
+		} finally {
+			ok.close();
+		}
 	});
 });

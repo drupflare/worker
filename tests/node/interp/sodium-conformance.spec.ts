@@ -37,7 +37,7 @@ describe('the declared extension table', () => {
 
 	it('answers true only for the claims whose manifest covers the whole API', () => {
 		expect(covers(SODIUM_MANIFEST, api)).toBe(true);
-		expect(Object.keys(EXTENSION_TABLE)).toEqual(['sodium', 'gd', 'mysqli']);
+		expect(Object.keys(EXTENSION_TABLE)).toEqual(['sodium', 'gd', 'mysqli', 'ldap']);
 		expect(EXTENSION_TABLE['sodium']).toEqual(SODIUM_API.functions.map((f) => f.name));
 	});
 

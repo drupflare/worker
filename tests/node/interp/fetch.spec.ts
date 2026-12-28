@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,18 +7,15 @@ import {
 	buildPin,
 	type FetchResult
 } from '../../../scripts/fetch/interpreter.ts';
-import { assertDeclaredSize, packWasm } from '../../../scripts/pack/wasm/zstd.ts';
 
 /**
  * The interpreter update lane fetches 12 MB of unreviewable binary and packs it, so everything it
  * can get wrong SILENTLY is checked here.
  *
- * Two failures shape these assertions. A frame whose header disagrees with the binary inflates to
- * the wrong length and throws at isolate startup on the edge, where the only symptom is an exit
- * code. And a fetch for the wrong PHP version writes files the aliased seam does not import, so on
- * a hydrated tree the bundle builds, the size gate passes, and what was measured is the incumbent.
+ * A fetch for the wrong PHP version writes files the aliased seam does not import, so on a hydrated
+ * tree the bundle builds, the size gate passes, and what was measured is the incumbent.
  *
- * Node lane: it shells out to the zstd CLI and reads the filesystem.
+ * Node lane: it reads the filesystem.
  */
 
 const temps: string[] = [];
@@ -31,28 +27,6 @@ function fixture(): string {
 afterAll(() => {
 	for (const dir of temps) rmSync(dir, { recursive: true, force: true });
 });
-
-/** a zstd frame header declaring `size` in the 4-byte single-segment form the CLI emits */
-function frameDeclaring(size: number): Uint8Array {
-	const bytes = new Uint8Array(9);
-	bytes.set([0x28, 0xb5, 0x2f, 0xfd, 0xa0]);
-	new DataView(bytes.buffer).setUint32(5, size, true);
-	return bytes;
-}
-
-/** a header with the content-size field absent, which is legal and unusable */
-function frameDeclaringNothing(): Uint8Array {
-	return new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x00]);
-}
-
-function hasZstd(): boolean {
-	try {
-		execFileSync('zstd', ['--version'], { stdio: 'ignore' });
-		return true;
-	} catch {
-		return false;
-	}
-}
 
 /**
  * A checkout whose canonical config aliases a seam importing the 8.5 interpreter.
@@ -91,46 +65,6 @@ function result(phpVersion: string, overrides: Partial<FetchResult> = {}): Fetch
 		...overrides
 	};
 }
-
-describe('a frame that declares the wrong length is a startup throw on the edge', () => {
-	it('accepts a header declaring exactly what was packed', () => {
-		expect(assertDeclaredSize(frameDeclaring(12_218_393), 12_218_393, 'php8.5.wasm')).toBe(
-			12_218_393
-		);
-	});
-
-	it('refuses a header that disagrees, naming both numbers', () => {
-		expect(() =>
-			assertDeclaredSize(frameDeclaring(12_218_400), 12_218_393, 'php8.5.wasm')
-		).toThrow(/declares 12218400 inflated bytes against 12218393/);
-	});
-
-	it('refuses a header with no content size at all', () => {
-		// the wasm decoder cannot size its output buffer from a frame like this and throws instead
-		expect(() => assertDeclaredSize(frameDeclaringNothing(), 64, 'php8.5.wasm')).toThrow(
-			/declares no content size/
-		);
-	});
-
-	it('refuses bytes that are not a zstd frame', () => {
-		expect(() => assertDeclaredSize(new Uint8Array([0, 1, 2, 3, 4, 5]), 6, 'x.wasm')).toThrow(
-			/declares no content size/
-		);
-	});
-
-	it.skipIf(!hasZstd())('round-trips a real CLI frame, which is what the pack produces', () => {
-		const root = fixture();
-		const source = join(root, 'sample.wasm');
-		// incompressible bytes, so the frame cannot collapse to a degenerate header
-		const raw = new Uint8Array(4096).map((_, i) => (i * 37 + (i >> 3)) & 0xff);
-		writeFileSync(source, raw);
-
-		const packed = packWasm(source, join(root, 'out'));
-		expect(packed.raw).toBe(4096);
-		expect(packed.declared).toBe(4096);
-		expect(packed.out).toBe(join(root, 'out', 'sample.wasm.zst'));
-	});
-});
 
 describe('the pin is the only reviewable part of an interpreter bump', () => {
 	it('content-addresses every file and records which artifact produced them', () => {

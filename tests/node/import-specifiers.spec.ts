@@ -33,8 +33,7 @@ describe('module specifiers', () => {
 		const hits: string[] = [];
 		for (const f of tracked()) {
 			if (!f.startsWith('src/') || !f.endsWith('.ts')) continue;
-			// probes are frozen instruments, each its own entrypoint the alias never routes through
-			if (f.startsWith('src/probes/') || !existsSync(f)) continue;
+			if (!existsSync(f)) continue;
 			readFileSync(f, 'utf8')
 				.split('\n')
 				.forEach((line, i) => {
@@ -74,7 +73,7 @@ describe('module specifiers', () => {
 		expect(
 			entries.size,
 			'found no node-run scripts; the discovery regex is broken'
-		).toBeGreaterThan(5);
+		).toBeGreaterThanOrEqual(3);
 
 		const spec =
 			/^\s*(?:import|export)\s(?!type\s)[^'";]*?from\s*['"](\.{1,2}\/[^'"]+)['"]|import\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/gm;

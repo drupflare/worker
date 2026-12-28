@@ -1,14 +1,8 @@
 import { runInNewContext, Script } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { setupHtml } from '../../src/ops/setup-page';
-import { ADMIN_EXTEND_JS } from '../../src/site/generated/assets';
-import {
-	renderAccess,
-	renderDeploy,
-	renderExtend,
-	renderGit,
-	renderOperate
-} from '../../src/ui/admin';
+import { ADMIN_OPERATE_JS } from '../../src/site/generated/assets';
+import { renderHome } from '../../src/ui/admin';
 
 /**
  * The inline scripts the served pages carry, parsed.
@@ -22,19 +16,7 @@ import {
 
 const PAGES: Array<[string, string]> = [
 	['setup', setupHtml('https://site.example')],
-	[
-		'access',
-		renderAccess({
-			issuer: 'https://issuer.example',
-			clientId: 'client',
-			secretPresent: true,
-			redirectUri: 'https://site.example/cb'
-		})
-	],
-	['deploy connected', renderDeploy({ connected: true, accountId: 'acc-1' })],
-	['extend', renderExtend(undefined, [], undefined)],
-	['git', renderGit([], 0)],
-	['operate', renderOperate()]
+	['home', renderHome({}, 'drupal')]
 ];
 
 const scriptsIn = (html: string) =>
@@ -57,45 +39,6 @@ describe('inline page scripts', () => {
 });
 
 type Reply = { status: number; body: Record<string, unknown> };
-
-/** runs the shipped extend.js against scripted replies; returns the page message and the URLs asked */
-async function runEnable(respond: (call: number) => Reply) {
-	const message = { textContent: '' };
-	const asked: string[] = [];
-	const handlers: Array<() => unknown> = [];
-	const button = {
-		dataset: { enable: 'pathauto' },
-		addEventListener: (_event: string, fn: () => unknown) => handlers.push(fn)
-	};
-	runInNewContext(ADMIN_EXTEND_JS, {
-		document: {
-			getElementById: () => message,
-			querySelectorAll: (selector: string) => (selector === '[data-enable]' ? [button] : [])
-		},
-		fetch: async (url: string) => {
-			asked.push(url);
-			const { status, body } = respond(asked.length);
-			return { ok: status >= 200 && status < 300, status, json: async () => body };
-		},
-		setTimeout: (fn: () => void) => fn()
-	});
-	await handlers[0]?.();
-	return { message: message.textContent, asked };
-}
-
-const polling = (next: number, extra: Record<string, unknown> = {}): Reply => ({
-	status: 202,
-	body: {
-		ok: true,
-		done: false,
-		job: 'pathauto',
-		next,
-		total: 3,
-		why: 'budget',
-		poll: '/__enable?module=pathauto',
-		...extra
-	}
-});
 
 describe('setup page claim', () => {
 	/** runs the shipped setup script and calls its claim loop against scripted replies */
@@ -139,36 +82,104 @@ describe('setup page claim', () => {
 	});
 });
 
-describe('admin extend enable flow', () => {
-	it('polls a cut enable on the owner route until the job finishes', async () => {
-		const result = await runEnable((call) =>
-			call < 3 ? polling(call) : { status: 200, body: { ok: true, nowEnabled: 'pathauto' } }
+/** runs the shipped operate.js, clicks one button and returns what it asked and said */
+async function press(
+	dataset: Record<string, string>,
+	respond: (call: number) => Reply,
+	confirmed = true
+) {
+	const asked: string[] = [];
+	const said: string[] = [];
+	const element = () => ({ textContent: '', append: () => undefined });
+	const out = {
+		replaceChildren: (node: { textContent: string }) => said.push(node.textContent)
+	};
+	let click: () => unknown = () => undefined;
+	const button = {
+		dataset: { query: '', method: 'GET', confirm: '', ...dataset },
+		disabled: false,
+		closest: () => ({ querySelector: () => out }),
+		addEventListener: (_event: string, fn: () => unknown) => (click = fn)
+	};
+	runInNewContext(ADMIN_OPERATE_JS, {
+		document: {
+			getElementById: () => null,
+			createElement: element,
+			querySelectorAll: () => [button]
+		},
+		window: { confirm: () => confirmed },
+		fetch: async (url: string, init: { method: string }) => {
+			asked.push(`${init.method} ${url}`);
+			const { status, body } = respond(asked.length);
+			return {
+				ok: status >= 200 && status < 300,
+				status,
+				text: async () => JSON.stringify(body)
+			};
+		},
+		setTimeout: (fn: () => void) => fn()
+	});
+	await click();
+	return { asked, last: said.at(-1), disabled: button.disabled };
+}
+
+const updateButton = {
+	path: '/updb',
+	query: 'action=prepare',
+	method: 'POST',
+	confirm: 'Update the database?'
+};
+const runIn = (phase: string): Reply => ({ status: 200, body: { status: { run: { phase } } } });
+
+describe('admin action buttons', () => {
+	it('posts to a route that only acts on a POST', async () => {
+		const result = await press(
+			{ path: '/reconcile', query: 'action=run', method: 'POST' },
+			() => ({ status: 200, body: { steps: [] } })
 		);
-		expect(result.asked).toEqual(Array(3).fill('/enable?module=pathauto'));
-		expect(result.message).toBe('Enabled pathauto.');
+		expect(result.asked).toEqual(['POST /reconcile?action=run']);
+		expect(result.last).toBe('Everything is up to date.');
+		expect(result.disabled).toBe(false);
 	});
 
-	it('shows the named failure when a poll ends the job', async () => {
-		const result = await runEnable((call) =>
-			call === 1
-				? polling(1)
-				: {
-						status: 500,
-						body: { ok: false, error: 'the job cannot continue (slice-lost): died' }
-					}
-		);
-		expect(result.message).toBe('Refused: the job cannot continue (slice-lost): died');
+	it('asks first, and sends nothing when refused', async () => {
+		const result = await press(updateButton, () => runIn('complete'), false);
+		expect(result.asked).toEqual([]);
 	});
 
-	it('stops after the stepper would fail a job with no PHP progress', async () => {
-		const result = await runEnable(() => polling(1, { why: 'continuation', faults: 0 }));
+	it('drives a database update until the run completes', async () => {
+		const result = await press(updateButton, (call) =>
+			runIn(call === 1 ? 'planning' : call < 4 ? 'running' : 'complete')
+		);
+		expect(result.asked).toEqual([
+			'POST /updb?action=prepare',
+			...Array(3).fill('POST /updb?action=run')
+		]);
+		expect(result.last).toBe('The database is up to date.');
+	});
+
+	it('waits out a busy site and stops on a halted run', async () => {
+		const result = await press(updateButton, (call) =>
+			call === 2 ? { status: 503, body: {} } : runIn(call < 3 ? 'running' : 'halted')
+		);
 		expect(result.asked).toHaveLength(3);
-		expect(result.message).toContain('stopped');
+		expect(result.last).toContain('The update stopped.');
 	});
 
-	it('never polls past its cap', async () => {
-		const result = await runEnable(() => polling(1));
-		expect(result.asked).toHaveLength(101);
-		expect(result.message).toContain('still running');
+	it('stops with the reason when a run cannot start', async () => {
+		const result = await press(updateButton, () => ({
+			status: 200,
+			body: { ran: { ok: false, reason: 'export-required', detail: 'no export' } }
+		}));
+		expect(result.asked).toHaveLength(1);
+		expect(result.last).toBe('no export');
+	});
+
+	it('names a refusal', async () => {
+		const result = await press({ path: '/cron', method: 'POST' }, () => ({
+			status: 409,
+			body: { ok: false, error: 'cron cannot be forced on this site' }
+		}));
+		expect(result.last).toBe('Failed: cron cannot be forced on this site');
 	});
 });

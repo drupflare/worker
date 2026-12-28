@@ -132,9 +132,10 @@ export async function fakeCommit(
 	for (const object of objects.values()) {
 		parts.push(objectHeader(object.kind, object.data.length), zlibSync(object.data));
 	}
-	// the trailing checksum; the client does not verify it and git's own reader is the oracle
-	parts.push(new Uint8Array(20));
-	return { sha: commitSha, pack: concat(parts) };
+	// the trailing checksum, the SHA-1 of everything before it, which the client verifies
+	const body0 = concat(parts);
+	const trailer = new Uint8Array(await crypto.subtle.digest('SHA-1', body0));
+	return { sha: commitSha, pack: concat([body0, trailer]) };
 }
 
 function pkt(text: string): Uint8Array {

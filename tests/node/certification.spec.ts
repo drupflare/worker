@@ -27,6 +27,7 @@ import {
 	ownedBy,
 	reachedDeployed,
 	selectDay,
+	setAsideDeployed,
 	triggerOf,
 	unreached
 } from '../../scripts/e2e/certify';
@@ -978,6 +979,33 @@ describe('the upstream HEAD and release tag', () => {
 		expect(parseUpstream('')).toBeUndefined();
 	});
 
+	it('certifies the newest stable tag, and the pinned commit when there is none', async () => {
+		const PIN = '7'.repeat(40);
+		const remotes: Record<string, string> = {
+			tagged: [
+				'ref: refs/heads/main\tHEAD',
+				line(NEW, 'HEAD'),
+				line('2'.repeat(40), 'refs/tags/v1.0.0')
+			].join('\n'),
+			untagged: ['ref: refs/heads/main\tHEAD', line(NEW, 'HEAD')].join('\n')
+		};
+		const got = await resolveHeads(
+			[
+				{ id: 'tagged', repo: 'tagged', sha: PIN },
+				{ id: 'untagged', repo: 'untagged', sha: PIN }
+			],
+			(url) => remotes[url]!,
+			async () => undefined
+		);
+		// a development head past the tag is not what gets certified, so no branch names it
+		expect(got['tagged']).toEqual({
+			head: '2'.repeat(40),
+			tag: 'v1.0.0',
+			tag_commit: '2'.repeat(40)
+		});
+		expect(got['untagged']).toEqual({ head: PIN });
+	});
+
 	it('resolves each fixture with its HEAD date, and names one with no HEAD', async () => {
 		const asked: string[] = [];
 		const got = await resolveHeads(
@@ -1010,6 +1038,18 @@ describe('the upstream HEAD and release tag', () => {
 
 	it('names the lane variable for a fixture commit in upper case', () => {
 		expect(shaEnv('open_social')).toBe('CORPUS_SHA_OPEN_SOCIAL');
+	});
+
+	it('dates the move past the certified commit once, and restarts it on a new certification', () => {
+		const moved = upAt(NEW, { pushed_at: '2026-12-04T09:00:00Z' });
+		const first = statusFile(three, corpusOf, '2026-12-05', 7, moved);
+		expect(first.fixtures.alpha?.moved_at).toBe('2026-12-04');
+		// a later commit on the same certification keeps the first date
+		const later = upAt(NEW, { pushed_at: '2026-12-20T09:00:00Z' });
+		const second = statusFile(three, corpusOf, '2026-12-21', 7, later, first);
+		expect(second.fixtures.alpha?.moved_at).toBe('2026-12-04');
+		const current = statusFile(three, corpusOf, '2026-12-21', 7, upAt(SHA), second);
+		expect(current.fixtures.alpha?.moved_at).toBeUndefined();
 	});
 
 	it('reads the committer date of HEAD from the GitHub commit API', async () => {
@@ -1190,6 +1230,23 @@ describe('certification takes only a full deployed block', () => {
 		expect(reachedDeployed({ sha, partial: { from: sha } }, sha)).toBe(false);
 		expect(reachedDeployed({ sha: 'b'.repeat(40) }, sha)).toBe(false);
 		expect(reachedDeployed(undefined, sha)).toBe(false);
+	});
+
+	it('cannot certify an earlier result when the run writes none', () => {
+		const file = join(mkdtempSync(join(tmpdir(), 'cert-stale-')), 'compatibility.json');
+		const original = JSON.stringify({ repos: { alpha: { deployed: { sha } } } });
+		const read = () => JSON.parse(readFileSync(file, 'utf8')).repos.alpha.deployed;
+		writeFileSync(file, original);
+		const restore = setAsideDeployed(file, 'alpha');
+		expect(reachedDeployed(read(), sha)).toBe(false);
+		restore();
+		expect(readFileSync(file, 'utf8')).toBe(original);
+
+		const after = setAsideDeployed(file, 'alpha');
+		const fresh = JSON.stringify({ repos: { alpha: { deployed: { sha, date: 'new' } } } });
+		writeFileSync(file, fresh);
+		after();
+		expect(readFileSync(file, 'utf8')).toBe(fresh);
 	});
 
 	it('runs the deployed lane with the full-run arguments only, and refuses --rows or --resume', () => {

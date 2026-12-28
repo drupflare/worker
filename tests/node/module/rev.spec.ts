@@ -1,8 +1,22 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { bytesToBase64, isBinarySource, sourceBytes } from '../../../src/ops/module/bytes';
 import {
-	REVISION_RETENTION,
+	bytesToBase64,
+	bytesToSource,
+	isBinarySource,
+	PART_MARK,
+	sourceBytes,
+	STORED_BYTES_BINDINGS,
+	STORED_BYTES_SQL
+} from '../../../src/ops/module/bytes';
+import {
+	fullSource,
+	MAX_PARTS,
+	PART_BYTES,
+	releaseParts,
+	splitSource
+} from '../../../src/ops/module/parts';
+import {
 	activeRevision,
 	commitManifest,
 	dropRevision,
@@ -20,10 +34,12 @@ import {
 	previousRevision,
 	recordRevision,
 	retain,
+	REVISION_RETENTION,
 	revisionByHash,
 	revisionStatus,
 	setActive,
 	storeBlobs,
+	type Blob,
 	type RevSql
 } from '../../../src/ops/module/rev';
 
@@ -559,6 +575,187 @@ describe('a commit may keep the files it does not name', () => {
 		ensureRevTables(sql);
 		const plan = planDeclared(sql, new Map([['gone.php', 'old']]), []);
 		expect(plan).toMatchObject({ removed: ['gone.php'], kept: 0 });
+		sql.close();
+	});
+});
+
+/** bytes that are not UTF-8, so a file of them is stored as base64 */
+function binaryOf(size: number): Uint8Array {
+	const out = new Uint8Array(size);
+	for (let at = 0; at < size; at++) out[at] = (at * 31 + (at >> 8)) & 0xff;
+	return out;
+}
+
+const SIZE = 2.5 * 1024 * 1024;
+
+function countRows(sql: RevSql, table: string): number {
+	return Number(sql.exec(`SELECT count(*) AS n FROM ${table}`).toArray()[0]?.n);
+}
+
+/** the blob store's part upload: one entry per slice, each carrying the whole file's hash */
+function sliceEntries(bytes: Uint8Array, hash: string, parts: number) {
+	return Array.from({ length: parts }, (_, seq) => ({
+		hash,
+		seq,
+		parts,
+		encoding: 'base64' as const,
+		source: bytesToBase64(bytes.subarray(seq * PART_BYTES, (seq + 1) * PART_BYTES))
+	}));
+}
+
+describe('a file over one row is held in parts', () => {
+	// releasing parts reads the file table, which provision creates next to the blob store
+	function openWithFiles() {
+		const sql = open();
+		ensureRevTables(sql);
+		sql.exec(
+			'CREATE TABLE cfw_module_file (path TEXT PRIMARY KEY, package TEXT NOT NULL, version TEXT NOT NULL, source TEXT NOT NULL, installed_at INTEGER NOT NULL)'
+		);
+		return sql;
+	}
+
+	it('stores three slices, completes the file once they hash to its name, and reads it back', async () => {
+		const sql = open();
+		ensureRevTables(sql);
+		const bytes = binaryOf(SIZE);
+		const hash = await hashBytes(bytes);
+		const result = await storeBlobs(sql, sliceEntries(bytes, hash, 3), run);
+		expect(result).toMatchObject({ stored: 1, skipped: 0, rejected: [], partRows: 3 });
+		const row = sql
+			.exec('SELECT source, bytes FROM cfw_module_blob WHERE hash = ?', hash)
+			.toArray()[0];
+		expect(String(row?.source).startsWith(PART_MARK)).toBe(true);
+		expect(Number(row?.bytes)).toBe(bytes.length);
+		const { files, missing } = materialise(sql, { 'lib/big.bin': hash });
+		expect(missing).toEqual([]);
+		expect(sourceBytes(files[0]?.source ?? '')).toEqual(bytes);
+		sql.close();
+	});
+
+	it('refuses slices that do not hash to the name and keeps no part of them', async () => {
+		const sql = openWithFiles();
+		const bytes = binaryOf(SIZE);
+		const wrong = await hashBytes(binaryOf(SIZE - 1));
+		const result = await storeBlobs(sql, sliceEntries(bytes, wrong, 3), run);
+		expect(result).toMatchObject({ stored: 0, rejected: [wrong] });
+		expect(countRows(sql, 'cfw_source_part')).toBe(0);
+		expect(countRows(sql, 'cfw_module_blob')).toBe(0);
+		sql.close();
+	});
+
+	it('refuses a slice that breaks the slicing rules and stores none of them', async () => {
+		const sql = open();
+		ensureRevTables(sql);
+		const bytes = binaryOf(SIZE);
+		const hash = await hashBytes(bytes);
+		const [first, second, last] = sliceEntries(bytes, hash, 3);
+		const bad = [
+			{ ...first, parts: 1 },
+			{ ...first, parts: MAX_PARTS + 1 },
+			{ ...last, seq: 3 },
+			{ ...first, encoding: 'utf8' as const },
+			{ ...first, source: bytesToBase64(bytes.subarray(0, PART_BYTES + 1)) },
+			// a slice other than the last must be a full part, or the split would not match splitSource
+			{ ...second, source: bytesToBase64(bytes.subarray(0, 1000)) }
+		] as Blob[];
+		const result = await storeBlobs(sql, bad, run);
+		expect(result.rejected).toHaveLength(bad.length);
+		expect(result.stored).toBe(0);
+		expect(countRows(sql, 'cfw_source_part')).toBe(0);
+		sql.close();
+	});
+
+	it('frees the parts with the last revision that names them, and keeps them while another names them', async () => {
+		const sql = openWithFiles();
+		const bytes = binaryOf(SIZE);
+		const hash = await hashBytes(bytes);
+		await storeBlobs(sql, sliceEntries(bytes, hash, 3), run);
+		const pkg = 'acme/big';
+		const commitOf = async (path: string, nowMs: number) => {
+			const manifest = { [path]: hash };
+			return recordRevision(
+				sql,
+				{
+					package: pkg,
+					rev: await hashManifest(manifest),
+					kind: 'upload',
+					label: path,
+					origin: '',
+					manifest,
+					nowMs
+				},
+				run
+			);
+		};
+		await commitOf('a.bin', 1);
+		await commitOf('b.bin', 2);
+		// b names the same blob, so dropping a leaves the blob and its parts in place
+		dropRevision(sql, pkg, await hashManifest({ 'a.bin': hash }), run);
+		expect(countRows(sql, 'cfw_source_part')).toBe(3);
+		setActive(sql, pkg, null, run);
+		dropRevision(sql, pkg, await hashManifest({ 'b.bin': hash }), run);
+		expect(countRows(sql, 'cfw_source_part')).toBe(0);
+		sql.close();
+	});
+
+	it('keeps the parts an undo row names, and frees them when the undo row goes', async () => {
+		const sql = openWithFiles();
+		sql.exec(
+			'CREATE TABLE cfw_lock_undo (session TEXT, path TEXT, package TEXT, version TEXT, source TEXT)'
+		);
+		const bytes = binaryOf(SIZE);
+		const hash = await hashBytes(bytes);
+		await storeBlobs(sql, sliceEntries(bytes, hash, 3), run);
+		const marker = String(
+			sql.exec('SELECT source FROM cfw_module_blob WHERE hash = ?', hash).toArray()[0]?.source
+		);
+		sql.exec(
+			'INSERT INTO cfw_lock_undo VALUES (?, ?, ?, ?, ?)',
+			's1',
+			'a.bin',
+			'acme/big',
+			'1',
+			marker
+		);
+		sql.exec('DELETE FROM cfw_module_blob WHERE hash = ?', hash);
+		releaseParts(sql, [hash]);
+		expect(countRows(sql, 'cfw_source_part')).toBe(3);
+		sql.exec('DELETE FROM cfw_lock_undo WHERE session = ?', 's1');
+		releaseParts(sql, [hash]);
+		expect(countRows(sql, 'cfw_source_part')).toBe(0);
+		sql.close();
+	});
+
+	it('round-trips text whose multibyte character spans a part boundary', () => {
+		const sql = open();
+		ensureRevTables(sql);
+		// 3-byte characters, so a 1 MiB boundary falls inside one
+		const text = '\u20ac'.repeat(700000);
+		const stored = splitSource(sql, text);
+		expect(stored.startsWith(PART_MARK)).toBe(true);
+		expect(countRows(sql, 'cfw_source_part')).toBe(3);
+		expect(fullSource(sql, stored)).toBe(text);
+		sql.close();
+	});
+
+	it('reports the true byte size of a marker row and of an inline row', () => {
+		const sql = open();
+		ensureRevTables(sql);
+		const marked = splitSource(sql, bytesToSource(binaryOf(SIZE)));
+		expect(marked.startsWith(PART_MARK)).toBe(true);
+		sql.exec('CREATE TABLE sized (path TEXT, source TEXT)');
+		sql.exec('INSERT INTO sized VALUES (?, ?)', 'marked', marked);
+		sql.exec('INSERT INTO sized VALUES (?, ?)', 'inline', 'abc');
+		const sizes = sql
+			.exec(
+				`SELECT path, ${STORED_BYTES_SQL} AS bytes FROM sized ORDER BY path`,
+				...STORED_BYTES_BINDINGS
+			)
+			.toArray();
+		expect(sizes).toEqual([
+			{ path: 'inline', bytes: 3 },
+			{ path: 'marked', bytes: SIZE }
+		]);
 		sql.close();
 	});
 });

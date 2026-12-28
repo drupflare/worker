@@ -9,8 +9,6 @@ import {
 	chunksPerInvocation,
 	decodeParam,
 	ensureMigrateTable,
-	FREE_CHUNKS_PER_INVOCATION,
-	FREE_SUBREQUEST_LIMIT,
 	MIGRATE_TABLE,
 	MigrationChunkError,
 	MigrationGenerationError,
@@ -295,8 +293,10 @@ async function openSourceRewritten(): Promise<{ db: DatabaseSync; tmp: string }>
 	// clock so a provisioned site does not open with 40 entries dated weeks before it existed.
 	// Without this the fidelity assertions read the drop as data loss
 	db.exec('DELETE FROM watchdog');
+	// the packer drops the state cache, a second copy of every state value (buildsmith sql-rules.ts)
+	db.exec("DELETE FROM cache_bootstrap WHERE cid = 'state'");
 	db.exec(
-		"DELETE FROM key_value WHERE collection = 'state' AND name IN ('install_time', 'system.cron_last')"
+		"DELETE FROM key_value WHERE collection = 'state' AND name IN ('install_time', 'system.cron_last', 'system.cron_key')"
 	);
 	// the update records the packer adds, which `history.spec.ts` asserts; taken from the pack here
 	const recorded = readdirSync(CHUNK_DIR)
@@ -473,7 +473,13 @@ describeIfPacked('the shipped manifest is internally consistent', () => {
 	});
 
 	it('rewrote the NOCASE_UTF8 collation', () => {
-		expect(manifest.notes.collationsRewritten).toBeGreaterThan(0);
+		// the chunks themselves, since a Durable Object has no NOCASE_UTF8 to replay them with
+		const sql = readdirSync(CHUNK_DIR)
+			.filter((file) => /^\d+\.json$/.test(file))
+			.map((file) => readFileSync(join(CHUNK_DIR, file), 'utf8'))
+			.join('');
+		expect(sql).toContain('COLLATE NOCASE');
+		expect(sql).not.toContain('NOCASE_UTF8');
 	});
 
 	it('is smaller than the .sqlite it replaces', () => {
@@ -973,34 +979,16 @@ describeIfPacked('reset', () => {
 
 describe('chunksPerInvocation', () => {
 	it.each([
-		['free replays a batch per invocation', { PLAN: 'free' }, FREE_CHUNKS_PER_INVOCATION],
-		['no plan set defaults to free', {}, FREE_CHUNKS_PER_INVOCATION],
-		['undefined env defaults to free', undefined, FREE_CHUNKS_PER_INVOCATION],
-		['paid replays the lot', { PLAN: 'paid' }, Infinity],
-		['PAID is case-insensitive', { PLAN: 'PAID' }, Infinity],
-		['an explicit override wins', { PLAN: 'free', MIGRATE_CHUNKS_PER_INVOCATION: '4' }, 4],
+		['no override replays the lot', {}, Infinity],
+		['undefined env replays the lot', undefined, Infinity],
+		['an explicit override wins', { MIGRATE_CHUNKS_PER_INVOCATION: '4' }, 4],
 		[
-			'a zero override falls through to the plan default rather than stalling forever',
-			{ PLAN: 'free', MIGRATE_CHUNKS_PER_INVOCATION: '0' },
-			FREE_CHUNKS_PER_INVOCATION
+			'a zero override falls through to unlimited rather than stalling forever',
+			{ MIGRATE_CHUNKS_PER_INVOCATION: '0' },
+			Infinity
 		]
 	])('%s', (_label, env, want) => {
 		expect(chunksPerInvocation(env)).toBe(want);
-	});
-
-	// THE BOUND IS SUBREQUESTS, NOT CPU, and the batch was 1 against the wrong one for the life of
-	// the project. `assetChunkLoader` spends one `env.ASSETS.fetch()` per chunk plus one for the
-	// manifest, and a deployed free worker answered `Too many subrequests by single Worker
-	// invocation` rather than a CPU kill. So this is the assertion that keeps the constant honest;
-	// raising it past the allowance fails here rather than on somebody's first deploy.
-	it('leaves headroom under the free subrequest allowance, manifest included', () => {
-		expect(FREE_CHUNKS_PER_INVOCATION + 1).toBeLessThanOrEqual(FREE_SUBREQUEST_LIMIT);
-	});
-
-	// the control: a batch of 1 would pass the line above and is the thing being replaced, so the
-	// assertion has to say the batch is worth having as well as that it fits
-	it('is a batch rather than the one-at-a-time it replaced', () => {
-		expect(FREE_CHUNKS_PER_INVOCATION).toBeGreaterThan(1);
 	});
 });
 

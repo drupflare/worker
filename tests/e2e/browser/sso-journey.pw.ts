@@ -1,4 +1,12 @@
-import { BASE_URL, expect, ownerToken, signInToSurface, SITE, test } from './utils/fixtures';
+import {
+	BASE_URL,
+	expect,
+	loginAsAdmin,
+	ownerToken,
+	signInToSurface,
+	SITE,
+	test
+} from './utils/fixtures';
 
 /**
  * Single sign-on, driven the way a person does it: through a real browser, against a real provider.
@@ -36,7 +44,7 @@ async function providerReachable(): Promise<boolean> {
 	}
 }
 
-/** configures the site through the owner-gated route, which is what the Access page posts to */
+/** configures the site through the owner-gated route, which is what the Sign-In screen posts to */
 async function configureProvider(): Promise<{ ok: boolean; discovery: unknown }> {
 	const res = await fetch(`${BASE_URL}/setup/oidc?action=save&site=${SITE}`, {
 		method: 'POST',
@@ -240,28 +248,24 @@ test.describe('a callback this site did not start', () => {
 	});
 });
 
-/**
- * What the Access page shows once a provider is configured.
- *
- * The page is where an operator sets this up, and until 2026-09-08 its Configure form could not
- * submit at all: a plain HTML POST has nowhere to put the bearer token the route requires. This
- * asserts the page reports the provider the journey above actually used.
- */
-test.describe('the Access page reflects the provider that is really configured', () => {
+/** the Sign-In screen is where an operator sets this up, so it has to report what the journey used */
+test.describe('the Sign-In screen reflects the provider that is really configured', () => {
 	test.skip(
 		() => !reachable,
 		'keycloak is not up: docker compose -f docker/compose.yml up -d keycloak'
 	);
 
-	test('shows the issuer, the client and the discovered endpoints', async ({ page }) => {
+	test('shows the issuer, the client and the redirect URI', async ({ page }) => {
+		await loginAsAdmin(page);
 		await signInToSurface(page);
-		await page.goto('/_cfw/access');
+		await page.goto('/admin/config/drupflare/sign-in');
 
-		await expect(page.locator('body')).toContainText(ISSUER);
-		await expect(page.locator('body')).toContainText(CLIENT_ID);
-		// the secret is a binding and is reported present rather than shown
-		await expect(page.locator('body')).toContainText('present');
-		// and the redirect URI an operator has to paste into the provider is the one that worked
-		await expect(page.locator('body')).toContainText('/oidc');
+		const panel = page.locator('[data-cfw-panel="signin"]');
+		await expect(panel).toContainText(ISSUER);
+		await expect(panel).toContainText(CLIENT_ID);
+		// the secret is a binding and is reported set rather than shown
+		await expect(panel).toContainText('Client Secret set');
+		// the redirect URI an operator pastes into the provider is the one that worked
+		await expect(panel).toContainText('/oidc?action=callback');
 	});
 });

@@ -18,7 +18,7 @@
  */
 export default function phpFactoryAbsent(): Promise<never> {
 	throw new Error(
-		'no PHP interpreter in this lane: vendor/ and .interp/ are gitignored build artifacts. ' +
+		'no PHP interpreter in this lane: .interp/ is a gitignored build artifact. ' +
 			'Run `bun run build:wasm` or `bun run hydrate`, or use stubRender() in this spec.'
 	);
 }

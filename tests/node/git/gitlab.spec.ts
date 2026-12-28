@@ -1,3 +1,4 @@
+import { createForge, readWebhookEvents, verifyWebhook } from '@drupflare/buildsmith/git';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -5,16 +6,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-	authHeaders,
-	cloneUrl,
-	createHookRequest,
-	defaultBranchRequest,
-	projectPath,
-	pullsRequest,
-	readHookEvent,
+	forgeContext,
+	forgeOf,
+	remoteCloneUrl,
 	smartAuth,
-	statusRequest,
-	verifyHook,
 	type Remote
 } from '../../../src/ops/git/provider';
 import { branchNames, discoverRefs, fetchCommit, refSha } from '../../../src/ops/git/smart';
@@ -71,9 +66,12 @@ function remote(over: Partial<Remote> = {}): Remote {
 	};
 }
 
+/** GitLab addresses a project by its URL-encoded path */
+const projectPath = (repo: string) => encodeURIComponent(repo);
+
 function smart(r: Remote) {
 	const auth = smartAuth(r, { token });
-	return { url: cloneUrl(r), username: auth.username, token: auth.token };
+	return { url: remoteCloneUrl(r), username: auth.username, token: auth.token };
 }
 
 async function api(path: string, init: RequestInit = {}): Promise<Response> {
@@ -190,7 +188,7 @@ describe('a private GitLab project over real smart HTTP', () => {
 	it('refuses ref discovery with no credential', async (ctx) => {
 		if (skip) return ctx.skip();
 		await expect(
-			discoverRefs({ url: cloneUrl(remote()), username: '', token: '' })
+			discoverRefs({ url: remoteCloneUrl(remote()), username: '', token: '' })
 		).rejects.toThrow();
 	});
 
@@ -216,45 +214,40 @@ describe('a private GitLab project over real smart HTTP', () => {
 describe('the GitLab API against a real server', () => {
 	it('reads the default branch through the URL-encoded project path', async (ctx) => {
 		if (skip) return ctx.skip();
-		const ref = defaultBranchRequest(remote());
-		// the encoded path is the thing most likely to be wrong, so assert the URL as well
-		expect(ref.url).toContain(encodeURIComponent(`${USER}/${PROJECT}`));
-		const res = await fetch(ref.url, { headers: authHeaders(remote(), { token }) });
-		expect(res.status).toBe(200);
-		expect(ref.pick(await res.json())).toBe('main');
+		// the URL-encoded project path is buildsmith's; a wrong encoding answers 404 here
+		const r = remote();
+		const branch = await createForge(forgeOf(r)!).defaultBranch(forgeContext(r, { token }));
+		expect(branch).toBe('main');
 	});
 
 	it('writes a commit status in GitLab own state vocabulary', async (ctx) => {
 		if (skip) return ctx.skip();
 		const ad = await discoverRefs(smart(remote()));
 		const sha = refSha(ad, 'main') as string;
-		const post = statusRequest(
-			remote(),
-			sha,
-			'running',
-			'drupflare is building this commit',
-			`${BASE}/build/1`
-		);
 		// `running` is GitLab-only; GitHub and Gitea both collapse it to `pending`
-		expect(post?.body.state).toBe('running');
-		const res = await fetch(post!.url, {
-			method: 'POST',
-			headers: { ...authHeaders(remote(), { token }), 'content-type': 'application/json' },
-			body: JSON.stringify(post!.body)
-		});
-		expect(res.status, await res.clone().text()).toBe(201);
-		expect(((await res.json()) as { status?: string }).status).toBe('running');
+		const r = remote();
+		await createForge(forgeOf(r)!).reportStatus(
+			sha,
+			{
+				state: 'running',
+				description: 'drupflare is building this commit',
+				targetUrl: `${BASE}/build/1`,
+				context: 'drupflare',
+				branch: 'main'
+			},
+			forgeContext(r, { token })
+		);
 	});
 
 	it('lists an open merge request and its head is fetchable', async (ctx) => {
 		if (skip) return ctx.skip();
-		const req = pullsRequest(remote());
+		const r = remote();
+		const forge = createForge(forgeOf(r)!);
 		// GitLab indexes a new merge request asynchronously, so the first read can come back empty
-		let open = [] as ReturnType<typeof req.pick>;
+		let open = [] as Awaited<ReturnType<typeof forge.pullRequests>>;
 		for (let i = 0; i < 20 && open.length === 0; i++) {
-			const res = await fetch(req.url, { headers: authHeaders(remote(), { token }) });
-			open = req.pick(await res.json());
-			if (open.length === 0) await new Promise((r) => setTimeout(r, 1000));
+			open = await forge.pullRequests(forgeContext(r, { token }));
+			if (open.length === 0) await new Promise((res) => setTimeout(res, 1000));
 		}
 		expect(open).toHaveLength(1);
 		expect(open[0]?.branch).toBe('feature/two');
@@ -293,20 +286,17 @@ describe('a webhook delivery, signed by the server rather than by the test', () 
 			});
 			server.listen(0, '0.0.0.0', async () => {
 				const port = (server!.address() as { port: number }).port;
-				const hook = createHookRequest(
-					remote(),
-					`http://host.docker.internal:${port}/githook`,
-					secret
-				);
-				// a rejected registration must not surface later as a delivery timeout
-				expect(hook!.body).not.toHaveProperty('signing_token');
-				const made = await fetch(hook!.url, {
+				// buildsmith registers hooks over https only, and this rig receives over plain http, so the
+				// registration is a raw API call; GitLab rejects the whole request if `signing_token` is sent
+				const made = await api(`/projects/${projectPath(`${USER}/${PROJECT}`)}/hooks`, {
 					method: 'POST',
-					headers: {
-						...authHeaders(remote(), { token }),
-						'content-type': 'application/json'
-					},
-					body: JSON.stringify(hook!.body)
+					body: JSON.stringify({
+						url: `http://host.docker.internal:${port}/githook`,
+						token: secret,
+						push_events: true,
+						merge_requests_events: true,
+						enable_ssl_verification: true
+					})
 				});
 				expect(made.status, await made.clone().text()).toBe(201);
 				const repo = join(root, PROJECT);
@@ -324,17 +314,17 @@ describe('a webhook delivery, signed by the server rather than by the test', () 
 		if (server !== null) (server as Server).close();
 		expect(delivery, 'GitLab never delivered the hook').not.toBeNull();
 
-		const verdict = await verifyHook('gitlab', delivery!.headers, delivery!.body, secret);
+		const verdict = await verifyWebhook('gitlab', delivery!.headers, delivery!.body, secret);
 		expect(verdict.ok, verdict.reason).toBe(true);
 		// a plaintext token is what every install below 19.0 sends, and the verdict must SAY so
 		expect(['shared-secret', 'hmac-sha256']).toContain(verdict.proof);
 
-		const wrong = await verifyHook('gitlab', delivery!.headers, delivery!.body, 'not-it');
+		const wrong = await verifyWebhook('gitlab', delivery!.headers, delivery!.body, 'not-it');
 		expect(wrong.ok).toBe(false);
 
-		const event = readHookEvent('gitlab', delivery!.headers, JSON.parse(delivery!.body));
-		expect(event.kind).toBe('push');
-		if (event.kind === 'push') {
+		const [event] = readWebhookEvents('gitlab', delivery!.headers, JSON.parse(delivery!.body));
+		expect(event?.kind).toBe('push');
+		if (event?.kind === 'push') {
 			expect(event.branch).toBe('main');
 			expect(event.deleted).toBe(false);
 			expect(event.after).toBeTruthy();

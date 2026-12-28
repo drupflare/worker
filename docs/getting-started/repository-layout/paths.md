@@ -17,14 +17,13 @@ instruments. The shape of the table is what is meant to last; the numbers in it 
 | `scripts/`          | 17M  | yes     | committed                                                                    | no               |
 | `docs/`             | 1.1M | yes     | committed                                                                    | no               |
 | `assets/`           | 207M | 5 files | `bun run hydrate`; `bun run build:local` in full                             | no               |
-| `.interp/`          | 251M | no      | `bun install` restores and derives; `hydrate` or `build:local` the rest      | no               |
+| `.interp/`          | 251M | no      | `bun run hydrate`; `bun run build:local` in full                             | no               |
 | `.siblings/`        | --   | no      | `bun run build:local`, only when the modules are not checked out beside this | yes, regenerable |
-| `vendor/`           | 198M | no      | not reproducible; restored from `drupflare-cdn/vendor/`. Not a deploy input  | never            |
-| `drupal-src/`       | 173M | no      | `bun run fetch:drupal`, which `build.yml` also calls                         | yes, regenerable |
-| `experiments/`      | 340K | yes     | committed                                                                    | no               |
-| `.pack-backup/`     | 7.2M | no      | `bun run bake:drupal:pack`                                                   | no               |
-| `.contrib-fixture/` | 38M  | no      | `bun run test:contrib`, and only while it is running                         | no               |
-| `.trim-assets/`     | 37M  | no      | `bash scripts/stage-edge-assets.sh`                                          | yes, regenerable |
+| `drupal-src/`       | 173M | no      | nothing in this repository writes it; the fetch script is archived           | no               |
+| `experiments/`      | 316K | yes     | committed                                                                    | no               |
+| `.pack-backup/`     | 7.2M | no      | none; the archived `bake/pack.ts` wrote it                                   | no               |
+| `.contrib-fixture/` | 38M  | no      | none; the archived contrib lane wrote it                                     | yes              |
+| `.trim-assets/`     | 37M  | no      | none; the archived `scripts/stage-edge-assets.sh` wrote it                   | no               |
 | `typedoc/`          | 37M  | no      | `bun run docs:build`                                                         | yes, regenerable |
 | `coverage/`         | --   | no      | `bun run test:coverage`                                                      | yes, regenerable |
 | `dist/`             | 74M  | no      | `bun run release:payload`                                                    | yes, regenerable |
@@ -36,7 +35,7 @@ when disk space matters.
 
 `docker/` holds two rigs, which are unrelated. `compose.yml` is the nine-service integration rig
 (GreenMail, Postgres, MySQL, Redis, syslog, Gitea, Forgejo, Keycloak, GitLab). `vps.yml` with
-`docker/vps/` is the comparison arm: nginx and PHP 8.5 FPM running the same `drupal-src` tree and the
+`docker/vps/` is the comparison arm: nginx and PHP 8.5 FPM running the same Drupal tree and the
 same `assets/drupal/site.sqlite` this project serves, so a measurement isolates the runtime. The arm
 mounts the tracked database read-only and copies it, because SQLite writes to the file it reads.
 
@@ -67,17 +66,16 @@ resolve, and a relative link that does not resolve. `bun run docs:check` reads t
 
 ## `experiments/`
 
-101 files, 231,749 bytes, all committed, per `git ls-files experiments`: **63 wrangler configs** (61
-under `experiments/wrangler/`, including the old rig and bench configs moved there from the repo
-root, and one each in `arena/` and `duration/`), plus the
-`experiments/wrangler/README.md`, the probe seams those directories pair with their configs, two
-binary seams under `binary/`, a loose `probe-o3mbsjlj.ts` at the top, and the data files from the
-boot-phase sweeps. They are kept for reproduction and are not maintained. `.prettierignore` excludes
-the directory from formatting.
+53 files and 191,428 bytes in the working tree on 2026-12-26 (`find experiments -type f`; `du` reads 316K on disk). **20 wrangler
+configs** sit under `experiments/wrangler/`, with that directory's `README.md`. The rest are the
+`elastic-tier/` and `unified-elastic/` builds and probes, and `bootphase/`, which holds the data files
+from the boot-phase sweeps. The `arena/`, `duration/` and `binary/` directories and the loose
+`probe-o3mbsjlj.ts` were removed on 2026-12-26. The directory is kept for reproduction and is not
+maintained. `.prettierignore` excludes it from formatting.
 
 ## `assets/core/`
 
-24 MB, 4,028 files, produced by `bun run assets:drupal:static` from step 13 of the source build. It is the
+24 MB, 4,028 files, produced by `bun run build:local`. It is the
 browser-fetchable half of the Drupal tree (`css`, `js`, fonts and images under `core/`) copied to
 where Workers Assets serves it at the `/core/**` URLs Drupal already emits.
 
@@ -92,48 +90,28 @@ Static Asset Cache Lifetimes in `docs/configuration/index.md`.
 
 ## `vendor/`
 
-`wrangler deploy` does not read it. The canonical config aliases `./runtime/php-binary.js` to
-`src/runtime/php-binary-raw.ts`, which imports the interpreter from `.interp/`. `vendor/` reaches a
-bundle only through the unaliased default seam `src/runtime/php-binary.ts` and the `src/probes/**`
-configs, so it is a local store of hand-built binaries kept for reproducing past measurements.
+`vendor/` held hand-built php-wasm arms for the 8.3 probe builds and is no longer in the tree. Nothing
+reads it: the shipping interpreter is `.interp/`, aliased through `src/runtime/php-binary-raw.ts`. The
+directory was moved to the Trash on 2026-12-26, and `src/probes/` went with it.
 
-Never delete, move or overwrite anything under it. A local deletion is recoverable, but the
-recovery is not free. **All 34 vendor files are in `drupflare-cdn`**, each matching on size and on
-ETag-against-md5. They are 34 of the manifest's 35 `keys`; the 35th is `assets/drupal/site.sqlite`.
-Four retired `vendor/` keys sit in the manifest's `archived` list.
+The files are in `drupflare-cdn` under the same paths, each matching on size and on
+ETag-against-md5. To restore one:
 
-`vendor/php8.3.wasm`, `vendor/php8.4.wasm` and their `-web.mjs` glue are the only reproducible entries:
-`bun run vendor` copies them out of the `php-wasm` npm package. They cost 27 MB and are backed up, and
-no change is recommended.
+```sh
+bunx wrangler r2 object get drupflare-cdn/<path> --remote --file=<path>
+```
 
 ## `drupal-src/`
 
-The Drupal tree the packers read, and the only path that satisfies `DRUPAL_ROOT`. `bun run fetch:drupal`
-produces it: the release tarball for `SHIPPED_CORE_VERSION` from `ftp.drupal.org`, extracted with the
-`drupal-<version>/` wrapper stripped, then completed with the four contributed modules the tarball does
-not carry. `DRUPAL_VERSION` overrides the version; `--force` replaces a tree that is present at a
-different one. A second run on a satisfied tree downloads nothing.
-
-`.github/workflows/build.yml` calls the same script, resolving the version with
-`bun scripts/fetch/drupal-tree.ts --print-version`, so a developer and the gate lane hold the same tree.
-`tests/node/pack/drupal-tree.spec.ts` fails if the workflow grows a second producer.
-
-The tarball is core only. `SHIPPED_LOCK_VERSIONS` names `admin_toolbar`, `ctools`, `pathauto` and
-`token` beyond it, so the script installs those four at their pinned versions with composer;
-`tests/node/pack/shipped-lock.spec.ts` compares the resulting `composer.lock` against the baked map.
-
-Four things need it. `assets:drupal:twig`, `assets:drupal:core`, `assets:drupal:pack` and `assets:drupal:static` read it as their
-build input. `bun run test:php` and the sibling PHP suites in `../drupflare` and `../rom` take it as
-`DRUPAL_ROOT`.
-`composer analyze` resolves `\Drupal\Core\...` against it through `phpstan.neon`. An IDE indexes it for
-the same reason. Everything except the packers degrades to skipped or unresolved without it, and none
-of them fails loudly, so the tree being absent is quiet.
+A Drupal tree for the PHP tooling. The build does not read it: Buildsmith bakes Drupal from the
+versions in `composer.lock`, and nothing in this repository writes the tree now. `phpstan.neon` still
+bootstraps from it, so `bun run analyze:php` needs a copy in place to resolve `\Drupal\...` classes.
 
 ## `.siblings/`
 
-`bun run assets:drupal:driver` reads the sibling checkouts of `drupflare/drupflare`, `drupflare/rom` and
-`drupflare/stream-http` directly and packs them into `assets/driver.json`. **The repository keeps no
-copy of the modules.**
+`bun run build:local` packs the driver modules from the `drupflare/drupflare`, `drupflare/rom` and
+`drupflare/stream-http` sources into `assets/driver.json`: the sibling checkouts by default, or the
+paths CI names. **The repository keeps no copy of the modules.**
 
 Composer never runs on the edge, so a `composer require` ships nothing: the packed tree is the vendor
 directory, and the packed copy is what executes. `composer.json` records provenance and lets a

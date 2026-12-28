@@ -8,7 +8,7 @@ Joomla's `mysqli` class is replaced, with no change to Joomla's files, by `Jooml
 
 ## Traffic
 
-`scripts/joomla/traffic.ts` drives `/administrator/` over `php -S` (log in, save two categories, save and edit an article, reorder, rebuild, trash, save workflow stage positions) and records each statement. The recording is `tests/fixtures/joomla/admin-traffic.json.gz`: 2,300 statements, replayed through the translator with each outcome pinned in `tests/node/joomla.spec.ts`.
+The archived `scripts/joomla/traffic.ts` drove `/administrator/` over `php -S` (log in, save two categories, save and edit an article, reorder, rebuild, trash, save workflow stage positions) and records each statement. The recording is `tests/fixtures/joomla/admin-traffic.json.gz`: 2,300 statements, replayed through the translator with each outcome pinned in `tests/node/joomla.spec.ts`.
 
 Nested-set writes send `LOCK TABLES`, two `UPDATE` statements, an `INSERT` and `UNLOCK TABLES`. The only `START TRANSACTION` and `COMMIT` in these flows come from the workflow graph. `ROLLBACK` and `SAVEPOINT` never appeared.
 
@@ -27,7 +27,7 @@ The traffic found five translator gaps, now fixed:
 
 ## Left Refused
 
-The bake disables the Smart Search content plugin, `plg_content_finder` (`scripts/joomla/bake/unsupported.ts`). The shipped database carries it with `enabled` 0 (`assets/joomla/sql/0008.json`), so a save does not run Smart Search. The stock row's failed article edit has no known cause; see `entity crud` in `docs/compatibility.json`.
+The bake disables the Smart Search content plugin, `plg_content_finder` (archived `scripts/joomla/bake/unsupported.ts`). The shipped database carries it with `enabled` 0 (`assets/joomla/sql/0008.json`), so a save does not run Smart Search. The stock row's failed article edit has no known cause; see `entity crud` in `docs/compatibility.json`.
 
 Smart Search still sends `SOUNDEX()` from its indexer (`administrator/components/com_finder/src/Indexer/Indexer.php:531`) and from the front-end similar-term lookup (`Query.php:1321`). SQLite has no phonetic code, so the translator answers `SOUNDEX(x)` with NULL. The lookup then finds no similar terms. The indexer's insert fails with `Column 'soundex' cannot be null` (errno 1048), because the column is `NOT NULL` in `install.mysql.sql`. No phonetic code is written. `SHOW VARIABLES LIKE 'max_heap_table_size'` stays refused.
 
@@ -39,7 +39,7 @@ The 13 refused statements in the core update scripts are 7 `JSON_*` statements, 
 
 ## Pack
 
-`bun run assets:joomla` writes the driver pack and bakes the database. `bun scripts/pack/joomla.ts` writes the tree pack.
+`bun run build:local -- --cms=joomla` writes the driver pack, the tree pack and the database.
 
 | output                      | size                                                    |
 | --------------------------- | ------------------------------------------------------- |
@@ -74,6 +74,10 @@ An unclaimed Joomla site shows the setup page until `/__firstrun` runs (`src/ops
 A request that ends in `exit()`, and Joomla's error page, which clears every output buffer and prints to the output itself, answer from the shared exit reply (`cfw_reply_arm`): the status, headers and cookies PHP had set, and what it printed as the body. The API 401 now carries its JSON error document (`tests/integration/joomla/boot.spec.ts`).
 
 `POST /__firstrun` claims the baked super user: it sets the login, the address and a bcrypt hash made by `password_hash`, which Joomla verifies with `password_verify`. The update is two SQL statements, the user row and the scheduler params, so no Joomla boot is needed. A second claim answers 409, and a password in a query string is refused as for the other CMSs. The owner then signs in through `/administrator/` with a urlencoded form and with a multipart one, follows the 303 and reaches the control panel (`tests/integration/joomla/boot.spec.ts`, local, n=1 each). Joomla keeps its session in `$_SESSION['joomla']` and writes it from a shutdown function, so the request closes the session through Joomla's own `close()` before it replies. The multipart body is read by `cfw_parse_multipart`, the same helper WordPress uses, and Joomla's `File::upload` and `Stream` are pointed at upload-aware functions for a request that carries a file.
+
+### Prerender Lane
+
+Deployed 2026-12-27 on a paid account (run r6). Kept plans answer signed-in views at a client median of 124 ms (n=12, range 78-542), with 1 ms of front CPU. A render took a client median of 1,160 ms (n=6). A lane job takes a median of 2.6 s of CPU and writes no rows. The lane peaked at 209.3 MiB on the platform meter, and the site object at 187.3 MiB. Joomla has no route census yet. Details are in [Prerender Lane Measurements](../configuration/serving/page-cache.md#prerender-lane-measurements).
 
 ## Page Cache
 

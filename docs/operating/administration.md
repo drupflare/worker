@@ -2,25 +2,57 @@
 
 The surfaces an owner uses to operate a site, and how each is authorised.
 
-## The Admin Surfaces
+## The Recovery Page
 
-Seven pages under `/_cfw` drive machinery that already exists, and all take the owner token; the
-sign-in flow is on [Configuration Operations](../configuration/operations/index.md#the-admin-surface).
+`/_cfw` is one page for when the CMS admin will not load. It is not the day-to-day admin: the CMS
+admin holds the modules, the code, the mail and the sign-in settings, and the page links there.
 
-| page         | path             | what it does                                                                            |
-| ------------ | ---------------- | --------------------------------------------------------------------------------------- |
-| **Limits**   | `/_cfw`          | every metered resource, what spends it, and whether exceeding it bills or stops working |
-| **Extend**   | `/_cfw/extend`   | whether a contrib module installs here, answered against the shipped lock               |
-| **Commands** | `/_cfw/commands` | a Drush-shaped field over the site's operations                                         |
-| **Operate**  | `/_cfw/operate`  | the repair actions: purge, reconcile, sweep, database updates, restart the fill chain   |
-| **Deploy**   | `/_cfw/deploy`   | the provisioning steps, two of which cannot be automated                                |
-| **Git**      | `/_cfw/git`      | remotes, branches, pull requests and the working-tree diff                              |
-| **Access**   | `/_cfw/access`   | the OpenID Connect provider                                                             |
+| section          | buttons                                                                                       |
+| ---------------- | --------------------------------------------------------------------------------------------- |
+| Needs You        | a line for each thing that is paused, halted or broken                                        |
+| Health           | Check Health, Update Now                                                                      |
+| Database Update  | Update Database, Show Update Log                                                              |
+| Backups          | Download Database, Check Restore Range                                                        |
+| Fix a Stuck Site | Clear Cache, Show Waiting Pages, Restart Page Builder, Discard Stored Pages                   |
+| Restore Database | a form under the cards: a time or a restore code, and the word `replace`                      |
+| Danger Zone      | Undo Database Update, Drop Waiting Pages, Reload Starter Data, and a link to the restore form |
 
-The Commands field takes Drush spellings and resolves them to the operation the site registers, so
-`cache:rebuild`, `cache-rebuild`, `cc` and `cr` are the same command. `en <module>` routes to the
-module installer and not to the operations registry, and an operation given arguments it cannot
-take is refused by name instead of being truncated to its first word.
+Every button that changes the site asks first. The buttons that lose data sit in the Danger Zone.
+
+The page no longer has the cron, traffic numbers, page indexing or mail buttons, or the limits
+meters. The owner routes behind them stay, because drangler and the CMS screens call them.
+
+Sign-in returns the browser to `/_cfw`, or to a path under `/admin/`, `/wp-admin/` or
+`/administrator/`. A `next` value with whitespace, a control character, a backslash or a
+protocol-relative prefix is dropped, and the browser lands on `/_cfw`.
+
+## CMS Screens
+
+The owner screens live in the CMS admin. The retired `/_cfw` addresses redirect to the matching
+screen, so old links keep working:
+
+| retired address  | Drupal                                    | WordPress                                     |
+| ---------------- | ----------------------------------------- | --------------------------------------------- |
+| `/_cfw/extend`   | `/admin/modules/drupflare`                | `/wp-admin/admin.php?page=drupflare-packages` |
+| `/_cfw/git`      | `/admin/config/drupflare/code`            | `/wp-admin/admin.php?page=drupflare-code`     |
+| `/_cfw/deploy`   | `/admin/config/drupflare/mail`            | `/wp-admin/admin.php?page=drupflare-mail`     |
+| `/_cfw/access`   | `/admin/config/drupflare/sign-in`         | `/_cfw` (WordPress has no sign-in screen)     |
+| `/_cfw/commands` | `/admin/config/development/drupflare-ops` | `/_cfw`                                       |
+| `/_cfw/operate`  | `/_cfw`                                   | `/_cfw`                                       |
+
+A site on Joomla, or on a CMS the Worker cannot name, sends every retired address to `/_cfw`.
+
+The redirects answer before the owner check and before the object is asked, so a stale bookmark
+costs nothing. The Cloudflare account connect returns to the CMS mail screen, carrying the outcome
+in its query string.
+
+The packages screen checks a package against the shipped lock, installs it and enables it. These are
+three separate steps: a check writes nothing, an install fetches the package and writes its files,
+and enabling turns the module on and reboots the interpreter. The same three are `/installable`,
+`/install` and `/enable` for a script.
+
+Drush spellings map to the operations the site registers, so `cache:rebuild`, `cache-rebuild`, `cc`
+and `cr` are the same command. An operation with no driver is refused by name.
 
 ```text
 cr                  rebuild the caches
@@ -28,14 +60,6 @@ en webform          install a module
 en webform --dry    check whether it would install, without installing
 status              generation, migration state, queue depth
 ```
-
-An operation with no driver is listed and disabled, not hidden, because a refusal with no named
-alternative is a refusal that gets retried.
-
-Extend checks a package against the shipped lock, installs it, and enables it. The page keeps those
-three steps separate: a check writes nothing, an install fetches the package and writes its files,
-and enabling turns the module on and reboots the interpreter. The same three are `/installable`,
-`/install` and `/enable` for a script.
 
 ## Inside Drupal's Own Admin
 
@@ -53,11 +77,12 @@ cannot disagree.
 
 ## Single Sign-On
 
-The Access page at `/_cfw/access` sets the issuer and client id for the OpenID Connect provider the
-host serves at `/oidc`. The client secret goes in the `OIDC_CLIENT_SECRET` binding. The redirect URI
-to register with the provider is shown on the page, and saving checks the issuer's discovery document
-at once, so a typo surfaces there and not at someone's first login. The verification rules, the
-`drupal/externalauth` requirement and the `drupal/openid_connect` alternative are on
+The sign-in screen in the CMS admin (Drupal: `/admin/config/drupflare/sign-in`) sets the issuer and
+client id for the OpenID Connect provider the host serves at `/oidc`. The client secret goes in the
+`OIDC_CLIENT_SECRET` binding. The redirect URI to register with the provider is shown on the screen,
+and saving checks the issuer's discovery document at once, so a typo surfaces there and not at
+someone's first login. The verification rules, the `drupal/externalauth` requirement and the
+`drupal/openid_connect` alternative are on
 [OIDC Login](../configuration/integrations/oidc-login.md#oidc-login).
 
 ## URL Routing
@@ -125,19 +150,13 @@ and the wipe stands.
 
 ## Scripts
 
-| command                        | what it does                                                |
-| ------------------------------ | ----------------------------------------------------------- |
-| `bun run dev:drupal`           | local worker with a real Durable Object                     |
-| `bun run deploy`               | deploy to Cloudflare                                        |
-| `bun run test`                 | vitest: both projects, workers inside workerd               |
-| `bun run test:coverage`        | the same, with merged coverage                              |
-| `bun run test:node`            | only the node project (needs `node:sqlite`, a real PHP)     |
-| `bun run test:php`             | the Drupal database driver suite, under real PHP            |
-| `bun run typecheck`            | all three tsconfig projects; bare `tsc` covers only one     |
-| `bun run check:reachability`   | which modules the edge actually imports, and which are dead |
-| `bun run assets:drupal:driver` | repacks `assets/driver.json` from the sibling module repos  |
-| `bun run build`                | hydrate the release payload: what a deploy runs             |
-| `bun run build:local`          | build every generated artifact from source                  |
-| `bun run build:plan`           | what a source build would do, and what tools are missing    |
-| `bun run assets:drupal:sql`    | rebuild only the migration chunks                           |
-| `bun run build:site-db:drupal` | build the packed Drupal database from nothing               |
+| command                 | what it does                                                  |
+| ----------------------- | ------------------------------------------------------------- |
+| `bun run dev:drupal`    | local worker with a real Durable Object                       |
+| `bun run deploy`        | deploy to Cloudflare                                          |
+| `bun run test`          | vitest: both projects, workers inside workerd                 |
+| `bun run test:coverage` | the same, with merged coverage                                |
+| `bun run test:node`     | only the node project (needs `node:sqlite`, a real PHP)       |
+| `bun run typecheck`     | both tsconfig projects: the worker and `scripts/`             |
+| `bun run build`         | hydrate the release payload: what a deploy runs               |
+| `bun run build:local`   | build every generated artifact from source through Buildsmith |

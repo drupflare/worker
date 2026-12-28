@@ -17,8 +17,7 @@ A WordPress site answers its front page, `/wp-admin/`, login, the REST API, `adm
 Build and run one locally:
 
 ```bash
-bun run fetch:wordpress
-bun run assets:wordpress
+bun run build:local -- --cms=wordpress
 bun run dev:wordpress
 ```
 
@@ -55,7 +54,7 @@ Each row is one instrument on one plan. Do not set a Drupal figure against a Wor
 | free regeneration ceiling                                        | 45,138 renders a day, bound by duration; rows would allow 89,104                                                                  | assumed weights, 2.25 s a fill from one run of n=10 | model, free              | `derived`  |
 | free serving ceiling                                             | 100,000 requests a day, bound by Worker requests                                                                                  | model                                               | model, free              | `derived`  |
 
-The uncached render sits at Drupal's cold-bins order (2,127 ms, `measured`, n=10) and not at its warm render (38 to 60 ms). The local wall time of a render is 0.47 to 0.6 s, so a deployed render takes 2.3 to 10.9 times as long, and the cause is not found. Reproduce the two ceilings with `bun scripts/measure/free-envelope.ts`; the 2.25 s is an input taken from a deployed run, not a result of the model.
+The uncached render sits at Drupal's cold-bins order (2,127 ms, `measured`, n=10) and not at its warm render (38 to 60 ms). The local wall time of a render is 0.47 to 0.6 s, so a deployed render takes 2.3 to 10.9 times as long, and the cause is not found. Reproduce the two ceilings with the archived `scripts/measure/free-envelope.ts`; the 2.25 s is an input taken from a deployed run, not a result of the model.
 
 ### Memory
 
@@ -68,6 +67,10 @@ The route census drives twelve stock WordPress routes on a deployed paid worker 
 | refusals and resets           | none; no incarnation changed                    | same                                             | paid, 2026-11-23 | `measured` |
 
 An earlier census (12 routes, n=5, 2026-11-22, paid) read the interpreter at 69 to 91 MiB and the meter at up to 200.7 MiB on the single-post route, 2.3 MiB under the 203 MiB kill line. It ran on an earlier build, and shared minute rows can inflate a meter reading. The later table is the current build's. The WordPress interpreter is dropped after every render, so its linear figure is per render. The growth governor has no WordPress reading; see [Runtime](../configuration/runtime.md).
+
+### Prerender Lane
+
+Deployed 2026-12-27 on a paid account (runs r5 and r6). Kept plans answer signed-in views at a client median of 103 ms (n=18, range 42-508), with 2 ms of front CPU and no PHP. A lane job takes a median of 7.7 s of CPU, the most of the three CMSs, and writes no rows. The lane peaked at 219.1 MiB on the platform meter and logged two exceeded-memory errors on its first render. Details are in [Prerender Lane Measurements](../configuration/serving/page-cache.md#prerender-lane-measurements).
 
 ## Page Cache
 
@@ -82,7 +85,7 @@ The page cache stores an anonymous page and replays it without starting WordPres
 | publish until fresh, deployed                                                | 13.9, 15.3 and 21.1 s in the soak that finished; other readings of 22 to 55 s are unexplained                          | a few runs            | paid, 2026-11-23  | `measured` |
 | publish until fresh, deployed soak of 800 operations                         | median 12.1 s, max 17.4 s; edit median 7.3 s, max 12.5 s; no 22 to 55 s reading and no theme switch over 15.1 s (n=20) | 18 publishes, 7 edits | paid, 2026-11-30  | `measured` |
 
-The 8 s publish bound and the 6 s edit bound are a project contract: one second per route a write names plus two seconds. A publish names six routes and an edit four (`scripts/wp/cache/soak.ts`). The contract was sized from local render times, where a six-route publish takes a median 4.5 s, about 0.75 s a route. No code defines it. The soak's own bound is three seconds per render plus two seconds, which is 23 s for a six-route publish (`scripts/wp/cache/soak-core.ts:290`). The local soak meets the contract. The deployed readings do not. A deployed render takes 1.1 to 2.3 s (the uncached front page on a student free account, 2026-11-18, line 48; the paid soaks do not report a per-render cost), and PHP runs synchronously inside the object, so a render holds the object and queued requests wait (`src/ops/meters/plan-profile.ts`, the paid profile note). Six serial renders therefore need 7 to 14 s before any background work. Why a deployed render costs more than the local figure is open. A deployed-tax run is in progress and has no result yet. In the 2026-11-30 soak all 18 publishes and all 7 edits ran over that bound, and none ran over the wider bound the soak applies (three seconds per render, 23 s for a publish). A publish purges 19 of 20 stored rows even with neighbour tagging. After a wholesale purge the first visitor of each page waits for one render, 2 to 3.5 s deployed; `AGED_SERVE_MAX_MS` brings the old copy back.
+The 8 s publish bound and the 6 s edit bound are a project contract: one second per route a write names plus two seconds. A publish names six routes and an edit four (the archived `scripts/wp/cache/soak.ts`). The contract was sized from local render times, where a six-route publish takes a median 4.5 s, about 0.75 s a route. No code defines it. The soak's own bound is three seconds per render plus two seconds, which is 23 s for a six-route publish (`scripts/wp/cache/soak-core.ts:290`). The local soak meets the contract. The deployed readings do not. A deployed render takes 1.1 to 2.3 s (the uncached front page on a student free account, 2026-11-18, line 48; the paid soaks do not report a per-render cost), and PHP runs synchronously inside the object, so a render holds the object and queued requests wait (`src/ops/meters/plan-profile.ts`, the paid profile note). Six serial renders therefore need 7 to 14 s before any background work. Why a deployed render costs more than the local figure is open. A deployed-tax run is in progress and has no result yet. In the 2026-11-30 soak all 18 publishes and all 7 edits ran over that bound, and none ran over the wider bound the soak applies (three seconds per render, 23 s for a publish). A publish purges 19 of 20 stored rows even with neighbour tagging. After a wholesale purge the first visitor of each page waits for one render, 2 to 3.5 s deployed; `AGED_SERVE_MAX_MS` brings the old copy back.
 
 ## Free Plan
 
@@ -99,7 +102,7 @@ The registry in `config/wp-plugins.yml` pins 64 plugins by archive digest, and e
 
 ## Joomla
 
-Joomla 6.2.0 installs through its own CLI installer and answers a front page and the administrator login from a local PHP server, with the database a SQLite file behind the translator. It also runs in a Durable Object under `CMS=joomla`, which [Joomla](joomla.md) describes; the figures below are the local-server readings of 2026-11-30, and no memory reading of Joomla exists yet. `bun run fetch:joomla` unpacks the pinned Full Package into `joomla-src/`.
+Joomla 6.2.0 installs through its own CLI installer and answers a front page and the administrator login from a local PHP server, with the database a SQLite file behind the translator. It also runs in a Durable Object under `CMS=joomla`, which [Joomla](joomla.md) describes; the figures below are the local-server readings of 2026-11-30, and no memory reading of Joomla exists yet. The Joomla build unpacks the pinned Full Package into `joomla-src/`.
 
 The driver is `Joomla\Database\Cfw\CfwDriver` in the `drupflare` sibling (`src/Joomla/`). It reports itself as a `mysql` server so extension SQL takes its MySQL branch, sends each statement through the same bridge `wpdb` uses, and replaces Joomla's `mysqli` driver through Composer's class map, with no change to a Joomla file.
 
@@ -112,7 +115,7 @@ The driver is `Joomla\Database\Cfw\CfwDriver` in the `drupflare` sibling (`src/J
 | `/api/index.php/v1/*` routes                            | 404 `Resource not found` on three routes, 0 refused statements; cause found later: `live_site` ([Joomla](joomla.md#api)) | three requests                                                            | local, 2026-11-30 | `measured` |
 | update scripts through the translator                   | 13 of 50 statements refused: 7 `JSON_*` functions, 5 `ALTER TABLE ... ADD COLUMN`, 1 `LIKE` over 50 bytes                | 25 scripts                                                                | local, 2026-11-30 | `measured` |
 
-The five rewrites are in `scripts/joomla/bake/rewrites.ts`, each with the number of places it must change and what it changes in the schema. Two make a key cover a whole column where Joomla indexes its first 100 characters; one drops `ON UPDATE CURRENT_TIMESTAMP` from `tag_date`; one turns `DEFAULT FALSE` into `DEFAULT 0`; one replaces the scheduler seed's `DATE_FORMAT(NOW(), ...)` times with times computed from a fixed stamp.
+The five rewrites are in the archived `scripts/joomla/bake/rewrites.ts`, each with the number of places it must change and what it changes in the schema. Two make a key cover a whole column where Joomla indexes its first 100 characters; one drops `ON UPDATE CURRENT_TIMESTAMP` from `tag_date`; one turns `DEFAULT FALSE` into `DEFAULT 0`; one replaces the scheduler seed's `DATE_FORMAT(NOW(), ...)` times with times computed from a fixed stamp.
 
 The translator now takes `LOCK TABLES`, `UNLOCK TABLES`, transactions and savepoints. `LOCK TABLES` is held per request. A request is one PHP run, or one chain of runs across an outbound park, and its lock survives that park. A continuation cut is not part of the request's park: a slice that reaches a cut while its request holds a lock or an open transaction is refused by name (`lock-held` or `tx-held`), and a later slice then ends the job failed while a first slice runs the step plain. While another request holds a `WRITE` lock or has a transaction open, this request's statements are refused with error 1205, and a `LOCK TABLES` that conflicts with another request's lock is refused the same way. The lock ends at `UNLOCK TABLES`, at `START TRANSACTION`, when its request ends, or when it is older than `MYSQL_LOCK_LEASE_MS` (60,000 ms by default). `LOCK TABLES` still commits the open transaction, as MySQL requires. Access to a table that was not locked is not refused with 1100, and a write to a `READ` lock is not refused with 1099, because the translator does not yet return the tables a statement touches. A transaction holds its writes in the session and replays them at `COMMIT`; a read after a held write replays them inside a host transaction that is rolled back, so it costs their rows, and a transaction holds at most 100 writes. DDL, `LOCK TABLES` and a second `START TRANSACTION` commit the open one, as MySQL does. `COMMIT AND CHAIN`, `RELEASE` and `WITH CONSISTENT SNAPSHOT` are refused by name.
 
@@ -125,4 +128,4 @@ Not read: the Joomla memory census, the `Image` class against the shim, and the 
 - WordPress under the memory governor.
 - Energy for a WordPress view, and a VPS comparison.
 - A WordPress corpus run. One codebase (bedrock) has run locally; the other 13 have not.
-- Plugin sets driven through scripts/wp/plugin-drive.ts
+- Plugin sets driven through the archived `scripts/wp/plugin-drive.ts`

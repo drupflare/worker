@@ -19,7 +19,7 @@ a failed step ends the run: no payload is uploaded and no branch is pushed.
    reads the interpreter imports out of the seam `wrangler.jsonc` aliases and requires the fetched
    frame and glue to be among them. On a hydrated tree a fetch for the wrong PHP version otherwise
    builds cleanly, passes the size gate, and measures the incumbent.
-2. **The bundle fits the Worker size limit.** `bun run release:check` dry-runs the canonical config,
+2. **The bundle fits the Worker size limit.** The release payload dry-runs the canonical config,
    parses the uncompressed `Total Upload` figure wrangler prints, and throws above 67,108,864 bytes.
    The dry run also proves the entrypoint and the binary alias still resolve.
 

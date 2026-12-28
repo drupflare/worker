@@ -4,7 +4,7 @@ Worker requests bind the serving ceiling, and only a view that never runs the Wo
 Two arms do that. The assets arm publishes a rendered page as a static asset, which the asset layer
 answers with no Worker. The R2 arm mirrors the page to a bucket behind a custom domain. Both are
 scored by `offWorkerArm()` in `scripts/measure/free-envelope.ts` at the shipping default, and
-`bun scripts/measure/free-envelope.ts` prints every row below.
+the archived `scripts/measure/free-envelope.ts` prints every row below.
 
 The assets arm is not built. The R2 arm ships, but the canonical `wrangler.jsonc` binds no bucket,
 and serving from it needs R2 enabled on the account and a custom domain you bought, since the

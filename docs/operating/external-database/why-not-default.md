@@ -83,7 +83,8 @@ warm (14 without the theme reset; 20 with `bootstrap` also emptied). So 100,000 
 **6,666 renders/day**.
 
 Regeneration on the free plan is bound by rows written at 10,866 renders/day with
-`MEMORY_CACHE_BINS=none` and 50,916 at the shipping default; `bun scripts/measure/free-envelope.ts`
-prints both. Hyperdrive's free query budget is below both, so it cannot raise the ceiling and would
+`MEMORY_CACHE_BINS=none` and 50,916 at the shipping default; the archived `scripts/measure/free-envelope.ts`
+prints both. The 10,866 figure predates packed storage, which should put it near 30,000 (estimate,
+not measured). Hyperdrive's free query budget is below both, so it cannot raise the ceiling and would
 lower it. The serving ceiling is unaffected: an edge cache hit never reaches the object and issues no
 database query under either design, so 100,000 Worker requests/day still binds first.

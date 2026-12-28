@@ -2,7 +2,7 @@
 
 What a Drupflare site costs to run against the hosting it replaces, at each traffic level. Prices are list prices; the energy behind them is on [Energy](../energy/index.md), and the scope of each claim is on [Impact](../limits.md#what-this-does-not-claim). Citations in brackets refer to the [references on Impact](../references.md#references).
 
-The figures are `derived`: Cloudflare's published rates [[18]](../references.md), [19] applied to the measured workload, and the list prices of the conventional hosts they are compared with. `bun scripts/economics/comparison.ts --md` generates the tables, so they follow the model behind them.
+The figures are `derived`: Cloudflare's published rates [[18]](../references.md), [19] applied to the measured workload, and the list prices of the conventional hosts they are compared with. the archived `scripts/economics/comparison.ts --md` generates the tables, so they follow the model behind them.
 
 You deploy to your own Cloudflare account. There is no platform fee in any figure on these pages and no
 per-tenant charge. Quotas are account-wide, so several sites share one envelope and do not each pay
@@ -21,7 +21,7 @@ The tables down to [Kept Warm](free-plan-and-warming.md#kept-warm) are for sites
 
 ## What Spool Adds To The Plans
 
-Spool is on by default on every plan, the free plan included, and `SPOOL=0` turns it off. It changes how many Worker requests a visitor costs, which is the meter the free plan's 100,000 a day and the paid plan's request price both count. How much it saves depends on how many pages a visitor reads in a visit and how many of them the device already holds, so the figures below come from the published and measured visit behaviour of each site type, cited in [Visit Behaviour From Public Data](../energy/views.md#visit-behaviour-from-public-data). All of them are `derived (modelled)`, from `bun scripts/economics/behavior.ts --md`, with a month of 30.44 days and every visitor running a worker, which is the upper bound on the saving.
+Spool is on by default on every plan, the free plan included, and `SPOOL=0` turns it off. It changes how many Worker requests a visitor costs, which is the meter the free plan's 100,000 a day and the paid plan's request price both count. How much it saves depends on how many pages a visitor reads in a visit and how many of them the device already holds, so the figures below come from the published and measured visit behaviour of each site type, cited in [Visit Behaviour From Public Data](../energy/views.md#visit-behaviour-from-public-data). All of them are `derived (modelled)`, from the archived `scripts/economics/behavior.ts --md`, with a month of 30.44 days and every visitor running a worker, which is the upper bound on the saving.
 
 ### Per Site, By Site Type
 
@@ -119,3 +119,45 @@ views $877.00 against $363.86.
 The managed floor would cross near 112 million views for one site and 115 million for a thousand,
 but only because it is held flat at the entry plan's price. No managed plan serves that traffic at
 $41.67, so the crossing comes from the flat price.
+
+## The Prerender Lane And Continuum
+
+Two changes since the tables above were written. Neither moves the steady-state bill of a warm site
+at default settings, and both are priced here from deployed readings on the rate card in
+`scripts/economics/rates.ts` (Workers Paid, retrieved 2026-09-20). `scripts/economics/lane.ts` prints the
+figures. Every value below is `derived` from those readings.
+
+**Continuum storage.** Durable storage defaults to the capsule store (`DURABLEDB_FRAGMENT=1`,
+`DURABLEDB_STORE=capsules`). At default settings the host tables stay native, because `DURABLEDB_PACK`
+is empty. The change lands on Keel's checkpoints. On a deployed chain that enables five core modules over
+108 slices, the rows fell from 22,708 to 1,957 (11.6x), which is about $0.02 a chain on the rate card. The
+warm CPU per slice rose from 1,453 to 2,448 ms, about $0.002 a chain. A module enable is an install
+event, so this is a one-off cost and not a term in the monthly bill.
+
+**The prerender lane.** A signed-in view that hits a kept plan costs about 1 ms of front CPU and no
+PHP. The lane pays for that with one background job per queued render. Counting CPU, rows, object duration
+and one object request, 1,000 jobs cost about $0.06 on Drupal and $0.18 on WordPress.
+Duration is priced on the job's CPU time as a floor, because the job's wall time was not read. A job
+breaks even after about 44 Drupal kept views, or 130 WordPress kept views, against a warm-bin render of
+60.2 ms. Against a render with both bins cold (2,127 ms) the break-even is 1.2 and 3.6 views. The warm
+figure is the one that applies to most signed-in views, because a save leaves the dynamic page cache
+largely warm.
+
+The lane does not change the warming chain, the cached serve or the render fraction on anonymous
+traffic, so the prices in the tables above stand for a site that does not use signed-in views.
+
+**Recomputed 2026-12-27 on the archived model.** The model in `archive/scripts/economics/` runs against the
+live `src/` and `scripts/measure/` trees once its imports point there. It reproduces every documented
+bill cell: $5.15 (1 site, 10M views, asleep), $5.30 (kept warm), $5.80, $5.75, $350.65, $383.29, $709.99 and
+$365.14. Its regenerated comparison tables match the free-plan and kept-warm tables on these pages to the
+cent, so no figure moves at the shipping defaults. Continuum changes no steady-state term: `DURABLEDB_PACK`
+is empty and `DURABLEDB_COALESCE` is unset at defaults, so host-table rows do not change.
+
+The lane is priced as a sensitivity, because no record gives the rate of background jobs per view. At 1
+site and 10 million views, kept warm, a rate of 0.1 jobs per 1,000 views moves the bill from $5.30 to
+$5.31, 1 job per 1,000 to $5.66, and 10 per 1,000 to $11.10. At 1,000 sites and 10,000 views the same
+rates move $350.65 to $350.71, $351.26 and $356.69. These are `derived` sensitivities, not estimates.
+
+Cloudflare's free-plan quotas still apply to a free account, and the free-plan tables carry them. The code
+no longer throttles itself against those quotas, because the degrade ladder was removed. The tables show
+the platform's limits, not a limit the code enforces.

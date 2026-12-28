@@ -4,7 +4,7 @@ The energy of one page view, how often each host has to render one, and what a v
 
 ## Energy Per View
 
-A visitor sees a view, and what a view costs depends on how often it renders. This section prices the mix. Render and cached-serve costs are CPU time priced at the modelled watts per core and PUE, the same basis as the [per-request figures](per-request.md#energy-per-request). The results are the marginal energy of serving a view, with no idle power in them, unlike the totals in [Energy Savings](index.md#energy-savings). Everything here is `derived (modelled)` unless marked, from `bun scripts/economics/perview.ts`.
+A visitor sees a view, and what a view costs depends on how often it renders. This section prices the mix. Render and cached-serve costs are CPU time priced at the modelled watts per core and PUE, the same basis as the [per-request figures](per-request.md#energy-per-request). The results are the marginal energy of serving a view, with no idle power in them, unlike the totals in [Energy Savings](index.md#energy-savings). Everything here is `derived (modelled)` unless marked, from the archived `scripts/economics/perview.ts`.
 
 ### How Often Each Host Renders
 
@@ -78,7 +78,7 @@ The closest opponent is a shielded 24 h tag-purged cache. It uses 1.45 times dru
 
 drupflare renders 5 to 97 times less often than the shield at a million views, and the shield can still use less marginal energy per view, because its cache hit costs 1.9 mJ against drupflare's 4.6. Which wins depends on how much of the traffic is logged in, since a conventional host renders every logged-in view and drupflare answers it from a compiled plan, and on how often that plan holds.
 
-The first table is the shield's energy per view over drupflare's, so a value above 1 means drupflare is ahead. The plan holds on every logged-in view, and "free hit" costs the CDN hit at zero. `derived (modelled)`, from `bun scripts/economics/states.ts`:
+The first table is the shield's energy per view over drupflare's, so a value above 1 means drupflare is ahead. The plan holds on every logged-in view, and "free hit" costs the CDN hit at zero. `derived (modelled)`, from the archived `scripts/economics/states.ts`:
 
 | logged-in share | drupflare at 1M (mJ) | shield, nginx hit | shield, free hit | drupflare at 10M (mJ) | shield, nginx hit | shield, free hit |
 | --------------: | -------------------: | ----------------: | ---------------: | --------------------: | ----------------: | ---------------: |
@@ -114,7 +114,7 @@ One repeat navigation, `measured` on a desktop CPU with RAPL package-0, idle sub
 
 The mirror's three requests are the HTML and two analytics beacons. A workers.dev site has no beacon, so the deployed worker's one request is the HTML, and a fresh site references 19 to 20 assets a page where the demo references more. The readings include the origin's CPU on the mirror, and they leave out the display, the radio, network equipment and the energy of Cloudflare's asset layer. They are desktop readings. No phone has been measured, and a phone is expected to draw less per navigation.
 
-The yearly total depends on an input nobody has measured for a real site: the share of navigations that find every asset still fresh in the browser. A cold-cache navigation has no reading here, so the table covers the fresh ones alone. It sweeps that share, `derived (modelled)`, priced at the mirror's 1.45 J, the higher reading, from `bun scripts/economics/device.ts`:
+The yearly total depends on an input nobody has measured for a real site: the share of navigations that find every asset still fresh in the browser. A cold-cache navigation has no reading here, so the table covers the fresh ones alone. It sweeps that share, `derived (modelled)`, priced at the mirror's 1.45 J, the higher reading, from the archived `scripts/economics/device.ts`:
 
 | views a month | 25% fresh | 50% fresh | 75% fresh |
 | ------------: | --------: | --------: | --------: |
@@ -190,7 +190,7 @@ The model has one constant for the views that reach the network before the worke
 Q = \min(v, c) + \min(\max(v - c, 0), D)
 ```
 
-That form treats every page seen before the worker took control as seen again later, so it is an upper bound on an actual path, and `Q \le v` for every `v`, `D` and `c`. A path that never returns to the first `c` pages costs less. Fitted with `c = 2` and counting the rig's actual page sequence, the model reproduces all seven local cells and the seven with-return cells with a residual of 0 each. With `c = 3` it reproduces the deployed session (12 on, 23 off for the 21 views, reload and repeat) with a residual of 0. The same constants cross over: `c = 3` misses the local matrix, and `c = 2` is one request short on the deployed session. The model fits no free parameter, because each of `c` and `D` is read off a run. The visits below are from `bun scripts/economics/spool.ts` at `c = 3`, `derived (modelled)`:
+That form treats every page seen before the worker took control as seen again later, so it is an upper bound on an actual path, and `Q \le v` for every `v`, `D` and `c`. A path that never returns to the first `c` pages costs less. Fitted with `c = 2` and counting the rig's actual page sequence, the model reproduces all seven local cells and the seven with-return cells with a residual of 0 each. With `c = 3` it reproduces the deployed session (12 on, 23 off for the 21 views, reload and repeat) with a residual of 0. The same constants cross over: `c = 3` misses the local matrix, and `c = 2` is one request short on the deployed session. The model fits no free parameter, because each of `c` and `D` is read off a run. The visits below are from the archived `scripts/economics/spool.ts` at `c = 3`, `derived (modelled)`:
 
 | visit              | spool off | spool on |
 | ------------------ | --------: | -------: |
@@ -255,7 +255,7 @@ The ceiling side is a sweep, not a claim. The views a day the free plan's Worker
 
 Every cell is at or above the spool-off cap, and the rows with many distinct pages sit on it. The two named points use the demo site's nine pages: the 121-view session at 1,008,333 views a day and the 2,000-view tab at 16,666,667, a bound. The 121-view figure comes from the model. A deployed session of 101 views (100 clicks) and 20 reloads on the paid account read 12 Worker invocations in total, 1 for the first view and 11 in the click window, and none for the reloads or the repeat visit (n=1), which is the model's 12 at `c = 3`. The deployed 2,000-click tab read 12 Worker invocations in total (n=1, spool on). The spool repository reports 2,420,000 views a day for its 121 views, counting origin requests with the stub on the Worker and the page's static files, which is a bound on Worker requests and a different count. A visit of `D` distinct pages breaks even with no spool at `c + D + 1` views: 5 views for 1 page, 13 for 9 pages, 24 for 20. A population where some visits run no worker moves the figure toward the spool-off cap. At 20-view visits on 9 pages it is 166,667 views a day with every visit on a worker, 142,857 with 75% and 125,000 with half.
 
-The regeneration side follows the requests that still reach the object. A view the device holds reaches no render, so the views a day a free site can carry before rows or duration run out rise as fewer documents arrive, by the ratio of documents to views. The pages a day a site can regenerate do not change, because a render follows a save and a new path and not a view (`inference`: the Drupal and WordPress `free-envelope` classes price a miss per document, and no reading shows how many misses a spool-held view would have caused). `bun scripts/economics/spool.ts` prints both bounds, one holding the miss share per document and one holding renders where they were. On the 121-view session on nine pages the Worker meter binds first on both arms, at 1,008,333 views a day with the miss share held per document and 924,369 with renders held, against 100,000 off. Regeneration is 50,916 pages a day on Drupal and 45,138 on WordPress with spool off or on.
+The regeneration side follows the requests that still reach the object. A view the device holds reaches no render, so the views a day a free site can carry before rows or duration run out rise as fewer documents arrive, by the ratio of documents to views. The pages a day a site can regenerate do not change, because a render follows a save and a new path and not a view (`inference`: the Drupal and WordPress `free-envelope` classes price a miss per document, and no reading shows how many misses a spool-held view would have caused). the archived `scripts/economics/spool.ts` prints both bounds, one holding the miss share per document and one holding renders where they were. On the 121-view session on nine pages the Worker meter binds first on both arms, at 1,008,333 views a day with the miss share held per document and 924,369 with renders held, against 100,000 off. Regeneration is 50,916 pages a day on Drupal and 45,138 on WordPress with spool off or on.
 
 ### Costs Per Request
 
@@ -285,14 +285,9 @@ What is still unmeasured, in one place:
 - the deployed timing of a local view at more than one session per arm, on a phone or over a radio, and from more than one location;
 - a real site's share of visits that run a worker, its views per device and its distinct pages.
 
-```sh
-bun scripts/measure/headers/deployed.ts --arm on=$ON --arm off=$OFF --pages / /user/login /node/1
-bun scripts/measure/spool/report.ts results/repeat.jsonl results/cold-all.jsonl
-bun scripts/measure/spool/cpu.ts --on=$ON_NAME --off=$OFF_NAME --from=$START --to=$END
-bun scripts/economics/spool.ts
-```
+The deployed header, report and CPU figures above came from the archived `scripts/measure/headers/deployed.ts`, `scripts/measure/spool/report.ts` and `scripts/measure/spool/cpu.ts`, and the spool model from the archived `scripts/economics/spool.ts`. None of them runs from this repository.
 
 ## How These Figures Are Computed
 
-The render-share, mix, anonymous-only and penalty tables come from `bun scripts/economics/perview.ts`. The logged-in share and plan-hold tables under How The Lead Moves come from `bun scripts/economics/states.ts`. The request, floor, capacity and bill tables under What Spool Adds come from `bun scripts/economics/spool.ts`, which takes the constants of a device from `SPOOL_REQUESTS` in `scripts/economics/measured.ts`, fits them to the measured matrix in the same script, and takes the free plan's ceilings from `scripts/measure/free-envelope.ts`. The yearly device table comes from `bun scripts/economics/device.ts`, which reads the per-navigation joules from `REPEAT_NAV` in the same file. The per-navigation and spool rows are measurements, not script output. The fenced block above lists the spool measurement commands.
+The render-share, mix, anonymous-only and penalty tables come from the archived `scripts/economics/perview.ts`. The logged-in share and plan-hold tables under How The Lead Moves come from the archived `scripts/economics/states.ts`. The request, floor, capacity and bill tables under What Spool Adds come from the archived `scripts/economics/spool.ts`, which takes the constants of a device from `SPOOL_REQUESTS` in `scripts/economics/measured.ts`, fits them to the measured matrix in the same script, and takes the free plan's ceilings from `scripts/measure/free-envelope.ts`. The yearly device table comes from the archived `scripts/economics/device.ts`, which reads the per-navigation joules from `REPEAT_NAV` in the same file. The per-navigation and spool rows are measurements, not script output. The fenced block above lists the spool measurement commands.
 </content>

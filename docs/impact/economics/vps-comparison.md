@@ -1,6 +1,6 @@
 # Drupflare vs a Traditional VPS
 
-Latency, throughput and cost against nginx with PHP-FPM on the same Drupal tree and database.
+Latency, throughput and cost against nginx with PHP-FPM on the same Drupal tree and database. Every reading here is Drupal. No WordPress or Joomla VPS arm has been measured.
 
 Drupflare targets solo, enterprise, indie and budget-bound sites, where the cost is the hours and not
 the hosting bill.
@@ -29,7 +29,7 @@ or omitted.
 
 `docker/vps.yml` runs nginx 1.29 and PHP 8.5 FPM with opcache and tracing JIT against the same
 Drupal tree and the same site database Drupflare serves, so the runtime is the only variable.
-`bun run measure:vps` drives both. The generator's own ceiling on the same machine is 8,308 req/s
+The archived `scripts/measure/vps/compare.ts` drove both. The generator's own ceiling on the same machine is 8,308 req/s
 against nginx and 1,231 against the front worker, so it constrains neither arm.
 
 | workload                     | VPS                  | Drupflare            |

@@ -142,37 +142,6 @@ number -- **count it from `ROWS_PER_FILL`, do not quote it**, this line said 156
 not move today's dominant constraint, therefore X is closed" -- the first half is a measurement and
 the second is a decision about every other constraint X touches.
 
-## Never touch `vendor/`
-
-It holds **15** hand-built php-wasm arms under `vendor/static*/`, one `.wasm` and one `.mjs` each,
-plus four `php-wasm` npm copies at the top level: **34 files, 198 MB**, gitignored. The arms are not
-reproducible without a Docker toolchain session. Never delete, move, or overwrite anything under it.
-
-**It is no longer one-machine-only, and the prohibition stands anyway.** All **34 vendor files** are
-in the `drupflare-cdn` R2 bucket under the same paths, verified by size and by ETag-against-md5:
-`bun run backup:verify`. They are 34 of the manifest's 35 `keys`, the 35th being
-`assets/drupal/site.sqlite`; the `.DS_Store` sitting in `vendor/` is not one of the 34. Restoring one
-is
-`bunx wrangler r2 object get drupflare-cdn/<path> --remote --file=<path>`. A local delete is now
-recoverable rather than permanent; it is still a mistake nobody needs to make.
-
-**`bun run vendor` can no longer replace one of them.** It copies two builds out of the installed
-`php-wasm` package, and php-wasm 0.2.0 ships a different 8.3 build than 0.1.0 did (12,222,482 bytes
-against 13,165,354). `writeOnce()` in `scripts/vendor.ts` now fails on a file that already holds
-other bytes instead of overwriting it, so a renovate bump of the package cannot make
-`backup:drift` report a backed-up file as changed.
-
-**The worker runs on php-wasm 0.1.0 and 0.2.0.** What 0.2.0 changed, from a diff of the two
-`PhpBase.mjs` files: `_run()` strips a leading `<?php` and evaluates in PHP mode where 0.1.0
-prefixed `?>`, so every shim this file runs through `run()` evaluates the same; `_enqueue` is one
-serial `_drainQueue`, which the worker does not use because it calls `_run()` directly; a `variant`
-argument throws, which nothing here passes; `ENV.PHP_VERSION` is set only when the caller passes
-`version`, which nothing here does; and the factory is called without `new` unless it is a class,
-which the tuned glue's plain `function(moduleArg)` answers identically either way. Checked rather
-than read: the workers and node gate under 0.2.0 passed 6,489 tests and failed one,
-`heap/image-producer.spec.ts` ("ends the firing after imaging"), which passes alone on both versions
-and failed while a `wrangler dev` boot shared the machine; and a `wrangler dev` boot rendered Drupal.
-
 ## The PHP exists in TWO places, and the SIBLING REPO is the source of truth
 
 1. the sibling repos `../drupflare` and `../rom`, published as `drupflare/drupflare` and
@@ -305,8 +274,7 @@ wired to nothing".
 
 `bun run check:reachability` walks imports from the wrangler `main` and classifies every module as
 `edge` / `probe` / `script` / `dead`; `tests/node/reachability.spec.ts` fails on a new dead module
-**and** on a stale exemption. Probes are correct to be unreachable -- each is its own entrypoint --
-which is why the scan separates them rather than counting 44 problems to hide 6.
+**and** on a stale exemption.
 
 It also reports exports that only tests mention. That is usually the legitimate
 "exported for its unit test" pattern, but it is how `readHeapSnapshot` and `elideZeroPages` were
@@ -319,24 +287,13 @@ spec's stale-exemption half: it failed with both names the moment the files went
 the direction that matters, because an allow-list nobody prunes is how the next dead module
 gets waved through.
 
-**Count the list, do not quote it** -- this paragraph said five while the list held six, which is the
-same drift the module table and the spec counts have shown. `bun run check:reachability` prints it.
-Every entry today is legitimately off the edge: `src/ops/dormancy.ts` and
-`src/ops/mutation-oracle.ts` are build-lane or discovery instruments driven by their own vitest
-specs, and `src/runtime/php-binary-{jspi,o2,raw}.ts` are alias targets reached through a wrangler
-`alias` rather than through an import. The list may shrink without ceremony; **adding to it is the
-thing to think twice about**, because an entry is a promise the module is reached some other way
-rather than a way to silence the check.
+**Count the list, do not quote it**: `bun run check:reachability` prints it. The list may shrink
+without ceremony; **adding to it is the thing to think twice about**, because an entry is a promise
+the module is reached some other way rather than a way to silence the check.
 
-**`dead` MEANS "not imported from the wrangler `main`", NOT "unused", and the difference matters
-before anyone deletes one.** `php-binary-raw.ts` is on that list and it is the SHIPPING interpreter. The o2 and
-jspi seams are named by six configs under `experiments/wrangler/`. Check what aliases a file before
+**`dead` MEANS "not imported from the wrangler `main`", NOT "unused".** The shipping interpreter is
+reached through a wrangler `alias` rather than an import, so check what aliases a file before
 concluding nothing reaches it.
-
-**`php-binary-zstd.ts` WAS orphaned and is deleted, 2026-09-07.** No shipping config and no
-experiment config named it: the arms alias o2, jspi and 85, and the shipping alias is now the raw
-import. The zstd PACKER survives, because `pack:wasm` still frames the 8.3 binary and the experiment
-arms. That is the shape to look for -- a live producer says nothing about its consumer.
 
 ## `bun run hydrate` OVERWRITES a hydrated tree, and that took three artifacts at once
 
@@ -425,29 +382,22 @@ does not fix it. Use `--reporter=verbose` to read any measurement spec.
 bun run test      # vitest: --project=workers --project=node
 bun run typecheck # tsc --noEmit
 bunx prettier --check .
-bun run assets:drupal:driver    # repack after ANY change in a sibling
-bun run gen:config              # config/modules.yml -> src/ops/generated/modules.ts
-bun run gen:config:check        # fail if the generated copy is stale
-bun run assets:drupal:container # rekey the packed cache_container row, then re-chunk
-bun run test:health             # the sibling's health suite
-bun run check:reachability      # which modules the edge imports; which are dead
+bun run assets:drupal:driver # repack after ANY change in a sibling
+bun run gen:config           # config/modules.yml -> src/ops/generated/modules.ts
+bun run gen:config:check     # fail if the generated copy is stale
+bun run check:reachability   # which modules the edge imports; which are dead
 
 bun run hydrate         # a clean checkout -> deployable, from the release payload
-bun run release:payload # build that payload; needs vendor/ and the packs
+bun run release:payload # build that payload; needs .interp/ and the packs
 bun run release:check   # dry-run the canonical config and price it against the 64 MiB ceiling
 bun run build:wasm      # the interpreter into .interp/ (gh auth); no docker, the decoder is gone
 bun run backup:verify   # 35 live + 6 archived CDN keys, no credentials
 
-bun run measure:abi-speed   # wasm32 vs long64 vs wasm64, interleaved, on node/V8
-bun run measure:abi-control # the same harness with one binary as two arms; read this first
-
-bun run vps:up               # the comparison arm: nginx + php-fpm 8.5 on the SAME tree and database
-bun run measure:bench-site   # provision a site on a running `bun run dev:drupal` so it can be driven
-bun run measure:vps          # drive either arm; --workload=ceiling first, always
-bun run measure:host         # drive BOTH and decide; exits 1 when the verdict is not viable
-bun run build:site-db:drupal # the pack database, from nothing; docs/architecture/database.md is the recipe
-bun run check:site-db:drupal # diff a built database against the shipped one
-bun run vps:down             # tear it down, including its volume
+docker compose -f docker/vps.yml up -d --build # the comparison arm: nginx + php-fpm 8.5 on the SAME tree and database
+bun scripts/measure/bench/site.ts              # provision a site on a running `bun run dev:drupal` so it can be driven
+bun scripts/measure/vps/compare.ts             # drive either arm; --workload=ceiling first, always
+bun scripts/measure/host-verdict.ts            # drive BOTH and decide; exits 1 when the verdict is not viable
+docker compose -f docker/vps.yml down -v       # tear it down, including its volume
 ```
 
 **The bucket is fronted by `cdn.drupflare.com` (authoritative) and `cdn.drupflare.app`**, with the
@@ -461,18 +411,14 @@ anything about the bucket's contents from a failure with that error.
 
 **AND "RUN IT FROM CI" WAS ADVICE TO USE AN INSTRUMENT THAT HAD NEVER RUN.** Found 2026-09-14:
 `manifestFromDisk()` was called unconditionally at the top of `cdn/backup.ts`'s `import.meta.main`
-block, BEFORE the `--verify` / `--restore` / `--upload` dispatch. It walks `vendor/static-long64/`,
-which exists only on a machine that ran `composer install`, and no runner does -- so every scheduled
-run threw `ENOENT: scandir .../vendor` and exited 1 before its first HTTP HEAD. `backup.yml` then
+block, BEFORE the `--verify` / `--restore` / `--upload` dispatch. It walked a directory no runner
+has, so every scheduled run threw `ENOENT` and exited 1 before its first HTTP HEAD. `backup.yml` then
 piped through `tee` with no `set -o pipefail`, so the step reported the exit status of `tee`. **Nine
 of nine scheduled runs since 2026-09-05 were green and none verified a key.** The call is lazy now
 and the step sets `pipefail`.
 
-Two things to carry from it. The recoverability of all 34 `vendor/` files -- which is the whole
-reason the "never touch `vendor/`" section says a local delete is survivable -- rested on this
-check, so that claim was unverified for as long as the lane was green. And a `| tee` in a workflow
-step silently discards the exit status of everything upstream of it: grep for one before trusting
-any lane that ends in a pipe.
+A `| tee` in a workflow step silently discards the exit status of everything upstream of it: grep
+for one before trusting any lane that ends in a pipe.
 
 `docs/getting-started/building-from-source/index.md` is the release and build procedure;
 `docs/configuration/index.md` is every var and binding; `docs/architecture/database.md` is how
@@ -677,8 +623,6 @@ old manifest and lock, same count. Not caused by this.
   caught-and-ignored `ALTER` inside `ensureServeTables()` still dirties `sqlite_master` on every call,
   and that took the serve path into `migrate: starting` on 2 of 3 runs. The exception is not the cost;
   attempting the statement is.
-- `src/probes/**` are frozen measurement instruments cited by figure in the report. Moving a file
-  does not change what it measures; rewriting it might. Do not refactor them.
 - The PHP source lives under `src/site/php/` and is packed by `scripts/gen/assets.ts` into
   `src/site/generated/assets.ts`; run `bun run gen:assets:check` after editing any of it.
   `src/drupal/php/*.ts` still hold a few `String.raw` blocks (composition helpers go through
@@ -698,7 +642,7 @@ old manifest and lock, same count. Not caused by this.
   `php -l` sees inside every one of them. `src/site/php/mb/fix.php` is the one that still cannot be
   linted STANDALONE, because it redeclares internal `mb_*` functions; the fragment gate lints it
   wrapped in `phpWhen('true', ...)`.
-- `experiments/` is prettier-ignored: probe configs kept for reproduction, not maintained.
+- `experiments/` is prettier-ignored: rig and bench configs, not maintained.
 - Comments: lowercase, terse, one line, no trailing period, only where the WHY is non-obvious.
 
 ## Deploying, when authorized

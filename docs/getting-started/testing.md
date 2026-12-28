@@ -2,15 +2,13 @@
 
 The test lanes, what each one can and cannot see, and how to add a test.
 
-Three vitest projects, plus PHP suites in the sibling repositories and an end-to-end lane that needs
-a running server.
+Three vitest projects, plus an end-to-end lane that needs a running server and a browser lane.
 
 | lane                  | command                       | runs in                                        |
 | --------------------- | ----------------------------- | ---------------------------------------------- |
 | vitest `workers`      | `bun run test:workers`        | workerd, via `@cloudflare/vitest-pool-workers` |
 | vitest `node`         | `bun run test:node`           | Node, for oracles workerd cannot host          |
 | both, merged coverage | `bun run test`                | one invocation; this is the commit gate        |
-| PHP suites            | see below                     | real PHP, in the sibling repos                 |
 | e2e                   | `bun run test:e2e`            | needs a running server                         |
 | browser               | `bun run test:browser:drupal` | Playwright, against a `wrangler dev` it starts |
 
@@ -30,29 +28,10 @@ flowchart TD
     C --> D
     E["bun run test:e2e"] --> F["servers from docker/compose.yml"]
     G["bun run test:browser:drupal"] --> H["Playwright specs in tests/e2e/browser"]
-    I["PHP suites in sibling repos"] --> J["bun run test:health, test:php, test:solarium"]
 ```
 
-The PHP suites live in the sibling repositories, which are the authority on their own module. Three
-have a script here. Where the table says `with the var`, set `DRUPAL_ROOT` to this repository's
-`drupal-src/`:
-
-| suite                          | repo        | run from here           |
-| ------------------------------ | ----------- | ----------------------- |
-| `tests/health-suite.php`       | `drupflare` | `bun run test:health`   |
-| `tests/run-driver-suite.php`   | `rom`       | `bun run test:php`      |
-| `tests/load-classes.php`       | `drupflare` | `php`, with the var     |
-| `tests/pdo-shim.php`           | `rom`       | `php`, with the var     |
-| `tests/cfw-tcp.php`            | `drupflare` | `php`                   |
-| `tests/solarium-transport.php` | `drupflare` | `bun run test:solarium` |
-| `tests/run-installer.php`      | `rom`       | `php`, with the var     |
-
-```sh
-DRUPAL_ROOT=$PWD/drupal-src php ../rom/tests/run-installer.php
-```
-
-`run-installer.php` drives Drupal's own installer against the driver with core's sqlite driver as a
-child-process control. It needs a real filesystem, so it has no counterpart here.
+The PHP suites in the sibling repositories (`drupflare`, `rom`) are the authority on their own modules,
+and this repository does not run them.
 
 ## Three Vitest Projects
 
@@ -83,26 +62,6 @@ with `carryforward: true`.
 Specs under `tests/integration/` use `ctx.storage.sql`, `transactionSync()`, `setAlarm()` and
 `caches.default`. A mock of any of those would be testing the mock, and `runInDurableObject` from
 `cloudflare:test` gives the real thing without a manually started server.
-
-## The Contrib Lane
-
-`module/contrib-verify.spec.ts` and `module/contrib-generic.spec.ts` re-establish the `verified` rows for contributed
-modules, and only against a pack that carries them. `bun scripts/census/install.ts` puts the census
-into `drupal-src` and `bun run test:contrib` builds that pack, runs both specs, runs one phase per
-module that cannot share a composer lock, and puts the shipping pack back.
-
-A run that mounts the fixture sets `CONTRIB_FIXTURE=1`, which turns every module the pack lacks into
-a failure. Without it the specs skip such a module, so a census that failed to install passed with
-every row skipped. The run ends by counting both reports into `.contrib-fixture/summary.md` and exits
-1 on any failed row or any row nothing reached. If `config/contrib-usage.json` exists as
-`{ "counts": { "<machine name>": <weekly installs> } }`, the summary adds the usage-weighted share of
-the modules that passed.
-
-The `contrib` job in `.github/workflows/build.yml` runs it after `gate`, on pushes, pull requests and
-on demand. It is not scheduled. A pass marker cached on the ISO week, the sibling HEADs and the inputs
-skips the census when those inputs already passed. The job restores the Drupal tree and the built pack
-without saving them, because the census install rewrites `drupal-src`. It saves only its own pass
-marker and census download cache.
 
 ## Testing Inside workerd
 

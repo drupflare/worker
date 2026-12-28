@@ -36,7 +36,7 @@ mirrors while leaving `FILES` bound. On an account running several sites, divide
 between them.
 
 The share of traffic worth serving off the Worker depends on the traffic mix and on CDN absorption.
-`optimalOffWorker()` in `scripts/measure/free-envelope.ts` computes it from the same model the free-plan
+`optimalOffWorker()` in the archived `scripts/measure/free-envelope.ts` computes it from the same model the free-plan
 envelope uses.
 
 ## Files and Images

@@ -94,6 +94,7 @@ Options:
 
 | Parameter       | Effect                                                            |
 | --------------- | ----------------------------------------------------------------- |
+| `?format=sql`   | answer the statements themselves, as the file `site.sql`          |
 | `?cursor=start` | chunked and resumable; each response carries `nextCursor`         |
 | `?body=1`       | include the SQL text in a chunked response rather than its length |
 | `?all=1`        | carry rows for the regenerable tables too                         |
@@ -169,7 +170,7 @@ order, and sends the result. The body ceiling is `MAX_RESTORE_BYTES`, 16 MiB by 
 `MAX_BODY_BYTES`; a fresh site's dump is 1.9 MB (n=1). A dump above the ceiling goes through
 [Restore in Parts](#restore-in-parts). The reply is `{ok, id, chunks, statements,
 generation}`. The route only stores the dump; the alarm replays it a few chunks at a time, and the
-site answers 503 from the first chunk until the last.
+site shows its loading page (a 503 for a client that is not navigating) from the first chunk until the last.
 
 `GET /health` carries an `import` object for the newest stored dump, or `null` when none exists:
 `{id, generation, state, chunk, chunks, error}`. `state` is `pending` until the replay has finished,

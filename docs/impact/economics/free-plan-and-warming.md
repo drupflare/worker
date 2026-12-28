@@ -4,6 +4,17 @@ What a site costs on the free plan, what keeping it warm adds, and what the pric
 
 ## The Free Plan
 
+The code no longer throttles itself against the free plan's quotas; the degrade ladder was removed.
+The limits below are Cloudflare's own, and a free account still meets them. Recomputed 2026-12-27: the
+tables reproduce the archived model's output (see [Economics](index.md#the-prerender-lane-and-continuum)).
+
+Rows per fill differ by CMS. The Drupal figure is the rows-per-fill audit, 1.75 at the shipping default.
+WordPress's `ROWS_PER_FILL_WORDPRESS` in `scripts/measure/free-envelope.ts` sets 1 row for a stored-path
+fill (derived, a code read of the fill path). A deployed WordPress read on 2026-11-23 measured a median of
+15 rows per fill (range 5 to 124, n=1 per route, `wordpress.md`), so the literal is not the measured figure
+and the two disagree; both are recorded. Joomla has no rows-per-fill record, and no free-plan ceiling is
+modelled for it.
+
 The free plan covers 3.04 million views a month across the whole account, split however you like:
 one site at 3.04 million views, a hundred sites at 30,439 each, a thousand at 3,043 each. Past that
 the Workers Paid plan is $5 a month, including 10 million requests, 50 million rows written and 5 GB

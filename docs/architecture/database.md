@@ -2,22 +2,12 @@
 
 `assets/drupal/site.sqlite` is the Drupal database every new site is created from. It is the tracked
 database under `assets/`, and this page is how it is built. Read its current size and shape
-off the file rather than from here. `node scripts/check/diff-site-db.ts` compares a fresh build against it.
+off the file rather than from here.
 
-One command produces it:
-
-```sh
-php -d opcache.enable_cli=0 -d xdebug.mode=off \
-  scripts/drupal/install-site-db.php drupal-src /tmp/site.sqlite
-```
-
-`bun run build:site-db:drupal <output>` runs the same command with the flags already set. The script refuses to write
-`assets/drupal/site.sqlite` unless given `--allow-shipping-pack`, so the normal loop is build
-elsewhere and compare:
-
-```sh
-node scripts/check/diff-site-db.ts assets/drupal/site.sqlite /tmp/site.sqlite
-```
+The install script that built it, `scripts/drupal/install-site-db.php`, and the structure check that
+compared a build against it, `scripts/check/diff-site-db.ts`, are archived under `archive/scripts/`.
+The script refused to write `assets/drupal/site.sqlite` unless given `--allow-shipping-pack`. The
+steps below are what it did.
 
 ## What the Script Does
 
@@ -78,18 +68,18 @@ row, and `cache_data` at three.
 
 Structurally, not byte for byte. A Drupal install mints a random hash salt, a UUID per config
 object, a password hash and per-row timestamps, so two correct runs differ in thousands of bytes
-while describing the same site. `scripts/check/diff-site-db.ts` compares the table set, the module set,
+while describing the same site. The archived `diff-site-db.ts` compared the table set, the module set,
 the config names and five row counts.
 
 A fresh build agrees with the shipped file on the module set, the config rows and the table set: 41
 modules, 175 config rows and every table. The remaining differences are these:
 
-| Difference                           | Direction    | Cause                                                       |
-| ------------------------------------ | ------------ | ----------------------------------------------------------- |
-| `state:drupflare.router_fingerprint` | build only   | written when the module is enabled                          |
-| `state:twig_extension_hash_prefix`   | shipped only | written by `bun run assets:drupal:twig`, a later build step |
-| `state:system.theme.files`           | shipped only | written on the first request                                |
-| six `cache_*` bins                   | shipped only | Drupal creates them on the first request, not at install    |
+| Difference                           | Direction    | Cause                                                    |
+| ------------------------------------ | ------------ | -------------------------------------------------------- |
+| `state:drupflare.router_fingerprint` | build only   | written when the module is enabled                       |
+| `state:twig_extension_hash_prefix`   | shipped only | written by the archived Twig bake, a later build step    |
+| `state:system.theme.files`           | shipped only | written on the first request                             |
+| six `cache_*` bins                   | shipped only | Drupal creates them on the first request, not at install |
 
 The six lazy bins and the state rows in `FIRST_REQUEST_STATE_ROWS` are named in `check/diff-site-db.ts`
 rather than tolerated by a wildcard, so a seventh missing table is a failure instead of a rounding error.
@@ -104,9 +94,8 @@ The packed database carries the current driver's routes. `tests/node/pack/driver
 the packed router lacks a route the driver declares or carries a permission the driver no longer
 declares. Existing sites are reached by the
 `router-driver-routes` step in `src/ops/reconcile.ts`, which compares a site's `router` rows against
-`DRIVER_ROUTES` and rebuilds when any are absent. After a rebuild, run `assets:drupal:twig`, `assets:drupal:core`,
-`assets:drupal:pack` and `assets:drupal:scrub`, then `assets:drupal:container`: a fresh install mints a new
-`twig_extension_hash_prefix` and the pack has to follow it.
+`DRIVER_ROUTES` and rebuilds when any are absent. After a rebuild, the archived Twig bake and container steps have to run again before the pack is cut, because
+a fresh install mints a new `twig_extension_hash_prefix` and the pack has to follow it.
 
 ## Changing One Row
 
@@ -119,14 +108,13 @@ Rebuilding is preferred. A surgical edit is still sometimes right, and two rules
 identical `cachetags`.** A checksum that disagrees with the destination's tags means the row is
 present and rejected, so the cost it was meant to remove is still paid and nothing looks wrong.
 
-After any change, run `bun run assets:drupal:sql` to rewrite the migration chunks the Durable Object
-replays, then `node scripts/check/diff-site-db.ts <previous file> assets/drupal/site.sqlite` to see what
-moved.
+The migration chunks the Durable Object replays are cut from the database by the archived
+`assets:drupal:sql` step (`archive/scripts/pack/sql.ts`).
 
 ## The WordPress Database
 
-The WordPress database is baked by `bun scripts/bake/wordpress.ts`, which runs WordPress's own
-installer through the MySQL translator and cuts the result into `assets/wordpress/sql`. It is a
+The WordPress database was baked by the archived `bake/wordpress.ts`, which ran WordPress's own
+installer through the MySQL translator and cut the result into `assets/wordpress/sql`. It is a
 separate pack with its own producer. Nothing on this page except this section describes it.
 
 ### Planner Statistics
@@ -138,7 +126,7 @@ the planner guesses ten rows per key, which makes the permalink lookup
 and read every published post. On a model site with 20,000 posts a Durable Object read 11,002 rows
 for that lookup, against 3 with statistics.
 
-The bake therefore ships statistics for a model site. `scripts/wp/loaded-data.ts` generates it from a
+The bake therefore ships statistics for a model site. The archived `scripts/wp/loaded-data.ts` generated it from a
 fixed seed: 20,000 posts (11,000 published posts, 3,500 attachments, 3,200 revisions and the rest),
 100,000 postmeta rows, 2,000 terms, 50,000 comments, 5,000 users and 3,000 options of which 150 load
 on every request. `modelStatistics()` in `scripts/wp/planner/stats.ts` loads that site into the
@@ -151,13 +139,13 @@ last statements of the last chunk, and the migration replay installs them:
    directly have no effect until this reload.
 
 The rows are the same on every bake, and `tests/node/wordpress/planner-stats.spec.ts` compares them
-with the script's output. Run `bun scripts/wp/planner/stats.ts stats` to print them.
+with the output of the archived `scripts/wp/planner/stats.ts`.
 
 ### What a Real Site Does to Them
 
 The planner reads the seeded rows and never the site's data, so a plan cannot flip as a site grows.
 What can change is whether the seeded plan is still the one the site's own `ANALYZE` would pick.
-`bun scripts/wp/planner/stats.ts sensitivity` loads seven sites (200, 2,000 and 100,000 posts, and
+The archived planner's sensitivity run loaded seven sites (200, 2,000 and 100,000 posts, and
 20,000 posts that are mostly revisions, attachments or drafts) and compares the 72 read templates
 under the seeded rows against each site's own statistics. The permalink, date permalink, comment and
 post parent reads agree on all seven. The category archive, author archive and admin count reads
@@ -187,19 +175,9 @@ has to go through Drupal's own connection.
 ## Upgrading Drupal Core
 
 The root `composer.lock` decides which core the pack is built from. The runtime bundles the lock and
-reads its versions from it, and `bun run fetch:drupal` materialises the locked core into
-`drupal-src`. Nothing else records the version, so a renovate bump of the lock is the whole change.
-An upgrade by hand is:
-
-```sh
-composer update # or bump the pin in composer.json first
-bun run fetch:drupal -- --force
-bun run build:site-db:drupal /tmp/site.sqlite
-node scripts/check/diff-site-db.ts assets/drupal/site.sqlite /tmp/site.sqlite
-```
-
-`bun run qa:core-freshness` reports whether the shipped core is behind upstream, including whether
-its branch still receives security fixes.
+reads its versions from it, and Buildsmith bakes the locked core. Nothing else records the version, so
+a renovate bump of the lock is the whole change to the core. The shipped `site.sqlite` is not rebuilt by
+that bump: the install script and the core freshness check (`qa:core-freshness`) are archived.
 
 To swap the core under a full tree rebuild, follow [Upgrading Drupal Core](../getting-started/building-from-source/upgrading-core.md#upgrading-drupal-core)
 in Building From Source.

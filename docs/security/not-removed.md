@@ -159,3 +159,35 @@ catches a new carrier only after a test drives it.
 
 This class is specific to a persistent
 runtime. A request-per-process server such as PHP-FPM resets it by design.
+
+Two resets exist in the code and are not in the list above. An upload that carries a file drops the
+interpreter after the request (`recycleAfterUpload()` in `src/do/recycle.ts`, triggered by
+`carriesUpload()` in `src/drupal/php/site.ts`), because `file_save_upload()` keeps a per-field static
+that nothing can reset. The drop is the reset, so the static cannot reach the next request.
+
+A kept interpreter passes to the next instance only when the commit sequence has not moved
+(`adoptRetained()` in `src/do/retention.ts`). An authoritative table write or a `key_value` write moves
+it, so the next request boots instead. The gate is conservative on purpose: a write can change a static
+that no cache tag names, as the `CaptureScope` case shows. A narrower gate needs proof that no such
+static survives the write.
+
+The front worker holds two things per signed-in session in isolate memory for the compiled-plan tier:
+the last CSRF token and the session-constant tokens (`form_token`, run-cron, update and theme links)
+that the session's own renders carried. They are filled into a page only for the same cookie, never
+written to KV, and dropped on a write or a rotated cookie. A session ended somewhere else (an
+administrator blocking the account, a logout on another device) can still be answered from a plan
+until the plan's next live proof, at most 60 seconds later.
+
+The object keeps the last page each signed-in session was shown at a path (`cfw_private_page`,
+`PRIVATE_REPLAY`), with its CSRF tokens, in the same database as the site. A kept page is served only
+after the session row, the account and the stored session data are read again, so a logout, a block
+or a password change takes effect on the next request. What core checks inside PHP and the replay
+does not: modules that deny a request by time, address list or flood count, other than core `ban`.
+A permission change that invalidates no role config tag can be answered from a kept page for up to
+ten minutes. A content change can be answered from a kept page for up to ten minutes too: one view
+can show content that was since unpublished or edited. That view starts a re-render, which replaces
+the kept page, or removes it when Drupal refuses or redirects. A page older than ten minutes is never
+answered.
+
+The front worker holds the page chrome of up to 32 sessions in isolate memory for `PROGRESSIVE`. It
+is streamed only to the cookie it came from.

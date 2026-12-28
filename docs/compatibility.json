@@ -2119,12 +2119,12 @@
 		"varbase": {
 			"sha": "4431d589aabac63f2bacd30b128dcd3bc1002faa",
 			"lane": "fixture",
-			"run": "local:2026-12-11T05:23:00.090Z",
-			"date": "2026-12-11",
+			"run": "local:2026-12-27T04:08:41.259Z",
+			"date": "2026-12-27",
 			"rows": {
 				"install": {
 					"state": "degraded",
-					"note": "212/213 registry packages; 1/1 custom uploaded; 0/0 modules enabled; 71 composer patches not applied; 1 not enabled on the site, skipped: drupal/mcp_server_oauth; 8 rows written by the delivery (free allows 100,000 a day); run with PLAN=paid; migrated: native install, database landed through migrate install, profile and custom code uploaded; built with relaxed constraints (drupal/core-composer-scaffold: ~11.4.0 -> *; drupal/core-project-message: ~11.4.0 -> *; drupal/core-recommended: ~11.4.0 -> *)"
+					"note": "215/215 registry packages; 1/1 custom uploaded (0 held by the pack or install); 0/0 modules enabled; 67 composer patches not applied; 3 rows written by the delivery (free allows 100,000 a day); migrated: native install, database landed through migrate install, profile and custom code uploaded; advisory blocking was off for: PKSA-6wjj-8sv4-42yp, PKSA-zshk-stp9-szj8; built with relaxed constraints (drupal/core-composer-scaffold: ~11.5.0 -> *; drupal/core-project-message: ~11.5.0 -> *; drupal/core-recommended: ~11.5.0 -> *)"
 				},
 				"container build": {
 					"state": "inline",
@@ -2147,24 +2147,24 @@
 					"note": "a multipart image upload through the media form was stored and read back byte for byte"
 				},
 				"queue cron": {
-					"state": "degraded",
-					"note": "cron ran and the log records it, but the Run cron post answered 500: no message on the page"
+					"state": "inline",
+					"note": "cron ran from the administration form"
 				},
 				"outbound http": {
-					"state": "unsupported",
-					"note": "Try Again Try Again in a Moment The site restarted while answering this request.; 37 5xx answers in the run: 0 with the growth-refused header, 2 with the object-reset page, 35 neither; 2 with the object-reset header, 0 with the rolled-back header"
+					"state": "parked",
+					"note": "the update check run from its Check manually link in Batch steps fetched from the registry through the parked fetch"
 				},
 				"update": {
 					"state": "inline",
-					"note": "prepared run rmxijsi1a; drained to phase complete"
+					"note": "prepared run rmy5c5se6; drained to phase complete"
 				},
 				"cache rebuild": {
 					"state": "inline",
 					"note": "the flush POST: x-cfw-rolled-back none, x-cfw-retried none"
 				},
 				"config import": {
-					"state": "unsupported",
-					"note": "import answered 200, confirm 200, read 200; class=\"messages-list\"> Error message | class=\"messages__content\"> 1 error has been found: Paste your configuration here | class=\"messages-list\"> Error message | class=\"messages__content\"> 2 errors have been found: Configuration type Paste your configuration here; reasons: The configuration cannot be imported because it failed validation for the following reasons: Configuration core.entity_form_display.node.blog.default depends on the Advanced Text Formatter module that will not be installed after import. Configuration language.content_settings.redirect.redirect depends on the Language module that will not be installed after import. Configuration rabbit_hole.settings depends on the Rabbit Hole module that will not be installed after import. Configuration tour.tour.honeypot depends on the tour extension that will not be installed after import. Configuration tour.; posted 352 characters into a form with fields op, config_type, config_name, import, custom_entity_id, form_build_id, form_token, form_id, op; 37 5xx answers in the run: 0 with the growth-refused header, 2 with the object-reset page, 35 neither; 2 with the object-reset header, 0 with the rolled-back header"
+					"state": "inline",
+					"note": "system.site was imported from YAML and read back"
 				},
 				"module workflow": {
 					"state": "inline",
@@ -2427,10 +2427,12 @@
 				"drupal/ai_agent_modes",
 				"drupal/ai_agents",
 				"drupal/ai_answers",
+				"drupal/ai_ckeditor",
 				"drupal/ai_content_review",
 				"drupal/ai_content_suggestions",
 				"drupal/ai_context",
 				"drupal/ai_dashboard",
+				"drupal/ai_deepchat",
 				"drupal/ai_figma",
 				"drupal/ai_image_alt_text",
 				"drupal/ai_integration_eca",
@@ -2633,17 +2635,7 @@
 			"custom": [
 				"varbase",
 				"varbase_installer_theme"
-			],
-			"partial": {
-				"rows": [
-					"auth render",
-					"outbound http",
-					"config import"
-				],
-				"at": "2026-12-11T06:13:44.593Z",
-				"run": "local:2026-12-11T05:59:25.472Z",
-				"from": "4431d589aabac63f2bacd30b128dcd3bc1002faa"
-			}
+			]
 		},
 		"govcms": {
 			"sha": "8fbe9c748e7a441abab5488b7d40dc01fad5d697",
@@ -5689,17 +5681,17 @@
 		"bedrock": {
 			"sha": "c64c80e6c95eedfb5b2ab4c5fd88c82653c70566",
 			"lane": "fixture",
-			"run": "local:2026-12-17T03:34:39.884Z",
-			"date": "2026-12-17",
+			"run": "local:2026-12-27T06:14:25.064Z",
+			"date": "2026-12-27",
 			"cms": "wordpress",
 			"rows": {
 				"install": {
 					"state": "inline",
-					"note": "claim answered an owner token (not printed); login 302 with a logged-in cookie; no packages named by bedrock, so none delivered"
+					"note": "claim answered an owner token (not printed); login 302 with a logged-in cookie; the composer project, no repository code; core at /wp, content at /app, active theme twentytwentyfive, bedrock_autoloader option present"
 				},
 				"anon render": {
 					"state": "inline",
-					"note": "GET / 200 after 0 redirect(s); <meta name=\"generator\" content=\"WordPress 7.1.4\"; x-cfw-cache RENDER"
+					"note": "GET / 200 after 0 redirect(s); <meta name=\"generator\" content=\"WordPress 7.1.5\"; x-cfw-cache RENDER"
 				},
 				"auth render": {
 					"state": "inline",
@@ -5707,7 +5699,7 @@
 				},
 				"entity crud": {
 					"state": "inline",
-					"note": "post 6: created 201 and read back the title; updated 200 and read back the new title; deleted (force) and read 404 after"
+					"note": "post 7: created 201 and read back the title; updated 200 and read back the new title; deleted (force) and read 404 after"
 				},
 				"form submit": {
 					"state": "inline",
@@ -5715,15 +5707,15 @@
 				},
 				"file rw": {
 					"state": "inline",
-					"note": "media upload 201; /wp-content/uploads/2026/12/cfw-rig-ef3a7a98.png read back 68 bytes, equal to the upload"
+					"note": "media upload 201; /app/uploads/2026/12/cfw-rig-340269e9.png read back 68 bytes, equal to the upload"
 				},
 				"queue cron": {
 					"state": "inline",
-					"note": "future post 9 scheduled 3 s out; wp-cron.php answered 200; the post reads publish afterwards"
+					"note": "future post 10 scheduled 3 s out; wp-cron.php answered 200; the post reads publish afterwards"
 				},
 				"outbound http": {
 					"state": "parked",
-					"note": "dotorg test good, label \"Can communicate with WordPress.org\"; park installed, 2 park trip(s) in this call; x-cfw-cache RENDER; second check (oEmbed, not decided on): 404, code \"oembed_invalid_url\""
+					"note": "dotorg test good, label \"Can communicate with WordPress.org\"; park installed, 2 park trip(s) in this call; x-cfw-cache RENDER; second check (oEmbed, not decided on): 200, title \"Me at the zoo\""
 				},
 				"update": {
 					"state": "inline",
@@ -5731,7 +5723,7 @@
 				},
 				"cache rebuild": {
 					"state": "inline",
-					"note": "edit to post 1 answered 200; anonymous read showed the new title after 812 ms (bound 8000 ms); x-cfw-cache RENDER before the edit, RENDER on the fresh answer"
+					"note": "edit to post 1 answered 200; anonymous read showed the new title after 740 ms (bound 8000 ms); x-cfw-cache RENDER before the edit, RENDER on the fresh answer"
 				},
 				"module workflow": {
 					"state": "inline",
@@ -5746,8 +5738,8 @@
 		"stock-joomla-cms-6.2.0": {
 			"sha": "d7b2268f9184b67866156afb5446717e0612d169",
 			"lane": "fixture",
-			"run": "local:2026-12-17T03:36:53.061Z",
-			"date": "2026-12-17",
+			"run": "local:2026-12-27T01:02:10.957Z",
+			"date": "2026-12-27",
 			"cms": "joomla",
 			"rows": {
 				"install": {
@@ -5763,28 +5755,28 @@
 					"note": "login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules"
 				},
 				"entity crud": {
-					"state": "unsupported",
-					"note": "article 1 is listed without the updated title (the list shows \"corpus 88afa705\"); article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200"
+					"state": "inline",
+					"note": "article 1: saved and listed with its title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; updated and listed with the new title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; trashed, deleted; the list no longer shows it"
 				},
 				"form submit": {
 					"state": "inline",
 					"note": "the site login form posted (303); profile.save answered 303 and the edit form reads the new name back"
 				},
 				"file rw": {
-					"state": "unknown",
-					"note": "built, not run: a per-request sync copies the named images/ and files/ paths to the file store and the changed files back (src/site/php/joomla/uploads.php, docs/architecture/joomla.md Uploads). Node tests drive the PHP against a fake store; no upload has been read back on a deployed site"
+					"state": "inline",
+					"note": "a 1x1 RGB PNG of 69 bytes, plain base64, with mediatypes=0,1,2,3 (the media manager's default; the API's own default is images only); the upload answered 200 with the X-CSRF-Token header and the listing returns the same bytes"
 				},
 				"queue cron": {
-					"state": "unknown",
-					"note": "no task run is logged; the three default tasks are due 24 hours after install, the administrator has no run-now action, and the webcron needs its key, which this drive does not read"
+					"state": "inline",
+					"note": "task 2 shortened to 1 minute and saved (\"Item saved.\"); the lazy runner answered 1 time(s) and the scheduler logs went from 0 to 1 run row(s)"
 				},
 				"outbound http": {
-					"state": "unknown",
-					"note": "built, not run: the 2026-12-17 run read unsupported because the Joomla pack lacked the curl shim classes. The pack now carries CurlShim with its park and fallback (scripts/gen/driver-assets.ts JOOMLA_CURL_CLASSES), so HttpFactory's curl transport parks each request. Node tests drive a GET through the park with the host stubbed. A run must show an extension update check or Install from URL answering 200 with site.lastPark state done and one trip per fetch; a refused park falls back through cfwFetch, which a run should not need"
+					"state": "degraded",
+					"note": "update.find answered 303 to /administrator/index.php?option=com_installer&view=update; the update view says \"Before updating ensure that the update is compatible with your Joomla! installation. You are strongly advised to make a backup of your site's files and database before you start updating.\" and lists 0 row(s); a failed fetch reads the same, so the page does not show the host answered"
 				},
 				"cache rebuild": {
 					"state": "degraded",
-					"note": "before: _media_version 1, language 5 (6 items); deleteAll answered 303 to http://localhost:8880/administrator/index.php?option=com_cache&view=cache, the next page says \"All cache group(s) have been cleared.\"; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this view cannot separate them"
+					"note": "before: _media_version 1, language 5 (6 items); deleteAll answered 303 to http://localhost:8840/administrator/index.php?option=com_cache&view=cache, the next page says \"All cache group(s) have been cleared.\"; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this view cannot separate them"
 				},
 				"module workflow": {
 					"state": "inline",
@@ -5795,6 +5787,566 @@
 				"container build": "Joomla has no compiled container",
 				"update": "core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)",
 				"config import": "Joomla has no config sync"
+			}
+		},
+		"stock": {
+			"sha": "pack",
+			"lane": "fixture",
+			"run": "local:2026-12-27T00:14:20.089Z",
+			"date": "2026-12-27",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claimed by /firstrun with an admin password the object minted; the password is not recorded"
+				},
+				"container build": {
+					"state": "inline",
+					"note": "the baked row (486077 bytes) is in place and no rebuild job opened"
+				},
+				"anon render": {
+					"state": "inline"
+				},
+				"auth render": {
+					"state": "inline"
+				},
+				"entity crud": {
+					"state": "inline"
+				},
+				"form submit": {
+					"state": "inline"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "a multipart image upload through the media form was stored and read back byte for byte"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "cron ran from the administration form"
+				},
+				"cache rebuild": {
+					"state": "inline",
+					"note": "the flush POST: x-cfw-rolled-back none, x-cfw-retried abort"
+				},
+				"config import": {
+					"state": "inline",
+					"note": "system.site was imported from YAML and read back"
+				},
+				"baked claim": {
+					"state": "unsupported",
+					"note": "the claim did not finish in one invocation: warm skipped in 12 ms; consistency skipped in 7 ms; claim answered 200 in 5554 ms after 1 hold(s); 1 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 0 with x-cfw-busy (slice lease or admission), 0 with x-cfw-degrade (read-only meter), 0 with x-cfw-rebuild (container rebuild hold), 0 neither; 1 with the object-reset header, 0 with the rolled-back header"
+				}
+			},
+			"enabled": [
+				"announcements_feed",
+				"automated_cron",
+				"big_pipe",
+				"block",
+				"block_content",
+				"breakpoint",
+				"cfw_do_sqlite",
+				"ckeditor5",
+				"claro",
+				"config",
+				"contextual",
+				"datetime",
+				"dblog",
+				"drupflare",
+				"dynamic_page_cache",
+				"editor",
+				"field",
+				"field_ui",
+				"file",
+				"filter",
+				"help",
+				"image",
+				"layout_builder",
+				"layout_discovery",
+				"link",
+				"media",
+				"menu_link_content",
+				"menu_ui",
+				"navigation",
+				"node",
+				"olivero",
+				"options",
+				"page_cache",
+				"path",
+				"path_alias",
+				"sqlite",
+				"standard",
+				"system",
+				"taxonomy",
+				"text",
+				"update",
+				"user",
+				"views",
+				"views_ui"
+			],
+			"packages": [],
+			"custom": [],
+			"not_verifiable": {
+				"outbound http": "the stock pack enables no module that makes an outbound call, so the parked path has nothing to drive",
+				"update": "the stock pack has no installed release to update from, so there is no update to run",
+				"module workflow": "the stock pack enables no module, so there is no module workflow to score"
+			}
+		},
+		"stock-standard": {
+			"sha": "pack",
+			"lane": "fixture",
+			"run": "local:2026-12-27T00:51:30.301Z",
+			"date": "2026-12-27",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claimed by /firstrun with an admin password the object minted; the password is not recorded"
+				},
+				"container build": {
+					"state": "inline",
+					"note": "the baked row (486077 bytes) is in place and no rebuild job opened"
+				},
+				"anon render": {
+					"state": "inline"
+				},
+				"auth render": {
+					"state": "inline"
+				},
+				"entity crud": {
+					"state": "inline"
+				},
+				"form submit": {
+					"state": "inline"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "a multipart image upload through the media form was stored and read back byte for byte"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "cron ran from the administration form"
+				},
+				"cache rebuild": {
+					"state": "inline",
+					"note": "the flush POST: x-cfw-rolled-back none, x-cfw-retried abort"
+				},
+				"config import": {
+					"state": "inline",
+					"note": "system.site was imported from YAML and read back"
+				},
+				"baked claim": {
+					"state": "unsupported",
+					"note": "the claim did not finish in one invocation: warm skipped in 15 ms; consistency skipped in 9 ms; claim answered 200 in 7852 ms after 1 hold(s); 1 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 0 with x-cfw-busy (slice lease or admission), 0 with x-cfw-degrade (read-only meter), 0 with x-cfw-rebuild (container rebuild hold), 0 neither; 1 with the object-reset header, 0 with the rolled-back header"
+				}
+			},
+			"enabled": [
+				"announcements_feed",
+				"automated_cron",
+				"big_pipe",
+				"block",
+				"block_content",
+				"breakpoint",
+				"cfw_do_sqlite",
+				"ckeditor5",
+				"claro",
+				"config",
+				"contextual",
+				"datetime",
+				"dblog",
+				"drupflare",
+				"dynamic_page_cache",
+				"editor",
+				"field",
+				"field_ui",
+				"file",
+				"filter",
+				"help",
+				"image",
+				"layout_builder",
+				"layout_discovery",
+				"link",
+				"media",
+				"menu_link_content",
+				"menu_ui",
+				"navigation",
+				"node",
+				"olivero",
+				"options",
+				"page_cache",
+				"path",
+				"path_alias",
+				"sqlite",
+				"standard",
+				"system",
+				"taxonomy",
+				"text",
+				"update",
+				"user",
+				"views",
+				"views_ui"
+			],
+			"packages": [],
+			"custom": [],
+			"not_verifiable": {
+				"outbound http": "the standard profile enables no module that makes an outbound call, so the parked path has nothing to drive",
+				"update": "the standard profile database has no installed release to update from, so there is no update to run",
+				"module workflow": "the standard profile database enables no module beyond its profile set, so there is no module workflow to score"
+			}
+		},
+		"stock-minimal": {
+			"sha": "pack",
+			"lane": "fixture",
+			"run": "local:2026-12-27T00:58:28.265Z",
+			"date": "2026-12-27",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claimed by /firstrun with an admin password the object minted; the password is not recorded"
+				},
+				"container build": {
+					"state": "inline",
+					"note": "the baked row (372437 bytes) is in place and no rebuild job opened"
+				},
+				"anon render": {
+					"state": "inline"
+				},
+				"auth render": {
+					"state": "inline"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "no content type or vocabulary; a user account was created and deleted"
+				},
+				"form submit": {
+					"state": "inline"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "written through public:// and read back after the interpreter was dropped; the site has no media image form"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "cron ran from the administration form"
+				},
+				"cache rebuild": {
+					"state": "inline",
+					"note": "the flush POST: x-cfw-rolled-back none, x-cfw-retried abort"
+				},
+				"config import": {
+					"state": "unsupported",
+					"note": "import answered 200, confirm 200, read 200; no message on the page | no message on the page; reasons: ; posted 356 characters into a form with fields config_type, config_name, import, custom_entity_id, form_build_id, form_token, form_id, op"
+				},
+				"baked claim": {
+					"state": "unsupported",
+					"note": "the claim did not finish in one invocation: warm skipped in 9 ms; consistency skipped in 5 ms; claim answered 200 in 1105 ms after 2 hold(s)"
+				}
+			},
+			"enabled": [
+				"block",
+				"cfw_do_sqlite",
+				"config",
+				"dblog",
+				"drupflare",
+				"dynamic_page_cache",
+				"field",
+				"filter",
+				"minimal",
+				"node",
+				"page_cache",
+				"path_alias",
+				"sqlite",
+				"stark",
+				"system",
+				"text",
+				"update",
+				"user"
+			],
+			"packages": [],
+			"custom": [],
+			"not_verifiable": {
+				"outbound http": "the minimal profile enables no module that makes an outbound call, so the parked path has nothing to drive",
+				"update": "the minimal profile database has no installed release to update from, so there is no update to run",
+				"module workflow": "the minimal profile database adds no module to its profile set and drupflare, so there is no module workflow to score"
+			}
+		},
+		"stock-wordpress-default": {
+			"sha": "pack",
+			"lane": "fixture",
+			"run": "local:2026-12-27T01:00:23.826Z",
+			"date": "2026-12-27",
+			"cms": "wordpress",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim answered an owner token (not printed); login 302 with a logged-in cookie; no packages named by stock-wordpress-default, so none delivered"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 after 0 redirect(s); <meta name=\"generator\" content=\"WordPress 7.1.4\"; x-cfw-cache RENDER"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "final /wp-admin/ 200 after 0 redirect(s); dashboard body class index-php"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "post 5: created 201 and read back the title; updated 200 and read back the new title; deleted (force) and read 404 after"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "anonymous comment on post 1 answered 302 to #comment-2; admin REST read returns it with the text sent (status hold)"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "media upload 201; /wp-content/uploads/2026/12/cfw-rig-30cd8d3d.png read back 68 bytes, equal to the upload"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "future post 8 scheduled 3 s out; wp-cron.php answered 200; the post reads publish afterwards"
+				},
+				"outbound http": {
+					"state": "parked",
+					"note": "dotorg test good, label \"Can communicate with WordPress.org\"; park installed, 2 park trip(s) in this call; x-cfw-cache RENDER; second check (oEmbed, not decided on): 200, title \"Me at the zoo\""
+				},
+				"update": {
+					"state": "inline",
+					"note": "plugin classic-editor: install 1.7.0, update to 1.6.7, rollback to 1.7.0; each active version read back from GET /wp-packages"
+				},
+				"cache rebuild": {
+					"state": "inline",
+					"note": "edit to post 1 answered 200; anonymous read showed the new title after 673 ms (bound 8000 ms); x-cfw-cache RENDER before the edit, HIT on the fresh answer"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "classic-editor: active, then deactivated, then active; plugins row class and the options-writing.php field (classic-editor-replace) read at each state"
+				}
+			},
+			"not_verifiable": {
+				"container build": "WordPress has no compiled container; the pack and the boot image are not a build step the lane drives",
+				"config import": "WordPress has no config sync"
+			}
+		},
+		"stock-wordpress-bare": {
+			"sha": "pack",
+			"lane": "fixture",
+			"run": "local:2026-12-27T01:00:53.833Z",
+			"date": "2026-12-27",
+			"cms": "wordpress",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim answered an owner token (not printed); login 302 with a logged-in cookie; no packages named by stock-wordpress-bare, so none delivered"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 after 0 redirect(s); <meta name=\"generator\" content=\"WordPress 7.1.4\"; x-cfw-cache RENDER"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "final /wp-admin/ 200 after 0 redirect(s); dashboard body class index-php"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "post 5: created 201 and read back the title; updated 200 and read back the new title; deleted (force) and read 404 after"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "anonymous comment on post 1 answered 302 to #comment-2; admin REST read returns it with the text sent (status hold)"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "media upload 201; /wp-content/uploads/2026/12/cfw-rig-892201da.png read back 68 bytes, equal to the upload"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "future post 8 scheduled 3 s out; wp-cron.php answered 200; the post reads publish afterwards"
+				},
+				"outbound http": {
+					"state": "parked",
+					"note": "dotorg test good, label \"Can communicate with WordPress.org\"; park installed, 2 park trip(s) in this call; x-cfw-cache RENDER; second check (oEmbed, not decided on): 200, title \"Me at the zoo\""
+				},
+				"update": {
+					"state": "inline",
+					"note": "plugin classic-editor: install 1.7.0, update to 1.6.7, rollback to 1.7.0; each active version read back from GET /wp-packages"
+				},
+				"cache rebuild": {
+					"state": "inline",
+					"note": "edit to post 1 answered 200; anonymous read showed the new title after 655 ms (bound 8000 ms); x-cfw-cache RENDER before the edit, RENDER on the fresh answer"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "classic-editor: active, then deactivated, then active; plugins row class and the options-writing.php field (classic-editor-replace) read at each state"
+				}
+			},
+			"not_verifiable": {
+				"container build": "WordPress has no compiled container; the pack and the boot image are not a build step the lane drives",
+				"config import": "WordPress has no config sync"
+			}
+		},
+		"legacy-joomla-cms-5.4.12": {
+			"sha": "84191b0d68f40f895282f28196a17236aa598c8b",
+			"lane": "fixture",
+			"run": "local:2026-12-27T03:33:34.734Z",
+			"date": "2026-12-27",
+			"cms": "joomla",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim, then login answered 303; no extension to install; the site reports Joomla 5.4.12"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 with the Joomla generator tag; Cache-Control private, no-store; x-cfw-cache RENDER; a guest session cookie"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "article 1: saved and listed with its title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; updated and listed with the new title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; trashed, deleted; the list no longer shows it"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "the site login form posted (303); profile.save answered 303 and the edit form reads the new name back"
+				},
+				"file rw": {
+					"state": "unsupported",
+					"note": "the media upload answered 500: {\"success\":false,\"message\":\"Property 'name' of argument 'item' of event onFetchMediaItem has a wrong item. Valid: non empty string\",\"messages\":null,\"data\":null}"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "task 2 shortened to 1 minute and saved (\"Item saved.\"); the lazy runner answered 1 time(s) and the scheduler logs went from 0 to 1 run row(s)"
+				},
+				"outbound http": {
+					"state": "unsupported",
+					"note": "update.find answered 303 to /administrator/index.php?option=com_installer&view=update; the update view says \"no system message\" and lists 0 row(s)"
+				},
+				"cache rebuild": {
+					"state": "degraded",
+					"note": "before: _media_version 1 (1 items); deleteAll answered 303 to http://localhost:8880/administrator/index.php?option=com_cache&view=cache, the next page says \"All cache group(s) have been cleared.\"; after: _media_version 1 (1 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this view cannot separate them"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "quickicon extension update plugin: listed enabled, then disabled, then restored"
+				}
+			},
+			"not_verifiable": {
+				"container build": "Joomla has no compiled container",
+				"update": "core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)",
+				"config import": "Joomla has no config sync"
+			}
+		},
+		"smededwards-portfolio": {
+			"sha": "6664afa195119c9ec7742c8f2818d8a502b9b6eb",
+			"lane": "fixture",
+			"run": "local:2026-12-27T06:15:25.060Z",
+			"date": "2026-12-27",
+			"cms": "wordpress",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim answered an owner token (not printed); login 302 with a logged-in cookie; the composer project, no repository code; core at /wp, content at /app, active theme obel, bedrock_autoloader option present"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 after 0 redirect(s); <meta name=\"generator\" content=\"WordPress 7.1.5\"; x-cfw-cache RENDER"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "final /wp-admin/ 200 after 0 redirect(s); dashboard body class index-php"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "post 6: created 201 and read back the title; updated 200 and read back the new title; deleted (force) and read 404 after"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "anonymous comment on post 1 answered 302 to #comment-2; admin REST read returns it with the text sent (status hold)"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "media upload 201; /app/uploads/2026/12/cfw-rig-e037fe83.png read back 68 bytes, equal to the upload"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "future post 9 scheduled 3 s out; wp-cron.php answered 200; the post reads publish afterwards"
+				},
+				"outbound http": {
+					"state": "parked",
+					"note": "dotorg test good, label \"Can communicate with WordPress.org\"; park installed, 2 park trip(s) in this call; x-cfw-cache RENDER; second check (oEmbed, not decided on): 200, title \"Me at the zoo\""
+				},
+				"update": {
+					"state": "inline",
+					"note": "plugin classic-editor: install 1.7.0, update to 1.6.7, rollback to 1.7.0; each active version read back from GET /wp-packages"
+				},
+				"cache rebuild": {
+					"state": "inline",
+					"note": "edit to post 1 answered 200; anonymous read showed the new title after 667 ms (bound 8000 ms); x-cfw-cache RENDER before the edit, RENDER on the fresh answer"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "classic-editor: active, then deactivated, then active; plugins row class and the options-writing.php field (classic-editor-replace) read at each state"
+				}
+			},
+			"not_verifiable": {
+				"container build": "WordPress has no compiled container; the pack and the boot image are not a build step the lane drives",
+				"config import": "WordPress has no config sync"
+			}
+		},
+		"universsensoriel-store": {
+			"sha": "fc5b851b09f1558986b3f53f81fd1c3c8a682319",
+			"lane": "fixture",
+			"run": "local:2026-12-27T04:55:47.768Z",
+			"date": "2026-12-27",
+			"cms": "wordpress",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim answered an owner token (not printed); login 302 with a logged-in cookie; the composer project, no repository code; core at /wp, content at /app, active theme univers-sensoriel, bedrock_autoloader option present"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 after 0 redirect(s); an asset path under /app/themes/; x-cfw-cache RENDER"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "final /wp-admin/ 200 after 0 redirect(s); dashboard body class index-php"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "post 6: created 201 and read back the title; updated 200 and read back the new title; deleted (force) and read 404 after"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "anonymous comment on post 1 answered 302 to #comment-2; admin REST read returns it with the text sent (status hold)"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "media upload 201; /app/uploads/2026/12/cfw-rig-54b05276.png read back 68 bytes, equal to the upload"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "future post 9 scheduled 3 s out; wp-cron.php answered 200; the post reads publish afterwards"
+				},
+				"outbound http": {
+					"state": "parked",
+					"note": "dotorg test good, label \"Can communicate with WordPress.org\"; park installed, 2 park trip(s) in this call; x-cfw-cache RENDER; second check (oEmbed, not decided on): 200, title \"Me at the zoo\""
+				},
+				"update": {
+					"state": "inline",
+					"note": "plugin classic-editor: install 1.7.0, update to 1.6.7, rollback to 1.7.0; each active version read back from GET /wp-packages"
+				},
+				"cache rebuild": {
+					"state": "inline",
+					"note": "edit to post 1 answered 200; anonymous read showed the new title after 1011 ms (bound 8000 ms); x-cfw-cache RENDER before the edit, RENDER on the fresh answer"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "classic-editor: active, then deactivated, then active; plugins row class and the options-writing.php field (classic-editor-replace) read at each state"
+				}
+			},
+			"not_verifiable": {
+				"container build": "WordPress has no compiled container; the pack and the boot image are not a build step the lane drives",
+				"config import": "WordPress has no config sync"
 			}
 		}
 	}

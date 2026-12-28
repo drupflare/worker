@@ -49,24 +49,24 @@ line.
 
 ## Rejected Alternatives
 
-| rejected                                               | why                                                                                                                                                                                                                                      |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Runtime swap from R2, KV or DO storage                 | Request-time codegen is forbidden and startup I/O is forbidden. Both halves are needed and neither is available.                                                                                                                         |
-| Interpreter as a Workers Static Asset, fetched at boot | Same constraint as the runtime swap: the bytes must be present at bundle time.                                                                                                                                                           |
-| Dynamic Workers with `{data: ArrayBuffer}`             | PHP runs inside the Durable Object because `ctx.storage.sql` is synchronous only there and PHP's calls block. A Dynamic Worker is a different isolate, so every database call becomes async RPC out of synchronous wasm.                 |
-| A scheduled poll of phasm's releases                   | The dispatch delivers the same signal without a 6-hourly job, and GitHub disables `schedule` workflows after 60 days of repository inactivity.                                                                                           |
-| Polling GitHub from the Worker                         | The site cannot act on the answer. The unauthenticated GitHub API allows 60 requests/hour per source IP on a shared Worker egress, and free allows 5 Cron Triggers per account against 250 on paid, one of which the fill window spends. |
-| "Update available" as a repair-ladder rung             | `repair.ts` strikes drive quarantine and rollback. An upgrade is not a fault and would contaminate the counters that decide whether a site stops serving.                                                                                |
-| Fetching binaries into `vendor/`                       | 15 hand-built binaries under `vendor/static*/` that this repository cannot reproduce. A pipeline that writes there is one bad path expansion from the only permanent loss in the project. `.interp/` is gitignored and disposable.       |
-| Committing the binary to either repository             | 9-12 MB per variant. phasm's `lint` job fails on a tracked `*.wasm`.                                                                                                                                                                     |
-| `wrangler deploy` on a green gate                      | The gate proves the bundle builds and fits. It cannot prove a new interpreter renders correctly on the edge.                                                                                                                             |
+| rejected                                               | why                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Runtime swap from R2, KV or DO storage                 | Request-time codegen is forbidden and startup I/O is forbidden. Both halves are needed and neither is available.                                                                                                                                                             |
+| Interpreter as a Workers Static Asset, fetched at boot | Same constraint as the runtime swap: the bytes must be present at bundle time.                                                                                                                                                                                               |
+| Dynamic Workers with `{data: ArrayBuffer}`             | PHP runs inside the Durable Object because `ctx.storage.sql` is synchronous only there and PHP's calls block. A Dynamic Worker is a different isolate, so every database call becomes async RPC out of synchronous wasm.                                                     |
+| A scheduled poll of phasm's releases                   | The dispatch delivers the same signal without a 6-hourly job, and GitHub disables `schedule` workflows after 60 days of repository inactivity.                                                                                                                               |
+| Polling GitHub from the Worker                         | The site cannot act on the answer. The unauthenticated GitHub API allows 60 requests/hour per source IP on a shared Worker egress, and free allows 5 Cron Triggers per account against 250 on paid, one of which the fill window spends.                                     |
+| "Update available" as a repair-ladder rung             | `repair.ts` strikes drive quarantine and rollback. An upgrade is not a fault and would contaminate the counters that decide whether a site stops serving.                                                                                                                    |
+| Fetching binaries into `vendor/`                       | 15 hand-built binaries under `vendor/static*/` (moved out of the tree 2026-12-26; in R2) that this repository cannot reproduce. A pipeline that writes there is one bad path expansion from the only permanent loss in the project. `.interp/` is gitignored and disposable. |
+| Committing the binary to either repository             | 9-12 MB per variant. phasm's `lint` job fails on a tracked `*.wasm`.                                                                                                                                                                                                         |
+| `wrangler deploy` on a green gate                      | The gate proves the bundle builds and fits. It cannot prove a new interpreter renders correctly on the edge.                                                                                                                                                                 |
 
 ## Out of Scope
 
 - **Deploying.** The pipeline ends at a pull request and an artifact. Promotion, canary and rollback
   are `wrangler` commands a human runs.
 - **Drupal.** `SHIPPED_LOCK_VERSIONS`, `assets/drupal/site.sqlite` and `assets/driver.json` are a
-  separate lane, and `site.sqlite` is built by `scripts/drupal/install-site-db.php` (see [Site Database](../../architecture/database.md)). That lane reaches an existing site
+  separate lane, and `site.sqlite` was built by the archived `scripts/drupal/install-site-db.php` (see [Site Database](../../architecture/database.md)). That lane reaches an existing site
   through `src/ops/reconcile.ts` rather than through a redeploy: a step observes the site's end state,
   and `container-driver-digest` compares `src/ops/driver-digest.ts` against what the site recorded, so
   a `#[Hook]` class added to a sibling after the bake is discovered on the next boot. A redeploy alone
@@ -79,7 +79,7 @@ line.
   still needs its own deploy to prove it renders; the gate proves the bundle builds and fits.
 - **A minor-version bump.** 8.3 to 8.5 moves the glue filename, needs a new seam plus one line in
   wrangler's `alias`, changes `DEFAULT_PLATFORM.php` in `src/ops/composer/packagist.ts`, and re-runs
-  `tests/node/php-fragments.spec.ts` and `bun run test:health` under the new interpreter. The
+  `tests/node/php-fragments.spec.ts` under the new interpreter. The
   version guard in step 1 of [Verification](verification.md#verification) refuses the fetch until the seam moves
   first.
 - **Multiple Worker scripts.** Gradual deployments split versions of a single script. A fleet on N

@@ -69,7 +69,7 @@ Four things make it work:
 2. **PHP runs inside the Durable Object, not beside it.** `ctx.storage.sql` is synchronous only
    from within the object, and PHP's database calls are blocking. Any other arrangement cannot
    connect the two.
-3. **A real Drupal database driver.** `cfw_do_sqlite`, from the
+3. **A real database driver, for Drupal.** WordPress and Joomla run through their own drivers and translators. `cfw_do_sqlite`, from the
    [`rom`](https://github.com/drupflare/rom) sibling, is a Drupal 11 driver for Durable Object
    SQLite. Drupal's query builders, schema handling and condition compiler are used unchanged; what
    is replaced is everything that assumed PDO and a file on disk.
@@ -87,14 +87,14 @@ translator on the host, which runs it on the same Durable Object SQLite; see
 Drupal's stylesheets, scripts, fonts and images are served by Workers Assets from `assets/core/`, at
 the `/core/**` URLs Drupal already emits. All three PHP packers skip those extensions because PHP
 never opens them, and nothing serves a file out of the in-memory filesystem over HTTP, so the asset
-layer is the only thing that can answer them. `scripts/pack/static.ts` copies the tree. Workers
+layer is the only thing that can answer them. The build copies the tree. Workers
 Assets content-hashes, caches and compresses what it serves, and a hit never reaches the Worker, so
 it costs nothing against either free-tier ceiling.
 
 Drupal's own CSS and JS aggregation is off, because an aggregate has no file to read: a hash
 mismatch 301s and a match sends Drupal's optimiser at a path no pack carries.
 
-The build produces its own aggregates instead. `bun run assets:drupal:agg` reads the library definitions
+The build produces its own aggregates instead. `bun run build:local` reads the library definitions
 where the source files exist and emits one immutable file per library, and `ASSET_AGGREGATES=1`
 substitutes them into a page as it is stored. The substitution is all or nothing per library, so a
 partial match leaves that library's tags alone. It buys render time and a smaller stored page, not
@@ -105,8 +105,8 @@ Drupal aggregate, every `/core/**` URL those pages reference answers 200, and ev
 the substitution emits answers 200.
 
 Workers Assets allows 20,000 files per deploy and 25 MiB per file, both documented platform limits.
-`bun run release:check` prints the published count against the first and
-`scripts/pack/perfile.ts` and `scripts/contrib/fixture.ts` refuse a pack file over the second. The
+The release payload prints the published count against the first, and the archived `perfile.ts` and
+contrib fixture refused a pack file over the second. The
 published set was 4,627 files at the last count, 23.1% of the file limit. The pack's 11,675 members
 live inside two files (`core.pf.bin` and `core.pf.json`), so they do not count against either limit.
 

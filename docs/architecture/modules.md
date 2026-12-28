@@ -23,6 +23,7 @@ An upload is three steps: plan, send the blobs, then commit. The table lists eve
 | Manifest  | `?action=manifest&package=X&rev=Y`        | GET    | one revision's file list; `rev` takes `active` by default               |
 | Activate  | `?action=activate&package=X&rev=Y`        | POST   | makes a stored revision live again, with no bytes on the wire           |
 | Rollback  | `?action=activate&package=X&rev=previous` | POST   | activates the revision before the active one                            |
+| Unmount   | `?action=unmount&package=X`               | POST   | removes a package's files; refused while an extension in it is enabled  |
 | Status    | `?action=status`                          | GET    | what is live per package, with its size and age                         |
 | Drop      | `?action=drop&package=X&rev=Y`            | POST   | deletes a revision and the blobs nothing else names                     |
 
@@ -297,7 +298,7 @@ created, refuses tampered frames, and matches a frame sealed by native libsodium
 sodium stand-in covers the whole ext-sodium API and the conformance gate holds it to native
 libsodium.
 
-The mysqli stand-in answers over the worker's MySQL bridge, not a copy of the extension. Its classes and procedural functions are in `drupflare/src/Shim/Mysqli/`, and `cfwMysqlExec` answers each statement through the translator the rest of the MySQL path uses. `extension_loaded('mysqli')` is true because the manifest covers the whole php-src 8.5.7 stub: six classes, 106 functions, 110 constants and 124 members. `bun run gen:mysqli` generates the inventory and the global surface into `src/site/generated/mysqli-*.ts`, and `bun run gen:mysqli:check` fails when they drift from the stub.
+The mysqli stand-in answers over the worker's MySQL bridge, not a copy of the extension. Its classes and procedural functions are in `drupflare/src/Shim/Mysqli/`, and `cfwMysqlExec` answers each statement through the translator the rest of the MySQL path uses. `extension_loaded('mysqli')` is true because the manifest covers the whole php-src 8.5.7 stub: six classes, 106 functions, 110 constants and 124 members. The archived `gen:mysqli` generated the inventory and the global surface into `src/site/generated/mysqli-*.ts`, and its check failed when they drifted from the stub.
 
 A connect ignores the host, user, password, port and database, because each Durable Object is one database. The differential runs 25 corpus cases and 18 procedural calls against native mysqli and the pinned MySQL in `docker/compose.yml`, and compares rows, column types, insert id, affected rows, errno and SQLSTATE. Both pass on paisley-park. Each function the bridge does not serve, such as `mysqli_debug()`, `mysqli_poll()` and `mysqli_thread_safe()`, throws a `mysqli_sql_exception` with errno 1235 and SQLSTATE 42000 that names it.
 

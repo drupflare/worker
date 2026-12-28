@@ -1,43 +1,18 @@
 # Upgrading Drupal Core
 
-Changing the core version means replacing the Drupal tree, then rebuilding every artifact made from
-it. A plain `DRUPAL_VERSION=<version> bun run build:local` re-runs the `tree` step, which refuses to
-replace a tree at another version without `--force`. The steps after `tree` are keyed on their own
-outputs, so they keep what is on disk unless `--force` or `--only` says otherwise.
+Changing the core version means updating `drupal/core` in `composer.lock`, then rebuilding every
+artifact made from it. Buildsmith bakes from the lock, so the rebuild picks up the new core.
 
 ## The Sequence
 
-`DRUPAL_VERSION` must be set on both commands, or on neither. A forced build runs `fetch:drupal`
-again, and that script reads the version from its own environment.
-
 ```sh
-DRUPAL_VERSION=11.4.5 bun scripts/fetch/drupal-tree.ts --force
-DRUPAL_VERSION=11.4.5 bun run build:local -- --force \
-  --skip=interpreter,frame,siblings,driver,prefill
+composer update drupal/core --with-all-dependencies --lock
+bun run build:local -- --cms=drupal
 ```
-
-Four of the five skipped steps do not depend on the core version: two are the interpreter, one is
-the sibling checkouts and one is the driver pack. The fifth, `prefill`, does; drop it from that list
-on a real upgrade, since it re-renders the prefilled pages and a core patch can change them.
-
-Wall clock on one development machine, six core-version swaps (median in the first row):
-
-| measure                                           |  n  | wall clock           |
-| ------------------------------------------------- | :-: | -------------------- |
-| a core-version swap, end to end                   |  6  | 23-27 s, median 25 s |
-| of which: tarball fetch, extract, contrib install |  6  | 8-11 s               |
-| of which: reinstall, rebake, repack, recopy       |  6  | 15-16 s              |
-| a from-scratch build, same steps plus `driver`    |  1  | 23 s                 |
-
-A swap replaces about 167 MB of tree, reinstalls the build site, rebakes 23 Twig templates, repacks
-11,675 files and recopies 4,028 static assets.
-
-**Verified by artifact.** A rebuilt `assets/core/misc/ajax.js` hashed identically to the 11.4.5
-reference tree and differently from 11.4.4. `assets/drupal/core.bin.gz` carried `const VERSION = '11.4.5'` and no other version string.
 
 ## What A Patch Release Moves
 
-`scripts/tree-diff.mjs` hashes a tree and plans the objects a rollout has to move. Example, 11.4.4
+The archived `tree-diff.mjs` (under `archive/scripts/`) hashed a tree and planned the objects a rollout has to move. Example, 11.4.4
 to 11.4.5:
 
 | set                                  | count |
@@ -53,8 +28,8 @@ and two `core/*.json`. **Zero `*.routing.yml`, zero `.install`, zero `config/sch
 release is the code-only case, and no route, schema or config default moved.
 
 **`tree-diff.mjs` cannot see the static half.** Its `SHIPPED` regex matches the extensions the PHP
-packs carry, which leaves out `css` and `js`, because `assets:drupal:static` serves those. Diffed
-separately, 11 browser-fetchable files changed, of which two match `pack/static.ts`'s own `SERVED`
+packs carry, which leaves out `css` and `js`, because the static copy serves those. Diffed
+separately, 11 browser-fetchable files changed, of which two match the static copy's `SERVED`
 set and therefore ship: `core/misc/ajax.js` and `core/misc/details.js`. Read `objectsToUpload` as the
 pack half of a rollout, with the static half counted separately.
 
@@ -74,10 +49,10 @@ change these rows**, so after a patch that changes `core/misc/ajax.js`, the site
 `/core/misc/ajax.js` while the query string still carries the old version.
 
 The correction is a cache invalidation: delete both rows and Drupal rebuilds them, at the cost of one
-discovery pass on the first render. `scripts/bake/collectors.php` produced them, and it is not
+discovery pass on the first render. `scripts/bake/collectors.php` (now under `archive/`) produced them, and it is not
 wired into `build:local`. It reads `<root>/sites/default/files/.sqlite`, which the `site` step does
 not create (that step writes `sites/build/files/build-site.sqlite`), and it writes into the build
 database, from which the rows were copied by hand into `site.sqlite`.
 
-`bun run release:payload` builds the payload the fast route downloads and `bun run release:check`
-prices the canonical config against the 64 MiB ceiling.
+`bun run release:payload` builds the payload the fast route downloads. It also reports whether the
+bundle fits the 64 MiB ceiling.

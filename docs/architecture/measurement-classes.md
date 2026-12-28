@@ -18,9 +18,9 @@ in the shipped pack, the charged rows one stored row costs, the chunk count of a
 number of collected test cases. Asking the question twice gives the same answer by definition.
 
 This is the only class a shared CI runner can produce reliably, so it is the only class the
-`Class A Metrics` workflow collects, archives and gates. `scripts/measure/collect-metrics.ts`
-emits one JSON document; `scripts/measure/metrics-gate.ts` compares it to the document archived by
-the last passing master run and exits non-zero when a metric crosses its tolerance.
+`Class A Metrics` workflow collected, archived and gated. The collector emitted one JSON document, and
+the gate compared it to the document archived by the last passing master run, exiting non-zero when a
+metric crossed its tolerance.
 
 The baseline is the document archived by the last passing master run, fetched with
 `gh run download`. No baseline file is committed. `--require-baseline` makes a download that produced
@@ -98,7 +98,7 @@ A `Date.now()` delta spanning I/O is a different measurement and is usable. The 
 I/O completion, so a delta bracketing an HTTP call measures that call; what it cannot do is span a
 synchronous `php._run()`, where the clock does not advance at all.
 
-That is what `scripts/measure/vps/compare.ts` runs on. It executes under bun rather than inside a
+That is what the archived `scripts/measure/vps/compare.ts` ran on. It executes under bun rather than inside a
 Worker, and every reading brackets a request from outside the thing serving it. It is still a Class C
 figure in one respect: it is a SAME-MACHINE RATIO between two arms, never an absolute, and the
 absolute for the drupflare side comes from Class D. The rig also measures its own ceiling first
@@ -116,12 +116,12 @@ baseline. It also needs an `n` and a spread with every figure: the platform's re
 bimodality is unverified as a standing property on the same object, so an n=1 or n=3 verdict about anything under ~500 ms is unsupportable.
 
 That makes it a `workflow_dispatch` shape with a credential and a human deciding to spend it, never
-a nightly. `scripts/measure/read-tail-cpu.mjs` is the reader; the readings live in
+a nightly. The archived `scripts/measure/read-tail-cpu.mjs` was the reader; the readings live in
 `TECHNICAL_REPORT.md`.
 
 ### Route Peaks
 
-`bun scripts/measure/route/peaks.ts` drives a fixed route set for WordPress or Drupal, each drive from
+The archived `scripts/measure/route/peaks.ts` drove a fixed route set for WordPress or Drupal, each drive from
 a recycled interpreter, and prints one row per route with n, min, p50 and max. An empty cell is a dash
 with its count beside it, never a zero.
 
@@ -134,21 +134,13 @@ verdict. `--dry` lists the routes and the request count without touching a site.
 
 ## Running It
 
-```sh
-bun run metrics                         # the document, to stdout
-bun run metrics --no-bundle --no-vitest # the cheap collectors only
-bun run metrics --out=dist/metrics.json
-bun run metrics:gate --metrics=dist/metrics.json # exits 1 on a regression
-bun run metrics:gate --metrics=dist/metrics.json --baseline-metrics=master.json
-bun scripts/build/ensure-artifacts.ts --dry-run # what a lane can and cannot measure here
-```
+The collectors, the gate and the workflow that ran them are archived: `archive/scripts/measure/`,
+`archive/scripts/build/ensure-artifacts.ts` and `archive/.github/workflows/metrics.yml`. Nothing here runs
+them.
 
-`bun scripts/build/ensure-artifacts.ts` produces what the collectors read, and CI runs it before the
-collector. Three of the four inputs need no release payload: `assets/drupal/site.sqlite` is tracked
-so `assets:drupal:sql` always works, the modules come from the sibling checkouts, and the interpreter comes
-from the public CDN with no credential. Only `assets/drupal-pf` needs a payload, and no gated metric
-reads it, so a clean checkout gates every Class A metric, and a metric reporting itself as not
-collected means something broke.
+The Class A collectors read `assets/drupal/site.sqlite`, the modules from the sibling checkouts and the
+interpreter in `.interp/`. Only `assets/drupal-pf` needs a payload, and no Class A collector reads it.
+A metric that reports itself as not collected means something broke.
 
 A master run that could not measure a metric contributes no baseline value for it rather than a
 zero, so a partially hydrated master run cannot silently drop the bundle figure to nothing.

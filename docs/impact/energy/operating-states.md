@@ -32,7 +32,7 @@ one account, $0.0058 and $0.351 a site, because the warming chain's 10,800 firin
 site a day are billed against an allowance that is account-wide; [What It Costs To
 Run](../economics/index.md) has the tables.
 
-Energy a year of one site in each state, `derived (modelled)`, from `bun scripts/economics/states.ts`.
+Energy a year of one site in each state, `derived (modelled)`, from the archived `scripts/economics/states.ts`.
 Savings are against the production deployment and against one small VPS, the worst case:
 
 | state                                                      | 10,000 views | against production | against one VPS | 1,000,000 views | against production | against one VPS |

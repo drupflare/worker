@@ -2,9 +2,9 @@
 
 What the free and paid Cloudflare plans allow a site, and which limit binds first.
 
-Free and paid run the same host. Paid buys performance and headroom, not features. Both plans are meant to be viable Drupal hosts; free is not a demo.
+Free and paid run the same host. Paid buys performance and headroom, not features. Both plans are meant to be viable hosts for Drupal, WordPress and Joomla; free is not a demo.
 
-Free's limits are aggregate daily budgets, not the 10 ms per-invocation CPU cap. The cap constrains one execution unit, and the architecture chooses what an execution unit is. The model is [`free-envelope.ts`](../../../../scripts/measure/free-envelope.ts); score any change with it and not against a millisecond figure.
+Free's limits are aggregate daily budgets, not the 10 ms per-invocation CPU cap. The cap constrains one execution unit, and the architecture chooses what an execution unit is. The model is the archived `free-envelope.ts`; score any change with it and not against a millisecond figure.
 
 ## Pages
 
@@ -28,13 +28,19 @@ requests invoked no Worker (`measured`; see [The Off-Worker Arms](off-worker-arm
 this, and the shipped config does not enable it. With it on, the same arithmetic gives 1,515 views a
 day.
 
+### Joomla on Free
+
+No free-plan ceiling is derived for Joomla. The one deployed record is a lane run of 2026-12-27: 2.6 s of
+CPU a job and a 209.3 MiB peak on the platform meter. A regeneration ceiling needs a fill rate and a rows
+figure that no Joomla record gives, so none is computed here.
+
 ### WordPress on Free
 
 The serving ceiling is the same 100,000 requests a day. Regeneration is lower and binds on a
 different meter: about 45,138 renders a day against Drupal's 50,916, bound by duration, because a
 WordPress render takes about 2.25 s of wall clock and the object renders one page at a time
 (`derived`; weights assumed, the 2.25 s is one deployed run with n=10 and a maximum of 3.061 s; rows
-would allow 89,104). Run `bun scripts/measure/free-envelope.ts` for both. Two deployed runs on a
+would allow 89,104). Run the archived `scripts/measure/free-envelope.ts` for both. Two deployed runs on a
 student free account (2026-11-18) answered the front page, login, admin and REST, and a cached hit
 cost the object no CPU (`measured`, n=9). No deployed cached run on a free account has been read,
 so the share of views that render is not known for WordPress. See
@@ -42,7 +48,7 @@ so the share of views that render is not known for WordPress. See
 
 | artifact             | what it is                                                     | from                              |
 | -------------------- | -------------------------------------------------------------- | --------------------------------- |
-| Worker bundle        | fits the 64 MiB Worker size limit                              | `bun run release:check`           |
+| Worker bundle        | fits the 64 MiB Worker size limit                              | `bun run release:payload`         |
 | PHP 8.5, nothing cut | a raw wasm module the platform compiles ahead of time          | `interp.lock.json`                |
 | First-run migration  | chunked and resumable, each batch sized to complete on its own | `assets/drupal-sql/manifest.json` |
 | Static asset tree    | served by Workers Assets; 198,000 requests invoked no Worker   | `assets/core/`                    |
@@ -107,6 +113,11 @@ re-arm on its own and recovers at midnight UTC.
 The regeneration figure is the shipping default, with `dynamic_page_cache` and `menu` held in
 memory. With `MEMORY_CACHE_BINS=none` it is 10,866 a day. Regeneration decides whether free is a
 Drupal host and not a cache.
+
+Both figures were modelled before packed storage, which now packs every table outside `cfw_` and
+billed about 5x and 8.5x fewer rows on two deployed fixtures. The default figure is mostly writes to
+our own tables, which stay unpacked. The `MEMORY_CACHE_BINS=none` figure is mostly cache bins, so it
+should now be near 30,000 a day (estimate at 5x, not measured).
 
 No page is served off the Worker. Both page tiers, the edge cache and the optional KV tier, cost one
 Worker request each because the Worker has to run to consult them. The alarm drains the file and

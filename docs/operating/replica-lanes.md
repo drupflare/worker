@@ -191,4 +191,10 @@ The chain check is `planApply()`, and it accepts a record only when `parent` equ
 
 `catchUpOnce()` applies each record in one transaction, since it does not pass a `chunkSize` to `applyRecord()`.
 
+### Refreshing a Kept Page
+
+A signed-in page kept on the primary (`src/do/private-page.ts`) is re-rendered behind the reply once it goes stale. When the primary has a provisioned lane, one lane is picked at random and renders the refresh. The request carries the session cookie and `x-cfw-require-generation` set to the last sealed record. The primary stores the lane's page with the same checks it applies to a local render.
+
+The primary renders the page itself when the lane is not `SERVING`, answers `421`, answers `503 STALE` (the lane is behind the generation, and the primary asks it to pull the log), returns anything other than a private `200 RENDER`, or does not answer within 5 seconds. The router does not change: visitors are still routed by affinity, and this path only applies to refreshes.
+
 ---

@@ -28,7 +28,7 @@ cheapest VPS, and the latency-matched host is 11.3 times dearer.
 
 Each unit a request can spend, priced at the paid plan's rate past its included allowance. The Worker
 request and the Durable Object request are per view, and the R2 operations are per read or per write.
-`derived`, from `bun scripts/economics/bindings.ts`:
+`derived`, from the archived `scripts/economics/bindings.ts`:
 
 | unit                                              | rate               | cost per million |
 | ------------------------------------------------- | ------------------ | ---------------: |

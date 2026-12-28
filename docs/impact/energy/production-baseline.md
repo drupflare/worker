@@ -25,7 +25,7 @@ S = 100 \cdot (1 - \frac{E_d}{E_p})
 At one million views that is a saving of 99.9919%.
 
 Idle energy of each deployment, and the saving of one drupflare site against it by views a month, the
-worst case last. `derived (modelled)`, from `bun scripts/economics/perview.ts`.
+worst case last. `derived (modelled)`, from the archived `scripts/economics/perview.ts`.
 
 | deployment                                       | idle energy (kWh a year) |   10,000 |  100,000 | 1,000,000 | 10,000,000 | 30,000,000 |
 | ------------------------------------------------ | -----------------------: | -------: | -------: | --------: | ---------: | ---------: |

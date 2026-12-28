@@ -67,7 +67,7 @@ Cloudflare selects the upper tier automatically for a zone using R2 as an origin
 
 ## Absorption in the Model
 
-`cdnAbsorption` in `scripts/measure/free-envelope.ts` defaults to 0.
+`cdnAbsorption` in the archived `scripts/measure/free-envelope.ts` defaults to 0.
 
 Absorption follows the traffic. It depends on reads per colo per TTL window, so a site with few views
 spread over many PoPs absorbs almost nothing, and the same site at high traffic absorbs nearly
@@ -75,7 +75,7 @@ everything. Zero is the floor for a low-traffic site and for any site with no ru
 
 `cdnAbsorption` is a code-level option. The command line takes `--visits`, `--dynamic` and `--warmth`
 only; absorption is passed to `envelope()`, `optimalOffWorker()` and `scoreWorkload()` in
-`scripts/measure/free-envelope.ts`.
+the archived `scripts/measure/free-envelope.ts`.
 
 Drupflare does not create the Cache Rule. It changes a zone the operator owns, and the model's default
 stays at 0 until an operator applies the rule.

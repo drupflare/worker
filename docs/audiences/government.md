@@ -59,7 +59,7 @@ That is an upstream defect and not a property of this runtime.
 `uswds_base` is a theme, and a theme reaches this runtime through a different installer than a
 module. `composer/installers` places it under `themes/contrib`, `extension.list.module` does not list
 themes, and `module_installer` cannot install one. The pack sweeps the theme tree, `/__enable`
-routes a theme to `theme_installer`, and `assets:drupal:static` copies the theme subtree alongside `core`
+routes a theme to `theme_installer`, and `build:local` copies the theme subtree alongside `core`
 and `modules`.
 
 Its default library mode loads USWDS from a CDN. M-23-22 prohibits embedding static third-party

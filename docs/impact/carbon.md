@@ -2,7 +2,7 @@
 
 Carbon figures for Drupflare and the hosts it is compared with.
 
-Carbon is energy multiplied by a grid factor. The factor here is 384 g per kWh, the US average in Ember's Global Electricity Review 2025 [[13]](references.md). Neither system controls the grid factor. The figures are `derived` by `bun scripts/economics/fleet.ts`, from the energy totals on [Energy](energy/index.md) and [Fleet Energy](energy/fleet.md). The first tables are for one site against the production baseline, the later ones for the fleet.
+Carbon is energy multiplied by a grid factor. The factor here is 384 g per kWh, the US average in Ember's Global Electricity Review 2025 [[13]](references.md). Neither system controls the grid factor. The figures are `derived` by the archived `scripts/economics/fleet.ts`, from the energy totals on [Energy](energy/index.md) and [Fleet Energy](energy/fleet.md). The first tables are for one site against the production baseline, the later ones for the fleet.
 
 With E the annual energy in kWh, G the grid factor in g per kWh and the result in kg CO2e a year:
 
@@ -28,7 +28,7 @@ and 10% utilisation. The worst case is one 2 vCPU VPS sharing a 640-thread host 
 drupflare the smallest saving. The drupflare row is `drupflareKwhYearOnMix` at one million views a month, from
 `scripts/economics/perview.ts`. A host draws 135 W idle and 711 W at full load, interpolated linearly by
 utilisation, with the colocation PUE of 1.54 over 8,766 hours a year. The rows come from the last block of
-`bun scripts/economics/fleet.ts`, printed as "per site, per year, derived".
+the archived `scripts/economics/fleet.ts`, printed as "per site, per year, derived".
 
 CO2e avoided per year by the fleet comparison, 1,000 sites against shared hosting, `derived`:
 
@@ -47,7 +47,7 @@ costs, so the opponent's energy and the carbon avoided are lower than a drupflar
 give. At 1 billion views the quoted arm is the `same-cost` one.
 
 Each row is the quoted arm's shared-hosting energy minus drupflare's energy at that traffic, times the grid
-factor. `bun scripts/economics/fleet.ts` prints the rows under "carbon and water avoided per year, 1,000
+factor. the archived `scripts/economics/fleet.ts` prints the rows under "carbon and water avoided per year, 1,000
 sites". Its shared-hosting arms are described in `scripts/economics/fleet.ts`: the same-cost arm charges
 drupflare's own per-request CPU, and the two native arms charge the measured nginx and PHP-FPM costs.
 
@@ -58,7 +58,7 @@ accounting, and charging three requests per page view, drupflare's attributed ca
 site's share of shared hosting at about 792,000 views per month. Below that the saving is 87% to
 99%. Above it the saving inverts.
 
-`bun scripts/economics/attributional.ts` prints the per-request figure, the saving at 10,000, 100,000 and 1,000,000 views a month, and the crossover. `bun scripts/economics/crossover.ts` prints the crossover at one, two and three requests per view.
+the archived `scripts/economics/attributional.ts` prints the per-request figure, the saving at 10,000, 100,000 and 1,000,000 views a month, and the crossover. the archived `scripts/economics/crossover.ts` prints the crossover at one, two and three requests per view.
 
 ## Choosing a Grid Factor
 

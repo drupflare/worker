@@ -2,7 +2,7 @@
 	"$schema": "https://typedoc.org/schema.json",
 	"entryPointStrategy": "expand",
 	"entryPoints": ["src"],
-	"exclude": ["**/*.d.ts", "src/probes/**", "src/drupal/*-php.ts", "src/runtime/php-binary*.ts"],
+	"exclude": ["**/*.d.ts", "src/drupal/*-php.ts", "src/runtime/php-binary*.ts"],
 	"out": "typedoc/api",
 	"name": "drupflare/worker",
 	"readme": "none",

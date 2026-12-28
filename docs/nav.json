@@ -32,12 +32,12 @@
 				{
 					"title": "Reproducing Panopoly",
 					"path": "docs/getting-started/reproduce-panopoly.md",
-					"description": "Build Panopoly, a Drupal 7 distribution, install it with Drupal 7's own installer and deliver its modules through anachron."
+					"description": "The Panopoly run: a Drupal 7 distribution installed with its own installer, with its modules delivered through anachron."
 				},
 				{
 					"title": "Reproducing Thunder",
 					"path": "docs/getting-started/reproduce-thunder.md",
-					"description": "Install the Thunder distribution, land its database in the worker and score it on your own machine."
+					"description": "Install the Thunder distribution, land its database in the worker and claim the site on your own machine."
 				}
 			],
 			"sections": [
@@ -62,7 +62,7 @@
 						{
 							"title": "Upgrading Drupal Core",
 							"path": "docs/getting-started/building-from-source/upgrading-core.md",
-							"description": "Replace the Drupal tree for a new core version, then rebuild every artifact made from it."
+							"description": "Move to a new Drupal core version, then rebuild every artifact made from it."
 						}
 					]
 				},
@@ -82,7 +82,7 @@
 						{
 							"title": "Scripts and Automation",
 							"path": "docs/getting-started/repository-layout/automation.md",
-							"description": "The scripts nothing calls, the tests behind the headline claims and the nightly jobs."
+							"description": "The tests behind the headline claims, and the scheduled jobs."
 						}
 					]
 				}
@@ -450,7 +450,7 @@
 				{
 					"title": "Reproducing the Numbers",
 					"path": "docs/impact/reproducing.md",
-					"description": "The commands that regenerate the impact figures, so a reader can check a number against its instrument."
+					"description": "The archived machinery behind the impact figures, so a reader can check a number against its instrument."
 				},
 				{
 					"title": "References",

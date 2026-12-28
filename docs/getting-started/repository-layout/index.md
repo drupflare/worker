@@ -25,14 +25,13 @@ src/
   ops/               cron/GC, sliced database updates, site identity, origin, setup page
   util/              shared helpers and the null/undefined contract types
   ui/admin/          the /_cfw admin surface
-  probes/            measurement workers, kept so a report figure can be reproduced
 assets/
   core/              the browser-fetchable Drupal tree, served by Workers Assets
   driver.json        the two Drupal modules and the stream-http library, packed; this executes
   drupal-pf/         the per-file pack PHP materialises from
   drupal-sql/        the migration chunks, counted by their own manifest
   drupal/site.sqlite the installed database the chunks are cut from; the one tracked database
-config/              the contrib census, the corpus, the traffic mix and the quotas
+config/              the corpus, the traffic mix and the quotas
 docker/              the integration rig and the VPS comparison arm
 ```
 
@@ -51,30 +50,21 @@ docker/              the integration rig and the VPS comparison arm
 
 ## Data Risk
 
-`assets/drupal/site.sqlite` is the packed Drupal database. `scripts/drupal/install-site-db.php` builds
-it from nothing (`bun run build:site-db:drupal`, with `docs/architecture/database.md` as the recipe), and it is tracked,
-so the copy in the tree is the one that ships. Two other lineages exist in the `drupflare-cdn`
+`assets/drupal/site.sqlite` is the packed Drupal database. `docs/architecture/database.md` records how it
+was built. The install script that built it is archived, so nothing regenerates it. It is tracked, so
+the copy in the tree is the one that ships. Two other lineages exist in the `drupflare-cdn`
 bucket: `.pack-backup/site.sqlite.bak`, which is the rollback point for an earlier lineage, and an
 older hand-trimmed artifact from a different one. The SQLite header change counter is what orders
 them.
 
-`bun run backup:cdn` archives a key's remote bytes to `snapshots/<name>.<sha12>` before replacing
-them, so nothing is lost by replacing one, and records the archive in `cdn-manifest.json` in the same
-run, so the manifest is the only file left to commit. It refuses for a tracked file with uncommitted
-changes, where the bytes going up are recorded nowhere. `bun run backup:verify` compares every live
-key and every mirror by size and ETag; `--archived` adds the superseded snapshots.
-
-Snapshots pile up, one per replaced key. `bun run backup:prune` lists the snapshots older than the
-newest five of their lineage and deletes nothing; `-- --delete` removes them from the bucket and the
-manifest. It skips mirrors, anything outside `snapshots/`, and any entry marked `"keep": true`. Back up
-the ones you want to keep before the first delete.
+The CDN backup script that copied a key's old bytes to `snapshots/` before a replace is archived under
+`archive/scripts/cdn/`. Nothing archives the old bytes of a key now, so copy one before you replace it.
 
 ## `.pack-backup/`
 
 7.2 MB, one file, and it stays. It is the rollback point for an earlier lineage of the packed
-database (7,585,792 bytes, against 5,832,704 for the current one), and `bun run bake:drupal:pack`
-**overwrites it on its next run** (the `snapshot` step of `scripts/bake/pack.ts`). Its content is also in the
-bucket at `snapshots/site.sqlite.064105ca7223`.
+database (7,585,792 bytes, against 5,832,704 for the current one). The archived pack bake
+(`archive/scripts/bake/pack.ts`) overwrote it on each run. Its content is also in the bucket at `snapshots/site.sqlite.064105ca7223`.
 
 ## Clean Clone to Deploy
 
@@ -83,8 +73,7 @@ A clean clone reaches a deployed worker through the scripts in `package.json`.
 ```mermaid
 flowchart TD
   A["git clone"] --> B["bun install"]
-  B --> C["postinstall: restore the interpreter"]
-  C --> D["bun run hydrate"]
+  B --> D["bun run hydrate"]
   D --> E{"Release payload?"}
   E -- "yes" --> F["assets/ and .interp/ in place"]
   E -- "no" --> G["bun run build:local"]
@@ -92,9 +81,8 @@ flowchart TD
   F --> H["bun run deploy"]
 ```
 
-`bun install` restores the pristine interpreter, then derives the tuned build and the unified module the
-seam imports (`config/unified.lock.json` pins the unified bytes). `hydrate` or `build:local` supplies the
-rest. `bun run deploy` is `wrangler deploy -c wrangler.jsonc`. Workers Builds runs `bun run hydrate` as
+`bun install` installs the dependencies and nothing else. `hydrate` or `build:local` supplies `assets/` and
+`.interp/`, and `config/unified.lock.json` pins the bytes of the unified module. `bun run deploy` is `wrangler deploy -c wrangler.jsonc`. Workers Builds runs `bun run hydrate` as
 its build command (`build.command` in `wrangler.jsonc`), so its build takes the same route. A managed
 deployment uses `wrangler.managed.jsonc` instead, which adds the R2 and `send_email` bindings; see
 [Configuration](../../configuration/index.md#the-managed-config).

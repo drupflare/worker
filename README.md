@@ -122,14 +122,13 @@ bun run dev:drupal
 ```
 
 `assets/` and `.interp/` are generated and gitignored, so `bun run hydrate` lands them on a clean
-clone. Open `http://localhost:8787/`: the first visit starts the site, answering 503 with a
-self-refreshing page while the packed database replays.
+clone. Open `http://localhost:8787/`: the first visit starts the site, showing a self-refreshing
+loading page while the packed database replays.
 
-To run WordPress instead, fetch its pinned tree, pack it and start the WordPress dev server:
+To run WordPress instead, build its pack and start the WordPress dev server:
 
 ```bash
-bun run fetch:wordpress
-bun run assets:wordpress
+bun run build:local -- --cms=wordpress
 bun run dev:wordpress
 ```
 
@@ -244,9 +243,9 @@ bunx prettier --check .
 bun run test:e2e # excluded from the gate; needs a running server
 ```
 
-Run `bun run assets:drupal:driver` after any change in `../drupflare`, `../rom` or `../stream-http`.
-Composer never runs on the edge, so `assets/driver.json` is the copy that actually executes, and
-`tests/node/pack/driver-pack.spec.ts` is what catches it going stale. The PHP suites live in those repos
+Run `bun run build:local` after any change in `../drupflare`, `../rom` or `../stream-http`. Buildsmith
+writes `assets/driver.json` from those modules, and that file is the copy that actually executes, because
+Composer never runs on the edge. The PHP suites live in those repos
 and are the authority on their own module.
 
 ## 📄 License

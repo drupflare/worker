@@ -18,11 +18,10 @@ From a clean clone to a running site, then claiming it and moving an existing on
 
 ## Choosing Drupal or WordPress
 
-A build packs one CMS, selected by `CMS` in `wrangler.jsonc` (see [Site Identity](../configuration/site-identity.md#cms)). The commands below start Drupal. For WordPress, fetch its pinned tree, pack it and start the WordPress dev server:
+A build packs one CMS, selected by `CMS` in `wrangler.jsonc` (see [Site Identity](../configuration/site-identity.md#cms)). The commands below start Drupal. For WordPress, build its pack and start the WordPress dev server:
 
 ```bash
-bun run fetch:wordpress
-bun run assets:wordpress
+bun run build:local -- --cms=wordpress
 bun run dev:wordpress
 ```
 
@@ -57,21 +56,21 @@ curl "localhost:8787/migrate?all=1"
 ## First Boot
 
 A deployed site has an empty Durable Object until something asks it for a page. The first request
-records the ask, arms the alarm chain and answers 503 with a self-refreshing page, and the object
+records the ask, arms the alarm chain and answers a self-refreshing loading page (a 200, not indexable), and the object
 replays the packed database a batch of chunks at a time until the cursor is done.
 
-| header                | value                                                |
-| --------------------- | ---------------------------------------------------- |
-| `x-cfw-migrate`       | `starting`, then `<chunk>/<chunks>`                  |
-| `x-cfw-migrate-state` | `queued`, `running` or `failed`                      |
-| `retry-after`         | `2` on the first request, `1` while chunks are going |
+| header                | value                                                                   |
+| --------------------- | ----------------------------------------------------------------------- |
+| `x-cfw-migrate`       | `starting`, then `<chunk>/<chunks>`                                     |
+| `x-cfw-migrate-state` | `queued`, `running` or `failed`                                         |
+| `retry-after`         | `2` on the first request, `1` while chunks are going (503 answers only) |
 
 A browser follows the `<meta http-equiv="refresh">` on that page and lands on the site by itself.
-Every other client gets the same 503 with the one-word body `migrating`.
+Every other client gets a 503 with the one-word body `migrating`.
 
 Measured on a deployed free worker with the 75-chunk pack of that release, the replay took 2
 invocations, `x-cfw-migrate` read `40/75` on the first poll, and a real Drupal page answered about 6
-seconds after the deploy. A 503 in that window means the site is starting, not that the deploy
+seconds after the deploy. A loading page or a 503 in that window means the site is starting, not that the deploy
 failed.
 
 Free replays `FREE_CHUNKS_PER_INVOCATION` chunks per invocation, which is 40; paid and local replay

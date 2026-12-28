@@ -12,7 +12,7 @@ payload exists. `--payload-only` forbids the fallback; `--from-source` skips str
 
 ## Pages
 
-- [The Steps](steps.md): the twenty build steps, from the interpreter to the assets.
+- [The Steps](steps.md): the build steps, from the interpreter to the assets.
 - [Build Order and Caching](build-order.md): why the order is fixed, what is cached, and partial rebuilds.
 - [Upgrading Drupal Core](upgrading-core.md): the sequence for a core bump and what a patch release moves.
 
@@ -67,7 +67,7 @@ own.
 
 A release also builds the bundle that `wrangler.managed.jsonc` deploys, for the dashboard's engine to
 read. The release job bundles the hydrated tree with `wrangler deploy --dry-run`, and
-`scripts/build/managed-bundle.ts` writes `releases/<tag>/` from that output: `manifest.json`,
+`scripts/release/payload.ts --bundles` writes `managed/releases/<tag>/` from that output: `manifest.json`,
 `metadata.json`, one file per module, and one file per distinct asset named by the first 32 hex
 characters of its sha-256. The asset list is what `assets/.assetsignore` ships, not a walk of
 `assets/`. The manifest records the sha-256 and size of every module.
@@ -114,7 +114,7 @@ job red without holding back the deploy-path check.
 A release also carries `drupflare-box-bundle-<version>.tar.gz`, the Worker a bastion box runs. It is
 the output of `wrangler deploy --dry-run --outdir` for `wrangler.jsonc`, with the modules at the
 archive root: `site.js`, the three `.wasm` modules and the hashed `composer.lock` text module. A box
-lists the top level of the unpacked archive only, so the packer, `scripts/build/box-bundle.ts`,
+lists the top level of the unpacked archive only, so the packer, which `scripts/release/payload.ts --bundles` runs,
 refuses a nested folder, a file ending the box does not load, and a module that `site.js` imports
 but the archive lacks. It leaves out source maps.
 
@@ -133,9 +133,8 @@ bindings when it adds the site, and the site renders PHP pages. Vars that only
 `wrangler.managed.jsonc` sets, such as `CACHE_API` and `FILE_STORE`, are not in the canonical block
 and never reach a box.
 
-The release job packs it from the dry-run `release:check` already runs, which `release:check` now
-keeps at `dist/dry-run/wrangler`, so wrangler builds the canonical config once. Its checksum is the
-last line of `SHA256SUMS`. The job that follows publishing downloads the asset and checks its sum and
+The release job packs it with `scripts/release/payload.ts --bundles` into `dist/`. Its checksum is the last
+line of `SHA256SUMS`. The job that follows publishing downloads the asset and checks its sum and
 that `site.js` sits at the root.
 
 ## Quick Start
@@ -143,40 +142,24 @@ that `site.js` sits at the root.
 ```sh
 git clone https://github.com/drupflare/worker.git
 cd worker
-bun install     # postinstall restores the interpreter from the CDN, verified by sha256
+bun install     # dependencies only
 bun run hydrate # payload if there is one, source build if there is not
 bun run dev:drupal
-```
-
-To see what a build would do without doing it:
-
-```sh
-bun run build:plan
 ```
 
 ## Prerequisites, Per Route
 
 The payload route needs Bun and a network. Nothing else.
 
-The source route needs each of these, and `bun run build:plan` names any that are missing before it
-spends a minute:
+The source route needs each of these:
 
-| tool       | version | used by                | note                                              |
-| ---------- | ------- | ---------------------- | ------------------------------------------------- |
-| `bun`      | latest  | everything             |                                                   |
-| `node`     | 24+     | `core`, `sql`, `patch` | `node:sqlite`, which Bun does not ship            |
-| `php`      | 8.3+    | `site`, `twig`         | with `pdo_sqlite`, `sqlite3`, `mbstring`, `iconv` |
-| `composer` | 2       | `tree`                 | the Drupal release tarball is core only           |
-| `git`      | any     | `siblings`             |                                                   |
-| `tar`      | any     | `tree`                 |                                                   |
-
-Two of these run under `node` rather than `bun`. `pack/sql.ts` needs `node:sqlite`.
-`pack/drupal.ts` writes `core.bin.gz` from `gzipSync(blob, { level: 9 })`, and the two runtimes do
-not emit the same deflate stream for the same input, so running it under Bun would move a shipped
-asset with nothing reporting it.
+| tool   | version | used by | note                           |
+| ------ | ------- | ------- | ------------------------------ |
+| `bun`  | latest  | all     |                                |
+| `node` | 24+     | `sql`   | the sql pack runs under `node` |
 
 ## Related
 
 - [Configuration](../../configuration/index.md): every variable and binding, and what breaks when one is wrong
 - [Repository Layout](../repository-layout/index.md): every path outside `src/` and how it arrives
-- [Scripts](../../../scripts/README.md): why each script is in the language it is in
+- [Scripts](../../../scripts/README.md): the entry points and release scripts that remain

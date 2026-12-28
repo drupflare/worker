@@ -150,7 +150,7 @@ Measured properties of the runtime, listed so they are known before they are hit
   memory before a reset. Deployed readings put the reset onset at 195 to 204 MiB. `memory.grow` has no inverse, so the heap never shrinks; a further growth
   is served at a smaller step and not refused. The install queues the pages it invalidated instead
   of re-rendering them, and the cache is cold for one visit.
-- **A cold object rebuilds Drupal, and the heap image does not help.** An evicted Durable Object has
+- **A cold object rebuilds the site, and the heap image does not help.** An evicted Durable Object has
   no interpreter, so the next request that needs one pays a boot. [`HEAP_IMAGE`](../configuration/runtime.md#the-shared-boot-image)
   stores a heap so that boot can be replaced by a restore, and it is off by default: measured on two
   deployed workers, the restore costs more than the boot it replaces, and it consumes storage on

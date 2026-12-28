@@ -1,11 +1,11 @@
 # Impact
 
-What Drupflare costs to run in electricity, carbon, water and money, and how far each figure can be trusted. This page holds the labels every figure carries and a map of the pages that hold the figures.
+What Drupflare costs to run in electricity, carbon, water and money, and how far each figure can be trusted. This page holds the labels every figure carries and a map of the pages that hold the figures. The scripts these pages name are archived under `archive/scripts/`; the figures stand as recorded.
 
 ## Pages
 
 - [What This Does Not Claim](limits.md): the limits of every claim.
-- [Reproducing The Numbers](reproducing.md): commands that reproduce each figure.
+- [Reproducing The Numbers](reproducing.md): the archived machinery behind each figure, and what it needs.
 - [References](references.md): the numbered references the other pages cite.
 - [Energy](energy/index.md): the saving against conventional hosting, operating states and the per-request model.
 - [Energy Per View](energy/views.md): the energy of one view, the traffic mix, visitor devices, and what Spool changes in requests, time and the plans' floor.

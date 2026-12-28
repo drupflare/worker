@@ -4,7 +4,7 @@ Settings for page caching, static assets, prefill, files and images, and the R2 
 
 ## Pages
 
-- [Page Cache Settings](page-cache.md): the KV page tier, NEVER_STALE, MEMORY_CACHE_BINS and EDGE_PLAN.
+- [Page Cache Settings](page-cache.md): the KV page tier, NEVER_STALE, MEMORY_CACHE_BINS, EDGE_PLAN, PRERENDER, PRIVATE_REPLAY and PROGRESSIVE.
 - [Static Asset Settings](static-assets.md): asset cache lifetimes, request headers and ASSET_AGGREGATES.
 - [Request Limits](request-limits.md): OUTBOUND_GUARD, MAX_BODY_BYTES and MAX_RESTORE_BYTES.
 - [Files, Images and Prefill](files-and-images.md): prefill and mirroring, files and image styles.
@@ -24,6 +24,8 @@ Settings for page caching, static assets, prefill, files and images, and the R2 
 | `PAGE_KV_TTL`            | 86,400   | seconds a stored page lives; floored at KV's own 60 s minimum                                              |
 | `KV_WRITES_PER_DAY`      | per plan | page writes to `PAGE_KV` one site may make a UTC day; 800 on free, no limit on paid                        |
 | `EDGE_PLAN`              | on       | serve an authenticated page from a compiled plan in the front worker; `0` off                              |
+| `PRIVATE_REPLAY`         | on       | replay a session's own page from SQL with no PHP; `0` off                                                  |
+| `PROGRESSIVE`            | on       | stream the last page chrome while a slow signed-in render runs; `0` off                                    |
 | `CSP_MODE`               | per plan | baseline Content-Security-Policy on HTML: `off`, `report-only` or `enforce`; paid defaults to report-only  |
 | `SPOOL`                  | on       | spool, the client-side replica of public pages: on for every plan; `0` off                                 |
 | `SPOOL_IMAGES`           | on       | convert images to WebP for browsers that accept it while spool is on; `0` off                              |

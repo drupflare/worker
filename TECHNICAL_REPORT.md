@@ -29,6 +29,8 @@ The bundle ships PHP 8.5 with every extension Drupal requires, as a raw `Compile
 
 | claim                                                         | figure                                                             | instrument and environment                                          | bound or open item                                                               | section                                                 |
 | ------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| A signed-in repeat view paints in 0.2 s                       | 222 ms median first contentful paint (n=10)                        | Chromium against a deployed paid site, stock Drupal, 2026-12-26     | one run on a nearly empty site                                                   | [First Paint](#first-paint)                             |
+| A first view paints in under 0.7 s                            | 440 ms anonymous render (n=5), 608 ms signed in (n=10)             | same run                                                            | DNS-stalled samples left out; the first request after setup took 5.9 s (n=1)     | [First Paint](#first-paint)                             |
 | The bundle uses a quarter of the size limit                   | 17,003,366 of 67,108,864 bytes uncompressed (25.3%)                | `bun run release:check`, 2026-09-29                                 | moves whenever `src/` does; run the command                                      | [Headline Measurements](#headline-measurements)         |
 | Isolate startup is small and not billed                       | 5 ms median of a 1,000 ms budget (n=4); 0-1 ms billed to a request | Cloudflare `Worker Startup Time`; edge `cpuTime` on 3 cold isolates | none                                                                             | [Worker Startup](#worker-startup)                       |
 | A resident object never boots again                           | 0 ms cold boot over 71 consecutive alarms                          | deployed                                                            | an 8 s alarm re-arm keeps one incarnation                                        | [Boot](#boot)                                           |
@@ -372,6 +374,10 @@ The line the design is held to is the documented isolate ceiling of 134,217,728 
 | route census, highest meter                                  | 174.0 MiB (Drupal cron)                                                                                                                                                          | platform row meter                                                         | paid, deployed                        | same drives as above                                                     | 2026-11-23 |
 
 The kill line is about 203 to 204 MiB. The measured warm serving plateau reads within 3 to 8 MB of it on a large site.
+
+**Platform meter, December 2026.** The ledger under-reads the platform's own meter. On a paid Panopoly smoke run of 2026-12-25 the meter read 160 to 192 MB through most of the install, 204 to 214 MB before the first kill and 220 to 234 MB at the kills. The worker's ledger read at most 103 MiB in the same minutes. Across 61 non-kill minutes, meter minus physical linear minus JS side had a median of 94 MiB (range 72 to 133), flat over boot count and time. Treat the 203 to 204 MiB line above as a ledger figure, and the 220 to 234 MB band as the platform figure. The governor and the recycle guard read the ledger, so they do not refuse before the platform acts.
+
+Deployed lanes on 2026-12-27 (paid, platform meter, peak per object class): Drupal lane 182.0 MiB, WordPress lane 219.1 MiB, Joomla lane 209.3 MiB. Site objects peaked at 182.7 MiB (Drupal), 192.5 MiB (Joomla before the memory fix) and 144.7 to 157.3 MiB (WordPress). Each lane run's kill count is in the prerender results. The keeper held at 25 to 38 MiB. The next step is to record heap and durabledb cache size at the end of the copy and before the first render, to find what fills the gap.
 
 #### Site Memory Components
 
@@ -742,6 +748,8 @@ Measured on a deployed paid worker with the governor at its default and `MEMORY_
 
 Across the 18 Drupal drives and the 34 WordPress drives, the highest linear reading is 73.3 MiB (Drupal front, drive 2). No drive passes 76 MiB, and none is refused. Verdicts are empty, and the interpreter incarnation is unchanged on every drive that has a verdict. The smallest margin under 76 MiB is 2.7 MiB. WordPress drops its interpreter after every render, so its linear figure is per render. Only cron grew past 64 MiB, to 64.7. The highest meter reading is 174.0 MiB (Drupal cron), under the 203 MiB kill line.
 
+Joomla has no route census. Its deployed figures are the 2026-12-27 lane readings (209.3 MiB lane peak, 187.3 MiB site object, both on the platform meter), recorded in [Prerender Lane Measurements](docs/configuration/serving/page-cache.md#prerender-lane-measurements). The WordPress census above is the only per-route CMS record of this kind.
+
 Caveats that bound the claim:
 
 - `recycled` is false on 9 of 18 Drupal drives (admin all 3, module-enable all 3, auth-front 2 of 3, front 1 of 3). Those drives may not have started on a fresh isolate, so their 64.0 readings may be warm. The WordPress table does not report the flag.
@@ -783,6 +791,31 @@ What it proves is exactness of its own model under three stated lemmas: frames a
 Open in the write-up: no PHP build exists. The 63% share rests on a calibration band of 37 to 68%. Every recoverable figure is derived. Whether each entry path in the pinned source tests the run-time cache for NULL is unread (its own confidence is 0.70). Its seven pre-registered gates are unrun. Its stated confidence that the warm flush peak reaches 64 MiB or less is 0.50. `notes/elastic-interpreter.md` records that evicting function bodies and doc comments recovered 6.4 to 9.1 MiB against a 10 MiB bar. That is below the 10 to 22 MiB this write-up derives. Whether that run is the same mechanism is not stated there, so the derived figure is neither confirmed nor refuted.
 
 A platform survey, labelled as summaries of fetched pages and not full text, found `memory.discard` at Phase 1 of the WebAssembly process, with no V8 implementation located. It also found that linear memory cannot shrink under the specification. Neither was verified against workerd.
+
+#### Paged Load of `/admin/modules`, Local Workerd, 2026-12-26
+
+Measured on local workerd on paisley-park (24 cores, a shared host at load 2 to 9). The route is varbase `/admin/modules`, with 2,557 to 2,643 included PHP files. Nothing was deployed. Each cell is two loads, so the ranges show the spread across those two; n is too small for more.
+
+| configuration                                             | cold load                              | warm load            |
+| --------------------------------------------------------- | -------------------------------------- | -------------------- |
+| unpaged interpreter, memory caps lifted, interpreter kept | 10.7 to 13.2 s                         | 4.7 to 4.8 s         |
+| unpaged, fresh interpreter each load                      | 28.1 s (first request of a new server) | 6.3 s                |
+| paged, one slice (no cuts), 64 and 104 MiB arenas         | 30 to 33 s                             | 23.4 s (both arenas) |
+| paged, sliced, defaults                                   | 80 to 175 s                            | 49 to 69 s           |
+| paged, slices of 2.4M polls                               | 51 s                                   | 35 s                 |
+| paged, slices of 6M polls                                 | 49 s                                   | 29 s                 |
+
+- Unpaged, the render holds 162.3 MiB of linear memory and 168.7 MiB for the isolate, over the 128 MiB limit. That is why it pages.
+- A default paged load runs about 83 slices, roughly 180,000 to 410,000 polls each, because the slice budget scales with the arena's frame count. Each slice ends by saving its pages.
+- opcache with a prebuilt read-only cache (2,509 of 2,557 files served from it) made no material difference: 147 s and 62 s against 137 s and 64 s with it off, with waits removed in both. The cache held 2,587 files, 41 MB raw and 17.6 MB packed. Four processes each compiled a quarter of it in about 60 s.
+- With a prebuilt cache and the default memory guard, the cache's bytes pushed the isolate over the guard in 51 of 52 slices.
+- wrangler `keep_names: false` changed nothing (78.6 and 68.6 s, against 79.2 and 68.9 s).
+- The site database was 456 MB: 218 MiB of saved pages (capsules, 187 rows) and 157 MiB of module files. A first load reads much of it from disk.
+- A CPU profile overstated small costs (tracing, the `__name` helper). A/B runs did not confirm them.
+- Profiled on one warm load each, fresh interpreter, at load 8.5: unpaged took 9.4 s with 73% inside the engine (about 7 s), paged one-slice took 27.3 s with 83% inside the engine (about 23 s). The engine is about 3.3 times slower paged on this route. The cause is not established; page movement and compression in JavaScript are a small share of it.
+- With the adaptive slice size (up to 4 times `KEEL_MAX_SLICE_POLLS`), two repeat runs read 44 to 57 s, which overlaps the default's 49 to 69 s. No gain is established.
+
+All runs above include the first two changes below; only the adaptive re-timing includes the third. Three paged-lane changes are in the same working tree: the memory guard reads the bytes a paged session holds, not its paged address space (`src/do/recycle.ts`, `src/do/elastic.ts`); a chain starts its next slice without waiting for the previous commit (`src/do/stepper.ts`); and a fast slice lets the next one be larger (`src/do/slice-budget.ts`, `src/do/continuation.ts`). These are local workerd figures and nothing here is verified on Cloudflare. `docs/architecture/paged-interpreter.md` describes the behaviour.
 
 ### Bundle Size
 
@@ -898,7 +931,7 @@ The current cost on the shipping bundle is unmeasured. The figures below are fro
 - PHP 8.4 costs 49,220 more compressed bytes than 8.5 while being 357,323 smaller raw. Its data section is larger and less compressible (0.370 against 0.331); the code sections compress identically.
 - Price a size proposal from the frame the build actually uses. The authority is what `wrangler deploy` prints, not a `gzip` figure on a `.wasm`.
 - The glue's export trampolines are a measured saving, not part of the build. Emscripten emits one self-rebinding wrapper per wasm export: 2,466 of them, 472,712 raw bytes. Only `_main` is read back by the glue. `scripts/measure/glue-exports.ts` replaces the rest with one lazy binder installed in `receiveInstance`, measured at 47,093 gz. The script is not referenced by the build, `hydrate` or `release` paths.
-- The largest untaken lever is the embedded PHP in the `String.raw` blocks in `src/drupal/*-php.ts` and three of the probes. `rg -o 'String\.raw' src | wc -l` counts the blocks and `rg -l 'String\.raw' src` names the files; both move with the tree, so run them rather than trust a figure here. Two routes were priced on `wrangler deploy --dry-run` in 2026-08: stripping comment lines at build time, and moving the source to the asset layer, which saved more. Both deltas were measured against an older tree, so re-run the dry-run before quoting either. Neither is in the build: no comment stripper exists in `scripts/build` or `src/drupal`. The stripper has a hazard. A `//` inside a PHP string is a URL, not a comment, so any stripper must be line-anchored and gated on `php -l`.
+- The largest untaken lever is the embedded PHP in the `String.raw` blocks in `src/drupal/*-php.ts` and three of the probes (removed 2026-12-26). `rg -o 'String\.raw' src | wc -l` counts the blocks and `rg -l 'String\.raw' src` names the files; both move with the tree, so run them rather than trust a figure here. Two routes were priced on `wrangler deploy --dry-run` in 2026-08: stripping comment lines at build time, and moving the source to the asset layer, which saved more. Both deltas were measured against an older tree, so re-run the dry-run before quoting either. Neither is in the build: no comment stripper exists in `scripts/build` or `src/drupal`. The stripper has a hazard. A `//` inside a PHP string is a URL, not a comment, so any stripper must be line-anchored and gated on `php -l`.
 - Static assets already carry what they can, and executables cannot join them. At request time `new WebAssembly.Module()` and `WebAssembly.compile()` answer `Wasm code generation disallowed by embedder`. At module scope, async I/O answers `Disallowed operation called within global scope`. No moment exists where fetched bytes and wasm codegen are both permitted, so the interpreter cannot live outside the bundle. `assets/driver.json` (1,070,330 bytes, file size read 2026-12-17), `prefill.json`, `drupal-pf/` and `drupal-sql/` already sit in the assets directory. Asset requests are free and unlimited but spend one of the 50 subrequests a free request gets.
 
 `bunx wrangler deploy --dry-run --outdir=<tmp>` proves an entrypoint and its binary alias resolve without deploying.
@@ -1015,7 +1048,7 @@ The interpreter ships as a raw `CompiledWasm` import. The platform compiles it a
 | Full uncached render, both bins emptied              | **2,127 ms** (1,982-2,579)                                                                                                                                   | edge `cpuTime`                                                                  | Deployed paid worker    | n=10, 1,982-2,579       |
 | Authenticated page, RENDER path                      | **208 ms p50**, the render path's figure rather than the median                                                                                              | see the mixture in The Warm Authenticated Render, Measured on a Deployed Worker | Not stated              | Not stated              |
 | Serving ceiling, free                                | **3.0M visits/month**, saturated at 1.00x                                                                                                                    | model over measured meters                                                      | Model, free plan        | Not stated              |
-| Regeneration ceiling, free                           | **50,916 renders/day** at the shipping default, **10,866** with `MEMORY_CACHE_BINS=none`; the same on the alarm chain and the fill window                    | rows written on both arms                                                       | Model, free plan        | Not stated              |
+| Regeneration ceiling, free                           | **50,916 renders/day** at the shipping default, **10,866** with `MEMORY_CACHE_BINS=none`; the same on the alarm chain and the fill window                    | rows written on both arms; modelled before packed storage                       | Model, free plan        | Not stated              |
 | Wasm penalty against native PHP                      | **3.57x** warm, **3.94x** cold                                                                                                                               | local, ratio only                                                               | One machine             | Not stated              |
 | Re-render against a real VPS, tag-invalidated page   | **30 ms against 24 ms**, 1.21x, server clocks, n=25                                                                                                          | `docker/vps.yml`, same machine                                                  | Same machine, both arms | n=25                    |
 | Re-render against a real VPS, dynamic page cache hit | **22 ms against 24 ms**                                                                                                                                      | the shape a save leaves on every page it did not invalidate                     | Not stated              | Not stated              |
@@ -1029,6 +1062,35 @@ The bundle figure moves whenever `src/` does. Run the command rather than carryi
 | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | --------------------------------------------------------------- | ---------- |
 | Isolate startup of 106 ms                                                            | 5 ms median (n=4) of a 1,000 ms budget                                             | Not stated in the source                                        | Not stated |
 | A compressed size limit governed the bundle, and the zstd frame was the shipped form | The platform removed the compressed size limit; the ceiling is 64 MiB uncompressed | The raw `CompiledWasm` import needs no decompression at startup | 2026-09-04 |
+
+### First Paint
+
+First paint is the figure a visitor feels, and it is the one this project tunes for. Work that runs
+after the paint matters when it takes minutes.
+
+Stock Drupal on a throwaway paid deploy, driven by Chromium on paisley-park, 2026-12-26, one run.
+Times are first contentful paint from navigation start, in ms. Each anonymous sample used a new
+browser context, so its CSS and JavaScript were not cached.
+
+| what the visitor did                           |   n | median |        range |
+| ---------------------------------------------- | --: | -----: | -----------: |
+| anonymous, page not yet rendered               |   5 |    440 |   428 to 868 |
+| anonymous, same page again                     |   4 |    316 |   260 to 400 |
+| signed in, first view of a page                |  10 |    608 |   496 to 904 |
+| signed in, second view (`PRIVATE`)             |  10 |    222 |   164 to 432 |
+| save a new node, click to paint of the landing |  10 |    838 | 580 to 1,960 |
+| save an edit, click to paint of the landing    |  10 |    648 | 544 to 1,712 |
+| first request after the claim (cold start)     |   1 |  5,876 |              |
+
+The two anonymous rows leave out samples that stalled in the test box's resolver. Each had 10
+samples, in two groups about 1 s apart. A second pass of 24 samples recorded the connection phases:
+the slow ones spent 1,020 to 1,064 ms in DNS lookup against 12 to 21 ms for the rest, on `HIT`,
+`MEM` and `EDGE` answers alike. With all samples in, the medians were 986 and 1,218 ms. The first
+pass did not record the phases, so the exclusion rests on the second.
+
+LCP equalled FCP except on signed-in first views (median 792). Two views after three idle minutes
+took 528 and 940 ms; whether the object had been evicted was not checked. Replica lanes were off and
+the site was nearly empty. A heavier distribution such as Varbase has no first-paint figure yet.
 
 ### Boot
 
@@ -1369,6 +1431,103 @@ A commit charges no rows of its own, so batching statements into one transaction
 | Believed                                                                                     | Measured replacement | Accepted mechanism                                          | Date       |
 | -------------------------------------------------------------------------------------------- | -------------------- | ----------------------------------------------------------- | ---------- |
 | Charged rows of 103, 218, 33, 14 and 41 for the same operations, with the same replay counts | The table above      | `dependencyIndexesUpTo()` replays dependent statements only | 2026-08-27 |
+
+#### Signed-In Form Writes Against Native, Local, 2026-12-26
+
+`scripts/measure/write-latency.ts` signs in, posts stock Drupal forms and follows the redirect, and counts what a person waits for: the POST plus the redirected GET. Both arms ran on paisley-park (24 cores, load about 3.4), n=8 per class after one discarded warm-up. The native arm is `docker/vps.yml` (nginx, php-fpm 8.5, opcache and JIT). The drupflare arm is local workerd, `wrangler dev`, on a freshly claimed stock site. No control arm and no deployed run.
+
+| write         | native POST + GET, ms (med) | drupflare POST + GET, ms (med) | ratio |
+| ------------- | --------------------------: | -----------------------------: | ----: |
+| page create   |          19 + 74 (total 93) |            57 + 92 (total 149) |  1.6x |
+| page edit     |          24 + 29 (total 53) |            63 + 81 (total 144) |  2.7x |
+| site settings |         17 + 94 (total 111) |           37 + 158 (total 198) |  1.8x |
+| user create   |        162 + 67 (total 229) |           743 + 85 (total 831) |  3.6x |
+
+Drupflare does not beat native on writes. A write has to run PHP (validation and hooks), so the only work a cache could skip is the redirected GET, and that page has just changed. The user create POST is mostly the password hash. The warm instance is reused: the run booted one interpreter and recycled none.
+
+The same run with request-time shell seeding switched on for a healthy site measured 232, 230, 206 and 732 ms. The first view after each write was a shell harvest, which renders with the render caches emptied. Later views of one page took 11 to 20 ms against 39 to 145 ms without seeding, and from the third to fifth view both arms answered from a compiled plan in under 1 ms of worker time. Seeding stays limited to a degraded site, as before.
+
+#### Signed-In Admin Browsing on Varbase, Local, 2026-12-26
+
+`scripts/measure/tier-hits.ts` browses nine signed-in paths for three rounds, follows each 503 retry and counts which answers ran PHP. Local workerd on paisley-park, a copy of the same claimed varbase site, one run per arm.
+
+| arm                                 | requests | 503 retries | answered without PHP | total, s |
+| ----------------------------------- | -------: | ----------: | -------------------: | -------: |
+| before the 2026-12-26 cache changes |       47 |          20 |                    1 |      320 |
+| after them                          |       34 |           7 |                    1 |      259 |
+| after them, with shell seeding on   |      104 |          95 |                    0 |      662 |
+| with `PRIVATE_REPLAY`               |       31 |           4 |                   16 |      134 |
+
+The third row is round 1 only; the run was stopped. A shell harvest renders with the render caches emptied, which on a paged fixture is a cold render per path, so request-time seeding stays off on a healthy site. Only one request was answered without PHP in the first two full runs: a plan needs a live render of the same session every 60 seconds (`PLAN_TTL_MS`), and a round on this fixture takes longer than that.
+
+The `PRIVATE_REPLAY` run by round: 95 s with 1 of 12 requests without PHP, then 31 s with 7 of 10, then 8 s with 8 of 9. Every path ran PHP once, on its first view, and was replayed after that, except `/admin/reports/status`, which is never kept. The tool sends `accept: text/html`, as a browser does; the earlier rows sent `*/*`.
+
+#### Deployed Against Local, 2026-12-26
+
+The same three-hash or one-loop request on local workerd on paisley-park (wall) and on a throwaway paid deploy (`cpuTime` from Workers observability), 8 samples each. One run.
+
+| arm                        | local, ms | deployed, ms | ratio |
+| -------------------------- | --------: | -----------: | ----: |
+| JavaScript loop            |        59 |          151 |  2.6x |
+| `bcryptjs`, cost 10        |       136 |          351 |  2.6x |
+| PHP `password_hash` (wasm) |       497 |        1,884 |  3.8x |
+| PHP integer loop (wasm)    |        93 |          496 |  5.3x |
+
+The JavaScript arms put the platform's CPU at about 2.6x paisley's. The wasm arms pay a further 1.5 to 2x. Why is not established.
+
+Stock Drupal writes the same day, save plus the page it redirects to, median ms, n=8: page create 93 native, 149 local workerd, 1,002 deployed; page edit 53, 144, 948; site settings 111, 198, 1,230. A memory kill during that run left the object on the paged interpreter for good, and a page save then used 12.8 s of CPU; a kill now keeps a site paged for ten minutes, doubling with each repeat.
+
+A later profile the same day, on a second throwaway (two deploys, n=9 to 10 POSTs per route), put a page-create POST at 365 and 580 ms of `cpuTime`. Its 48 SQL statements and 1,547 bound characters price at about 1 ms, linear memory did not grow across a write, GC was 5% of samples and zlib inflate 3%. The interpreter wasm was 42% of samples flat and cannot be broken down, because the binary has no name section. Against the 57 ms local figure the deployed POST is 6.4x to 10x, so 1.2x to 1.9x stays unexplained over the 5.3x PHP-loop ratio. `exec` was 15% cumulative, which the per-statement arms do not predict; result decoding is untested. Rows written per POST were not captured.
+
+The wasm share of that gap was then reproduced by V8 tier. The two PHP arms were run again on the pinned interpreter in node 26 on paisley-park, once with default tiering and once with `--liftoff-only`, nine samples each, medians:
+
+| arm, ms per request                 | node, tiered | node, Liftoff only | local workerd | deployed |
+| ----------------------------------- | -----------: | -----------------: | ------------: | -------: |
+| PHP loop, 3,000,000 steps           |           81 |                139 |            93 |      496 |
+| 3 x `password_hash`, bcrypt cost 10 |          156 |                557 |           497 |    1,850 |
+
+Against Liftoff, deployed is 3.6x and 3.3x, against 2.6x for the JavaScript arms. The first reading of these figures was that neither the platform nor local workerd left Liftoff, and a longer run seemed to agree. 300 sequential cost-8 hashes in one object on a throwaway paid deploy held at 128 to 137 ms of `cpuTime` per 25-request median after the second request, importing another wasm module at request 151 changed nothing, and `wrangler dev` and `workerd serve` held at 41 to 44 ms against 12 ms tiered and 47 ms Liftoff in node.
+
+That reading was wrong. Later the same day on paisley-park (workerd 2026-10-19, node 26.10), cost-8 hashes held at:
+
+| arm                                      | steady median, ms (range) |
+| ---------------------------------------- | ------------------------: |
+| node, tuned module                       |      12.85 (12.6 to 13.8) |
+| workerd, tuned module                    |           13.0 (12 to 14) |
+| workerd, unified module                  |             43 (40 to 46) |
+| workerd, unified, `--liftoff-only`, n=40 |           103 (99 to 109) |
+
+workerd tiers up both builds. The unified module's optimized code is 3.3x slower than the tuned module's on this hash, so 42 ms was TurboFan output. The unified module carries the call-shaped paging pass ([the paged interpreter](docs/architecture/paged-interpreter.md)). Deployed 128 to 137 ms against 43 is about 3x, near the platform's 2.6x, and far under the 270 ms that unified Liftoff code would take there. bcrypt is a tight loop over memory, and the cost of the pass on a whole render has not been measured. The extra ratio on the PHP loop arm is still unexplained.
+
+The same events show a warm-up the medians hid. The first three calls of the JavaScript loop after a deploy took 2.3 to 2.7 s of CPU and the rest about 150 ms; the first three bcrypt requests took 2.9 to 3.7 s and the rest about 1.85 s. The first render of a route took 2.2 to 4.4 s and later ones about 0.3 s.
+
+**Running the shutdown work after the redirect does not shorten a save.** A trial deferred the shutdown queue and the named terminate subscribers of a redirecting POST. Local workerd on paisley-park, n=8 per class, median ms, one run per arm at load average 15:
+
+| class            | POST off / on | follow-up GET off / on | total off / on |
+| ---------------- | ------------: | ---------------------: | -------------: |
+| page create      |      139 / 55 |                12 / 94 |      153 / 150 |
+| page edit        |      141 / 84 |               11 / 111 |      152 / 195 |
+| site information |      226 / 48 |               15 / 199 |      242 / 250 |
+| user create      |     347 / 252 |                11 / 99 |      361 / 350 |
+
+Both lists were empty on every logged save (28 of 28), and a no-op second run cost the same as the real one (median 82 against 89 ms on page create). The 80 to 180 ms is the second run itself or its place in the queue, not callbacks, and was not attributed further. The trial was removed.
+
+#### Password Hashing, 2026-12-26
+
+One cost-12 bcrypt hash on paisley-park: 663 ms inside the interpreter, 181 ms with `bcryptjs` on the host, against 130 ms in native PHP. Host argon2id at 19 MiB and two passes took 48 ms. bcrypt now runs on the host in the same `$2y$` form.
+
+#### Comment Stripping, 2026-12-26
+
+The core and driver packs drop PHP comments unless `STRIP_COMMENTS=0`. Same tree and file index, both ways, on paisley-park:
+
+| quantity                                  | with comments |   stripped |    change |
+| ----------------------------------------- | ------------: | ---------: | --------: |
+| core pack, raw bytes                      |    48,566,253 | 36,583,342 |    -24.7% |
+| core pack, packed bytes                   |    13,131,060 |  9,250,065 |    -29.6% |
+| driver PHP source bytes                   |       966,696 |    539,017 |    -44.2% |
+| linear memory after `/admin/content`, MiB |         70.31 |      66.06 | -4.25 MiB |
+
+The memory row is one run each way on local workerd; heap in use after the render read 56.70 and 52.77 MiB. Compile time under wasm was not measured.
 
 ### Rows Per Fill
 
@@ -2436,6 +2595,8 @@ CPU is the per-minute p90 from `durableObjectsInvocationsAdaptiveGroups`. Wall i
 
 `USE_ZEND_ALLOC=1` is built as an arm and refused. It costs **2.66x the heap** (authenticated peak 342,294,528 bytes against a 134,217,728 byte limit). It also prints `munmap() failed: [28] Invalid argument` into PHP's output stream, so in a render that text is prepended to the HTML. `emmalloc` costs +196,608 bytes on the binding workload (undated).
 
+The message was traced on 2026-12-26: Zend trims a chunk's head and tail with a partial `munmap`, which Emscripten refuses, so each chunk leaked. Allocating chunks with `posix_memalign` fixes it, and `memory_limit` is then enforced and `memory_get_usage()` reads live. The arm is still refused. On a 150,000-row workload its linear memory reached 886.56 MiB against 239.12 MiB for a same-source control, one run each on paisley-park. An authenticated render was not measured.
+
 `IMPORTED_MEMORY` clears its precondition, because JavaScript owns the `WebAssembly.Memory`. It then fails on the next one. The module carries 15,619 data segments, every one ACTIVE, writing 3,011,834 bytes during instantiation. Pre-filling therefore splits the restore phase and leaves it in place.
 
 `tests/node/interp/abi-arms.spec.ts` pins the import/export shape and segment count for all four arms.
@@ -2518,7 +2679,7 @@ Sanitising harder does not close the remaining invalid-byte cases in `mb_str_spl
 
 Faking the extension is worse than either. A stub module entry segfaults with exit 139. Both Symfony bootstraps branch on `extension_loaded('mbstring')`, and the stub makes `iconv_strrpos()` and `mb_strrpos()` recurse into each other.
 
-The compile cost is measured from a matched pair in `vendor/` that differs only in this extension: `static-o2` against `static-mbstring`, both 8.3.11 wasm32, 22 against 23 extensions, measured 2026-09-07. The difference is **+1,097,508 raw bytes**. Of that, **+646,396 bytes is data written into linear memory** across 3,601 additional active segments. `WebAssembly.compile` adds +0.9 ms locally.
+The compile cost is measured from a matched pair in `vendor/` (since removed from the tree) that differs only in this extension: `static-o2` against `static-mbstring`, both 8.3.11 wasm32, 22 against 23 extensions, measured 2026-09-07. The difference is **+1,097,508 raw bytes**. Of that, **+646,396 bytes is data written into linear memory** across 3,601 additional active segments. `WebAssembly.compile` adds +0.9 ms locally.
 
 | claim                                                                                    | superseded by                                                                                                                                                                                | date       |
 | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
@@ -2535,7 +2696,7 @@ The build flags go through `CONFIGURE_FLAGS` as `--enable-mbstring --disable-mbr
 
 In-PHP `microtime()` returns a real epoch, but it does not advance between I/O. PHP's clock is the glue's `_emscripten_date_now = () => Date.now()`, and Workers freeze that. So an application timestamp is correct, and a duration taken from two readings is not. The host depends on the same fact. `nowMs()` is `Date.now()` and arms every alarm and every `expires_at` (the `nowMs()` body is not located in this pass; open).
 
-`tests/integration/interpreter/clock.spec.ts` covers the clock. `/clock` is a probe route in `src/probes/min.ts` and reports `absoluteS` and `jsAbsoluteMs`.
+`tests/integration/interpreter/clock.spec.ts` covers the clock. `/clock` was a probe route in `src/probes/min.ts` (removed 2026-12-26) and reported `absoluteS` and `jsAbsoluteMs`.
 
 **The virtual clock is on by default** (`src/runtime/virtual-clock.ts`). The platform clock is unchanged. PHP's view of it is not. Inside one synchronous run the clock returns `max(platform, base + calls * kappa, last + 1 microsecond)`, capped at the platform clock plus 60,000 ms. `calls` counts the glue's host-call imports (SQL bridge, file system calls). `base` is the platform clock at the start of the run. Each run starts again from the platform clock.
 
@@ -2946,12 +3107,10 @@ The table lists the directories that matter for reading this report. `docs/getti
 | `src/ops/`                                | cron, sliced updates, plan and thresholds, health ladder, identity, mirrors, setup pages                                                         |
 | `src/ui/`                                 | the `/_cfw` owner surface                                                                                                                        |
 | `src/wordpress/`, `src/joomla/`           | the WordPress and Joomla seams                                                                                                                   |
-| `src/probes/`                             | frozen measurement instruments, each its own entrypoint, cited by figure in this report                                                          |
 | `assets/drupal/`                          | the packed standard tree and `site.sqlite` (5,832,704 bytes)                                                                                     |
 | `assets/drupal-pf/`, `assets/drupal-sql/` | the per-file pack the object mounts and the migration chunks; they arrive through `bun run hydrate` from a release                               |
 | `assets/core/`                            | the browser-fetchable Drupal tree, served by Workers Assets                                                                                      |
 | `assets/driver.json`                      | the Drupal modules that execute, packed from the sibling repositories                                                                            |
-| `vendor/`                                 | hand-built php-wasm binaries, gitignored, mirrored to the `drupflare-cdn` R2 bucket                                                              |
 | `.interp/`                                | the shipping interpreter; the build has no decoder step                                                                                          |
 | `drupal-src/`                             | the installed Drupal site the packers read; not committed                                                                                        |
 | `scripts/`                                | `pack/`, `gen/`, `bake/`, `build/`, `release/`, `fetch/`, `publish/`, `lift/`, `contrib/`, `check/`, `hydrate/`, `measure/`, `e2e/` and the rest |
@@ -2961,7 +3120,7 @@ Sibling repositories hold the rest: `drupflare` (the capability module), `rom` (
 
 `assets/drupal/site.sqlite` has a producer: `scripts/drupal/install-site-db.php`, run by `bun run build:site-db` (recipe in `docs/architecture/database.md`). `assets/drupal-pf` and `assets/drupal-sql` need a native PHP Drupal bake, so a clean clone gets them only from a published release payload. `ARTIFACT_SPECS` in `tests/artifact-specs.ts` excludes the specs that assert them when they are absent, and the lane prints what it dropped.
 
-`src/probes/**` are cited by figure in this document. Moving one does not change what it measures; rewriting one might.
+The probe instruments under `src/probes/` were removed on 2026-12-26, along with `vendor/`, which held the hand-built php-wasm binaries. Earlier figures that cite a probe stand as measured, and the probe is in the last commit before the removal. The `vendor/` binaries are in the `drupflare-cdn` R2 bucket under their old paths (`docs/getting-started/repository-layout/paths.md`).
 
 ## Verifying the Tree
 

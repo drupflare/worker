@@ -205,7 +205,7 @@ account email as the username, so its row asks for one.
 Gitea takes `state` on the way in and answers `status` on the way out, which matters when reading a
 status back through its API.
 
-A plain remote has nowhere to put a status, so `statusRequest()` returns null for it.
+A plain remote has nowhere to put a status, so no status is written for it.
 
 </details>
 

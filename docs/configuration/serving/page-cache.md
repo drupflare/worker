@@ -84,10 +84,12 @@ value is treated as unset. It is the only tier that answers an authenticated pag
 Durable Object hop, because it is the only one whose key is per-visitor: the shared page tiers are
 keyed without a user and must never hold one.
 
-Three renders of the same page compile a plan; the first is discarded, because it warms Drupal's
-asset library cache and its stylesheet list differs from every later render. The plan must reproduce
-both remaining renders byte for byte, hold no slot it cannot generate, and survive a re-diff against
-a freshly generated one. Anything else falls through to an ordinary render.
+Two warm renders of the same page compile a plan. A render that warmed its route is discarded,
+because it fills Drupal's asset library cache and its stylesheet list differs from every later
+render; the object marks such a render by the cache rows it wrote, and without that mark the first
+render is discarded. The plan must reproduce both renders byte for byte, hold no slot it cannot
+generate, and survive a re-diff against a freshly generated one. Anything else falls through to an
+ordinary render.
 
 The key is the site, the generation, the path and the visitor's role set. Two properties make
 that narrow key safe. A plan is compiled only from renders by two DIFFERENT sessions of the role set,
@@ -99,10 +101,19 @@ A site with a single editor never produces a second session, so a plan is also c
 that names the session and is served to nobody else. It is held in isolate memory and never mirrored
 to `PAGE_KV`. The shared plan is preferred whenever one exists.
 
-Slots are the values that differ per request or per visitor: `form_build_id`, a view's DOM id, and
-the session CSRF token in the logout link. The first two are generated fresh; the token is
-substituted from what the visitor's own last render carried, so a plan holding one refuses to run for
-a visitor whose token this isolate has not seen.
+Slots are the values that differ per request or per visitor: `form_build_id`, a view's DOM id, the
+session CSRF token in the logout link, and the tokens an admin page carries for one session (a form's
+`form_token`, the run-cron and update-check links, a theme link). The first two are generated fresh.
+The CSRF token is substituted from what the visitor's own last render carried. A session token is
+substituted only after two renders of the same session cookie showed the same value, and a write or a
+rotated cookie forgets it. A plan holding a slot this isolate cannot fill from the visitor's own
+renders does not run.
+
+A plan held for one session may also carry short volatile text, such as "2 minutes ago" or a count,
+and serves it from that session's latest render. A shared plan never does.
+
+A visitor is identified by their cookies less the analytics and consent ones, which change between
+views.
 
 A response that rotates the session is never compiled: a `Set-Cookie` that sets a value the request
 did not already hold. Drupal re-sends the session cookie unchanged on every request when
@@ -115,10 +126,10 @@ reports on `x-cfw-plan` why it did not.
 `x-cfw-plan` is the edge plan and nothing else. The Cloudflare account plan is `x-cfw-account-plan`.
 `x-cfw-v` carries the header contract version, and a client checks it before reading either.
 
-An isolate serves against the last generation it learned from the object, and stops after 10 seconds
-without re-learning one. That is the staleness bound, and it is the same two-window lag the shared
-generation pointer already carries. A write by the visitor moves the generation on its own response,
-so their own save is visible immediately.
+An isolate serves against the last generation it learned from the object, and stops after 60 seconds
+without re-learning one. That is the staleness bound for a write made somewhere else. A write by the
+visitor moves the generation on its own response, so their own save is visible immediately. A plan is
+also fenced by its page's cache tags, so a write that names none of them leaves it serving.
 
 Compiled plans are mirrored into `PAGE_KV` so a second isolate does not have to compile them again.
 That read is bounded at 8 ms: a KV key a colo already holds answers in 4-5 ms, and one it has not
@@ -130,6 +141,112 @@ Measured on a deployed paid worker, one session, one 100,748-byte authenticated 
 | ------------------------------- | ----------------------: | --------: | ---------: |
 | `EDGE_PLAN=0`, the object hop   | 10 median, 7 min (n=40) |         1 |         18 |
 | a plan in this isolate's memory |  0 median and max, n=57 |         0 |          1 |
+
+## `PRERENDER`
+
+Renders the pages a signed-in visitor is likely to open next, in the background, and keeps their
+compiled plans where any isolate can fetch them. Off unless set to `1`. Runs for Drupal, WordPress and
+Joomla. Deployed runs of 2026-12-27 measured kept plans on all three; see
+[Prerender Lane Measurements](#prerender-lane-measurements).
+
+It uses two Durable Object bindings: `PRERENDER_LANES`, a copy of the site that renders, and `FENCE`,
+which holds the plans and runs no PHP.
+
+When a signed-in view misses, the front worker queues the path and returns. The lane drains the
+queue from its alarm, renders each page with its effects held (nothing is written to the site, and
+no mail or request leaves it), compiles two of the renders into a plan and stores it. Pages linked
+from it are queued too. Closing the tab changes nothing.
+
+A kept plan serves from isolate memory for 5 seconds, then the keeper is asked again with one
+Durable Object request. It stops serving once any of these happens:
+
+- a save invalidates one of the page's cache tags (any save, for a page with no tags)
+- the session signs out, or its user is blocked or changes roles
+- a role's permissions change, which ends every plan
+- the session goes 48 hours without a view
+- the session passes half of its remaining lifetime
+
+Served responses carry `x-cfw-cache: PLAN` and `x-cfw-plan: kept` or `keeper`.
+
+The lane copies the whole site database again after a save or a sign-out, when it next has a page to
+render. A stock Drupal site is about 1,070 rows written per copy.
+
+### Prerender Lane Measurements
+
+Deployed, paid account, one throwaway worker per CMS per run, 2026-12-27. Client times include the
+network path of the measuring host. Kept plan is served by the front worker and the keeper, with no PHP.
+
+| CMS       | kept plan, client, median (range, n) | kept plan, front CPU | render, client median (n) |
+| --------- | ------------------------------------ | -------------------- | ------------------------- |
+| Drupal    | 162 ms (137-458, n=12)               | 1 ms                 | 1,993 ms (n=13)           |
+| WordPress | 103 ms (42-508, n=18)                | 2 ms                 | 1,385 ms (n=12)           |
+| Joomla    | 124 ms (78-542, n=12)                | 1 ms                 | 1,160 ms (n=6)            |
+
+The lane's own job, per render: median CPU of 2.6 s on Drupal and Joomla and 7.7 s on WordPress. Rows
+written per job were 1 to 3 on Drupal and 0 on WordPress and Joomla. The interpreter peak on the lane
+was 70 to 85 MiB on Drupal, 64 MiB on WordPress and Joomla. The keeper stayed at 25 to 38 MiB.
+
+Memory on the platform meter, not the worker's ledger, is the figure to read. Peak lane object memory on
+the meter was 182.0 MiB (Drupal), 219.1 MiB (WordPress) and 209.3 MiB (Joomla). The WordPress lane
+still logged two exceeded-memory errors on its first render, and its retries stored the plan.
+
+The numbers and their derivation, including what a job costs on the paid rate card, are in
+[Economics](../../impact/economics/index.md#the-prerender-lane-and-continuum).
+
+## `PRIVATE_REPLAY`
+
+On unless `0`. Drupal only.
+
+The object keeps the page each signed-in session was last shown at a path, and answers the next view
+of that path from SQL without starting PHP. The reply carries `x-cfw-cache: PRIVATE`. A page is
+served only to the session it was rendered for, and only while all of these hold:
+
+- the session row is still in `sessions` and its account is active;
+- the session's stored data is byte for byte what it was at the render, so a queued message, a changed
+  language or a new CSRF seed renders again;
+- none of the account's `user:` tag, its role config tags, `config:core.extension` or
+  `config:system.theme` has been invalidated since (the hard tags);
+- the page is less than ten minutes old.
+
+When the page's own cache tags have moved, or the page is more than five minutes old, the object
+answers with the stored page and starts one re-render of that path for the session behind the reply.
+The next view of the path gets the re-render. Nothing waits for it. A hard refresh
+(`Cache-Control: no-cache`) always renders.
+
+A form submission drops the kept pages of the session that submitted it. Other sessions keep theirs
+and see the change on their next view after the re-render lands. A change to the site that names no
+tag, such as a module install or a restore, drops every kept page. Paths under `/user/logout`,
+`/user/reset`, `/batch`, `/cron`, `/update.php` and any URL with a `token` are never kept. A banned
+address is checked against core's `ban_ip` table.
+
+One view can show content that was since unpublished or edited, for up to ten minutes. A content
+change that carries a cache tag reaches other sessions after the first view that sees it, and a
+change that carries no tag reaches them when the ten minutes run out or a tag moves.
+
+After a form redirects, the object renders the redirect target behind `waitUntil` and serves that
+render to the request that follows, once.
+
+## `PROGRESSIVE`
+
+On unless `0`.
+
+PHP sends nothing until the whole page is built. When a signed-in navigation has waited 500 ms, the
+front Worker streams the chrome of the last page this session was shown (its styles, toolbar and
+sidebar, with `<main>` empty and scripts removed), then writes the real page over it when it arrives.
+Nothing is requested twice. The reply carries `x-cfw-progressive: 1`.
+
+The status line has already been sent by then, so a 403 or 500 arrives as a 200 with the same body,
+and a redirect arrives as a script.
+
+Only a `GET` is streamed; a submitted form stays on screen until its answer arrives. Paths under
+`/user` are never streamed, because a login or a password change sets a new session cookie, and
+neither are `/jsonapi`, `/api`, `/system`, `/batch`, export and download paths, or a path ending in a
+file extension. A page with a `Content-Security-Policy` header is never streamed, and neither is one
+with no `<main>`.
+
+Only an HTML reply with no attachment header and no CSP is written into the streamed page, because
+anything else would be parsed as markup under the site's origin. Such a reply makes the browser ask
+again, and the path is not streamed from then on.
 
 ## `WORDPRESS_PAGE_CACHE`
 
@@ -217,7 +334,9 @@ render and 22 stored pages, a wholesale purge left four read routes stale for 47
 seconds (n=2); with the aged answer off the same reads were fresh in 10.8 and 10.8 seconds (n=2).
 
 An isolate learns a new generation within its pointer window, so another colo can answer the old page
-for a few seconds after a write.
+for a few seconds after a write. With `CACHE_API=off` there is no pointer to share, and an isolate
+keeps using the generation it last learned for up to 60 seconds. A request with
+`Cache-Control: no-cache`, which a hard refresh sends, skips the stored copies.
 
 ### Background Fills and Visitors
 

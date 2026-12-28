@@ -24,7 +24,7 @@ nothing to advance and answers `{"beat":"none","reason":"no-run"}`.
 
 | action              | what it does                                                                |
 | ------------------- | --------------------------------------------------------------------------- |
-| none, `run`, `beat` | advances one beat, which is what the Operate page sends                     |
+| none, `run`, `beat` | advances one beat, which is what the Update Database button sends           |
 | `prepare`           | raises the maintenance fence, snapshots the bookkeeping and plans the units |
 | `drain`             | runs up to `maxBeats` beats in this invocation; keep it at 1 on free        |
 | `rollback`          | restores what the snapshot covers; legal only from a halted run             |
@@ -48,6 +48,8 @@ on its own, and `stateful` changes what the site serves.
 | `/updb?action=prepare`   | stateful | starts an update run, fence and snapshot included                      |
 | `/updb?action=rollback`  | stateful | restores the bookkeeping a halted run snapshotted                      |
 | `/armfill`               | rebuild  | queues a fill, so cold paths warm without a visitor                    |
+| `/cron`                  | safe     | reads when cron last ran                                               |
+| `/cron` (POST)           | stateful | asks the next alarm to run cron now                                    |
 | `/invalidate`            | rebuild  | drops stored pages for a path or a tag                                 |
 | `/bump`                  | rebuild  | advances the generation, retiring every stored page                    |
 | `/migrate`               | stateful | resumes first-run migration on a site that stalled                     |
@@ -222,7 +224,7 @@ a poll repeated every few seconds costs the site more than it reports. An older 
 
 ## The Admin Surface
 
-The seven `/_cfw` pages take the same owner token. A browser cannot put a header on its own navigation,
+The `/_cfw` pages take the same owner token. A browser cannot put a header on its own navigation,
 so `/_cfw/login` exchanges the token for a cookie: `HttpOnly`, `SameSite=Strict`, twelve hours,
 cleared by `/_cfw/logout`. A page reached without it redirects to the sign-in form and returns
 afterwards. A bearer header reaches the same pages, so a script needs no browser.

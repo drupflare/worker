@@ -17,7 +17,7 @@ Activating and deactivating stay in the dashboard, through WordPress's own `acti
 
 ## The Registry
 
-`config/wp-plugins.yml` is the trust anchor. Each package lists its kind, licence and one entry per pinned version with the SHA-256 of its archive and the PHP version it declares. `bun run gen:config` compiles it into `src/wordpress/generated/packages.ts`, and `gen:config:check` fails when the two disagree. Nothing outside the file is ever downloaded, and no request parameter waives the digest.
+`config/wp-plugins.yml` is the trust anchor. Each package lists its kind, licence and one entry per pinned version with the SHA-256 of its archive and the PHP version it declares. The archived `gen:config` compiled it into `src/wordpress/generated/packages.ts`, and its check failed when the two disagreed. Nothing outside the file is ever downloaded, and no request parameter waives the digest.
 
 The archive comes from `downloads.wordpress.org` through the outbound guard, redirects included. Its SHA-256 must equal the pin. The main file's `Version` header must equal the pinned version and its `Requires PHP` header must equal the declared one, so a pin that misdescribes its archive is refused.
 
@@ -79,7 +79,7 @@ Hidden paths and `node_modules` are left out and listed as skipped. The central 
 
 ## Core Updates
 
-Core is part of the packed tree, so a core update is a new WordPress pack delivered by the platform, not a write to the tree. This page does not build that delivery for WordPress. What exists: the pack and its reconciliation for the Drupal path, and the host's pack build for WordPress (`bun run assets:wordpress`). Delivering a new WordPress pack to a running site is not built.
+Core is part of the packed tree, so a core update is a new WordPress pack delivered by the platform, not a write to the tree. This page does not build that delivery for WordPress. What exists: the pack and its reconciliation for the Drupal path, and the host's pack build for WordPress (`bun run build:local -- --cms=wordpress`). Delivering a new WordPress pack to a running site is not built.
 
 The dashboard says so on every screen that could have offered a write:
 
@@ -103,13 +103,7 @@ Classic Editor 1.6.7 and 1.7.0 are pinned in the registry and run through a loca
 
 ## Driving a Plugin Set
 
-`scripts/wp/plugin-drive.ts` delivers a named set to one site, activates each plugin from the Plugins screen, and sends the probes for each one.
-
-```sh
-bun scripts/wp/plugin-drive.ts --plugins=woocommerce --dry
-bun scripts/wp/plugin-drive.ts --plugins=contact-form-7,wp-mail-smtp --local
-bun scripts/wp/plugin-drive.ts --plugins=contact-form-7,wp-mail-smtp --deployed --account=paid --name=cfw-wp-0a1b2c3d
-```
+The archived `scripts/wp/plugin-drive.ts` delivered a named set to one site, activated each plugin from the Plugins screen, and sent the probes for each one. It is not run from this repository.
 
 `--dry` sends HEAD requests to the archive URLs and nothing else. It prints each pinned version and digest, the archive size, and the steps it would send. Delivery streams the archive as it arrives and applies no archive cap, so the size is printed without a verdict. The entry and expanded checks read the streamed delivery's limits (10,000 entries, 64 MiB expanded, `src/wordpress/zip-stream.ts`), not the buffered reader's 1,500 entries and 20 MiB. The expanded size and the entry count need the archive itself, so only a run reads them.
 

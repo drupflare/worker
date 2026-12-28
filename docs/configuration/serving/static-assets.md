@@ -14,7 +14,7 @@ and font.
 | `/core/*`, `/modules/*`, `/themes/*` | `public, max-age=31536000`            |
 
 An aggregate's file name is the first 16 hex characters of the SHA-256 of its body
-(`scripts/pack/aggregates.ts`), so a changed file gets a new URL and a year is safe. `/agg/manifest.json`
+(`buildsmith/src/cms/drupal/aggregates.ts`), so a changed file gets a new URL and a year is safe. `/agg/manifest.json`
 has no hash in its name and keeps the default.
 
 The three Drupal prefixes get a year, which is what Drupal's own `.htaccess` allows
@@ -41,13 +41,16 @@ deploy publishes none of it. Deploy a WordPress site with `--assets assets/wordp
 `assets/robots.txt` is Drupal's static file, and with it published WordPress could not serve its own
 virtual `robots.txt`. `/favicon.ico` is the same, and WordPress redirects it to the site icon.
 
-`bun scripts/pack/wordpress.ts --site` writes the directory from `wordpress-src`, and `bun run
-assets:wordpress` runs it last. The directory holds:
+Buildsmith writes the directory during `bun run build:local -- --cms=wordpress`. The directory holds:
 
 - the stylesheets, scripts, images and fonts of `wp-includes` and `wp-admin`
 - the same file types of the active theme, `twentytwentyfive`
 - a copy of the WordPress pack the object reads through its asset binding
 - a generated `_headers`
+
+Joomla is deployed the same way, from `assets/joomla-site/` with `--assets assets/joomla-site` and
+`CMS=joomla`. It holds `media/`, `templates/`, `administrator/templates/`, a copy of the Joomla pack
+and a generated `_headers`. Buildsmith writes it.
 
 A stock tree publishes 976 files and 41,495,778 bytes. The largest is
 `wp-includes/js/dist/script-modules/vips/worker.min.js` at 13,418,072 bytes. The limits are 20,000
@@ -95,7 +98,7 @@ the next is built, so a token never outlives the request that carried it.
 
 Drupal's own `css.preprocess` and `js.preprocess` ship off, because the source CSS and JS files are not
 in the interpreter's filesystem and its aggregate route answers a licence header alone. `bun run
-assets:drupal:agg` reads the library definitions at build time, where the files do exist, and emits immutable
+build:local` reads the library definitions at build time, where the files do exist, and emits immutable
 per-library aggregates plus a file-to-library index. With `ASSET_AGGREGATES=1`, a page's contiguous run
 of tags for a library is replaced by that library's single aggregate tag as the page is stored.
 
@@ -113,7 +116,7 @@ to prevent, arriving from the other side.
 `tests/unit/runtime/assets-ignore.spec.ts` resolves every URL the substitution emits, so a page whose
 stylesheets 404 fails the test suite.
 
-Turning it on without running `assets:drupal:agg` changes nothing rather than breaking a page: an absent
+Turning it on without a `build:local` run that wrote the aggregates changes nothing rather than breaking a page: an absent
 manifest means no library matches.
 
 What it buys is render time and stored bytes, not Worker requests. An individual core stylesheet,

@@ -54,8 +54,8 @@ jobs:
         if: ${{ github.event.inputs.tag != '' }}
         continue-on-error: true
         run: bun run hydrate "--tag=${{ github.event.inputs.tag }}" --payload-only
-      - name: Ensure the Artifacts the Collectors Read
-        run: bun scripts/build/ensure-artifacts.ts
+      - name: Build the Artifacts the Collectors Read
+        run: bun run build:local -- --cms=drupal --no-boot
       - name: Collect the Metrics
         run: |
           mkdir -p dist

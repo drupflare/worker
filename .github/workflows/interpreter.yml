@@ -154,9 +154,8 @@ jobs:
           else
             echo "HAVE_PAYLOAD=" >> "$GITHUB_ENV"
             {
-              echo "::warning::no release '$TAG', so the bundle cannot be priced."
-              echo "The interpreter is still fetched, verified and pinned; only the size"
-              echo "comparison is skipped. Publish a payload with bun run release:payload."
+              echo "::warning::no release '$TAG', so no payload is built against it."
+              echo "The interpreter is still fetched, verified and pinned."
             } >&2
           fi
 

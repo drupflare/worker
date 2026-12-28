@@ -27,8 +27,6 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 'latest'
-      - name: Check Out Folio
-        uses: ./.github/actions/folio
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
@@ -43,20 +41,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .interp
-          key: interp-${{ hashFiles('cdn-manifest.json', 'config/elastic.lock.json') }}
+          key: interp-${{ hashFiles('interp.lock.json', 'config/unified.lock.json') }}
       - name: Install Dependencies
         run: bun install --frozen-lockfile
-      - name: Resolve Drupal Version
-        id: drupalver
-        run: |
-          version=$(bun scripts/fetch/drupal-tree.ts --print-version)
-          test -n "$version" || { echo "::error::no Drupal version resolved" >&2; exit 1; }
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Cache Drupal Tree
-        uses: actions/cache@v6
-        with:
-          path: drupal-src
-          key: drupal-${{ steps.drupalver.outputs.version }}-${{ hashFiles('composer.lock') }}
       - name: Cache the Built Pack
         uses: actions/cache@v6
         with:
@@ -68,18 +55,9 @@ jobs:
             assets/modules
             assets/themes
             assets/prefill.json
-          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
-      - name: Cache the WordPress and Joomla Trees
-        uses: actions/cache@v6
-        with:
-          path: |
-            wordpress-src
-            joomla-src
-          key: cms-trees-${{ hashFiles('config/wordpress.lock.json', 'config/joomla.lock.json') }}
+          key: pack-${{ hashFiles('bun.lock', 'composer.lock','interp.lock.json') }}
       - name: Build the Pack From Source
         run: bun run build:local
-      - name: Pack the Drupal Modules
-        run: bun run assets:drupal:driver
       # `./node_modules/.bin/vitest`, NOT `bunx vitest`. bunx resolves from the REGISTRY when the
       # name is not already a local binary in its cache, so it fetched vitest@5.0.0 while the
       # lockfile pins 4.1.11 -- and `@cloudflare/vitest-pool-workers` supports `^4.1.0` only. The
@@ -126,8 +104,6 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 'latest'
-      - name: Check Out Folio
-        uses: ./.github/actions/folio
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
@@ -142,20 +118,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .interp
-          key: interp-${{ hashFiles('cdn-manifest.json', 'config/elastic.lock.json') }}
+          key: interp-${{ hashFiles('interp.lock.json', 'config/unified.lock.json') }}
       - name: Install Dependencies
         run: bun install --frozen-lockfile
-      - name: Resolve Drupal Version
-        id: drupalver
-        run: |
-          version=$(bun scripts/fetch/drupal-tree.ts --print-version)
-          test -n "$version" || { echo "::error::no Drupal version resolved" >&2; exit 1; }
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Cache Drupal Tree
-        uses: actions/cache@v6
-        with:
-          path: drupal-src
-          key: drupal-${{ steps.drupalver.outputs.version }}-${{ hashFiles('composer.lock') }}
       - name: Cache the Built Pack
         uses: actions/cache@v6
         with:
@@ -167,18 +132,9 @@ jobs:
             assets/modules
             assets/themes
             assets/prefill.json
-          key: pack-${{ steps.drupalver.outputs.version }}-${{ hashFiles('scripts/pack/**', 'scripts/build/local.ts', 'scripts/drupal/patch.mjs', 'scripts/drupal/**', 'cdn-manifest.json') }}
-      - name: Cache the WordPress and Joomla Trees
-        uses: actions/cache@v6
-        with:
-          path: |
-            wordpress-src
-            joomla-src
-          key: cms-trees-${{ hashFiles('config/wordpress.lock.json', 'config/joomla.lock.json') }}
+          key: pack-${{ hashFiles('bun.lock', 'composer.lock','interp.lock.json') }}
       - name: Build the Pack From Source
         run: bun run build:local
-      - name: Pack the Drupal Modules
-        run: bun run assets:drupal:driver
       - name: Run Tests with Coverage
         run: bun run test:coverage
       - name: Upload Coverage to Codecov

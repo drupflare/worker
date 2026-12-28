@@ -15,9 +15,6 @@
  * bun scripts/pack/wasm/brotli.ts .interp/php8.5.wasm
  * ```
  *
- * Reads `vendor/` and never writes to it -- the binaries there are unreproducible.
- *
- * @see scripts/pack/wasm/zstd.ts, which still packs the 8.3 seam and the experiment arms
  */
 
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';

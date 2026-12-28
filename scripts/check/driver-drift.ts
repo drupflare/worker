@@ -1,6 +1,6 @@
+import { STRIPPABLE, stripPhpComments } from '@drupflare/buildsmith/bake';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildDriverAssets } from '../gen/driver-assets';
 
 /**
  * Whether the driver the pack SHIPS is the driver `composer.lock` NAMES.
@@ -130,7 +130,15 @@ export function driverDrift(
 				files.push({ path: packedPath, state: 'only-packed' });
 				continue;
 			}
-			if (readFileSync(installedFile, 'utf8') !== body) {
+			// the packed copy may have had its comments stripped by the bake
+			const locked = readFileSync(installedFile);
+			if (
+				locked.toString('utf8') !== body &&
+				!(
+					STRIPPABLE.test(packedPath) &&
+					Buffer.from(stripPhpComments(packedPath, locked)).toString('utf8') === body
+				)
+			) {
 				files.push({ path: packedPath, state: 'differs' });
 			}
 		}
@@ -152,7 +160,12 @@ export const drifted = (states: PackageDrift[]): PackageDrift[] => states.filter
 
 if (import.meta.main) {
 	const root = new URL('../..', import.meta.url).pathname.replace(/\/$/, '');
-	const states = driverDrift(await buildDriverAssets(), root);
+	const asset = join(root, 'assets/driver.json');
+	if (!existsSync(asset)) {
+		console.error('assets/driver.json is absent; run bun run build:local -- --cms=drupal');
+		process.exit(1);
+	}
+	const states = driverDrift(JSON.parse(readFileSync(asset, 'utf8')), root);
 	for (const s of states) {
 		console.log(`${s.agrees ? 'ok   ' : 'DRIFT'} ${s.pkg.padEnd(26)} ${s.why}`);
 		for (const f of s.files.slice(0, 6)) console.log(`        ${f.state.padEnd(15)} ${f.path}`);

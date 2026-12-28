@@ -6,7 +6,8 @@
  *
  * `COLD_PACK` copies `assets/drupal-pf/core.pf.bin` (or the WordPress pack) into the object's storage
  * and refuses a copy that does not match these values. A rebuilt pack changes them, so this runs
- * after `bun run assets:drupal:pack` and `bun run assets:wordpress`.
+ * after the Drupal pack is baked (`bun run build:local -- --cms=drupal`) and after
+ * `bun run assets:wordpress`.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';

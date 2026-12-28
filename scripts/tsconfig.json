@@ -1,7 +1,7 @@
 {
 	"extends": "../tsconfig.json",
 	"compilerOptions": {
-		"types": ["bun", "node"],
+		"types": ["@cloudflare/workers-types", "bun", "node"],
 		"lib": ["ES2022", "DOM"]
 	},
 	"include": ["./**/*.ts", "../src/vendor.d.ts", "../src/edgeport-seams.d.ts"],

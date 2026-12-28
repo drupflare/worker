@@ -14,26 +14,15 @@
  * The dev line follows composer's `dev-master` spelling because it behaves the same way: it names a
  * moving branch tip, not an immutable artifact.
  *
- * `wrangler r2 object put` is the only write path here, the same one `scripts/cdn/backup.ts` uses --
- * the S3 endpoint would need a key pair nobody has. What this does NOT do is touch
- * `cdn-manifest.json`: that manifest is the backup set for artifacts nothing can regenerate, and a
- * payload is output CI rebuilds from a commit. Mixing the two is what produced three divergent
- * copies of the one file that mattered.
- *
- * @see scripts/cdn/payload.ts for the key layout both this and the resolver derive from
+ * `wrangler r2 object put` is the only write path here; the S3 endpoint would need a key pair nobody
+ * has. The key layout is the one `@drupflare/buildsmith/bake` derives, so this and the resolver agree.
  */
 
+import { devKeyBase, parseSums, releaseKeyBase } from '@drupflare/buildsmith/bake';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BUCKET } from '../cdn/backup';
-import {
-	devKeyBase,
-	PUBLISHED_SIDECARS,
-	readSums,
-	releaseKeyBase,
-	type PayloadKind
-} from '../cdn/payload';
+import { BUCKET, PUBLISHED_SIDECARS } from '../cdn/payload';
 
 const root = process.cwd();
 
@@ -97,7 +86,7 @@ export function plan(
 	if (!existsSync(sumsPath)) {
 		throw new Error(`${sumsPath} does not exist; run \`bun run release:payload\` first`);
 	}
-	const { name } = readSums(readFileSync(sumsPath, 'utf8'));
+	const { name } = parseSums(readFileSync(sumsPath, 'utf8'));
 	const tarball = join(dist, name);
 	if (!existsSync(tarball)) {
 		throw new Error(`SHA256SUMS names ${name}, which is not in ${dist}`);
@@ -120,7 +109,7 @@ export function plan(
 }
 
 function main(): void {
-	const kind: PayloadKind = flag('dev') ? 'dev' : 'release';
+	const kind = flag('dev') ? 'dev' : 'release';
 	if (!flag('dev') && !flag('release')) {
 		throw new Error('pass --release or --dev');
 	}

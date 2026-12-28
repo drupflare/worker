@@ -19,11 +19,11 @@
  * @see .github/workflows/interpreter.yml which drives this from a phasm publish
  */
 
+import { interpreterFiles, sha256File } from '@drupflare/buildsmith/hosts/node';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { packWasmBrotli } from '../pack/wasm/brotli';
-import { interpreterFiles, sha256 } from '../release/payload';
 
 const OUT_DIR = '.interp';
 const REPO = process.env.PHASM_REPO ?? 'drupflare/phasm';
@@ -101,7 +101,7 @@ export function buildPin(
 		files: [result.wasm, result.glue].sort().map((path) => ({
 			path,
 			bytes: statSync(path).size,
-			sha256: sha256(path)
+			sha256: sha256File(path)
 		}))
 	};
 }

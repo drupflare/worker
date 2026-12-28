@@ -53,13 +53,11 @@
 	},
 	"scripts": {
 		"analyze": "phpstan analyse --memory-limit=1G",
-		"analyze:scripts": "phpstan analyse -c phpstan-scripts.neon --memory-limit=1G",
 		"lint": "phpcs",
 		"lint:fix": "phpcbf"
 	},
 	"scripts-descriptions": {
-		"analyze": "Runs PHPStan over src/site/php at the level pinned in phpstan.neon. Needs the Drupal tree (bun run fetch:drupal) linked at /drupal, where the runtime mounts it.",
-		"analyze:scripts": "Runs the same analysis plus scripts/, which is not gated and needs assets/probe/pw-probe.php.",
+		"analyze": "Runs PHPStan over src/site/php at the level pinned in phpstan.neon. Reads Drupal core from .composer-vendor and the driver modules from ../drupflare and ../rom.",
 		"lint": "Runs phpcs over src/site/php with the ruleset in phpcs.xml.dist.",
 		"lint:fix": "Runs phpcbf over the same ruleset."
 	}

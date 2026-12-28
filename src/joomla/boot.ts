@@ -6,6 +6,7 @@ import { resolveMailTransport, senderFor } from '../ops/mail';
 import { ensureHashSalt } from '../ops/site/secrets';
 import type { SitePhpDurableObject } from '../site-do';
 import { JOOMLA_MAIL_PHP, JOOMLA_UPLOADS_PHP } from '../site/generated/assets';
+import { ensureDrupflareComponent } from './component';
 import { deriveSecret, joomlaConfigText } from './config';
 import { DRIVER_DIGEST } from './driver-digest';
 
@@ -57,6 +58,7 @@ export async function bootJoomlaTree(
 	const res = await mountEnv.ASSETS.fetch(new URL(`https://a.local/${PREFIX.driver}`));
 	if (!res.ok) throw new Error(`${PREFIX.driver} not reachable: ${res.status}`);
 	mountRecord(binary.FS, await res.json<Record<string, string>>(), JOOMLA_ROOT);
+	ensureDrupflareComponent(site);
 	// the media manager's local adapter throws on a missing root, and the pack carries no images
 	for (const dir of [
 		'/tmp/joomla-log',

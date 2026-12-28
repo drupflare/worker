@@ -1147,12 +1147,12 @@
 		"panopoly": {
 			"sha": "02a0b59aed9f468da653d9067be88c37f221c019",
 			"lane": "fixture",
-			"run": "local:2026-12-04T16:46:00.000Z+anachron:unversioned",
-			"date": "2026-12-04",
+			"run": "local:2026-12-27T02:51:16.996Z+anachron:a20576f",
+			"date": "2026-12-27",
 			"rows": {
 				"install": {
 					"state": "inline",
-					"note": "native control (Drupal 7 installer, MySQL): front 200, login 200, admin 200, modules 200, content 200; not stock: 1 make downloads failed and were skipped (tinymce); 71 of 97 enabled modules delivered through anachron, 21 core modules left to Drupal 11; not delivered, a Drupal 11 core module has the name: link, media, views_ui, views; 19 delivered modules call the Drupal 7 API of those (date_views, fieldable_panels_panes, media_internet, media_vimeo, media_wysiwyg, media_youtube, views_bulk_operations, admin_views, ...); pages built on it are refused, not mapped; the info conversion dropped 24 entries; legacy risk scan of 1984 files, for review and not findings: 18 eval, 4 extract, 15 query string built by concatenation or interpolation, 388 request input read directly, 3 shell command, 95 unserialize; local run 17 of 18 on a local wrangler dev site, n=1; PLAN=paid per the run script, which the lane did not record; the anachron tree was uncommitted at the run"
+					"note": "12 libraries delivered (9832602 bytes); native control: the installed site was not read; not stock: 1 make downloads failed and were skipped (tinymce); 71 of 97 enabled modules delivered through anachron, 21 core modules left to Drupal 11; not delivered, a Drupal 11 core module has the name: link, media, views_ui, views; 19 delivered modules call the Drupal 7 API of those (date_views, fieldable_panels_panes, media_internet, media_vimeo, media_wysiwyg, media_youtube, views_bulk_operations, admin_views, ...); pages built on it are refused, not mapped; the info conversion dropped 24 entries; legacy risk scan of 1984 files, for review and not findings: 18 eval, 4 extract, 15 query string built by concatenation or interpolation, 388 request input read directly, 3 shell command, 95 unserialize"
 				},
 				"container build": {
 					"state": "inline",
@@ -1165,8 +1165,7 @@
 					"state": "inline"
 				},
 				"entity crud": {
-					"state": "unsupported",
-					"note": "node create (page) answered 500; log: {\"cfw\":\"php\",\"level\":\"error\",\"severity\":3,\"channel\":\"php\",\"message\":\"TypeError: check_plain(): Argument #1 ($text) must be of type Drupal\\\\Component\\\\Render\\\\MarkupInterface|Stringable|string, null given, called in /drupal/modules/custom/token/token.tokens.inc on line 1331 in check_plain() (line 12 ; 14 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 13 neither; 1 with the object-reset header, 0 with the rolled-back header"
+					"state": "inline"
 				},
 				"form submit": {
 					"state": "inline"
@@ -1176,30 +1175,249 @@
 					"note": "a multipart image upload through the media form was stored and read back byte for byte"
 				},
 				"queue cron": {
-					"state": "unsupported",
-					"note": "the run answered 303; no message on the page; the log has no Cron run completed entry; 14 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 13 neither; 1 with the object-reset header, 0 with the rolled-back header"
+					"state": "inline",
+					"note": "cron ran from the administration form"
 				},
 				"outbound http": {
-					"state": "unsupported",
-					"note": "The website encountered an unexpected error. Try again later.; 14 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 13 neither; 1 with the object-reset header, 0 with the rolled-back header"
+					"state": "parked",
+					"note": "the update check fetched from the registry through the parked fetch"
 				},
 				"update": {
 					"state": "inline",
-					"note": "prepared run rmx97tq98; drained to phase complete"
+					"note": "prepared run rmy59lf66; drained to phase complete"
 				},
 				"cache rebuild": {
-					"state": "unknown",
-					"note": "the performance page carried no system_clear_cache form; 14 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 13 neither; 1 with the object-reset header, 0 with the rolled-back header"
+					"state": "inline",
+					"note": "the flush POST: x-cfw-rolled-back none, x-cfw-retried abort"
 				},
 				"config import": {
-					"state": "unsupported",
-					"note": "the single export answered 500 without the item; log: {\"cfw\":\"php\",\"level\":\"error\",\"severity\":3,\"channel\":\"php\",\"message\":\"Symfony\\\\Component\\\\Routing\\\\Exception\\\\MissingMandatoryParametersException: Some mandatory parameters are missing (\\\"fieldable_panels_pane_type\\\") to generate a URL for route \\\"fieldable_panels_panes.094d65b92a9487a6251f4df1d\\\". i; 14 5xx answers in the run: 0 with the growth-refused header, 1 with the object-reset page, 13 neither; 1 with the object-reset header, 0 with the rolled-back header"
+					"state": "inline",
+					"note": "system.site was imported from YAML and read back"
 				},
 				"module workflow": {
 					"state": "inline",
 					"note": "ctools, strongarm, apps, backports, breakpoints, date_api, date, date_popup, date_popup_authored, date_views, features, defaultconfig, distro_update, entity, entityreference, facetapi, fape, panels, fieldable_panels_panes, file_entity, image_resize_filter, jquery_update, libraries, linkit, media_internet, media_vimeo, media_wysiwyg, media_youtube, menu_block, module_filter, navbar, page_manager, panels_breadcrumbs, panels_ipe, views_bulk_operations, admin_views, radix_layouts, panopoly_admin, field_group, panelizer, token, pathauto, pm_existing_pages, transliteration, views_autocomplete_filters, views_content, panopoly_core, manualcrop, panopoly_images, panopoly_magic, panopoly_pages, search_api, search_api_db, search_api_facetapi, search_api_solr, search_api_views, panopoly_search, panopoly_theme, user_picture_field, panopoly_users, simple_gmap, tablefield, panopoly_widgets, caption_filter, wysiwyg, wysiwyg_filter, panopoly_wysiwyg, save_draft, simplified_menu_admin, uuid, devel enabled and listed; the modules declare no static routes"
 				}
 			},
+			"enabled": [
+				"admin_views",
+				"announcements_feed",
+				"apps",
+				"automated_cron",
+				"backports",
+				"big_pipe",
+				"block",
+				"block_content",
+				"breakpoint",
+				"breakpoints",
+				"caption_filter",
+				"cfw_do_sqlite",
+				"ckeditor5",
+				"claro",
+				"config",
+				"contextual",
+				"ctools",
+				"date",
+				"date_api",
+				"date_popup",
+				"date_popup_authored",
+				"date_views",
+				"datetime",
+				"dblog",
+				"defaultconfig",
+				"devel",
+				"distro_update",
+				"drupflare",
+				"dynamic_page_cache",
+				"editor",
+				"entity",
+				"entityreference",
+				"facetapi",
+				"fape",
+				"features",
+				"field",
+				"field_group",
+				"field_ui",
+				"fieldable_panels_panes",
+				"file",
+				"file_entity",
+				"filter",
+				"help",
+				"image",
+				"image_resize_filter",
+				"jquery_update",
+				"layout_builder",
+				"layout_discovery",
+				"libraries",
+				"link",
+				"linkit",
+				"manualcrop",
+				"media",
+				"media_internet",
+				"media_vimeo",
+				"media_wysiwyg",
+				"media_youtube",
+				"menu_block",
+				"menu_link_content",
+				"menu_ui",
+				"module_filter",
+				"navbar",
+				"navigation",
+				"node",
+				"olivero",
+				"options",
+				"page_cache",
+				"page_manager",
+				"panelizer",
+				"panels",
+				"panels_breadcrumbs",
+				"panels_ipe",
+				"panopoly_admin",
+				"panopoly_core",
+				"panopoly_images",
+				"panopoly_magic",
+				"panopoly_pages",
+				"panopoly_search",
+				"panopoly_theme",
+				"panopoly_users",
+				"panopoly_widgets",
+				"panopoly_wysiwyg",
+				"path",
+				"path_alias",
+				"pathauto",
+				"pm_existing_pages",
+				"radix_layouts",
+				"save_draft",
+				"search",
+				"search_api",
+				"search_api_db",
+				"search_api_facetapi",
+				"search_api_solr",
+				"search_api_views",
+				"simple_gmap",
+				"simplified_menu_admin",
+				"sqlite",
+				"standard",
+				"strongarm",
+				"system",
+				"tablefield",
+				"taxonomy",
+				"text",
+				"token",
+				"transliteration",
+				"update",
+				"user",
+				"user_picture_field",
+				"uuid",
+				"views",
+				"views_autocomplete_filters",
+				"views_bulk_operations",
+				"views_content",
+				"views_ui",
+				"wysiwyg",
+				"wysiwyg_filter"
+			],
+			"packages": [],
+			"custom": [
+				"actions_permissions",
+				"admin_views",
+				"apps",
+				"backports",
+				"breakpoints",
+				"bulk_export",
+				"caption_filter",
+				"ctools",
+				"ctools_access_ruleset",
+				"ctools_ajax_sample",
+				"ctools_custom_content",
+				"ctools_plugin_example",
+				"current_search",
+				"date",
+				"date_all_day",
+				"date_api",
+				"date_context",
+				"date_migrate",
+				"date_migrate_example",
+				"date_popup",
+				"date_popup_authored",
+				"date_repeat",
+				"date_repeat_field",
+				"date_tools",
+				"date_views",
+				"defaultconfig",
+				"devel",
+				"devel_generate",
+				"devel_node_access",
+				"distro_update",
+				"entity",
+				"entity_token",
+				"entityreference",
+				"entityreference_behavior_example",
+				"facetapi",
+				"fape",
+				"features",
+				"field_group",
+				"fieldable_panels_panes",
+				"file_entity",
+				"i18n_panels",
+				"image_resize_filter",
+				"jquery_update",
+				"libraries",
+				"linkit",
+				"manualcrop",
+				"media_internet",
+				"media_vimeo",
+				"media_wysiwyg",
+				"media_youtube",
+				"menu_block",
+				"menu_block_export",
+				"module_filter",
+				"navbar",
+				"page_manager",
+				"panelizer",
+				"panels",
+				"panels_breadcrumbs",
+				"panels_ipe",
+				"panels_mini",
+				"panels_node",
+				"panopoly_admin",
+				"panopoly_core",
+				"panopoly_images",
+				"panopoly_magic",
+				"panopoly_pages",
+				"panopoly_search",
+				"panopoly_theme",
+				"panopoly_users",
+				"panopoly_widgets",
+				"panopoly_wysiwyg",
+				"pathauto",
+				"pm_existing_pages",
+				"radix_layouts",
+				"save_draft",
+				"search_api",
+				"search_api_db",
+				"search_api_facetapi",
+				"search_api_solr",
+				"search_api_views",
+				"simple_gmap",
+				"simplified_menu_admin",
+				"strongarm",
+				"stylizer",
+				"tablefield",
+				"term_depth",
+				"token",
+				"transliteration",
+				"user_picture_field",
+				"uuid",
+				"uuid_path",
+				"uuid_services",
+				"uuid_services_example",
+				"views_autocomplete_filters",
+				"views_bulk_operations",
+				"views_content",
+				"wysiwyg",
+				"wysiwyg_filter"
+			],
 			"deployed": {
 				"sha": "02a0b59aed9f468da653d9067be88c37f221c019",
 				"run": "local:2026-12-11T05:54:37.343Z+anachron:unversioned",
@@ -1258,65 +1476,108 @@
 			}
 		},
 		"dkan7": {
-			"sha": "21c18b6650c3f601057602fa978023fed9e95fda",
+			"sha": "46bb89e36d4efffef433b7af6469c2c243691d8d",
 			"lane": "fixture",
-			"run": "local:2026-12-08T05:15:23.725Z+anachron:unversioned",
-			"date": "2026-12-08",
+			"run": "local:2026-12-26T23:57:30.099Z+anachron:30cb9a3",
+			"date": "2026-12-26",
 			"rows": {
 				"install": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "inline",
+					"note": "all 0 modules enabled; the registry reported library leaflet: upload failed: leaflet cannot be sent whole, so nothing was sent; the site would delete what was left out:\\n docs/docs/images/2016-03-20-prosthetic-hand-zooming.gif: 3913380 bytes exceeds the 2097152 byte request body limit\",\"retryable\":false,\"next\":null}; library moment: upload failed: {\"code\":\"usage\",\"message\":\"lib_dkan_moment cannot be sent whole, so nothing was sent; the site would delete what was left out:\\n min/tests.js: 2619221 bytes exceeds the record cap\",\"retryable\":false,\"next\":null}; 33 libraries delivered (33462686 bytes); native control: the installed site was not read; 0 of 32 enabled modules delivered through anachron, 31 core modules left to Drupal 11; the info conversion dropped 4 entries; legacy risk scan of 2 files: nothing counted"
 				},
 				"container build": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "inline",
+					"note": "the container was rebuilt by the enables and the site then rendered"
 				},
 				"anon render": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "inline"
 				},
 				"auth render": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "inline"
 				},
 				"entity crud": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "inline"
 				},
 				"form submit": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "inline"
 				},
 				"file rw": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "inline",
+					"note": "a multipart image upload through the media form was stored and read back byte for byte"
 				},
 				"queue cron": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "inline",
+					"note": "cron ran from the administration form"
 				},
 				"outbound http": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "parked",
+					"note": "the update check run from its Check manually link in Batch steps fetched from the registry through the parked fetch"
 				},
 				"update": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "inline",
+					"note": "prepared run rmy535og5; drained to phase complete"
 				},
 				"cache rebuild": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "inline",
+					"note": "the flush POST: x-cfw-rolled-back none, x-cfw-retried abort"
 				},
 				"config import": {
 					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"note": "import answered 200, confirm 302, read 200; no message on the page | no message on the page; reasons: ; posted 342 characters into a form with fields config_type, config_name, import, custom_entity_id, form_build_id, form_token, form_id, op; 2 5xx answers in the run: 0 with the growth-refused header, 2 with the object-reset page, 0 with x-cfw-busy (slice lease or admission), 0 with x-cfw-degrade (read-only meter), 0 with x-cfw-rebuild (container rebuild hold), 0 neither; 2 with the object-reset header, 0 with the rolled-back header"
 				},
 				"module workflow": {
-					"state": "unsupported",
-					"note": "native install of Drupal 7 dkan failed: DOWNLOAD_ERROR: Unable to checkout revision                            [warning] | Exception: Required modules: Required modules not found.                 [error] | documentation page. in _drupal_trigger_error_with_delayed_logging()"
+					"state": "inline",
+					"note": " enabled and listed; the modules declare no static routes"
 				}
 			},
-			"note": "The fixture's own build failed before anachron loaded, so this is not a compatibility result. drush make could not check out the deep_diff ref in recline.make, two entity patches did not apply, and drush 8.4.12 left an 8.x-layout entity module, so entity_token was missing and the installer stopped."
+			"enabled": [
+				"announcements_feed",
+				"automated_cron",
+				"big_pipe",
+				"block",
+				"block_content",
+				"breakpoint",
+				"cfw_do_sqlite",
+				"ckeditor5",
+				"claro",
+				"config",
+				"contextual",
+				"datetime",
+				"dblog",
+				"drupflare",
+				"dynamic_page_cache",
+				"editor",
+				"field",
+				"field_ui",
+				"file",
+				"filter",
+				"help",
+				"image",
+				"layout_builder",
+				"layout_discovery",
+				"link",
+				"media",
+				"menu_link_content",
+				"menu_ui",
+				"navigation",
+				"node",
+				"olivero",
+				"options",
+				"page_cache",
+				"path",
+				"path_alias",
+				"sqlite",
+				"standard",
+				"system",
+				"taxonomy",
+				"text",
+				"update",
+				"user",
+				"views",
+				"views_ui"
+			],
+			"packages": [],
+			"custom": []
 		},
 		"commerce_kickstart": {
 			"sha": "b75860b6c72ef92de4020bb512236efb103dec09",
@@ -1579,6 +1840,330 @@
 					"state": "unsupported",
 					"note": "/admin/store/products/files/action answered 500: The website encountered an unexpected error. Try again later.; /admin/store/products/files/delete answered 500: The website encountered an unexpected error. Try again later.; /admin/store/reports/products/custom answered 500: The website encountered an unexpected error. Try again later.; /admin/store/reports/sales answered 500: The website encountered an unexpected error. Try again later.; /admin/store/reports/sales/summary answered 500: The website encountered an unexpected error. Try again later.; /admin/store/config/checkout/ajax answered 500: The website encountered an unexpected error. Try again later.; /admin/store/config/taxes/add answered 500: The website encountered an unexpected error. Try again later.; log: {\"cfw\":\"php\",\"level\":\"error\",\"severity\":3,\"channel\":\"php\",\"message\":\"Error: Call to a member function getEntityTypeId() on null in Drupal\\\\Core\\\\Entity\\\\EntityForm->getBaseFormId() (line 70 of /drupal/core/lib/Drupal/Core/Entity/EntityForm.php).\",\"uid\":1,\"request_uri\":\"http://localhost:8870/admin/st; 9 5xx answers in the run: 0 with the growth-refused header, 0 with the object-reset page, 9 neither"
 				}
+			}
+		},
+		"phoca-gallery": {
+			"sha": "5465c0b1e060d91face3fd31d97b7c608651ee94",
+			"lane": "fixture",
+			"run": "local:2026-12-27T04:44:46.688Z",
+			"date": "2026-12-27",
+			"cms": "joomla",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim, then login answered 303; the site reports com_phocagallery 6.1.9; the site reports Joomla 6.2.0"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 with the Joomla generator tag; Cache-Control private, no-store; x-cfw-cache RENDER; a guest session cookie"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "article 1: saved and listed with its title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; updated and listed with the new title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; trashed, deleted; the list no longer shows it"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "the site login form posted (303); profile.save answered 303 and the edit form reads the new name back"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "a 1x1 RGB PNG of 69 bytes, plain base64, with mediatypes=0,1,2,3 (the media manager's default; the API's own default is images only); the upload answered 200 with the X-CSRF-Token header and the listing returns the same bytes"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "task 2 shortened to 1 minute and saved (\"Item saved.\"); the lazy runner answered 1 time(s) and the scheduler logs went from 0 to 1 run row(s)"
+				},
+				"outbound http": {
+					"state": "degraded",
+					"note": "update.find answered 303 to /administrator/index.php?option=com_installer&view=update; the update view says \"Before updating ensure that the update is compatible with your Joomla! installation. You are strongly advised to make a backup of your site's files and database before you start updating.\" and lists 0 row(s); a failed fetch reads the same, so the page does not show the host answered"
+				},
+				"cache rebuild": {
+					"state": "degraded",
+					"note": "before: _media_version 1, language 5 (6 items); deleteAll answered 303 to http://localhost:8850/administrator/index.php?option=com_cache&view=cache, the next page says \"All cache group(s) have been cleared.\"; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this view cannot separate them"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "quickicon extension update plugin: listed enabled, then disabled, then restored"
+				}
+			},
+			"not_verifiable": {
+				"container build": "Joomla has no compiled container",
+				"update": "core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)",
+				"config import": "Joomla has no config sync"
+			}
+		},
+		"kunena-forum-k7.1": {
+			"sha": "88f06adb90db57a8ce205c16d24950d61e4397cf",
+			"lane": "fixture",
+			"run": "local:2026-12-27T04:46:16.685Z",
+			"date": "2026-12-27",
+			"cms": "joomla",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim, then login answered 303; the site reports com_kunena 7.1.3; the site reports Joomla 6.2.0"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 with the Joomla generator tag; Cache-Control private, no-store; x-cfw-cache RENDER; a guest session cookie"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "article 1: saved and listed with its title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; updated and listed with the new title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; trashed, deleted; the list no longer shows it"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "the site login form posted (303); profile.save answered 303 and the edit form reads the new name back"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "a 1x1 RGB PNG of 69 bytes, plain base64, with mediatypes=0,1,2,3 (the media manager's default; the API's own default is images only); the upload answered 200 with the X-CSRF-Token header and the listing returns the same bytes"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "task 4 shortened to 1 minute and saved (\"Item saved.\"); the lazy runner answered 1 time(s) and the scheduler logs went from 0 to 1 run row(s)"
+				},
+				"outbound http": {
+					"state": "degraded",
+					"note": "update.find answered 303 to /administrator/index.php?option=com_installer&view=update; the update view says \"Before updating ensure that the update is compatible with your Joomla! installation. You are strongly advised to make a backup of your site's files and database before you start updating.\" and lists 0 row(s); a failed fetch reads the same, so the page does not show the host answered"
+				},
+				"cache rebuild": {
+					"state": "degraded",
+					"note": "before: _media_version 1, language 5 (6 items); deleteAll answered 303 to http://localhost:8850/administrator/index.php?option=com_cache&view=cache, the next page says \"All cache group(s) have been cleared.\"; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this view cannot separate them"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "quickicon extension update plugin: listed enabled, then disabled, then restored"
+				}
+			},
+			"not_verifiable": {
+				"container build": "Joomla has no compiled container",
+				"update": "core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)",
+				"config import": "Joomla has no config sync"
+			}
+		},
+		"helix-ultimate": {
+			"sha": "7fda9115055f5fa84eccdd4ec91e4af100fa5f73",
+			"lane": "fixture",
+			"run": "local:2026-12-27T04:47:46.682Z",
+			"date": "2026-12-27",
+			"cms": "joomla",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim, then login answered 303; the site reports shaper_helixultimate 2.2.11; the site reports Joomla 6.2.0"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 with the Joomla generator tag; Cache-Control private, no-store; x-cfw-cache RENDER; a guest session cookie"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "article 1: saved and listed with its title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; updated and listed with the new title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; trashed, deleted; the list no longer shows it"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "the site login form posted (303); profile.save answered 303 and the edit form reads the new name back"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "a 1x1 RGB PNG of 69 bytes, plain base64, with mediatypes=0,1,2,3 (the media manager's default; the API's own default is images only); the upload answered 200 with the X-CSRF-Token header and the listing returns the same bytes"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "task 2 shortened to 1 minute and saved (\"Item saved.\"); the lazy runner answered 1 time(s) and the scheduler logs went from 0 to 1 run row(s)"
+				},
+				"outbound http": {
+					"state": "degraded",
+					"note": "update.find answered 303 to /administrator/index.php?option=com_installer&view=update; the update view says \"Before updating ensure that the update is compatible with your Joomla! installation. You are strongly advised to make a backup of your site's files and database before you start updating.\" and lists 0 row(s); a failed fetch reads the same, so the page does not show the host answered"
+				},
+				"cache rebuild": {
+					"state": "degraded",
+					"note": "before: _media_version 1, language 6 (7 items); deleteAll answered 303 to http://localhost:8850/administrator/index.php?option=com_cache&view=cache, the next page says \"All cache group(s) have been cleared.\"; after: _media_version 1, language 6 (7 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this view cannot separate them"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "quickicon extension update plugin: listed enabled, then disabled, then restored"
+				}
+			},
+			"not_verifiable": {
+				"container build": "Joomla has no compiled container",
+				"update": "core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)",
+				"config import": "Joomla has no config sync"
+			}
+		},
+		"gantry5-framework": {
+			"sha": "68ea512c01bdb8369c639bc2765e69e2295a66d6",
+			"lane": "fixture",
+			"run": "local:2026-12-27T04:51:16.709Z",
+			"date": "2026-12-27",
+			"cms": "joomla",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim, then login answered 303; the site reports com_gantry5 5.6.10; the site reports Joomla 6.2.0"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 with the Joomla generator tag; Cache-Control private, no-store; x-cfw-cache RENDER; a guest session cookie"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "article 1: saved and listed with its title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; updated and listed with the new title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; trashed, deleted; the list no longer shows it"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "the site login form posted (303); profile.save answered 303 and the edit form reads the new name back"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "a 1x1 RGB PNG of 69 bytes, plain base64, with mediatypes=0,1,2,3 (the media manager's default; the API's own default is images only); the upload answered 200 with the X-CSRF-Token header and the listing returns the same bytes"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "task 2 shortened to 1 minute and saved (\"Item saved.\"); the lazy runner answered 1 time(s) and the scheduler logs went from 0 to 1 run row(s)"
+				},
+				"outbound http": {
+					"state": "degraded",
+					"note": "update.find answered 303 to /administrator/index.php?option=com_installer&view=update; the update view says \"Before updating ensure that the update is compatible with your Joomla! installation. You are strongly advised to make a backup of your site's files and database before you start updating.\" and lists 0 row(s); a failed fetch reads the same, so the page does not show the host answered"
+				},
+				"cache rebuild": {
+					"state": "degraded",
+					"note": "before: _media_version 1, language 5 (6 items); deleteAll answered 303 to http://localhost:8850/administrator/index.php?option=com_cache&view=cache, the next page says \"All cache group(s) have been cleared.\"; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this view cannot separate them"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "quickicon extension update plugin: listed enabled, then disabled, then restored"
+				}
+			},
+			"not_verifiable": {
+				"container build": "Joomla has no compiled container",
+				"update": "core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)",
+				"config import": "Joomla has no config sync"
+			}
+		},
+		"j3-com-weblinks": {
+			"sha": "0ec12bf0d73060d06b2cbafb5d88d6d069b05b68",
+			"lane": "fixture",
+			"run": "local:2026-12-27T04:54:26.934Z",
+			"date": "2026-12-27",
+			"cms": "joomla",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim, then login answered 303; the site reports com_weblinks 3.6.0; the site reports Joomla 6.2.0"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 with the Joomla generator tag; Cache-Control private, no-store; x-cfw-cache RENDER; a guest session cookie; front com_weblinks 200"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules; front com_weblinks 200; administrator com_weblinks 200"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "article 1: saved and listed with its title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; updated and listed with the new title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; trashed, deleted; the list no longer shows it"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "the site login form posted (303); profile.save answered 303 and the edit form reads the new name back"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "a 1x1 RGB PNG of 69 bytes, plain base64, with mediatypes=0,1,2,3 (the media manager's default; the API's own default is images only); the upload answered 200 with the X-CSRF-Token header and the listing returns the same bytes"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "task 2 shortened to 1 minute and saved (\"Item saved.\"); the lazy runner answered 1 time(s) and the scheduler logs went from 0 to 1 run row(s)"
+				},
+				"outbound http": {
+					"state": "degraded",
+					"note": "update.find answered 303 to /administrator/index.php?option=com_installer&view=update; the update view says \"Before updating ensure that the update is compatible with your Joomla! installation. You are strongly advised to make a backup of your site's files and database before you start updating.\" and lists 0 row(s); a failed fetch reads the same, so the page does not show the host answered"
+				},
+				"cache rebuild": {
+					"state": "degraded",
+					"note": "before: _media_version 1, language 5 (6 items); deleteAll answered 303 to http://localhost:8852/administrator/index.php?option=com_cache&view=cache, the next page says \"All cache group(s) have been cleared.\"; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this view cannot separate them"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "quickicon extension update plugin: listed enabled, then disabled, then restored"
+				}
+			},
+			"not_verifiable": {
+				"container build": "Joomla has no compiled container",
+				"update": "core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)",
+				"config import": "Joomla has no config sync"
+			}
+		},
+		"helium": {
+			"sha": "68ea512c01bdb8369c639bc2765e69e2295a66d6",
+			"lane": "fixture",
+			"run": "local:2026-12-27T04:59:23.595Z",
+			"date": "2026-12-27",
+			"cms": "joomla",
+			"rows": {
+				"install": {
+					"state": "inline",
+					"note": "claim, then login answered 303; the site reports com_gantry5 5.6.10, g5_helium 5.6.10; the site reports Joomla 6.2.0"
+				},
+				"anon render": {
+					"state": "inline",
+					"note": "GET / 200 with the Joomla generator tag; Cache-Control private, no-store; x-cfw-cache RENDER; a guest session cookie"
+				},
+				"auth render": {
+					"state": "inline",
+					"note": "login answered 303 with a session cookie; /administrator/index.php 200 with cpanel-modules"
+				},
+				"entity crud": {
+					"state": "inline",
+					"note": "article 1: saved and listed with its title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; updated and listed with the new title; article.apply answered 303 and the next page says \"Article saved.\"; the edit form answered 200; trashed, deleted; the list no longer shows it"
+				},
+				"form submit": {
+					"state": "inline",
+					"note": "the site login form posted (303); profile.save answered 303 and the edit form reads the new name back"
+				},
+				"file rw": {
+					"state": "inline",
+					"note": "a 1x1 RGB PNG of 69 bytes, plain base64, with mediatypes=0,1,2,3 (the media manager's default; the API's own default is images only); the upload answered 200 with the X-CSRF-Token header and the listing returns the same bytes"
+				},
+				"queue cron": {
+					"state": "inline",
+					"note": "task 2 shortened to 1 minute and saved (\"Item saved.\"); the lazy runner answered 1 time(s) and the scheduler logs went from 0 to 1 run row(s)"
+				},
+				"outbound http": {
+					"state": "degraded",
+					"note": "update.find answered 303 to /administrator/index.php?option=com_installer&view=update; the update view says \"Before updating ensure that the update is compatible with your Joomla! installation. You are strongly advised to make a backup of your site's files and database before you start updating.\" and lists 0 row(s); a failed fetch reads the same, so the page does not show the host answered"
+				},
+				"cache rebuild": {
+					"state": "degraded",
+					"note": "before: _media_version 1, language 5 (6 items); deleteAll answered 303 to http://localhost:8850/administrator/index.php?option=com_cache&view=cache, the next page says \"All cache group(s) have been cleared.\"; after: _media_version 1, language 5 (6 items); the count did not fall and a group a page request does not write is still listed: the clear and the refill share one request pair, so this view cannot separate them"
+				},
+				"module workflow": {
+					"state": "inline",
+					"note": "quickicon extension update plugin: listed enabled, then disabled, then restored"
+				}
+			},
+			"not_verifiable": {
+				"container build": "Joomla has no compiled container",
+				"update": "core and extension update run as host operations that are not built for Joomla (docs/architecture/joomla.md Not Built)",
+				"config import": "Joomla has no config sync"
 			}
 		}
 	}

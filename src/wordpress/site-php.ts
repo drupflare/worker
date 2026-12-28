@@ -8,6 +8,8 @@ import {
 import { HOST_HELPERS } from '../site/shims/host-helpers';
 import { phpRender, phpWhen } from '../util/php';
 import { wpConfigBakeText } from './config';
+import { WORDPRESS_LAYOUT } from './generated/layout';
+import { coreUrl, webRoot } from './layout';
 
 /** the request-shaped inputs of {@link wordpressRender}; every field is optional */
 export interface WordpressRequest {
@@ -25,6 +27,8 @@ export interface WordpressRequest {
 	cookie?: string;
 	/** the visitor's address */
 	clientIp?: string;
+	/** whether the answer reports the visitor's roles, which a compiled plan is keyed by */
+	roles?: boolean;
 	/** the raw `Accept` header */
 	accept?: string;
 	/** every other inbound header worth handing WordPress, lowercase by name */
@@ -45,7 +49,11 @@ export function phpQuoted(text: string): string {
  *
  * Request fields are JSON-encoded into one literal, never interpolated into the PHP.
  */
-export function wordpressRender(path = '/', request: WordpressRequest = {}): string {
+export function wordpressRender(
+	path = '/',
+	request: WordpressRequest = {},
+	layout = WORDPRESS_LAYOUT
+): string {
 	const body =
 		request.bodyBase64 ??
 		(request.body === undefined ? '' : bytesToBase64(new TextEncoder().encode(request.body)));
@@ -57,6 +65,7 @@ export function wordpressRender(path = '/', request: WordpressRequest = {}): str
 		contentType: String(request.contentType ?? ''),
 		cookie: String(request.cookie ?? ''),
 		clientIp: String(request.clientIp ?? ''),
+		roles: request.roles === true,
 		accept: String(request.accept ?? ''),
 		headers: request.headers ?? {},
 		...(request.image === 'bake' ? { image: 'bake', imageConfig: wpConfigBakeText() } : {})
@@ -66,6 +75,8 @@ export function wordpressRender(path = '/', request: WordpressRequest = {}): str
 		EXIT_REPLY: phpWhen("!function_exists('cfw_reply_arm')", EXIT_REPLY_PHP),
 		MULTIPART: phpWhen("!function_exists('cfw_parse_multipart')", MULTIPART_PHP),
 		SPLIT: WORDPRESS_IMAGE_SPLIT_PHP,
+		WEB_ROOT: phpQuoted(webRoot('/wordpress', layout)),
+		CORE_URL: phpQuoted(coreUrl(layout)),
 		REQUEST: phpQuoted(encoded)
 	});
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AlarmContext } from '../../../src/do/alarm/context';
 import { planBootImage } from '../../../src/do/boot/image';
 import { joomlaCronPhase, joomlaWebcronKey } from '../../../src/joomla/cron';
@@ -183,6 +183,34 @@ describe('joomla in a durable object', () => {
 		expect(out.key).toMatch(/^[0-9a-f]{32}$/);
 		expect(out.fired?.value).toMatchObject({ status: 200 });
 		expect(JSON.stringify(out.fired)).not.toContain(out.key ?? '');
+	}, 180_000);
+
+	it('resets the interpreter when a webcron render throws, so the next request boots its own', async () => {
+		const out = await inObject(freshSite(), async (site: ServeDo) => {
+			const joomla = configure(site);
+			await joomla.migrator().runAll();
+			const real = site as unknown as SitePhpDurableObject;
+			await site.fetch(
+				new Request('https://do.local/__firstrun', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ adminPass: 'drive-Passw0rd', adminName: 'owner' })
+				})
+			);
+			await real.storage.put('cronLastRunMs', real.nowMs() - 60 * 60 * 1000);
+			const ctx = {
+				site: real,
+				outcomes: [],
+				maxPages: 1,
+				held: false
+			} as unknown as AlarmContext;
+			const resets = vi.spyOn(real, 'resetPhp');
+			vi.spyOn(real, 'runJsonMaybeParked').mockRejectedValueOnce(new Error('render threw'));
+			await joomlaCronPhase(ctx);
+			return { resets: resets.mock.calls.length, value: real.lastCron?.value };
+		});
+		expect(out.resets).toBe(1);
+		expect(out.value).toEqual({ error: 'render threw' });
 	}, 180_000);
 
 	it('signs the claimed owner in through the administrator form and reaches the control panel', async () => {

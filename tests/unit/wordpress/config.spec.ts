@@ -35,7 +35,7 @@ define( 'WP_SITEURL', 'https://site.example:8443' );
 define( 'DISALLOW_FILE_MODS', true );
 define( 'DISABLE_WP_CRON', true );
 define( 'CONCATENATE_SCRIPTS', false );
-define( 'DRUPFLARE_HTTP_BUDGET', 30 );
+define( 'DRUPFLARE_HTTP_BUDGET', 500 );
 define( 'WP_DEBUG', false );
 define( 'WP_CACHE', false );
 define( 'FS_METHOD', 'direct' );
@@ -82,7 +82,7 @@ describe('wp-config.php', () => {
 	it('does not block external requests, because the host plugin answers them', () => {
 		const text = wpConfigText({ origin: 'https://s.example', salts });
 		expect(text).not.toContain('BLOCK_EXTERNAL');
-		expect(text).toContain("define( 'DRUPFLARE_HTTP_BUDGET', 30 );");
+		expect(text).toContain("define( 'DRUPFLARE_HTTP_BUDGET', 500 );");
 	});
 
 	it('takes the request budget from the plan', () => {

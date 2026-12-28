@@ -1,6 +1,9 @@
 import { WORDPRESS_CLAIM_PHP } from '../site/generated/assets';
 import { HOST_HELPERS } from '../site/shims/host-helpers';
 import { phpRender } from '../util/php';
+import { WORDPRESS_LAYOUT } from './generated/layout';
+import { coreDir, coreUrl, webRoot } from './layout';
+import { phpQuoted } from './site-php';
 
 /** what the owner supplies when claiming a WordPress site */
 export interface WordpressClaim {
@@ -24,7 +27,7 @@ export interface WordpressClaim {
  *
  * The payload is JSON inside a PHP string literal, as Drupal's claim embeds its own.
  */
-export function wordpressClaim(options: WordpressClaim): string {
+export function wordpressClaim(options: WordpressClaim, layout = WORDPRESS_LAYOUT): string {
 	const payload = JSON.stringify({
 		origin: options.origin,
 		adminPass: options.adminPass,
@@ -33,5 +36,11 @@ export function wordpressClaim(options: WordpressClaim): string {
 		siteName: options.siteName ?? null,
 		siteMail: options.siteMail ?? null
 	});
-	return phpRender(WORDPRESS_CLAIM_PHP, { HOST_HELPERS, PAYLOAD: JSON.stringify(payload) });
+	return phpRender(WORDPRESS_CLAIM_PHP, {
+		HOST_HELPERS,
+		WEB_ROOT: phpQuoted(webRoot('/wordpress', layout)),
+		CORE_DIR: phpQuoted(coreDir('/wordpress', layout)),
+		CORE_URL: phpQuoted(coreUrl(layout)),
+		PAYLOAD: JSON.stringify(payload)
+	});
 }

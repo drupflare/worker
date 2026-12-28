@@ -698,13 +698,7 @@ describe('the front worker store', () => {
 			request: new Request('https://x.test/serve?path=%2F', { headers }),
 			defer: () => undefined
 		} as unknown as FrontContext;
-		const auth = {
-			authenticated: false,
-			mode: 'render' as const,
-			reason: '',
-			personalised: false,
-			enforcedOf: () => false
-		};
+		const auth = { authenticated: false, personalised: false };
 		const learned = { armedFill: 'n/a', doCache: 'RENDER', generation: 3 };
 		const res = new Response('<html>x</html>', {
 			status: 200,

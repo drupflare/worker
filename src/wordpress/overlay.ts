@@ -14,6 +14,7 @@ import {
 import { OWNER_HASH_KEY } from '../ops/site/secrets';
 import type { SitePhpDurableObject } from '../site-do';
 import { firstRow } from '../util/sql';
+import { ANACHRON_POLYFILLS } from './anachron';
 import { contentFolder, type WpKind } from './registry';
 import type { ZipFile } from './zip';
 
@@ -28,7 +29,20 @@ export interface WpGeneration {
 	digest: string;
 	at: number;
 	files: [path: string, bytes: number][];
+	anachron?: WpAnachron;
 }
+
+/** a generation that runs through anachron: `derived` files are served from rewritten rows */
+export interface WpAnachron {
+	version: string;
+	/** the size of the polyfills, stored in the generation's `/polyfills.php` row */
+	polyfills: number;
+	derived: string[];
+}
+
+/** the row of a rewritten file; a zip name cannot start with a slash, so it cannot collide */
+const derivedRow = (path: string): string => `/derived/${path}`;
+const POLYFILLS_ROW = '/polyfills.php';
 
 /** what a package holds: the version the tree mounts, and the one a rollback restores */
 export interface WpPackageState {
@@ -192,6 +206,7 @@ export interface StagedDelivery {
 	slug: string;
 	gen: number;
 	files: [path: string, bytes: number, digest: string][];
+	anachron?: WpAnachron & { digest: string };
 }
 
 /** packages with a delivery between staging and commit in this object; a second one is refused */
@@ -233,6 +248,54 @@ export function stageFile(site: SitePhpDurableObject, staged: StagedDelivery, fi
 	staged.files.push([file.path, file.bytes.length, digestBytes(file.bytes)]);
 }
 
+/** the uploaded files of a staged generation, by path */
+export function stagedFiles(
+	site: SitePhpDurableObject,
+	staged: StagedDelivery
+): Map<string, Uint8Array> {
+	const rows = site.sql
+		.exec<{ path: string; bytes: ArrayBuffer }>(
+			'SELECT path, bytes FROM cfw_wp_file WHERE kind = ? AND slug = ? AND gen = ?',
+			staged.kind,
+			staged.slug,
+			staged.gen
+		)
+		.toArray();
+	return new Map(rows.map((row) => [row.path, new Uint8Array(row.bytes)]));
+}
+
+/** stores anachron's polyfills and the rewritten copy of each changed file beside the uploads */
+export function stageAnachron(
+	site: SitePhpDurableObject,
+	staged: StagedDelivery,
+	version: string,
+	polyfills: Uint8Array,
+	changed: ReadonlyMap<string, Uint8Array>
+): void {
+	const put = (path: string, bytes: Uint8Array) =>
+		site.sql.exec(
+			'INSERT INTO cfw_wp_file (kind, slug, gen, path, bytes) VALUES (?, ?, ?, ?, ?)',
+			staged.kind,
+			staged.slug,
+			staged.gen,
+			path,
+			buffer(bytes)
+		);
+	put(POLYFILLS_ROW, polyfills);
+	for (const [path, bytes] of changed) put(derivedRow(path), bytes);
+	// the sizes and records are of what is served, so a rewritten file takes its copy's
+	staged.files = staged.files.map((file) => {
+		const bytes = changed.get(file[0]);
+		return bytes === undefined ? file : [file[0], bytes.length, digestBytes(bytes)];
+	});
+	staged.anachron = {
+		version,
+		polyfills: polyfills.length,
+		derived: [...changed.keys()],
+		digest: digestBytes(polyfills)
+	};
+}
+
 /** removes a staged generation's rows and releases the package; a failed commit needs this too */
 export function discardStaged(site: SitePhpDurableObject, staged: StagedDelivery): void {
 	site.sql.exec(
@@ -252,7 +315,7 @@ export function discardStaged(site: SitePhpDurableObject, staged: StagedDelivery
 export function commitStaged(
 	site: SitePhpDurableObject,
 	staged: StagedDelivery,
-	d: { version: string; digest: string; now: number }
+	d: { version: string; digest: string; now: number; detail?: string }
 ): WpReceipt {
 	const key = overlayKey(staged.kind, staged.slug);
 	const manifest = readOverlay(site);
@@ -279,10 +342,19 @@ export function commitStaged(
 		at: d.now,
 		files: staged.files.map(([path, bytes]) => [path, bytes])
 	};
+	const digests: [path: string, digest: string][] = staged.files.map(([path, , digest]) => [
+		path,
+		digest
+	]);
+	if (staged.anachron !== undefined) {
+		const { digest, ...held } = staged.anachron;
+		fresh.anachron = held;
+		digests.push([POLYFILLS_ROW, digest]);
+	}
 	const after: WpPackageState = { active: fresh, previous: state.active, next: staged.gen + 1 };
 	sealGenerations(site, staged.kind, staged.slug, heldGenerations(after), {
 		gen: staged.gen,
-		digests: staged.files.map(([path, , digest]) => [path, digest])
+		digests
 	});
 	manifest.packages[key] = after;
 	site.metaRowSet(OVERLAY_KEY, JSON.stringify(manifest));
@@ -297,7 +369,7 @@ export function commitStaged(
 		toVersion: d.version,
 		toDigest: d.digest,
 		files: staged.files.length,
-		detail: ''
+		detail: d.detail ?? ''
 	});
 }
 
@@ -418,7 +490,11 @@ function removeTree(FS: LazyFS, path: string): void {
  *
  * @returns the number of files mounted
  */
-export function mountOverlay(site: SitePhpDurableObject, binary: SiteBinary, root: string): number {
+export function mountOverlay(
+	site: SitePhpDurableObject,
+	binary: SiteBinary,
+	content: string
+): number {
 	const manifest = readOverlay(site);
 	const active = Object.entries(manifest.packages).filter(([, s]) => s.active !== undefined);
 	if (active.length === 0) return 0;
@@ -431,14 +507,21 @@ export function mountOverlay(site: SitePhpDurableObject, binary: SiteBinary, roo
 	// read through the current owner, since the instance that mounted may be evicted by first open
 	const owner = site.phpOwner ?? { current: site };
 
-	mkdirp(binary.FS, root);
-	FS.writeFile(`${root}/.cfw-overlay-probe`, new Uint8Array(1));
-	const probe = FS.lookupPath(`${root}/.cfw-overlay-probe`).node as unknown as LazyInstalledNode;
+	mkdirp(binary.FS, content);
+	FS.writeFile(`${content}/.cfw-overlay-probe`, new Uint8Array(1));
+	const probe = FS.lookupPath(`${content}/.cfw-overlay-probe`)
+		.node as unknown as LazyInstalledNode;
 	const base = probe.stream_ops;
 	const nodeOps = probe.node_ops;
-	FS.unlink(`${root}/.cfw-overlay-probe`);
+	FS.unlink(`${content}/.cfw-overlay-probe`);
 
-	type Node = LazyInstalledNode & { cfwKind: WpKind; cfwSlug: string; cfwGen: number };
+	type Node = LazyInstalledNode & {
+		cfwKind: WpKind;
+		cfwSlug: string;
+		cfwGen: number;
+		/** the path the sealed record names, which the row of a rewritten file does not */
+		cfwPath: string;
+	};
 	const load = (node: Node): void => {
 		if (node.cfwLoaded) return;
 		withMask(() => {
@@ -459,14 +542,14 @@ export function mountOverlay(site: SitePhpDurableObject, binary: SiteBinary, roo
 				if (held === undefined) records.set(name, (held = readPackageRecords(store, name)));
 				stats.checked++;
 				allowed = recordMatches(
-					held.get(`${node.cfwGen}/${node.cfwRow}`),
+					held.get(`${node.cfwGen}/${node.cfwPath}`),
 					digestBytes(bytes)
 				);
 				if (!allowed) {
 					noteRefusal(
 						stats,
-						`${name}/${node.cfwRow}`,
-						held.has(`${node.cfwGen}/${node.cfwRow}`)
+						`${name}/${node.cfwPath}`,
+						held.has(`${node.cfwGen}/${node.cfwPath}`)
 							? 'bytes differ from the record'
 							: 'no record'
 					);
@@ -494,31 +577,53 @@ export function mountOverlay(site: SitePhpDurableObject, binary: SiteBinary, roo
 	};
 
 	let mounted = 0;
+	const add = (
+		target: string,
+		row: string,
+		path: string,
+		size: number,
+		[kind, slug]: [WpKind, string],
+		generation: WpGeneration
+	) => {
+		try {
+			mkdirp(binary.FS, target.slice(0, target.lastIndexOf('/')));
+			const node = FS.create(target, 0o100000 | 0o444) as unknown as Node;
+			node.node_ops = nodeOps;
+			node.stream_ops = ops;
+			node.cfwRow = row;
+			node.cfwPath = path;
+			node.cfwKind = kind;
+			node.cfwSlug = slug;
+			node.cfwGen = generation.gen;
+			node.cfwLoaded = false;
+			node.usedBytes = size;
+			node.contents = null;
+			node.timestamp = generation.at;
+			mounted++;
+		} catch {
+			// one unmountable file must not take the boot down; WordPress names what is missing
+		}
+	};
+	let runtime: { id: [WpKind, string]; generation: WpGeneration } | undefined;
 	for (const [key, state] of active) {
-		const [kind, slug] = key.split(':') as [WpKind, string];
+		const id = key.split(':') as [WpKind, string];
 		const generation = state.active as WpGeneration;
-		const folder = `${root}/wp-content/${contentFolder(kind)}/${slug}`;
+		const folder = `${content}/${contentFolder(id[0])}/${id[1]}`;
+		const derived = new Set(generation.anachron?.derived);
 		removeTree(FS, folder);
 		for (const [path, size] of generation.files) {
-			const target = `${folder}/${path}`;
-			try {
-				mkdirp(binary.FS, target.slice(0, target.lastIndexOf('/')));
-				const node = FS.create(target, 0o100000 | 0o444) as unknown as Node;
-				node.node_ops = nodeOps;
-				node.stream_ops = ops;
-				node.cfwRow = path;
-				node.cfwKind = kind;
-				node.cfwSlug = slug;
-				node.cfwGen = generation.gen;
-				node.cfwLoaded = false;
-				node.usedBytes = size;
-				node.contents = null;
-				node.timestamp = generation.at;
-				mounted++;
-			} catch {
-				// one unmountable file must not take the boot down; WordPress names what is missing
-			}
+			const row = derived.has(path) ? derivedRow(path) : path;
+			add(`${folder}/${path}`, row, path, size, id, generation);
 		}
+		// one copy of the polyfills serves every package, so the newest delivery's wins
+		if (generation.anachron !== undefined && generation.at >= (runtime?.generation.at ?? 0)) {
+			runtime = { id, generation };
+		}
+	}
+	if (runtime !== undefined) {
+		const { id, generation } = runtime;
+		const size = generation.anachron!.polyfills;
+		add(ANACHRON_POLYFILLS, POLYFILLS_ROW, POLYFILLS_ROW, size, id, generation);
 	}
 	return mounted;
 }

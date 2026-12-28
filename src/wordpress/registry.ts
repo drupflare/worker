@@ -81,14 +81,4 @@ export function resolvePinned(
 	};
 }
 
-/** whether the interpreter satisfies a declared minimum PHP version */
-export function phpSatisfies(minimum: string, running: string = RUNNING_PHP): boolean {
-	return compareVersions(running, minimum) >= 0;
-}
-
-/** one header of a plugin or theme main file, read from its first 8 KiB */
-export function readHeader(source: string, name: string): string | undefined {
-	const head = source.slice(0, 8192);
-	const found = new RegExp(`^[ \\t/*#@]*${name}:[ \\t]*(.+)$`, 'mi').exec(head);
-	return found?.[1]?.replace(/\s*(\*\/|\?>).*$/, '').trim();
-}
+export { readHeader } from '@drupflare/buildsmith/cms/wordpress';

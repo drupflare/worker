@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
 	archiveUrl,
 	compareVersions,
-	phpSatisfies,
 	readHeader,
 	resolvePinned,
 	type Registry
@@ -60,15 +59,6 @@ describe('resolving a pinned package', () => {
 		expect(resolvePinned('missing', undefined, registry)).toEqual({
 			error: 'missing is not in the package registry'
 		});
-	});
-});
-
-describe('declared PHP', () => {
-	it('is a minimum the interpreter must meet', () => {
-		expect(phpSatisfies('5.2.4')).toBe(true);
-		expect(phpSatisfies('8.5')).toBe(true);
-		expect(phpSatisfies('8.6')).toBe(false);
-		expect(phpSatisfies('9.0', '9.1')).toBe(true);
 	});
 });
 

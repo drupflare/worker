@@ -81,12 +81,12 @@ describe('wordpress in a durable object', () => {
 		});
 		expect(out.first!.boots - out.before!.boots).toBe(1);
 		expect(out.second!.boots - out.first!.boots).toBe(1);
-		// the pack is fetched once per isolate, so the second boot spends one request, the driver
+		// the pack is fetched once per isolate, so the second boot fetches nothing: driver.json is a pack member too
 		const spent = (a: typeof out.first, b: typeof out.first) =>
 			b!.assetRequests.packFetched -
 			a!.assetRequests.packFetched +
 			(b!.assetRequests.other - a!.assetRequests.other);
-		expect(spent(out.first, out.second)).toBe(1);
+		expect(spent(out.first, out.second)).toBe(0);
 		expect(out.second!.assetRequests.packReused).toBeGreaterThan(
 			out.first!.assetRequests.packReused
 		);

@@ -53,11 +53,8 @@ function refusedConstant(name: string): string | undefined {
 		: undefined;
 }
 
-/** outbound requests per request when the plan names none; the free plan allows 50 subrequests */
-export const DEFAULT_HTTP_BUDGET = 30;
-
-/** outbound requests per request on a paid plan, which allows 1,000 subrequests */
-export const PAID_HTTP_BUDGET = 500;
+/** outbound requests per request when the config names none */
+export const DEFAULT_HTTP_BUDGET = 500;
 
 /**
  * Eight salts from one per-site secret, one HMAC each, so the secret stays the only stored value
@@ -122,6 +119,33 @@ export function wpConfigText(values: WpConfigValues): string {
 		"require_once ABSPATH . 'wp-settings.php';",
 		''
 	].join('\n');
+}
+
+/**
+ * The `.env` a project's own config reads (Bedrock's `config/application.php` loads it from the
+ * project root). The same values the stock `wp-config.php` defines, with core at `coreUrl`.
+ */
+export function wpEnvText(values: WpConfigValues, coreUrl: string): string {
+	const env: Record<string, string> = {
+		WP_ENV: 'production',
+		WP_HOME: values.origin,
+		WP_SITEURL: values.origin + coreUrl,
+		DB_NAME,
+		DB_USER: 'bridge',
+		DB_PASSWORD: '',
+		DB_HOST: 'bridge',
+		DB_PREFIX: values.tablePrefix ?? 'wp_',
+		DISABLE_WP_CRON: 'true',
+		...values.salts
+	};
+	return Object.entries(env)
+		.map(([name, value]) => {
+			// phpdotenv reads a single-quoted value literally and has no escape for a quote
+			if (/['\r\n]/.test(value))
+				throw new WpConfigRefused(`${name} cannot be written to .env`);
+			return `${name}='${value}'\n`;
+		})
+		.join('');
 }
 
 /** the constants only a site can give; a boot image cannot hold them, so a request's config defines them */

@@ -42,6 +42,7 @@ describe('the WordPress request fragment', () => {
 			contentType: '',
 			cookie: '',
 			clientIp: '',
+			roles: false,
 			accept: '',
 			headers: {}
 		});

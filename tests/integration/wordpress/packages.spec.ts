@@ -399,6 +399,51 @@ describe('a delivered file is held to its sealed record on a claimed site', () =
 	}, 900_000);
 });
 
+describe('a package never tested on WordPress 6 runs through anachron', () => {
+	it('serves its rewritten files and loads the polyfills, and keeps the uploaded bytes', async () => {
+		// the curly offset is a parse error in PHP 8, and count(null) a TypeError without legacy_count
+		const old = `<?php
+/*
+ * Plugin Name: Fixture Plugin
+ * Version: 1.0.0
+ * Requires PHP: 7.4
+ * Tested up to: 5.0
+ */
+add_action( 'wp_head', function () {
+	$s = 'ab';
+	echo '<meta name="old-plugin" content="' . $s{0} . '-' . @count( null ) . '">';
+} );
+`;
+		const dep = await pinArchives({
+			'1.0.0': buildZip([{ name: `${FIXTURE_SLUG}/` }, { name: FIXTURE_FILE, data: old }])
+		});
+		const out = await inObject(freshSite(), async (site) => {
+			const wp = await configureWordpress(site);
+			// a claimed site holds every file to its sealed record, the rewritten ones too
+			asSite(site).secretStore().sealed.put(OWNER_HASH_KEY, 'owner-hash');
+			const delivered = await deliverPackage(asSite(site), FIXTURE_SLUG, '1.0.0', dep);
+			await inWordpress(wp, `update_option('active_plugins', ['${FIXTURE_FILE}']);`);
+			const front = await request(wp, '/');
+			const uploaded = site.ctx.storage.sql
+				.exec("SELECT bytes FROM cfw_wp_file WHERE path = 'fixture-plugin.php'")
+				.toArray()[0]!.bytes as ArrayBuffer;
+			return {
+				delivered,
+				front: front.html,
+				uploaded: new TextDecoder().decode(uploaded),
+				refused: asSite(site).moduleIntegrity?.refused
+			};
+		});
+		expect(out.delivered).toMatchObject({ ok: true });
+		expect(
+			(out.delivered as Extract<PackageOutcome, { receipt: unknown }>).receipt.detail
+		).toMatch(/^anachron .*: 1 files rewritten, 0 uses left as written$/);
+		expect(out.front).toContain('<meta name="old-plugin" content="a-0">');
+		expect(out.uploaded).toBe(old);
+		expect(out.refused).toBe(0);
+	}, 900_000);
+});
+
 describe('what the dashboard says about updates, and Multisite', () => {
 	it('answers update screens with the explanation, offers no file-writing update and refuses a network', async () => {
 		const out = await inObject(freshSite(), async (site) => {

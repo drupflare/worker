@@ -61,15 +61,17 @@ export async function joomlaCronPhase(ctx: AlarmContext): Promise<void> {
 	try {
 		await site.storage.put('cronLastRunMs', site.nowMs());
 		const out = await site.gate.run(async () => {
-			const result = await site.runJsonMaybeParked(
-				joomlaRender(
-					`/index.php?option=com_ajax&plugin=RunSchedulerWebcron&group=system&format=json&hash=${key}`,
-					{ origin: site.canonicalOrigin() }
-				)
-			);
-			// the one-shot interpreter is gone after a request, whatever it answered
-			site.resetPhp();
-			return result;
+			try {
+				return await site.runJsonMaybeParked(
+					joomlaRender(
+						`/index.php?option=com_ajax&plugin=RunSchedulerWebcron&group=system&format=json&hash=${key}`,
+						{ origin: site.canonicalOrigin() }
+					)
+				);
+			} finally {
+				// the one-shot interpreter is gone after a request, whatever it answered or threw
+				site.resetPhp();
+			}
 		}, 'alarm-cron');
 		site.lastCron = { at: Date.now(), value: summary(out) };
 	} catch (e) {

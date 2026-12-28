@@ -3,6 +3,9 @@ import { createHmac } from 'node:crypto';
 /** the database name the translator answers for; Joomla only echoes it into messages */
 export const DB_NAME = 'joomla';
 
+/** the session lifetime `configuration.php` sets, in minutes */
+export const JOOMLA_LIFETIME_MINUTES = 15;
+
 /** what `configuration.php` is built from */
 export interface JoomlaConfigValues {
 	/** the site origin, `scheme://host[:port]`; Joomla builds every absolute URL from it */
@@ -60,7 +63,7 @@ export function joomlaConfigText(values: JoomlaConfigValues): string {
 		['sef_suffix', false],
 		['log_path', '/tmp/joomla-log'],
 		['tmp_path', '/tmp'],
-		['lifetime', 15],
+		['lifetime', JOOMLA_LIFETIME_MINUTES],
 		['session_handler', 'database'],
 		['session_metadata', true],
 		// the rest are the stock installer's defaults: an absent one reads as null, and the article

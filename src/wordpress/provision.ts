@@ -17,12 +17,15 @@ export const ORIGIN_OPTIONS = ['siteurl', 'home'] as const;
  * plain strings, so no serialization is involved. Other rows that embed the origin (post GUIDs, the
  * privacy page text, the administrator's `user_url`) are left as baked.
  *
+ * A project with core in its own directory serves `siteurl` under `coreUrl`.
+ *
  * @returns whether rows were written
  */
 export function setOriginOptions(
 	site: SitePhpDurableObject,
 	origin: string,
-	prefix = 'wp_'
+	prefix = 'wp_',
+	coreUrl = ''
 ): boolean {
 	if (site.metaGet(ORIGIN_KEY) === origin) return false;
 	site.sql.exec(
@@ -30,6 +33,12 @@ export function setOriginOptions(
 		origin,
 		...ORIGIN_OPTIONS
 	);
+	if (coreUrl !== '') {
+		site.sql.exec(
+			`UPDATE ${prefix}options SET option_value = ? WHERE option_name = 'siteurl'`,
+			origin + coreUrl
+		);
+	}
 	site.metaSet(ORIGIN_KEY, origin);
 	return true;
 }

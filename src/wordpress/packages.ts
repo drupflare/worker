@@ -3,6 +3,7 @@ import { fetchGuarded, outboundGuardEnabled, refuseOutbound } from '../ops/outbo
 import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
 import { bytesToHex } from '../util/hex';
+import { anachronPolyfills, needsAnachron, rewritePackage } from './anachron';
 import {
 	beginStaging,
 	commitStaged,
@@ -11,12 +12,13 @@ import {
 	readOverlay,
 	retireDelivery,
 	rollbackDelivery,
+	stageAnachron,
 	type StagedDelivery,
+	stagedFiles,
 	stageFile,
 	type WpReceipt
 } from './overlay';
 import {
-	phpSatisfies,
 	type PinnedPackage,
 	readHeader,
 	type Registry,
@@ -30,7 +32,7 @@ import { DELIVERY_LIMITS, readZipStream } from './zip-stream';
 export type PackageOutcome =
 	| { ok: true; receipt: WpReceipt; skipped: number }
 	| { ok: true; unchanged: true; version: string }
-	| { ok: false; error: string; rule?: ZipRule | 'digest' | 'header' | 'php' | 'fetch' };
+	| { ok: false; error: string; rule?: ZipRule | 'digest' | 'header' | 'fetch' };
 
 /** the seams a spec replaces */
 export interface PackageDeps {
@@ -139,9 +141,6 @@ export async function deliverPackage(
 ): Promise<PackageOutcome> {
 	const pinned = resolvePinned(slug, version, deps.registry);
 	if ('error' in pinned) return refuse(pinned.error);
-	if (!phpSatisfies(pinned.php)) {
-		return refuse(`${slug} ${pinned.version} needs PHP ${pinned.php} or newer`, 'php');
-	}
 	const held = readOverlay(site).packages[overlayKey(pinned.kind, slug)]?.active;
 	if (held?.version === pinned.version && held.digest === pinned.digest) {
 		return { ok: true, unchanged: true, version: held.version };
@@ -180,7 +179,7 @@ export async function deliverPackage(
 			archiveChunks(body, hash),
 			slug,
 			(file) => {
-				if (isMainFile(pinned.kind, file.path)) {
+				if (isMainFile(pinned.kind, file.path) || file.path === 'readme.txt') {
 					heads.push({ path: file.path, bytes: file.bytes.slice(0, 8192) });
 				}
 				try {
@@ -209,13 +208,27 @@ export async function deliverPackage(
 		return refuse(problem.error, problem.rule);
 	}
 
+	let detail: string | undefined;
+	if (needsAnachron(heads.map((head) => decoder.decode(head.bytes)))) {
+		try {
+			const runtime = await anachronPolyfills(site.env.ASSETS);
+			const { changed, refused } = rewritePackage(stagedFiles(site, staged));
+			stageAnachron(site, staged, runtime.version, runtime.polyfills, changed);
+			detail = `anachron ${runtime.version}: ${changed.size} files rewritten, ${refused} uses left as written`;
+		} catch (e) {
+			discardStaged(site, staged);
+			return refuse(`anachron could not rewrite the package: ${errorMessage(e)}`);
+		}
+	}
+
 	let receipt: WpReceipt;
 	try {
 		receipt = site.storage.transactionSync(() =>
 			commitStaged(site, staged, {
 				version: pinned.version,
 				digest: pinned.digest,
-				now: site.nowMs()
+				now: site.nowMs(),
+				detail
 			})
 		);
 	} catch (e) {

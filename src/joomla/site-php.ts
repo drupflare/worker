@@ -20,6 +20,8 @@ export interface JoomlaRequest {
 	cookie?: string;
 	/** the visitor's address */
 	clientIp?: string;
+	/** whether the answer reports the visitor's roles, which a compiled plan is keyed by */
+	roles?: boolean;
 	/** the raw `Accept` header */
 	accept?: string;
 	/** every other inbound header worth handing Joomla, lowercase by name */
@@ -44,6 +46,7 @@ export function joomlaRender(path = '/', request: JoomlaRequest = {}): string {
 		contentType: String(request.contentType ?? ''),
 		cookie: String(request.cookie ?? ''),
 		clientIp: String(request.clientIp ?? ''),
+		roles: request.roles === true,
 		accept: String(request.accept ?? ''),
 		headers: request.headers ?? {}
 	});

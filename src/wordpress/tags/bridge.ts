@@ -2,6 +2,7 @@ import { withMask } from '@drupflare/cartridge/mask';
 import { decode, encode } from '@drupflare/durabledb/codec';
 import type { MysqlBridge } from '../../do/mysql-bridge';
 import type { SiteBinary } from '../../do/types';
+import { joomlaPageWrite } from '../../joomla/writes';
 import type { SitePhpDurableObject } from '../../site-do';
 import { cmsOf } from '../../util/cms';
 import {
@@ -205,6 +206,31 @@ export function installTagBridge(
 								writtenRows(request.sql, JSON.parse(reply) as { insertId?: number })
 							);
 						}
+					}
+				} catch {
+					// seeing a statement must never change its answer
+				}
+				return reply;
+			};
+		}
+	}
+
+	if (cmsOf(site.env) === 'joomla') {
+		const inner = binary.cfwMysqlExec as ((json: string) => string) | undefined;
+		if (typeof inner === 'function') {
+			binary.cfwMysqlExec = (json: string) => {
+				const reply = inner(json);
+				try {
+					const request = decode(JSON.parse(json)) as { sql?: unknown } | null;
+					if (
+						typeof request?.sql === 'string' &&
+						!run.wholesaled &&
+						changed(reply) &&
+						joomlaPageWrite(request.sql)
+					) {
+						// the run's first page write; a later one in the same run carries the same bump
+						run.wholesaled = true;
+						site.bumpGeneration('joomla-write');
 					}
 				} catch {
 					// seeing a statement must never change its answer

@@ -7,17 +7,12 @@ import {
 } from '../do/lazy-mount';
 import type { SiteBinary } from '../do/types';
 import { coldPackEnv } from '../ops/cold/pack';
-import { isPaid } from '../ops/plan';
 import { ensureHashSalt } from '../ops/site/secrets';
 import type { SitePhpDurableObject } from '../site-do';
-import {
-	DEFAULT_HTTP_BUDGET,
-	deriveSalts,
-	PAID_HTTP_BUDGET,
-	wpConfigText,
-	type WpConfigValues
-} from './config';
+import { deriveSalts, wpConfigText, wpEnvText, type WpConfigValues } from './config';
 import { DRIVER_DIGEST } from './driver-digest';
+import { WORDPRESS_LAYOUT } from './generated/layout';
+import { contentDir, coreUrl, driverPaths, isProject } from './layout';
 import { mountOverlay } from './overlay';
 import { DIGEST_KEY, setOriginOptions } from './provision';
 
@@ -103,22 +98,27 @@ export async function bootWordpressTree(
 
 	const res = await mountEnv.ASSETS.fetch(new URL(`https://a.local/${PREFIX.driver}`));
 	if (!res.ok) throw new Error(`${PREFIX.driver} not reachable: ${res.status}`);
-	mountRecord(binary.FS, await res.json<Record<string, string>>(), WORDPRESS_ROOT);
-	mountOverlay(site, binary, WORDPRESS_ROOT);
+	const driver = await res.json<Record<string, string>>();
+	mountRecord(binary.FS, driverPaths(driver, WORDPRESS_LAYOUT), WORDPRESS_ROOT);
+	mountOverlay(site, binary, contentDir(WORDPRESS_ROOT, WORDPRESS_LAYOUT));
 
 	if (site.metaGet(DIGEST_KEY) !== DRIVER_DIGEST) site.metaSet(DIGEST_KEY, DRIVER_DIGEST);
 
 	// the origin is pinned by the first request that reaches the object; see `canonicalOrigin()`
 	const values = wordpressConfigValues(site);
-	setOriginOptions(site, values.origin);
-	binary.FS.writeFile(`${WORDPRESS_ROOT}/wp-config.php`, wpConfigText(values));
+	setOriginOptions(site, values.origin, 'wp_', coreUrl(WORDPRESS_LAYOUT));
+	// a project keeps its own wp-config.php and reads its settings from .env
+	if (isProject(WORDPRESS_LAYOUT)) {
+		binary.FS.writeFile(`${WORDPRESS_ROOT}/.env`, wpEnvText(values, coreUrl(WORDPRESS_LAYOUT)));
+	} else {
+		binary.FS.writeFile(`${WORDPRESS_ROOT}/wp-config.php`, wpConfigText(values));
+	}
 }
 
-/** what this site's `wp-config.php` is built from: its pinned origin, salts and outbound budget */
+/** what this site's `wp-config.php` is built from: its pinned origin and salts */
 export function wordpressConfigValues(site: SitePhpDurableObject): WpConfigValues {
 	return {
 		origin: site.canonicalOrigin(),
-		salts: deriveSalts(ensureHashSalt(site.secretStore())),
-		httpBudget: isPaid(site.env) ? PAID_HTTP_BUDGET : DEFAULT_HTTP_BUDGET
+		salts: deriveSalts(ensureHashSalt(site.secretStore()))
 	};
 }

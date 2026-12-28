@@ -8,6 +8,7 @@ import type {
 } from '../../ops/prerender/types';
 import {
 	classifyCapability,
+	expiryGcTable,
 	mysqlStatementAllowedOnReplica,
 	statementAllowedOnReplica
 } from '../../ops/replica/policy';
@@ -49,6 +50,8 @@ function quietDrop(sql: string): boolean {
 	if (['watchdog', 'semaphore'].includes(table ?? '')) return true;
 	if (/^\s*(?:INSERT\s+INTO|UPDATE)\s+[`"]?jos_session\b/i.test(sql)) return true;
 	if (JOOMLA_SESSION_SWEEP.test(sql.trim())) return true;
+	// PHP sweeps expired sessions on a random request; a copy has nothing to sweep
+	if (expiryGcTable(sql.replace(/:\w+/g, '?')) !== undefined) return true;
 	if (/^\s*CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?(?:TABLE|INDEX)\s+IF\s+NOT\s+EXISTS\b/i.test(sql))
 		return true;
 	return /^\s*INSERT\s+INTO\s+[`"]?wp_options\b/i.test(sql) && /'_transient_/.test(sql);

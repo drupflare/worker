@@ -290,6 +290,20 @@ describe('held render: the host SQL handle', () => {
 		expect(held.take()).toEqual([]);
 	});
 
+	it('the session expiry sweep PHP runs at random is dropped, named placeholder and all', () => {
+		const { binary } = fakeModule();
+		const { sql, ran } = hostSql(binary);
+		binary.cfwSqlExec = bridgeOver(sql);
+		const connection = binary.cfwSqlExec as (json: string) => string;
+		const held = holdActive(binary);
+		const sweep = connection(
+			sqlExec('DELETE FROM "sessions" WHERE "timestamp" < :db_condition_placeholder_0')
+		);
+		expect(JSON.parse(sweep).ok).toBe(true);
+		expect(ran).toEqual([]);
+		expect(held.take()).toEqual([]);
+	});
+
 	it('a schema ensure that already holds its table is dropped, not refused', () => {
 		const { binary } = fakeModule();
 		const { sql, ran } = hostSql(binary);

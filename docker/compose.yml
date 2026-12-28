@@ -56,7 +56,7 @@ services:
       retries: 30
 
   gitea:
-    image: gitea/gitea:28.3.0@sha256:8967bf9deaf3c5c4adae13519436dc1b20c646ac83fe37ae810c933a1045227d
+    image: gitea/gitea:29.0.0@sha256:33bc0c980fc8e4b4760f14b4c0beeed6c0539127f8c14d7b1a474091b54b2605
     environment:
       USER_UID: '1000'
       USER_GID: '1000'

@@ -634,6 +634,32 @@ describe('a pull against a git server', () => {
 		expect(kept ?? '', 'a refused pull must not record itself as installed').toBe('');
 	});
 
+	it('refuses a path a Drupal 7 rewrite moves onto another remote, though the upload never named it', async () => {
+		const site = freshSite();
+		await connected(site);
+		const head = await fakeCommit({
+			'mymodule.info': 'name = My Module\ncore = 7.x\n',
+			'mymodule.module': '<?php\n'
+		});
+		serve({ refs: { 'refs/heads/main': head.sha }, packs: { [head.sha]: head.pack } });
+		await inObject(site, async (obj) => {
+			obj.ensureServeTables();
+			obj.sql.exec(
+				`INSERT INTO cfw_module_file (path, package, version, source, installed_at)
+				 VALUES (?, ?, ?, ?, ?)`,
+				'modules/custom/r/mymodule.info.yml',
+				'github:someone/else@main',
+				'x',
+				'name: Theirs',
+				1
+			);
+		});
+
+		const out = await api(site, { action: 'pull', id: 'generic:o/r@main' });
+		expect(out.body.applied).toBe(false);
+		expect(out.body.conflicts[0].owner).toBe('github:someone/else@main');
+	});
+
 	it('rolls back to the previous files when the kernel refuses to boot', async () => {
 		const site = freshSite();
 		await connected(site);

@@ -1,10 +1,13 @@
+import { ensureAnachron } from '../ops/anachron-runtime';
 import {
 	type AutoloadDeclaration,
 	commitStalesContainer,
 	parseAutoloadDeclaration
 } from '../ops/composer/package-install';
 import { detectConflicts, planSync, safeName } from '../ops/git/sync';
+import { isDrupalSeven, needsAnachron } from '../ops/legacy-rewrite';
 import { digestSource } from '../ops/module/integrity';
+import { MAX_PARTS, PART_BYTES } from '../ops/module/parts';
 import {
 	activeRevision,
 	type Blob,
@@ -35,11 +38,12 @@ import { jsonError } from '../util/reply';
 import { firstRow } from '../util/sql';
 import { gitApply, gitRestore, gitVerifyBoot } from './git/delivery';
 import { executedFiles, trustedEntries } from './module-files';
-import { containerAffectedBy } from './packages';
+import { containerAffectedBy, extensionOfPath } from './packages';
 
 /**
- * Eight actions over uploaded module revisions, mirroring `/git`'s single-route shape. Only
- * `commit` and `activate` change what runs, through the same apply-verify-restore path as git.
+ * Nine actions over uploaded module revisions, mirroring `/git`'s single-route shape. Only
+ * `commit`, `activate` and `unmount` change what runs, through the same apply-verify-restore path
+ * as git.
  */
 export async function handleModify(
 	site: SitePhpDurableObject,
@@ -115,7 +119,9 @@ export async function handleModify(
 				counts: change.counts,
 				rowsWritten: change.rowsWritten,
 				removed: change.removed.slice(0, 200),
-				kept: change.kept
+				kept: change.kept,
+				partBytes: PART_BYTES,
+				maxParts: MAX_PARTS
 			});
 		}
 
@@ -127,7 +133,7 @@ export async function handleModify(
 				Array.isArray(body.blobs) ? body.blobs : [],
 				(fn) => site.storage.transactionSync(fn)
 			);
-			site.rowsSinceFlush = (site.rowsSinceFlush ?? 0) + result.stored;
+			site.rowsSinceFlush = (site.rowsSinceFlush ?? 0) + result.stored + result.partRows;
 			// a rejected blob's bytes did not match its hash
 			const status = result.rejected.length > 0 ? 422 : 200;
 			return Response.json({ ok: result.rejected.length === 0, ...result }, { status });
@@ -223,15 +229,7 @@ export async function handleModify(
 				autoloads.forEach((one, at) => {
 					site.sql.exec('DELETE FROM cfw_package_autoload WHERE package = ?', one.name);
 					const before = priorAutoload[at];
-					if (before === undefined) return;
-					site.sql.exec(
-						'INSERT INTO cfw_package_autoload (package, version, mount, autoload, classmap) VALUES (?, ?, ?, ?, ?)',
-						before['package'],
-						before['version'],
-						before['mount'],
-						before['autoload'],
-						before['classmap']
-					);
+					if (before !== undefined) restoreAutoload(site, before);
 				});
 				return Response.json({ ok: false, rev, ...applied }, { status: 409 });
 			}
@@ -271,6 +269,28 @@ export async function handleModify(
 			return Response.json({ ok: true, rev: target.rev, ...applied });
 		}
 
+		case 'unmount': {
+			const prior = activeRevision(site.sql, pkg);
+			if (!prior) return jsonError('the package is not mounted', 404);
+			const enabled = enabledExtensions(site.sql);
+			const inUse = [...new Set([...site.gitStoredFiles(pkg).keys()].map(extensionOfPath))]
+				// an unreadable enabled set refuses, since removing live code breaks the site
+				.filter((name) => name !== undefined && (enabled?.has(name) ?? true));
+			if (inUse.length > 0) return jsonError(`uninstall ${inUse.join(', ')} first`, 409);
+			const autoload = firstRow(
+				site.sql.exec('SELECT * FROM cfw_package_autoload WHERE package = ?', pkg)
+			);
+			if (autoload) site.sql.exec('DELETE FROM cfw_package_autoload WHERE package = ?', pkg);
+			const applied = await applyRevision(site, pkg, {}, prior.rev);
+			if (!applied.ok) {
+				if (autoload) restoreAutoload(site, autoload);
+				return Response.json({ ok: false, rev: prior.rev, ...applied }, { status: 409 });
+			}
+			// the revisions stay stored, so activate can put the package back
+			setActive(site.sql, pkg, null, (fn) => site.storage.transactionSync(fn));
+			return Response.json({ ok: true, rev: prior.rev, ...applied });
+		}
+
 		case 'drop': {
 			const result = dropRevision(site.sql, pkg, url.searchParams.get('rev') ?? '', (fn) =>
 				site.storage.transactionSync(fn)
@@ -287,6 +307,18 @@ export async function handleModify(
 }
 
 const KEEP_REFUSAL = 'keep must be true or false and remove a list of paths';
+
+/** puts back an autoload row a refused change had removed */
+function restoreAutoload(site: SitePhpDurableObject, row: Record<string, unknown>): void {
+	site.sql.exec(
+		'INSERT INTO cfw_package_autoload (package, version, mount, autoload, classmap) VALUES (?, ?, ?, ?, ?)',
+		row['package'],
+		row['version'],
+		row['mount'],
+		row['autoload'],
+		row['classmap']
+	);
+}
 
 /** `keep` and `remove` from a commit or plan body, or undefined when either is malformed */
 function readKeepOptions(body: Record<string, unknown>): KeepOptions | undefined {
@@ -307,6 +339,8 @@ type PreparedRevision =
 			counts: ReturnType<typeof planSync>['counts'];
 			rowsWritten: number;
 			returnTypes: ReturnTypeReport;
+			legacy: boolean;
+			drupal7: boolean;
 	  }
 	| { ok: false; [key: string]: unknown };
 
@@ -336,7 +370,11 @@ function prepareRevision(
 			altered: altered.map((file) => file.path).slice(0, 50)
 		};
 	}
-	const conflicts = detectConflicts(files, site.gitOwners(), pkg);
+	const stored = site.gitStoredFiles(pkg);
+	const done = emptyReport();
+	const executed = executedFiles(site.env, stored, files, done);
+	// a legacy rewrite can move a file to a path the upload never named
+	const conflicts = detectConflicts([...files, ...executed], site.gitOwners(), pkg);
 	if (conflicts.length > 0) {
 		return {
 			ok: false,
@@ -345,11 +383,9 @@ function prepareRevision(
 			error: `${conflicts.length} path(s) belong to another package`
 		};
 	}
-	const stored = site.gitStoredFiles(pkg);
 	const before = trustedEntries(site, [...stored.entries()]);
 	// planned against the bytes that will be stored, so an identical commit writes nothing
-	const done = emptyReport();
-	const plan = planSync(stored, executedFiles(site.env, stored, files, done));
+	const plan = planSync(stored, executed);
 	const returnTypes = emptyReport();
 	addWritten(returnTypes, done, new Set(plan.writes.map((w) => w.path)));
 	const wired = gitApply(site, pkg, plan, rev);
@@ -359,7 +395,9 @@ function prepareRevision(
 		wired,
 		counts: plan.counts,
 		rowsWritten: plan.rowsWritten,
-		returnTypes
+		returnTypes,
+		legacy: needsAnachron(files),
+		drupal7: isDrupalSeven(files)
 	};
 }
 
@@ -376,6 +414,8 @@ export async function applyRevision(
 ): Promise<Record<string, unknown>> {
 	const prepared = prepareRevision(site, pkg, manifest, rev);
 	if (!prepared.ok) return prepared;
+	// before the boot check, which loads the delivered code
+	if (prepared.legacy) await ensureAnachron(site, prepared.drupal7);
 	const verified = options.verify !== false;
 	const verdict = verified ? await gitVerifyBoot(site) : { ok: true };
 	if (!verdict.ok) {

@@ -1,4 +1,5 @@
 import { BOOT_KERNEL, VERIFY_MODULES } from '../../drupal/php/site';
+import { ensureAnachron } from '../../ops/anachron-runtime';
 import { portFibers } from '../../ops/composer/package-install';
 import type { Remote } from '../../ops/git/provider';
 import { fetchCommit } from '../../ops/git/smart';
@@ -10,6 +11,7 @@ import {
 	selectFiles,
 	type SyncPlan
 } from '../../ops/git/sync';
+import { isDrupalSeven, needsAnachron } from '../../ops/legacy-rewrite';
 import { enabledExtensions } from '../../ops/reconcile';
 import { addWritten, emptyReport, receiptOf, type ReturnTypeReport } from '../../ops/return-types';
 import type { SitePhpDurableObject } from '../../site-do';
@@ -50,10 +52,16 @@ export async function gitSync(
 	const stored = site.gitStoredFiles(remote.id);
 	// planned against the bytes that will be stored, so an identical pull writes nothing
 	const done = emptyReport();
-	const plan = planSync(stored, executedFiles(site.env, stored, selection.files, done));
+	const executed = executedFiles(site.env, stored, selection.files, done);
+	const plan = planSync(stored, executed);
 	const returnTypes = emptyReport();
 	addWritten(returnTypes, done, new Set(plan.writes.map((w) => w.path)));
-	const conflicts = detectConflicts(selection.files, site.gitOwners(), remote.id);
+	// a legacy rewrite can move a file to a path the commit never named
+	const conflicts = detectConflicts(
+		[...selection.files, ...executed],
+		site.gitOwners(),
+		remote.id
+	);
 	const summary = {
 		ok: true,
 		sha,
@@ -77,6 +85,9 @@ export async function gitSync(
 
 	const before = trustedEntries(site, [...stored.entries()]);
 	const wired = gitApply(site, remote.id, plan, sha);
+	if (needsAnachron(selection.files)) {
+		await ensureAnachron(site, isDrupalSeven(selection.files));
+	}
 	const verdict = await gitVerifyBoot(site);
 	if (!verdict.ok) {
 		gitRestore(site, remote.id, before, sha);

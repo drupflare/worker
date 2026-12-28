@@ -35,12 +35,27 @@
  * `CORPUS_CONFIG` names the wrangler config the dev server runs (default `wrangler.jsonc`).
  */
 
+import { bakeDriver } from '@drupflare/buildsmith/bake';
+import { BudgetMeter, defaultBudget, digestOf } from '@drupflare/buildsmith/core';
+import { prepareWordPressProject } from '@drupflare/buildsmith/engine';
+import {
+	checkoutSource,
+	createNodeHost,
+	readTree,
+	writeTree
+} from '@drupflare/buildsmith/hosts/node';
+import {
+	bakeRuntime,
+	resolveDrivers,
+	type BakeRuntimeOptions
+} from '@drupflare/buildsmith/hosts/node/bake-runtime';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
 	appendFileSync,
 	chmodSync,
 	copyFileSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	readdirSync,
@@ -81,7 +96,8 @@ import {
 	FREE_DAILY_ROWS,
 	hiddenFields,
 	sessionFrom,
-	textFields
+	textFields,
+	within
 } from '../live-deploy';
 import { shaEnv } from '../upstream';
 import {
@@ -90,10 +106,12 @@ import {
 	noteOf,
 	parseCms,
 	type CmsName,
+	type CmsRepo,
 	type RowContext
 } from './cms-driver';
 import { deployedRefusal, driverFor } from './cms-registry';
 import { D7_INSTALL, prepareD7, rowAfterEnables } from './d7';
+import { packageSources } from './joomla-packages';
 import {
 	configIdMismatches,
 	installPath,
@@ -104,6 +122,7 @@ import {
 	nativeRoot,
 	projectPlan,
 	upgradeNote,
+	withDeclaredPatches,
 	withRegistryProfile,
 	type ProjectPlan
 } from './project';
@@ -138,6 +157,8 @@ export type RepoEntry = {
 	recipe_requires?: Record<string, string[]>;
 	/** install-form answers passed to drush site:install, as `form_id.key=value` */
 	install_args?: string[];
+	/** install flags for a stock pack built from its profile; `[]` takes the defaults */
+	site_db?: string[];
 	/** packages a credential guards, left out of the native install and named in the note */
 	omit?: string[];
 	/** the project's composer minimum-stability, which a registry install honours the way composer does */
@@ -349,7 +370,6 @@ const ROW_PATHS: readonly (readonly [string, readonly string[] | 'all'])[] = [
 	['config/corpus.yml', 'all'],
 	['config/corpus-anachron.yml', 'all'],
 	['assets/driver.json', 'all'],
-	['scripts/gen/driver-assets.ts', 'all'],
 	['src/do/routes/lifecycle.ts', 'all'],
 	['src/do/routes/serve.ts', 'all'],
 	['src/do/serve.ts', 'all'],
@@ -1667,7 +1687,7 @@ class Local {
 
 	private async dispatch(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
 		const once = () =>
-			fetch(new URL(path, this.origin), { ...init, signal: AbortSignal.timeout(timeoutMs) });
+			within(`${init.method ?? 'GET'} ${path}`, new URL(path, this.origin), init, timeoutMs);
 		try {
 			const res = await once();
 			const repeat = repeatedAnswer(path, res.status, res.headers);
@@ -1993,7 +2013,12 @@ export async function claimOwner(
 		const reset = await fetcher(new URL('/firstrun?force=1', origin), {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ adminName: 'admin', adminPass: pass })
+			body: JSON.stringify({ adminName: 'admin', adminPass: pass }),
+			signal: AbortSignal.timeout(CLAIM_MS)
+		}).catch((e: unknown) => {
+			throw new Error(
+				`POST /firstrun?force=1: ${e instanceof Error ? e.message : String(e)} (bound ${CLAIM_MS} ms)`
+			);
 		});
 		const answer = await reset.text();
 		if (reset.ok) {
@@ -2402,7 +2427,7 @@ export function composerRequires(root: string): Record<string, string> {
 	);
 }
 
-function clone(repo: RepoEntry, into: string): void {
+function clone(repo: Pick<RepoEntry, 'repo' | 'sha'>, into: string): void {
 	if (existsSync(join(into, '.git'))) {
 		const head = spawnSync('git', ['-C', into, 'rev-parse', 'HEAD'], {
 			encoding: 'utf8'
@@ -2501,13 +2526,12 @@ export function installUrl(
 	want: string | null | undefined,
 	stability: string | undefined,
 	force: boolean,
-	ignoreCore = false,
 	repositories: readonly Repository[] = []
 ): string {
 	const listed = repositories
 		.map((r) => `&repository=${encodeURIComponent(repositoryValue(r))}`)
 		.join('');
-	return `/install?module=${encodeURIComponent(name)}${want ? `&version=${encodeURIComponent(want)}` : ''}&deps=1${stability ? `&stability=${stability}` : ''}${force ? '&force=1' : ''}${ignoreCore ? '&ignore_core=1' : ''}${listed}`;
+	return `/install?module=${encodeURIComponent(name)}${want ? `&version=${encodeURIComponent(want)}` : ''}&deps=1${stability ? `&stability=${stability}` : ''}${force ? '&force=1' : ''}${listed}`;
 }
 
 /** the static GET paths a module's routing file declares, which a workflow check can visit */
@@ -2641,14 +2665,7 @@ async function installWithDeps(
 ): Promise<Record<string, unknown>> {
 	const call = (name: string, want: string | null | undefined) =>
 		site.owned(
-			installUrl(
-				name,
-				want,
-				stability,
-				forced === 'all' || forced.has(name),
-				forced === 'all',
-				repositories
-			),
+			installUrl(name, want, stability, forced === 'all' || forced.has(name), repositories),
 			{ method: 'POST' }
 		);
 	let first = await call(pkg, constraint);
@@ -3482,19 +3499,23 @@ export const enableSteps: EnableStep[] = [];
 /**
  * Waits while a rebuild job is open, which refuses /enable with a 409 and holds routes at 503.
  * Reads the job only: /rebuild-state first, and /serve-stats on a deploy that has no such route.
- * An owner page such as /user/login also answers 503 while an enable's own continuation is open,
+ * An owner page such as /user/login also answers its loading page while an enable's own continuation is open,
  * and only the lane's next /enable poll closes that, so waiting on it would never end. A rebuild
- * job clears itself through alarms. Gives up quietly after `maxMs`.
+ * job clears itself through alarms. Gives up quietly after `maxMs`, and loudly once the job has
+ * read the same for `stallPolls` polls in a row, which means nothing is running it.
  */
 export async function awaitRebuild(
 	site: Pick<Local, 'owned'>,
 	maxMs = 20 * 60_000,
-	sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms))
+	sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms)),
+	stallPolls = 36
 ): Promise<number> {
 	type StatsReply = { rebuild?: { job?: unknown } };
 	const until = Date.now() + maxMs;
 	let waited = 0;
 	let narrow = true;
+	let seen = '';
+	let same = 0;
 	while (Date.now() < until) {
 		let job: unknown;
 		if (narrow) {
@@ -3506,6 +3527,15 @@ export async function awaitRebuild(
 		if (!narrow)
 			job = ((await site.owned('/serve-stats')).json as StatsReply | undefined)?.rebuild?.job;
 		if (job == null) break;
+		const now = JSON.stringify(job);
+		same = now === seen ? same + 1 : 0;
+		seen = now;
+		if (same >= stallPolls) {
+			console.error(
+				`[lane] stuck: the rebuild job has not moved in ${same * 5}s: ${now.slice(0, 400)}`
+			);
+			break;
+		}
 		waited++;
 		await sleep(5_000);
 	}
@@ -3588,7 +3618,7 @@ export async function untilNotBusy<
 
 /** whether every upload but the last skips the site's boot verify; the last one verifies the whole batch */
 export function deferVerify(env: NodeJS.ProcessEnv = process.env): boolean {
-	return env['CORPUS_DEFER_VERIFY'] === '1';
+	return env['CORPUS_DEFER_VERIFY'] !== '0';
 }
 
 /** the arguments of one `drangler modify upload`; `skipVerify` adds `--defer-verify` */
@@ -3719,6 +3749,7 @@ export type PatchReport = {
 	applied: number;
 	failed: { package: string; description: string; reason: string }[];
 	skipped: { package: string; description: string; reason: string }[];
+	notNeeded?: { package: string; description: string; reason: string; whole?: boolean }[];
 };
 
 /** what installing a plan's packages came to */
@@ -3821,28 +3852,35 @@ function patchReportOf(raw: unknown): PatchReport | undefined {
 	return report as PatchReport;
 }
 
+/** an install row's note: the parts capped at 1500 characters, and the patch report whole after them */
+export function installNote(parts: string[], patches: string): string {
+	return [parts.filter(Boolean).join('; ').slice(0, 1500), patches].filter(Boolean).join('; ');
+}
+
 /**
  * The install row's note for a lock install's patches, and whether they leave the row degraded.
  *
  * A failed patch does not fail the row: the package installed without it, and the note says so.
  * `planned` is the project's own count; patches the answer never reached count as not sent.
+ * A hunk on a file the mount does not ship is not needed, so it neither counts as degraded nor as
+ * unaccounted.
  */
 export function patchNote(
 	report: PatchReport,
 	planned: number
 ): { note: string; degraded: boolean } {
-	const core = report.skipped.filter((s) => s.package === 'drupal/core').length;
+	const whole = report.notNeeded?.filter((n) => n.whole === true).length ?? 0;
+	const partial = (report.notNeeded?.length ?? 0) - whole;
 	const unaccounted = Math.max(
 		0,
-		planned - report.applied - report.failed.length - report.skipped.length
+		planned - report.applied - report.failed.length - report.skipped.length - whole
 	);
-	const more = report.failed.length - 4;
 	const parts = [
-		`patches: ${report.applied} applied, ${report.failed.length} failed, ${report.skipped.length} skipped (core ships in the pack: ${core})`
+		`patches: ${report.applied} applied, ${report.failed.length} failed, ${report.skipped.length} skipped, ${whole} not needed (not shipped)${partial > 0 ? `, ${partial} with unshipped hunks left out` : ''}`
 	];
 	if (report.failed.length > 0) {
-		const named = report.failed.slice(0, 4).map((f) => `${f.package} (${f.reason})`);
-		parts.push(`failed: ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}`);
+		const named = report.failed.map((f) => `${f.package} "${f.description}" (${f.reason})`);
+		parts.push(`failed: ${named.join(' | ')}`);
 	}
 	if (unaccounted > 0) parts.push(`${unaccounted} not sent or not reached`);
 	return {
@@ -4074,11 +4112,17 @@ function uploadReply(stdout: string): {
 } {
 	try {
 		const json = JSON.parse(stdout) as {
-			error?: string | null;
+			error?: unknown;
 			bytes?: number;
 			refused?: { path: string; why: string }[];
 		};
-		return { error: json.error ?? null, bytes: json.bytes ?? 0, refused: json.refused ?? [] };
+		// drangler's error is not always text
+		const error = typeof json.error === 'object' ? JSON.stringify(json.error) : json.error;
+		return {
+			error: json.error == null ? null : String(error),
+			bytes: json.bytes ?? 0,
+			refused: json.refused ?? []
+		};
 	} catch {
 		return { error: 'drangler printed no reply', bytes: 0, refused: [] };
 	}
@@ -4134,16 +4178,36 @@ async function uploadLibraries(
 	return { failures, note: libraryNote(count, bytes, refused) };
 }
 
+/**
+ * The packages a tree already holds: the pack's own, and the plan's registry packages the install
+ * delivered. A flat copy of one of them at modules/custom would redeclare its functions. A lock
+ * install that stopped part way names no package, so it counts as delivering none.
+ */
+function heldPackages(plan: ProjectPlan, install: InstallOutcome): Set<string> {
+	const held = new Set(Object.keys(shippedFromRoot().versions));
+	if (install.failures.some((f) => f.startsWith('lock install '))) return held;
+	for (const name of Object.keys(plan.packages)) {
+		if (!install.failures.some((f) => f.startsWith(`${name} `))) held.add(name);
+	}
+	return held;
+}
+
 /** sends the plan's profile and custom code with drangler modify upload, then its libraries */
 async function uploadCustom(
 	site: Local,
 	plan: ProjectPlan,
 	drangler: string,
-	revive?: () => Promise<void>
-): Promise<{ uploaded: number; failures: string[]; libraries?: string }> {
+	revive?: () => Promise<void>,
+	held: Set<string> = new Set()
+): Promise<{ uploaded: number; failures: string[]; libraries?: string; held: number }> {
 	const failures: string[] = [];
 	let uploaded = 0;
-	for (const code of plan.custom) {
+	const own = plan.custom.filter((c) => !held.has(`drupal/${c.name}`));
+	// profile last: its services need the modules it depends on mounted
+	const ordered = [...own].sort(
+		(a, b) => Number(a.name === plan.profile) - Number(b.name === plan.profile)
+	);
+	for (const code of ordered) {
 		const send = () =>
 			spawnSync(
 				'bun',
@@ -4178,7 +4242,7 @@ async function uploadCustom(
 	}
 	const libs = await uploadLibraries(site, plan.libraries ?? [], drangler);
 	failures.push(...libs.failures);
-	return { uploaded, failures, libraries: libs.note };
+	return { uploaded, failures, libraries: libs.note, held: plan.custom.length - own.length };
 }
 
 /**
@@ -4192,7 +4256,7 @@ async function deliverProject(
 	drangler: string,
 	revive: () => Promise<void>,
 	installed?: InstallOutcome,
-	uploadedBefore?: { uploaded: number; failures: string[]; libraries?: string },
+	uploadedBefore?: { uploaded: number; failures: string[]; libraries?: string; held?: number },
 	siteModules?: Set<string>
 ): Promise<{ state: RowState; note: string; enabled: number; wanted: number }> {
 	const done = installed ?? (await installPackages(site, plan));
@@ -4215,7 +4279,9 @@ async function deliverProject(
 		.map((f) => unresolvedFailure(f, held, siteModules))
 		.filter((f): f is string => f !== null);
 	const packages = done.packages;
-	const sent = uploadedBefore ?? (await uploadCustom(site, plan, drangler, revive));
+	const sent =
+		uploadedBefore ??
+		(await uploadCustom(site, plan, drangler, revive, heldPackages(plan, done)));
 	const uploaded = sent.uploaded;
 	failures.push(...sent.failures);
 	const enabled = new Set<string>();
@@ -4283,18 +4349,16 @@ async function deliverProject(
 	const rows = /"rowsToday":\s*(\d+)/.exec(JSON.stringify(stats.json))?.[1];
 	const patchSummary =
 		done.patches === undefined ? undefined : patchNote(done.patches, plan.patches);
-	const note = [
+	const parts = [
 		failures.length > 0 ? `${failures.length} failed: ${failures.slice(0, 4).join(' | ')}` : '',
 		`${packages}/${Object.keys(plan.packages).length} registry packages`,
 		done.lockRefused ? `lock install refused (${done.lockRefused}), installed per package` : '',
 		done.dropped
 			? `${done.dropped} lock packages not sent (skipped by the route or not needed)`
 			: '',
-		`${uploaded}/${plan.custom.length} custom uploaded`,
+		`${uploaded}/${plan.custom.length - (sent.held ?? 0)} custom uploaded (${sent.held ?? 0} held by the pack or install)`,
 		sent.libraries ?? '',
 		`${enabled.size}/${plan.modules.length} modules enabled`,
-		patchSummary?.note ??
-			(plan.patches > 0 ? `${plan.patches} composer patches not applied` : ''),
 		unused.length > 0
 			? `${unused.length} not enabled on the site, skipped: ${unused.map((f) => f.split(' ')[0]).join(', ')}`
 			: '',
@@ -4302,10 +4366,11 @@ async function deliverProject(
 			? `${rows} rows written by the delivery (free allows ${FREE_DAILY_ROWS.toLocaleString('en-US')} a day)`
 			: '',
 		process.env.CORPUS_PLAN ? `run with PLAN=${process.env.CORPUS_PLAN}` : ''
-	]
-		.filter(Boolean)
-		.join('; ')
-		.slice(0, 1500);
+	];
+	const patchText =
+		patchSummary?.note ??
+		(plan.patches > 0 ? `${plan.patches} composer patches not applied` : '');
+	const note = installNote(parts, patchText);
 	const patchesDegraded = patchSummary?.degraded ?? plan.patches > 0;
 	const state: RowState =
 		failures.length > 0 ? 'unsupported' : patchesDegraded ? 'degraded' : 'inline';
@@ -4369,6 +4434,31 @@ export function inlineErrors(body: string, limit: number): string {
 		.slice(0, limit);
 }
 
+/** when cron last finished; the log keeps older runs, so only this moving proves the click ran it */
+export const CRON_LAST_SQL =
+	"SELECT CAST(value AS TEXT) AS v FROM key_value WHERE collection = 'state' AND name = 'system.cron_last'";
+
+/** the queue cron row from what the Run cron click changed and what it answered */
+export function cronVerdict(
+	before: string,
+	after: string,
+	status: number,
+	messages: string
+): { state: 'inline' | 'degraded' | 'unsupported'; note: string } {
+	if (after === '' || after === before)
+		return {
+			state: 'unsupported',
+			note: `the run answered ${status}; ${messages}; system.cron_last did not move`
+		};
+	// the work finished but the answer was an error page, which a person clicking Run cron would see
+	if (status >= 500)
+		return {
+			state: 'degraded',
+			note: `cron ran, but the Run cron post answered ${status}: ${messages}`
+		};
+	return { state: 'inline', note: 'cron ran from the administration form' };
+}
+
 /** the halt a drain ended on, which answers 200 with no `error`; null when the last beat ran clean */
 export function haltedBeat(json: Record<string, unknown>): string | null {
 	const beats = ((json['ran'] as { beats?: Record<string, unknown>[] } | undefined)?.beats ??
@@ -4421,19 +4511,19 @@ export async function followRenderJob<T extends { res: Pick<Response, 'status' |
 	return got;
 }
 
-/** whether an answer is the site's pending page for a render built in steps */
+/** whether an answer is the site's pending page for a render built in steps; a navigation gets it as a 200 */
 function isRenderPending(res: Pick<Response, 'status' | 'headers'>): boolean {
-	return res.status === 503 && res.headers.get('x-cfw-render-job') === 'pending';
+	return res.headers.get('x-cfw-render-job') === 'pending';
 }
 
-/** re-reads after each fill while the answer is a 503, the answer of a queued render */
-export async function readSettled<T extends { res: Pick<Response, 'status'> }>(
+/** re-reads after each fill while the answer is still pending, the answer of a queued render */
+export async function readSettled<T extends { res: Pick<Response, 'status' | 'headers'> }>(
 	read: () => Promise<T>,
 	fill: () => Promise<unknown>,
 	pauseMs = 2000
 ): Promise<T> {
 	let got = await read();
-	for (let i = 0; i < 20 && got.res.status === 503; i++) {
+	for (let i = 0; i < 20 && (got.res.status === 503 || isRenderPending(got.res)); i++) {
 		await fill();
 		await new Promise((r) => setTimeout(r, pauseMs));
 		got = await read();
@@ -4546,7 +4636,7 @@ async function driveCapabilities(
 		const href = uri?.startsWith('public://')
 			? `/sites/default/files/${uri.slice('public://'.length)}`
 			: null;
-		const back = href ? await fetch(new URL(href, site.origin)) : null;
+		const back = href ? await within(`GET ${href}`, new URL(href, site.origin)) : null;
 		const bytes = back ? new Uint8Array(await back.arrayBuffer()) : new Uint8Array();
 		const same = back?.status === 200 && bytes.length === TINY_PNG.length;
 		// a re-rendered form carries its own errors; only a redirect needs the next page fetched
@@ -4565,29 +4655,30 @@ async function driveCapabilities(
 
 	await guarded('queue cron', async () => {
 		const page = await site.page('/admin/config/system/cron', true);
+		const cronLast = async () => {
+			const read = () => site.owned(`/sql?q=${encodeURIComponent(CRON_LAST_SQL)}`);
+			// a job holding the object answers 503, which would read as cron never having run
+			let got = await read();
+			for (let wait = 0; wait < 6 && got.status === 503; wait++) {
+				await new Promise((resolve) => setTimeout(resolve, 5000));
+				got = await read();
+			}
+			return String((got.json['rows'] as { v?: string }[] | undefined)?.[0]?.v ?? '');
+		};
+		const before = await cronLast();
 		const ran = await site.post('/admin/config/system/cron', {
 			...hiddenFields(page.body),
 			op: 'Run cron'
 		});
 		const after = await site.page('/admin/config/system/cron', true);
 		const redirected = ran.res.status >= 300 && ran.res.status < 400;
-		const logged = /Cron run completed/.test(
-			(await site.page('/admin/reports/dblog', true)).body
+		const verdict = cronVerdict(
+			before,
+			await cronLast(),
+			ran.res.status,
+			messagesOf(redirected ? after.body : ran.body)
 		);
-		const ok = /Cron ran successfully/.test(after.body) || logged;
-		// the work finished but the answer was an error page, which a person clicking Run cron would see
-		const errored = ok && ran.res.status >= 500;
-		set(
-			'queue cron',
-			errored ? 'degraded' : ok ? 'inline' : 'unsupported',
-			errored
-				? `cron ran and the log records it, but the Run cron post answered ${ran.res.status}: ${messagesOf(ran.body)}`
-				: ok
-					? logged
-						? 'cron ran from the administration form and the log records Cron run completed'
-						: undefined
-					: `the run answered ${ran.res.status}; ${messagesOf(redirected ? after.body : ran.body)}; the log has no Cron run completed entry`
-		);
+		set('queue cron', verdict.state, verdict.note);
 	});
 
 	await guarded('update', async () => {
@@ -4782,6 +4873,18 @@ async function driveCapabilities(
 			info = await site.page('/admin/config/system/site-information', true);
 		}
 		const ok = info.res.status === 200 && info.body.includes('config-import-corpus');
+		// a failed read says nothing unless the page it judged is in the record
+		if (!ok) {
+			addProbe({
+				importRead: {
+					status: info.res.status,
+					slogan: /<input[^>]*name="site_slogan"[^>]*>/.exec(info.body)?.[0] ?? null,
+					messages: messagesOf(info.body),
+					lane: info.res.headers.get('x-cfw-lane'),
+					render: info.res.headers.get('x-cfw-page')
+				}
+			});
+		}
 		if (!ok && sensorDir !== null) {
 			// whether the textarea comes back filled says which side lost the field; a short value tells
 			// a length limit from a field-level loss
@@ -4925,6 +5028,12 @@ export function nativeInstall(
 	out: string,
 	from: ProjectPlan = projectPlan(cloneDir)
 ): { ok: true; out: string } | { ok: false; why: string } {
+	// a tree and database built by buildsmith's scripts/fixture.ts stand in for the docker install
+	const built = process.env.FIXTURE_OUT ? join(process.env.FIXTURE_OUT, repo.id) : '';
+	if (built !== '' && existsSync(join(built, 'site.sqlite'))) {
+		cpSync(built, out, { recursive: true });
+		return { ok: true, out };
+	}
 	if (existsSync(join(out, 'site.sqlite'))) return { ok: true, out };
 	waitForTimingLock();
 	const plan = nativePlan(cloneDir, from);
@@ -5017,7 +5126,7 @@ export function seedSchema(db: string, module: string, schema: number): void {
 }
 
 /** what a migrated site needs delivered: its locked contrib, the profile, and any custom code */
-function migratedPlan(
+export function migratedPlan(
 	cloneDir: string,
 	out: string,
 	repo: RepoEntry,
@@ -5037,7 +5146,9 @@ function migratedPlan(
 		],
 		modules: [],
 		patches: Math.max(own.patches, native.patches),
-		libraries: anachron ? libraryDirsFrom([cloneDir, site]) : []
+		libraries: anachron ? libraryDirsFrom([cloneDir, site]) : [],
+		// the native site's patches.lock.json names every patch composer applied, with its sha256
+		...(native.lockInstall ? { lockInstall: native.lockInstall } : {})
 	};
 }
 
@@ -5065,6 +5176,7 @@ export function setAside(root: string): (file: string) => string {
 export function landDatabase(root: string, db: string, drangler: string): () => void {
 	const aside = join(root, '.corpus-swap');
 	const kept = setAside(root);
+	const restoreChunks = swapPaths(root, ['assets/drupal-sql']);
 	// the front-end libraries the native build fetched from the project's own package repositories,
 	// which no registry serves; `--code` carries them inside the database the way production does
 	const libraries = nativeLibraries(dirname(db));
@@ -5102,11 +5214,7 @@ export function landDatabase(root: string, db: string, drangler: string): () => 
 			copyFileSync(kept(f), join(root, f));
 			rmSync(kept(f));
 		}
-		spawnSync('bun', ['run', 'assets:drupal:sql'], {
-			cwd: root,
-			encoding: 'utf8',
-			timeout: 30 * 60_000
-		});
+		restoreChunks();
 	}
 	return restore;
 }
@@ -5126,21 +5234,343 @@ export function nativeLibraries(out: string): string | null {
 	return null;
 }
 
+/**
+ * Copies the shipping paths aside and returns the restore that puts them back in place.
+ *
+ * A copy still aside means a killed run never restored, so it goes back before the next copy is taken.
+ * A path that was absent before the swap is absent again after the restore.
+ */
+export function swapPaths(root: string, paths: readonly string[]): () => void {
+	const aside = join(root, '.corpus-swap', 'stock');
+	const kept = (f: string) => join(aside, f.replace(/\W/g, '_'));
+	const restoreOne = (f: string) => {
+		rmSync(join(root, f), { recursive: true, force: true });
+		if (existsSync(kept(f))) cpSync(kept(f), join(root, f), { recursive: true });
+		rmSync(kept(f), { recursive: true, force: true });
+	};
+	mkdirSync(aside, { recursive: true });
+	for (const f of paths) if (existsSync(kept(f))) restoreOne(f);
+	for (const f of paths)
+		if (existsSync(join(root, f))) cpSync(join(root, f), kept(f), { recursive: true });
+	return () => {
+		for (const f of paths) restoreOne(f);
+	};
+}
+
+/** runs one build step with its output echoed as it arrives, and throws on a non-zero exit */
+function runStep(cmd: string, args: string[], cwd: string, env: Record<string, string> = {}): void {
+	const r = spawnSync(cmd, args, { cwd, stdio: 'inherit', env: { ...process.env, ...env } });
+	if (r.status !== 0)
+		throw new Error(`${[cmd, ...args].slice(0, 2).join(' ')} exited ${r.status}`);
+}
+
+/** the install flags a stock fixture names */
+const STOCK_FLAGS = ['profile', 'extra-modules', 'recipes'];
+/** the shipping Drupal modules, of which the install always enables `update` */
+const STOCK_SHIPPING = ['update', 'media', 'drupflare'];
+
+/**
+ * bakeRuntime's options for a stock fixture's install flags. The shipping set is `update`, `media` and
+ * `drupflare`; a flag list that drops `media` skips it, and `--recipes` follows the profile as bakeRuntime
+ * applies it (the shipping recipe for `standard` only).
+ */
+export function stockOptions(
+	flags: readonly string[]
+): Pick<BakeRuntimeOptions, 'profile' | 'modules' | 'skipModules'> {
+	const named = (name: string) =>
+		flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3);
+	for (const flag of flags)
+		if (!STOCK_FLAGS.some((name) => flag.startsWith(`--${name}=`)))
+			throw new Error(`no stock install flag ${flag}`);
+	const profile = named('profile') ?? 'standard';
+	const extra = (named('extra-modules') ?? 'media,drupflare').split(',').filter((m) => m !== '');
+	const recipes = named('recipes');
+	const shipped = profile === 'standard' ? 'page_content_type' : '';
+	if (recipes !== undefined && recipes !== shipped)
+		throw new Error(`--recipes=${recipes} is not what bakeRuntime applies to ${profile}`);
+	return {
+		profile,
+		modules: extra.filter((m) => !STOCK_SHIPPING.includes(m)),
+		skipModules: STOCK_SHIPPING.filter((m) => m !== 'update' && !extra.includes(m))
+	};
+}
+
+/** what a stock bake writes under the worker; the lane puts each back after the run */
+const STOCK_BAKED = [
+	'assets/driver.json',
+	'assets/anachron.json',
+	'assets/core',
+	'assets/modules',
+	'assets/themes',
+	'assets/agg',
+	'assets/drupal-pf',
+	'assets/drupal-sql',
+	'assets/drupal/site.sqlite',
+	'assets/drupal/twig-bake.json',
+	'src/ops/driver-digest.ts',
+	'src/ops/container-digest.ts',
+	'src/ops/generated/core-pack.ts',
+	'src/ops/generated/shipped-anachron.ts'
+];
+
+/**
+ * Bakes a stock database from its install flags with bakeRuntime: the database, its container row and its
+ * chunks in the shipping prefix. The run then drives the pack as shipped with this database in it. The
+ * returned restore puts the shipped files back, and a failed bake restores before it throws.
+ */
+export async function provisionStockDatabase(
+	root: string,
+	repo: RepoEntry,
+	work: string
+): Promise<() => void> {
+	const restore = swapPaths(root, STOCK_BAKED);
+	try {
+		await bakeRuntime(root, {
+			cms: 'drupal',
+			src: join(root, 'drupal-src'),
+			cache: join(work, 'drupal-bake'),
+			log: (line) => console.log(line),
+			...stockOptions(repo.site_db ?? [])
+		});
+	} catch (e) {
+		restore();
+		throw e;
+	}
+	return restore;
+}
+
+/** the one theme a bare WordPress tree keeps: the default theme, and the only one the pack publishes */
+const WP_BARE_THEME = 'twentytwentyfive';
+
+/** removes every plugin and every theme but `theme` from a WordPress tree; each directory's index.php stays */
+export function pruneWordpressTree(tree: string, theme: string): void {
+	const prune = (dir: string, keep: readonly string[]) => {
+		for (const name of readdirSync(join(tree, dir)))
+			if (name !== 'index.php' && !keep.includes(name))
+				rmSync(join(tree, dir, name), { recursive: true, force: true });
+	};
+	prune('wp-content/plugins', []);
+	prune('wp-content/themes', [theme]);
+}
+
+/** writes a project checkout's composer install, prepared through buildsmith, to `out`. */
+async function layWordpressProject(
+	root: string,
+	repo: CmsRepo,
+	work: string,
+	out: string
+): Promise<void> {
+	const cache = join(work, 'wordpress-checkout');
+	const log = (line: string) => console.log(line);
+	const host = createNodeHost({ root: join(cache, 'store') });
+	const drivers = await resolveDrivers(root, host, cache, {}, log);
+	const input = async (dir: string) => ({ tree: await readTree(dir, host), blobs: host.blobs });
+	const [packed] = await bakeDriver(
+		{
+			drupflare: await input(drivers.drupflare),
+			rom: await input(drivers.rom),
+			streamHttp: await input(drivers.streamHttp)
+		},
+		{ cms: 'wordpress' }
+	);
+	const checkout = await checkoutSource(`${repo.repo}#${repo.sha}`, { cache, host, log });
+	const prepared = await prepareWordPressProject({
+		tree: await readTree(checkout.dir, host),
+		driver: JSON.parse(new TextDecoder().decode(packed!.bytes)),
+		host,
+		target: { os: 'linux', arch: 'x64', runtime: { name: 'php', version: '8.5' } },
+		policy: {
+			lock: 'prefer',
+			objective: 'latency',
+			compression: { mode: 'none' },
+			trustScope: 'corpus-wordpress-project',
+			budget: defaultBudget('latency')
+		},
+		meter: new BudgetMeter(defaultBudget('latency'))
+	});
+	rmSync(out, { recursive: true, force: true });
+	await writeTree(prepared, out, host);
+}
+
+/**
+ * Bakes the site for a WordPress stock fixture, as `assets:wordpress` does, from the tree the entry names. A
+ * bare tree is a copy pruned to one theme with no plugins, so the locked tree stays whole for the default entry.
+ * A project tree is the checkout's composer install through buildsmith, baked the same way. The returned restore
+ * puts the shipped pack and layout back, and a failed build restores before it throws.
+ */
+export async function provisionWordpress(
+	root: string,
+	repo: CmsRepo,
+	work: string
+): Promise<() => void> {
+	let tree = join(root, 'wordpress-src');
+	if (repo.tree === 'bare') {
+		tree = join(work, 'wordpress-bare', repo.id);
+		rmSync(tree, { recursive: true, force: true });
+		cpSync(join(root, 'wordpress-src'), tree, { recursive: true });
+		pruneWordpressTree(tree, WP_BARE_THEME);
+	} else if (repo.tree === 'project') {
+		tree = join(work, 'wordpress-project', repo.id);
+		await layWordpressProject(root, repo, work, tree);
+	}
+	const restore = swapPaths(root, [
+		'assets/wordpress',
+		'assets/wordpress-site',
+		'src/ops/generated/core-pack.ts',
+		'src/wordpress/generated/layout.ts'
+	]);
+	try {
+		rmSync(join(root, 'assets/wordpress'), { recursive: true, force: true });
+		rmSync(join(root, 'assets/wordpress-site'), { recursive: true, force: true });
+		await bakeRuntime(root, {
+			cms: 'wordpress',
+			src: tree,
+			cache: join(work, 'wordpress-bake', repo.id),
+			log: (line) => console.log(line)
+		});
+	} catch (e) {
+		restore();
+		throw e;
+	}
+	return restore;
+}
+
+/** the Joomla version a `Version.php` declares, from its MAJOR, MINOR and PATCH constants */
+export function sourceVersion(versionPhp: string): string | undefined {
+	const part = (name: string) => new RegExp(`${name} = (\\d+);`).exec(versionPhp)?.[1];
+	const [major, minor, patch] = ['MAJOR_VERSION', 'MINOR_VERSION', 'PATCH_VERSION'].map(part);
+	return major === undefined || minor === undefined || patch === undefined
+		? undefined
+		: `${major}.${minor}.${patch}`;
+}
+
+/**
+ * The rows of a Joomla run whose site runs another version than the fixture asks for: every row unknown with
+ * the reason. A site whose install never passed had no version to compare, so its rows keep their own verdicts.
+ */
+export function versionRows(
+	rows: Record<string, { state: RowState; note?: string }>,
+	running: string | undefined,
+	asked: string
+): Record<string, { state: RowState; note?: string }> {
+	if (running === asked) return rows;
+	const install = rows['install'];
+	if (running === undefined && (install === undefined || !PASSING.has(install.state)))
+		return rows;
+	const why =
+		running === undefined
+			? `the Joomla version the site runs could not be read, so ${asked} is not confirmed`
+			: `the site runs Joomla ${running}, not the ${asked} this fixture asks for`;
+	return Object.fromEntries(
+		Object.keys(rows).map((row) => [row, { state: 'unknown' as const, note: why }])
+	);
+}
+
+/**
+ * A legacy Joomla fixture's source, read from its own pin and never from the shipped lock.
+ *
+ * A `package` fixture unpacks its Full Package after the digest check. A `git` fixture clones its commit and
+ * runs composer for the vendor directory, which the git tag does not carry.
+ */
+async function joomlaTree(repo: CmsRepo, dir: string): Promise<string> {
+	rmSync(dir, { recursive: true, force: true });
+	mkdirSync(dir, { recursive: true });
+	if (repo.tree === 'package') {
+		const url = repo.package_url;
+		const sha256 = repo.package_sha256;
+		if (url === undefined || sha256 === undefined)
+			throw new Error(`${repo.id}: a package fixture needs package_url and package_sha256`);
+		const res = await within(`GET package for ${repo.id}`, url, {}, 600_000);
+		if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+		const bytes = new Uint8Array(await res.arrayBuffer());
+		const digest = digestOf('sha256', bytes);
+		if (digest !== `sha256:${sha256}`)
+			throw new Error(`${url} is ${digest}, not sha256:${sha256}`);
+		const archive = join(dir, 'package.tar.gz');
+		writeFileSync(archive, bytes);
+		const untar = spawnSync('tar', ['-xzf', archive, '-C', dir], { encoding: 'utf8' });
+		if (untar.status !== 0) throw new Error(`tar of ${url}: ${untar.stderr.slice(0, 300)}`);
+		rmSync(archive, { force: true });
+	} else {
+		clone(repo, dir);
+		runStep(
+			'composer',
+			[
+				'install',
+				'--no-dev',
+				'--no-scripts',
+				'--no-interaction',
+				'--no-progress',
+				// only vendors code; joomla 5 locks symfony/ldap, which the build host may lack
+				'--ignore-platform-req=ext-ldap',
+				'--working-dir',
+				dir
+			],
+			dir
+		);
+	}
+	return dir;
+}
+
+/**
+ * Packs and bakes a legacy Joomla fixture's own version the way `assets:joomla` does for the shipped one, and
+ * returns the restore that puts the shipped pack and database back. A source that reports another version
+ * fails before any shipped file is moved.
+ */
+export async function provisionJoomla(
+	root: string,
+	repo: CmsRepo,
+	work: string
+): Promise<() => void> {
+	const tree = await joomlaTree(repo, join(work, 'joomla-tree', repo.id));
+	const found = sourceVersion(readFileSync(join(tree, 'libraries/src/Version.php'), 'utf8'));
+	if (found !== repo.core)
+		throw new Error(
+			`the source at ${repo.sha.slice(0, 8)} reports Joomla ${found ?? 'none'}, not ${repo.core}`
+		);
+	const restore = swapPaths(root, [
+		'assets/joomla',
+		'assets/joomla-site',
+		'src/joomla/driver-digest.ts'
+	]);
+	try {
+		rmSync(join(root, 'assets/joomla'), { recursive: true, force: true });
+		const cache = join(work, 'joomla-bake', repo.id);
+		await bakeRuntime(root, {
+			cms: 'joomla',
+			src: tree,
+			cache,
+			log: (line) => console.log(line),
+			...(repo.packages === undefined
+				? {}
+				: { extensions: packageSources(repo.packages, cache) })
+		});
+	} catch (e) {
+		restore();
+		throw e;
+	}
+	return restore;
+}
+
 // #endregion
 
 /**
  * The two prepare calls a first visitor's claim makes. `force=1` keeps the front worker from making
  * them again, so the answers come back here; the claim itself is sent after.
  */
+// a claim answers once and reports nothing before it, so its bound is total time
+const CLAIM_MS = 900_000;
+
 async function prepareDirect(origin: string): Promise<PrepareAnswer[]> {
 	const answers: PrepareAnswer[] = [];
 	for (const phase of ['warm', 'consistency'] as const) {
 		const start = Date.now();
-		const res = await fetch(new URL(`/firstrun?force=1&phase=${phase}`, origin), {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: '{}'
-		});
+		const res = await within(
+			`POST /firstrun phase=${phase}`,
+			new URL(`/firstrun?force=1&phase=${phase}`, origin),
+			{ method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
+			CLAIM_MS
+		);
 		const text = await res.text();
 		const ms = Date.now() - start;
 		let body: unknown = text;
@@ -5194,8 +5624,12 @@ async function driveRepo(
 ): Promise<RepoResult['rows']> {
 	const fixtureRows = rowsFor(corpus.rows, repo);
 	const rows = unknownRows(fixtureRows);
+	// rows run one after another, so the gap since the last one is what this one took
+	let rowAt = Date.now();
 	const set = (row: string, state: RowState, note?: string) => {
 		if (!fixtureRows.includes(row) || !wants(row)) return;
+		console.log(`[lane-row] ${row} ${state} +${((Date.now() - rowAt) / 1000).toFixed(1)}s`);
+		rowAt = Date.now();
 		const known = repo.notes?.[row];
 		const cause =
 			state === 'unsupported' && /answered 5\d\d/.test(note ?? '')
@@ -5218,7 +5652,6 @@ async function driveRepo(
 			vars: {
 				PW_DIAGNOSTICS: '1',
 				...projectEnv(repo.env),
-				...(process.env.CORPUS_PLAN ? { PLAN: process.env.CORPUS_PLAN } : {}),
 				...parseCorpusVars(process.env.CORPUS_VARS)
 			},
 			...(process.env.CORPUS_CONFIG ? { config: process.env.CORPUS_CONFIG } : {}),
@@ -5233,7 +5666,9 @@ async function driveRepo(
 	const restoreDb =
 		migrated && !remote
 			? landDatabase(workerRoot, join(migrated.out, 'site.sqlite'), drangler)
-			: () => undefined;
+			: stock && repo.site_db !== undefined && !remote
+				? await provisionStockDatabase(workerRoot, repo, workRoot)
+				: () => undefined;
 	let dev: DevServer = remote ? remoteServer(remote) : await boot(resumeStateDir);
 	if (sensorsOn()) beginSensors(join(workRoot, '..', 'logs', repo.id), () => dev.logFile);
 	const revive = async () => {
@@ -5273,10 +5708,14 @@ async function driveRepo(
 			}
 			let migrationDone = false;
 			let lastMigrate = '';
-			for (let i = 0; i < 100 && !migrationDone; i++) {
-				const m = await fetch(new URL('/migrate?all=1', dev.origin));
+			// each call is one slice of replay; five identical answers in a row is no progress
+			let unchanged = 0;
+			for (let i = 0; i < 100 && !migrationDone && unchanged < 5; i++) {
+				const m = await within('GET /migrate?all=1', new URL('/migrate?all=1', dev.origin));
 				const text = await m.text();
-				lastMigrate = `${m.status} ${text.slice(0, 300)}`;
+				const answer = `${m.status} ${text.slice(0, 300)}`;
+				unchanged = answer === lastMigrate ? unchanged + 1 : 0;
+				lastMigrate = answer;
 				migrationDone = (() => {
 					try {
 						return (JSON.parse(text) as { done?: boolean }).done === true;
@@ -5289,21 +5728,24 @@ async function driveRepo(
 			if (!migrationDone && remote)
 				return unsettled(
 					fixtureRows,
-					`the database replay did not finish in 100 calls; the last answer was ${lastMigrate}`
+					`the database replay did not finish (${unchanged >= 5 ? 'five calls answered the same' : '100 calls'}); the last answer was ${lastMigrate}`
 				);
 			// a migrated database names modules whose code is not delivered yet, and the claim boots a
 			// kernel over it (varbase: Class "ctools_views_config_..." does not exist), so the registry
 			// packages go in first; `/install` is reachable before the claim here because the lane runs
 			// with PW_DIAGNOSTICS
+			const clone = migrated?.base ? join(workRoot, migrated.base.id) : dir;
 			const migratedPlanned = migrated
-				? migrated.base
-					? migratedPlan(
-							join(workRoot, migrated.base.id),
+				? await withDeclaredPatches(
+						migratedPlan(
+							clone,
 							migrated.out,
-							migrated.base,
+							migrated.base ?? repo,
 							anachron !== undefined
-						)
-					: migratedPlan(dir, migrated.out, repo, anachron !== undefined)
+						),
+						join(migrated.out, 'site'),
+						[clone, join(migrated.out, 'site')]
+					)
 				: null;
 			const preinstalled = migratedPlanned
 				? await installPackages(
@@ -5313,9 +5755,16 @@ async function driveRepo(
 				: undefined;
 			// the profile and custom code go in before the claim too: the claim boots Drupal, and a
 			// database naming profiles/herbie fails to parse a profile that is not there yet
-			const preuploaded = migratedPlanned
-				? await uploadCustom(new Local(dev.origin, ''), migratedPlanned, drangler, revive)
-				: undefined;
+			const preuploaded =
+				migratedPlanned && preinstalled
+					? await uploadCustom(
+							new Local(dev.origin, ''),
+							migratedPlanned,
+							drangler,
+							revive,
+							heldPackages(migratedPlanned, preinstalled)
+						)
+					: undefined;
 			if (preuploaded) await revive();
 			if (preinstalled) await revive();
 			const keepsAdmin = migrated !== undefined && remote !== undefined;
@@ -5339,20 +5788,25 @@ async function driveRepo(
 						'/firstrun',
 						{ method: 'POST' },
 						() =>
-							fetch(new URL('/firstrun', dev.origin), {
-								method: 'POST',
-								headers: { 'content-type': 'application/json' },
-								body: JSON.stringify(
-									keepsAdmin
-										? landedClaimBody(`corpus ${repo.id}`)
-										: {
-												adminName: 'admin',
-												// a stock claim leaves the password to the object, which the lane reads from the answer
-												adminPass: stock ? undefined : pass,
-												siteName: `corpus ${repo.id}`
-											}
-								)
-							})
+							within(
+								'POST /firstrun',
+								new URL('/firstrun', dev.origin),
+								{
+									method: 'POST',
+									headers: { 'content-type': 'application/json' },
+									body: JSON.stringify(
+										keepsAdmin
+											? landedClaimBody(`corpus ${repo.id}`)
+											: {
+													adminName: 'admin',
+													// a stock claim leaves the password to the object, which the lane reads from the answer
+													adminPass: stock ? undefined : pass,
+													siteName: `corpus ${repo.id}`
+												}
+									)
+								},
+								CLAIM_MS
+							)
 					);
 					claimStatus = claim.status;
 					claimText = await claim.text();
@@ -5871,6 +6325,36 @@ async function runCms(
 		if (!lane.repos.includes(repo.id)) continue;
 		const date = new Date().toISOString().slice(0, 10);
 		const started = Date.now();
+		let restorePack = (): void => undefined;
+		try {
+			if (cms === 'joomla') {
+				if (repo.tree !== undefined)
+					restorePack = await provisionJoomla(
+						root,
+						repo,
+						process.env.CORPUS_DIR ?? join(root, '.corpus')
+					);
+			} else if (repo.tree !== undefined)
+				restorePack = await provisionWordpress(
+					root,
+					repo,
+					process.env.CORPUS_DIR ?? join(root, '.corpus')
+				);
+		} catch (e) {
+			ran[repo.id] = {
+				sha: repo.sha,
+				lane: 'fixture',
+				run,
+				date,
+				cms,
+				rows: unknownRows(
+					rowsFor(corpus.rows, repo),
+					`the pack did not build: ${noteOf(e)}`
+				)
+			};
+			console.log(`${repo.id}: ${JSON.stringify(ran[repo.id]?.rows)}`);
+			continue;
+		}
 		const dev = await startDevServer({
 			label: `corpus-${cms}-${repo.id}`,
 			port,
@@ -5895,7 +6379,8 @@ async function runCms(
 				fixture: repo,
 				plan: 'local'
 			};
-			const rows = await driveRows(driver, ctx, corpus.rows, repo.not_verifiable ?? {});
+			const driven = await driveRows(driver, ctx, corpus.rows, repo.not_verifiable ?? {});
+			const rows = cms === 'joomla' ? versionRows(driven, ctx.running, repo.core) : driven;
 			ran[repo.id] = { sha: repo.sha, lane: 'fixture', run, date, cms, rows };
 		} catch (e) {
 			ran[repo.id] = {
@@ -5919,6 +6404,7 @@ async function runCms(
 				// a missing log is not worth failing a finished run
 			}
 			await dev.stop();
+			restorePack();
 		}
 		console.log(`${repo.id}: ${JSON.stringify(ran[repo.id]?.rows)}`);
 		port++;

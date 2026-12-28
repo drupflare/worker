@@ -6,12 +6,13 @@
  * are uploaded. This module decides what to deliver and when the answer is already known.
  */
 
+import { satisfies } from '@drupflare/buildsmith/composer';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
-import { satisfies } from '../../../src/ops/composer/constraint';
 import type { LockPatch } from '../../../src/ops/composer/lock-install';
 import {
 	type InlinePackage,
@@ -311,6 +312,46 @@ function lockPatches(root: string): Record<string, LockPatch[]> | undefined {
 	const entries = Object.entries(map);
 	if (!entries.every(([, list]) => Array.isArray(list))) return undefined;
 	return Object.fromEntries(entries) as Record<string, LockPatch[]>;
+}
+
+/**
+ * A migrated plan with a lock install carrying the patches the `composer.json` files declare, so
+ * the uploaded code is patched like the native site. The lists name no checksum, so each one is of
+ * what the url answered now; a patch that cannot be fetched stays counted and is reported unapplied.
+ */
+export async function withDeclaredPatches(
+	plan: ProjectPlan,
+	siteDir: string,
+	roots: readonly string[],
+	fetcher: (url: string) => Promise<Response> = (url) => fetch(url)
+): Promise<ProjectPlan> {
+	const locked = readJson<{ packages?: Record<string, unknown>[] }>(
+		join(siteDir, 'composer.lock')
+	)?.packages;
+	if (plan.patches === 0 || plan.lockInstall !== undefined || !locked) return plan;
+	const declared = new Map<string, Map<string, string>>();
+	for (const root of roots) {
+		const lists = readJson<Composer>(join(root, 'composer.json'))?.extra?.patches ?? {};
+		for (const [name, list] of Object.entries(lists)) {
+			const found = declared.get(name) ?? new Map<string, string>();
+			for (const [description, url] of Object.entries(list))
+				if (url.startsWith('https://')) found.set(url, description);
+			declared.set(name, found);
+		}
+	}
+	const patches: Record<string, LockPatch[]> = {};
+	for (const [name, list] of declared) {
+		for (const [url, description] of list) {
+			const res = await fetcher(url);
+			if (!res.ok) continue;
+			const sha256 = createHash('sha256')
+				.update(new Uint8Array(await res.arrayBuffer()))
+				.digest('hex');
+			(patches[name] ??= []).push({ description, url, sha256, depth: 1 });
+		}
+	}
+	if (Object.keys(patches).length === 0) return plan;
+	return { ...plan, lockInstall: { packages: locked, patches } };
 }
 
 /** the machine name of the install profile a repository carries, breadth-first and shallow */

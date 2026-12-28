@@ -3,6 +3,9 @@
  * (container build, update, config import) are left out, so `driveRows` never calls them.
  */
 
+import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import {
 	cookiesOf,
@@ -19,6 +22,9 @@ const FORM_TOKEN = /name="([a-f0-9]{32})" value="1"/;
 const CSRF_TOKEN = /"csrfToken":"([a-f0-9]{32})"/;
 const GENERATOR = /<meta name="generator" content="Joomla!/;
 const CPANEL = /id="cpanel-modules"/;
+// a PHP error that escaped into a page; Joomla catches most exceptions, so a 200 does not rule it out
+const PHP_ERROR =
+	/Fatal error|Warning: |Call to undefined|Uncaught |must be public|Class (?:&quot;|")[^<]* not found/;
 const MEMBER_PROFILE = /id="member-profile"/;
 const PROFILE_EDIT = '/index.php?option=com_users&view=profile&layout=edit';
 const LOGS = `${ADMIN}?option=com_scheduler&view=logs`;
@@ -35,6 +41,21 @@ const editPath = (id: string) => `${ADMIN}?option=com_content&view=article&layou
 const searchPath = (id: string) => `${LIST}&filter[search]=id:${id}`;
 const CACHE_VIEW = `${ADMIN}?option=com_cache&view=cache`;
 const PLUGIN_VIEW = `${ADMIN}?option=com_plugins&view=plugins&filter[folder]=quickicon`;
+const INSTALLER = `${ADMIN}?option=com_installer`;
+const SYSINFO = `${ADMIN}?option=com_admin&view=sysinfo`;
+/** the Joomla row of the system information table; the PHP row beside it carries a version too */
+const JOOMLA_VERSION_ROW =
+	/Joomla[^<]*Version\s*<\/th>\s*<td>\s*(?:Joomla!\s*)?(\d+\.\d+\.\d+[^\s<]*)[^<]*<\/td>/i;
+const UPDATE_VIEW = `${INSTALLER}&view=update`;
+const NO_UPDATES = /There are no updates available at the moment/;
+const FETCH_FAILED = /Could not fetch update information/;
+const SCHEDULER_TASKS = `${ADMIN}?option=com_scheduler&view=tasks`;
+const taskEdit = (id: string) => `${ADMIN}?option=com_scheduler&task=task.edit&id=${id}`;
+/** the request the browser's lazy scheduler sends on an interval from every front-end page */
+const LAZY_RUN = '/index.php?option=com_ajax&format=raw&plugin=RunSchedulerLazy&group=system';
+/** a one-minute task is due within about a minute of its last run */
+const LAZY_WAIT_MS = 150_000;
+const LAZY_POLL_MS = 15_000;
 
 /** a row's verdict when it cannot pass; thrown inside a row and read back by `verdict` */
 class Verdict extends Error {
@@ -135,10 +156,14 @@ function pathOf(location: string, origin: string): string {
 }
 
 /** the attributes of every `<input>` on a page */
-function inputs(html: string): Record<string, string | undefined>[] {
-	return [...html.matchAll(/<input\b[^>]*>/g)].map(([tag]) =>
-		Object.fromEntries([...tag.matchAll(/\s([\w-]+)="([^"]*)"/g)].map(([, k, v]) => [k, v]))
+function attrsOf(tag: string): Record<string, string | undefined> {
+	return Object.fromEntries(
+		[...tag.matchAll(/\s([\w-]+)(?:="([^"]*)")?/g)].map(([, k, v]) => [k, v ?? ''])
 	);
+}
+
+function inputs(html: string): Record<string, string | undefined>[] {
+	return [...html.matchAll(/<input\b[^>]*>/g)].map(([tag]) => attrsOf(tag));
 }
 
 /** the value of the first input with this name */
@@ -279,15 +304,134 @@ async function install(ctx: RowContext): Promise<RowOutcome> {
 		);
 	ctx.owner = token;
 	const status = await signIn(ctx);
+	const sysinfo = await ctx.http.reach(SYSINFO, true);
+	ctx.running = runningVersion(sysinfo.body);
+	if (ctx.running === undefined) {
+		// every row turns unknown on this, so say what the page was
+		const text = sysinfo.body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+		const at = Math.max(text.search(/Joomla!? Version/i), 0);
+		ctx.step(
+			`sysinfo answered ${sysinfo.res.status} with no version row: ${text.slice(at, at + 240)}`
+		);
+	}
+	const ran = `; the site reports Joomla ${ctx.running ?? 'unread'}`;
+	if (ctx.fixture.packages !== undefined) {
+		const read: string[] = [];
+		for (const pkg of ctx.fixture.packages) {
+			// the search box matches the translated name only, so list everything
+			const page = await ctx.http.reach(
+				`${INSTALLER}&view=manage&filter[search]=&list[limit]=0`,
+				true
+			);
+			const version = installedVersion(page.body, pkg.element, pkg.title);
+			if (version === undefined) {
+				const rows = page.body.match(/<tr[\s\S]*?<\/tr>/g) ?? [];
+				const name = pkg.element.replace(/^com_/, '');
+				const hit = rows.find((r) =>
+					r
+						.replace(/<[^>]+>/g, ' ')
+						.toLowerCase()
+						.includes(name)
+				);
+				const text = (hit ?? 'no row names it')
+					.replace(/<[^>]+>/g, ' ')
+					.replace(/\s+/g, ' ');
+				ctx.step(
+					`${pkg.element} not in the manage view (${rows.length} rows): ${text.trim().slice(0, 300)}`
+				);
+			}
+			if (version !== pkg.version)
+				throw new Verdict(
+					'unknown',
+					`${pkg.element} reads ${version ?? 'absent'} on the site, not ${pkg.version}${ran}`
+				);
+			read.push(`${pkg.element} ${version}`);
+		}
+		return {
+			state: 'inline',
+			note: `claim, then login answered ${status}; the site reports ${read.join(', ')}${ran}`
+		};
+	}
 	if (ctx.fixture.shape === 'distribution')
 		return {
 			state: 'inline',
-			note: `claim, then login answered ${status}; no extension to install`
+			note: `claim, then login answered ${status}; no extension to install${ran}`
 		};
 	return {
 		state: 'degraded',
-		note: `claim and login; the host installs no extensions yet, so the ${ctx.fixture.shape} fixture is not installed`
+		note: `claim and login; the host installs no extensions yet, so the ${ctx.fixture.shape} fixture is not installed${ran}`
 	};
+}
+
+/** the version the manage view shows for `element`, which it lists by display name or by `title` */
+export function installedVersion(
+	html: string,
+	element: string,
+	title?: string
+): string | undefined {
+	const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+	const wanted = [squash(element.replace(/^(com|g5)_/, '')), squash(title ?? '')].filter(
+		(w) => w !== ''
+	);
+	for (const row of html.match(/<tr[\s\S]*?<\/tr>/g) ?? []) {
+		const text = row.replace(/<[^>]+>/g, ' ');
+		const named =
+			wanted.some((w) => squash(text).includes(w)) &&
+			(!element.startsWith('com_') || /\bComponent\b/.test(text));
+		if (!row.includes(element) && !named) continue;
+		return /\b(\d+\.\d+(?:\.\d+){0,2})\b/.exec(text)?.[1];
+	}
+	return undefined;
+}
+
+/** the Joomla version the system information page prints, or undefined when the page does not carry one */
+export function runningVersion(html: string): string | undefined {
+	return JOOMLA_VERSION_ROW.exec(html)?.[1];
+}
+
+/** whether the page's body class names `element`, which Joomla sets to the component that rendered it */
+export function ownsPage(html: string, element: string): boolean {
+	return new RegExp(`<body[^>]*class="[^"]*\\b${element}\\b`).test(html);
+}
+
+/** the front or administrator page of each package flagged `probe`: a 200 that ends in </html> with no PHP error */
+async function componentChecks(
+	ctx: RowContext,
+	admin: boolean,
+	session: boolean
+): Promise<string[]> {
+	const notes: string[] = [];
+	for (const pkg of ctx.fixture.packages ?? []) {
+		if (pkg.probe !== true) continue;
+		const view = pkg.view === undefined ? '' : `&view=${pkg.view}`;
+		const path = admin
+			? `${ADMIN}?option=${pkg.element}`
+			: `/index.php?option=${pkg.element}${view}`;
+		const where = `${admin ? 'administrator' : 'front'} ${pkg.element}`;
+		const { res, body } = await ctx.http.reach(path, session);
+		if (
+			res.status !== 200 ||
+			!/<\/html>\s*$/.test(body) ||
+			PHP_ERROR.test(body) ||
+			(admin && !body.includes('task=logout'))
+		) {
+			writeFileSync(
+				join(
+					process.env.CORPUS_LOG_DIR ?? tmpdir(),
+					`${pkg.element}-${admin ? 'admin' : 'front'}-${session ? 'auth' : 'anon'}.html`
+				),
+				body
+			);
+			throw new Verdict('unsupported', `${where} answered ${res.status}: ${bodyNote(body)}`);
+		}
+		if (!ownsPage(body, pkg.element))
+			throw new Verdict(
+				'unsupported',
+				`${where} answered 200 without the component's own page: ${bodyNote(body)}`
+			);
+		notes.push(`${where} 200`);
+	}
+	return notes;
 }
 
 async function anonRender(ctx: RowContext): Promise<RowOutcome> {
@@ -303,9 +447,10 @@ async function anonRender(ctx: RowContext): Promise<RowOutcome> {
 			`GET / carries no Joomla generator tag: ${bodyNote(body)}`
 		);
 	const cookie = cookiesOf(res) === '' ? 'no cookie' : 'a guest session cookie';
+	const pages = await componentChecks(ctx, false, false);
 	return {
 		state: 'inline',
-		note: `GET / 200 with the Joomla generator tag; Cache-Control ${res.headers.get('cache-control') ?? 'absent'}; x-cfw-cache ${res.headers.get('x-cfw-cache') ?? 'absent'}; ${cookie}`
+		note: `GET / 200 with the Joomla generator tag; Cache-Control ${res.headers.get('cache-control') ?? 'absent'}; x-cfw-cache ${res.headers.get('x-cfw-cache') ?? 'absent'}; ${cookie}${pages.map((p) => `; ${p}`).join('')}`
 	};
 }
 
@@ -323,9 +468,11 @@ async function authRender(ctx: RowContext): Promise<RowOutcome> {
 			'unsupported',
 			`the control panel answered 200 without its markup: ${bodyNote(panel.body)}`
 		);
+	const front = await componentChecks(ctx, false, true);
+	const admin = await componentChecks(ctx, true, true);
 	return {
 		state: 'inline',
-		note: `login answered ${status} with a session cookie; /administrator/index.php 200 with cpanel-modules`
+		note: `login answered ${status} with a session cookie; /administrator/index.php 200 with cpanel-modules${[...front, ...admin].map((p) => `; ${p}`).join('')}`
 	};
 }
 
@@ -426,14 +573,34 @@ async function entityCrud(ctx: RowContext): Promise<RowOutcome> {
 
 /** the fields a browser posts from the profile form, with the name replaced; selects are not read, as none is required */
 function profileFields(html: string, name: string, token: string): Record<string, string> {
-	const out: Record<string, string> = { option: 'com_users', [token]: '1' };
+	const out: Record<string, string> = { option: 'com_users', ...jformFields(html, token) };
+	out['jform[name]'] = name;
+	return out;
+}
+
+/** the jform fields a form posts, as a browser posts them: disabled and unchecked inputs are left out, and each select sends its selected option */
+function jformFields(html: string, token: string): Record<string, string> {
+	const out: Record<string, string> = { [token]: '1' };
 	for (const i of inputs(html)) {
 		const field = i['name'];
+		const type = i['type'] ?? '';
 		if (field === undefined || !field.startsWith('jform[')) continue;
-		if (['checkbox', 'radio', 'submit', 'button'].includes(i['type'] ?? '')) continue;
-		out[field] = i['value'] ?? '';
+		if (i['disabled'] !== undefined || ['submit', 'button'].includes(type)) continue;
+		const checkable = type === 'checkbox' || type === 'radio';
+		if (checkable && i['checked'] === undefined) continue;
+		out[field] = i['value'] ?? (checkable ? 'on' : '');
 	}
-	out['jform[name]'] = name;
+	for (const [, attrs = '', body = ''] of html.matchAll(
+		/<select\b([^>]*)>([\s\S]*?)<\/select>/g
+	)) {
+		const select = attrsOf(attrs);
+		const field = select['name'];
+		if (field === undefined || !field.startsWith('jform[') || select['disabled'] !== undefined)
+			continue;
+		const options = [...body.matchAll(/<option\b[^>]*>/g)].map(([tag]) => attrsOf(tag));
+		const picked = options.find((o) => o['selected'] !== undefined) ?? options[0];
+		out[field] = picked?.['value'] ?? '';
+	}
 	return out;
 }
 
@@ -530,27 +697,105 @@ async function fileRw(ctx: RowContext): Promise<RowOutcome> {
 	};
 }
 
-async function queueCron(ctx: RowContext): Promise<RowOutcome> {
-	claimed(ctx);
+/** the run rows the scheduler logs page lists; an empty page is zero, and anything else unlisted is refused */
+async function logRuns(ctx: RowContext): Promise<number> {
 	const logs = await adminGet(ctx, LOGS);
-	if (EMPTY_LOGS.test(logs.body))
-		throw new Verdict(
-			'unknown',
-			'no task run is logged; the three default tasks are due 24 hours after install, the administrator has no run-now action, and the webcron needs its key, which this drive does not read'
-		);
+	if (EMPTY_LOGS.test(logs.body)) return 0;
 	if (!LOG_LIST.test(logs.body))
 		throw new Verdict(
 			'unsupported',
 			`the scheduler logs page shows neither a list nor the empty state: ${bodyNote(logs.body)}`
 		);
-	return { state: 'inline', note: 'the scheduler logs carry a task run' };
+	return (logs.body.match(TABLE_ROW) ?? []).length;
 }
 
-async function outboundHttp(): Promise<RowOutcome> {
+/**
+ * Shortens the first scheduler task to one minute in its edit form, then calls the lazy runner the
+ * way a visitor's browser does until a run is logged. The runs before the save are the baseline, so
+ * a run the save did not cause cannot pass the row.
+ */
+async function queueCron(ctx: RowContext): Promise<RowOutcome> {
+	claimed(ctx);
+	const token = await sessionToken(ctx);
+	const before = await logRuns(ctx);
+	const tasks = await adminGet(ctx, SCHEDULER_TASKS);
+	const id = (tasks.body.match(TABLE_ROW) ?? [])
+		.map((row) => inputs(row).find((i) => i['name'] === 'cid[]')?.['value'])
+		.find((v) => v !== undefined);
+	if (id === undefined)
+		throw new Verdict('unsupported', 'the scheduler task list has no task row to shorten');
+	const opened = await adminGet(ctx, taskEdit(id));
+	const form = /jform\[/.test(opened.body)
+		? opened
+		: await adminGet(
+				ctx,
+				pathOf(opened.res.headers.get('location') ?? taskEdit(id), ctx.origin)
+			);
+	const fields = {
+		...jformFields(form.body, token),
+		'jform[execution_rules][rule-type]': 'interval-minutes',
+		'jform[execution_rules][interval-minutes]': '1'
+	};
+	const saved = await adminPost(
+		ctx,
+		`${ADMIN}?option=com_scheduler&task=task.apply&id=${id}`,
+		fields
+	);
+	const landed = await adminGet(
+		ctx,
+		pathOf(saved.res.headers.get('location') ?? taskEdit(id), ctx.origin)
+	);
+	const alert = alertOf(landed.body) ?? 'no system message';
+	if (!/saved/i.test(alert))
+		throw new Verdict(
+			'unsupported',
+			`task ${id} answered ${saved.res.status} and the edit page says "${alert}", not a save`
+		);
+	const deadline = Date.now() + LAZY_WAIT_MS;
+	let polls = 0;
+	while (Date.now() < deadline) {
+		await ctx.http.reach(LAZY_RUN, false);
+		polls++;
+		const after = await logRuns(ctx);
+		if (after > before)
+			return {
+				state: 'inline',
+				note: `task ${id} shortened to 1 minute and saved ("${alert}"); the lazy runner answered ${polls} time(s) and the scheduler logs went from ${before} to ${after} run row(s)`
+			};
+		await new Promise((r) => setTimeout(r, LAZY_POLL_MS));
+	}
 	throw new Verdict(
 		'unsupported',
-		"Joomla's HTTP transport has no path to the host: the Drupal HttpsStreamWrapper is registered only by the Drupal module, and src/joomla and src/site/php/joomla mount no fetch shim"
+		`task ${id} saved ("${alert}") with a 1-minute interval, and the lazy runner answered ${polls} time(s) over ${LAZY_WAIT_MS / 1000} s with no new run row (${before} before)`
 	);
+}
+
+/**
+ * Joomla's "Check for updates": update.find purges the update table, then fetches each update site
+ * through HttpFactory, so a listed row came from this request. The "no updates" message reads the
+ * same whether the fetch ran and found nothing or failed, so it cannot be inline.
+ */
+async function outboundHttp(ctx: RowContext): Promise<RowOutcome> {
+	claimed(ctx);
+	const token = await sessionToken(ctx);
+	const find = await adminPost(ctx, `${INSTALLER}&task=update.find`, { [token]: '1' });
+	const where = pathOf(find.res.headers.get('location') ?? UPDATE_VIEW, ctx.origin);
+	const next = await adminGet(ctx, where);
+	const rows = (next.body.match(TABLE_ROW) ?? []).length;
+	const seen = `update.find answered ${find.res.status} to ${where}; the update view says "${alertOf(next.body) ?? 'no system message'}" and lists ${rows} row(s)`;
+	if (rows > 0)
+		return { state: 'inline', note: `${seen}; the update table was purged before the check` };
+	if (FETCH_FAILED.test(next.body))
+		throw new Verdict(
+			'unsupported',
+			`${seen}; Joomla reports that the fetch failed and names no reason`
+		);
+	if (NO_UPDATES.test(next.body))
+		throw new Verdict(
+			'degraded',
+			`${seen}; a failed fetch reads the same, so the page does not show the host answered`
+		);
+	throw new Verdict('unsupported', seen);
 }
 
 async function cacheRebuild(ctx: RowContext): Promise<RowOutcome> {

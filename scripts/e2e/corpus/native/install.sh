@@ -51,7 +51,8 @@ elif [ -n "${TEMPLATE:-}" ]; then
 		file_put_contents("/out/relaxed.json", json_encode($done));'
 	# a full update, not -W on the one package: the template's lock holds core at the release it was cut
 	# on, and only an update of every package lets the pinned profile move it
-	composer require --no-update "$PROFILE_PKG:@dev" $FLAGS
+	# the relaxed template would otherwise take the newest core, past the one the worker ships
+	composer require --no-update "$PROFILE_PKG:@dev" "drupal/core:${CORE:-^11}" $FLAGS
 	composer update --with-all-dependencies $FLAGS
 else
 	# the profile pins its own core, so the project has to start on a core it accepts
@@ -75,7 +76,7 @@ else
 		foreach ($root["repositories"] ?? [] as $r) $list[] = $r;
 		$root["repositories"] = $list;
 		file_put_contents("composer.json", json_encode($root, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));'
-	composer require "$PROFILE_PKG:@dev" drush/drush -W $FLAGS
+	composer require "$PROFILE_PKG:@dev" drush/drush "drupal/core:${CORE:-^11}" -W $FLAGS
 fi
 # the advisories composer was told to ignore, for the run's record
 composer audit --locked --no-interaction --format=json > /out/audit.json 2> /dev/null || true

@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
 
-/** the newest commit of one repository and its newest stable release tag, as `git ls-remote` reports them */
+/** what one repository is certified at, and its newest stable release tag, from `git ls-remote` */
 export type Upstream = {
+	/** the newest stable tag's commit; else the corpus's pinned one, else HEAD */
 	head: string;
 	/** the default branch name; absent when HEAD is detached */
 	branch?: string;
@@ -88,7 +89,7 @@ export async function githubCommitDate(
  * when one has no HEAD, so a plan or an aggregate never runs on a partial set.
  */
 export async function resolveHeads(
-	repos: readonly { id: string; repo: string }[],
+	repos: readonly { id: string; repo: string; sha?: string }[],
 	lsRemote: (repoUrl: string) => string = lsRemoteGit,
 	commitDate: (repoUrl: string, sha: string) => Promise<string | undefined> = githubCommitDate
 ): Promise<Record<string, Upstream>> {
@@ -96,8 +97,13 @@ export async function resolveHeads(
 	for (const r of repos) {
 		const up = parseUpstream(lsRemote(r.repo));
 		if (!up) throw new Error(`${r.id}: ${r.repo} has no HEAD to certify`);
-		const pushed = await commitDate(r.repo, up.head);
-		heads[r.id] = pushed ? { ...up, pushed_at: pushed } : up;
+		// a release is what is certified; a development head can be broken on its own
+		const pinned = /^[0-9a-f]{40}$/.test(r.sha ?? '') ? r.sha : undefined;
+		const head = up.tag_commit ?? pinned ?? up.head;
+		const { branch, ...rest } = up;
+		const target = { ...rest, head, ...(head === up.head && branch ? { branch } : {}) };
+		const pushed = await commitDate(r.repo, head);
+		heads[r.id] = pushed ? { ...target, pushed_at: pushed } : target;
 	}
 	return heads;
 }

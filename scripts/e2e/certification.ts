@@ -123,6 +123,8 @@ export type CertStatus = {
 	last_certified_by?: string;
 	/** when the run that certified `last_certified_by` finished, `YYYY-MM-DD` */
 	last_certified_date?: string;
+	/** the day HEAD was first seen past `last_certified_by`; the website's grace period starts here */
+	moved_at?: string;
 };
 
 /** the published status file */
@@ -363,7 +365,8 @@ export function statusFile(
 	},
 	now: string,
 	intervalDays: number,
-	upstream?: Record<string, Upstream>
+	upstream?: Record<string, Upstream>,
+	previous?: StatusFile
 ): StatusFile {
 	const fixtures: Record<string, CertStatus> = {};
 	for (const repo of corpus.repos) {
@@ -375,7 +378,15 @@ export function statusFile(
 			intervalDays
 		});
 		const up = upstream?.[repo.id];
-		fixtures[repo.id] = up ? withUpstream(judged, up) : judged;
+		const status = up ? withUpstream(judged, up) : judged;
+		const by = status.last_certified_by;
+		if (by !== undefined && status.head !== undefined && by !== status.head) {
+			const before = previous?.fixtures[repo.id];
+			// the first day it was seen past this certification; a newer certification restarts it
+			const seen = before?.last_certified_by === by ? before.moved_at : undefined;
+			status.moved_at = seen ?? up?.pushed_at?.slice(0, 10) ?? now;
+		}
+		fixtures[repo.id] = status;
 	}
 	return { generated: now, intervalDays, fixtures };
 }

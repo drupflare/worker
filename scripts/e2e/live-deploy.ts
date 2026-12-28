@@ -128,15 +128,46 @@ export const ERROR_PAGE =
 const account = process.env.CLOUDFLARE_ACCOUNT_ID ?? '';
 const token = process.env.CLOUDFLARE_API_TOKEN ?? '';
 
+export const REQUEST_MS = 120_000;
+
+/**
+ * One request with a bound on the whole exchange, body included. A failure names the request, so a
+ * stall reads as "GET /x: ... (bound 120000 ms)" rather than a bare abort or a silent hang.
+ */
+export async function within(
+	name: string,
+	url: URL | string,
+	init: RequestInit = {},
+	ms = REQUEST_MS
+): Promise<Response> {
+	try {
+		const res = await fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+		const body = await res.arrayBuffer();
+		return new Response(body.byteLength === 0 ? null : body, {
+			status: res.status,
+			statusText: res.statusText,
+			headers: res.headers
+		});
+	} catch (e) {
+		throw new Error(`${name}: ${e instanceof Error ? e.message : String(e)} (bound ${ms} ms)`, {
+			cause: e
+		});
+	}
+}
+
 async function cf<T>(path: string, init: RequestInit = {}): Promise<T> {
-	const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}${path}`, {
-		...init,
-		headers: {
-			authorization: `Bearer ${token}`,
-			'content-type': 'application/json',
-			...init.headers
+	const res = await within(
+		`${init.method ?? 'GET'} ${path}`,
+		`https://api.cloudflare.com/client/v4/accounts/${account}${path}`,
+		{
+			...init,
+			headers: {
+				authorization: `Bearer ${token}`,
+				'content-type': 'application/json',
+				...init.headers
+			}
 		}
-	});
+	);
 	const body = (await res.json()) as { success?: boolean; result?: T; errors?: unknown };
 	if (!res.ok || body.success === false) {
 		throw new Error(
@@ -163,7 +194,7 @@ export async function inventory(): Promise<Inventory> {
 }
 
 async function graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
-	const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+	const res = await within('POST graphql', 'https://api.cloudflare.com/client/v4/graphql', {
 		method: 'POST',
 		headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
 		body: JSON.stringify({ query, variables })

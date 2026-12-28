@@ -130,11 +130,14 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/growth/retry.ts': 'host',
 	'src/do/growth/frames.ts': 'host',
 	'src/do/boot/prewarm.ts': 'host',
+	'src/do/boot/restore-mark.ts': 'host',
 	'src/do/keel-stats.ts': 'host',
 	'src/do/keel-trace.ts': 'host',
 	'src/do/paged-image-boot.ts': 'host',
 	'src/do/paged-image.ts': 'host',
 	'src/do/paged-stream.ts': 'host',
+	// reads Drupal's sessions and users tables, its session cookie and its role config tags
+	'src/do/private-page.ts': 'mixed',
 	'src/do/ballast.ts': 'host',
 	'src/do/slice-budget.ts': 'host',
 	'src/do/slice-lease.ts': 'host',
@@ -146,6 +149,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/boot/heap-image.ts': 'mixed',
 	// passes x-drupal-* headers through and reads cachetags writes
 	'src/do/helpers.ts': 'mixed',
+	'src/do/hold.ts': 'host',
 	'src/do/host.ts': 'host',
 	'src/do/identity.ts': 'host',
 	'src/do/invalidate.ts': 'mixed',
@@ -181,6 +185,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/replica/role.ts': 'mixed',
 	'src/do/run.ts': 'mixed',
 	'src/do/routes/audit.ts': 'host',
+	'src/do/routes/cron.ts': 'mixed',
 	'src/do/routes/auth.ts': 'mixed',
 	// imports src/drupal/
 	'src/do/routes/diagnostics.ts': 'mixed',
@@ -212,6 +217,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/do/stepped-jobs.ts': 'mixed',
 	// the one dispatch on the CMS value; it imports each CMS's boot
 	'src/do/boot/tree.ts': 'mixed',
+	'src/do/cpu-limit.ts': 'host',
 	// carries Drupal's Set-Cookie lines and x-drupal-* headers
 	'src/do/types.ts': 'mixed',
 	'src/do/warming.ts': 'mixed',
@@ -257,9 +263,13 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	// names Drupal's entry points in the deny headers
 	'src/site/screen.ts': 'mixed',
 	'src/site/spool.ts': 'host',
+	// imports nothing; its never-streamed list names Drupal's routes (user, batch, jsonapi, _format)
+	'src/site/progressive.ts': 'mixed',
 	'src/site/surfaces.ts': 'host',
 	'src/site/target.ts': 'host',
 	'src/site/types.ts': 'host',
+	'src/ops/anachron-runtime.ts': 'cms',
+	'src/ops/legacy-rewrite.ts': 'cms',
 	'src/ops/owner/admin-session.ts': 'host',
 	// the update module's state row
 	'src/ops/advisories.ts': 'cms',
@@ -283,7 +293,6 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/ops/cold/encounter.ts': 'host',
 	// serves the Drupal core pack from the object's own storage; refuses any other prefix
 	'src/ops/cold/pack.ts': 'mixed',
-	'src/ops/composer/constraint.ts': 'host',
 	'src/ops/container-digest.ts': 'host',
 	// the Drupal core version embedded in cache rows
 	'src/ops/core-version.ts': 'cms',
@@ -319,6 +328,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/ops/fragment-index.ts': 'mixed',
 	// generated: the digest and length of the Drupal core pack
 	'src/ops/generated/core-pack.ts': 'cms',
+	'src/ops/generated/shipped-anachron.ts': 'cms',
 	'src/ops/generated/core-return-types.ts': 'cms',
 	'src/ops/generated/modules.ts': 'cms',
 	'src/ops/git/provider.ts': 'host',
@@ -329,8 +339,9 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/ops/hibernation.ts': 'host',
 	'src/ops/image/runtime.ts': 'host',
 	'src/ops/image/transform.ts': 'host',
-	'src/ops/inflate-raw.ts': 'host',
 	'src/ops/json-reply.ts': 'host',
+	// reads drupal core's own repository
+	'src/ops/composer/core-patch.ts': 'cms',
 	'src/ops/composer/library-root.ts': 'cms',
 	'src/ops/composer/lock-install.ts': 'mixed',
 	'src/ops/composer/lock-map.ts': 'mixed',
@@ -346,6 +357,7 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/ops/warm/window.ts': 'host',
 	'src/ops/module/headers.ts': 'host',
 	'src/ops/module/integrity.ts': 'host',
+	'src/ops/module/parts.ts': 'host',
 	'src/ops/owner/audit.ts': 'host',
 	'src/ops/outbox.ts': 'host',
 	'src/ops/module/rev.ts': 'host',
@@ -365,7 +377,6 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	// drupal/* packages resolve against packages.drupal.org
 	'src/ops/composer/package-install.ts': 'mixed',
 	'src/ops/composer/packagist.ts': 'mixed',
-	'src/ops/composer/patch.ts': 'host',
 	// Drupal's compiled container row and its core.extension fingerprint
 	'src/ops/packed-container.ts': 'mixed',
 	'src/ops/packed-output.ts': 'host',
@@ -375,8 +386,8 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/ops/page/mirror.ts': 'host',
 	'src/ops/page/store.ts': 'host',
 	'src/ops/park-drive.ts': 'host',
+	'src/ops/park-ldap.ts': 'host',
 	'src/ops/park.ts': 'host',
-	'src/ops/meters/plan-profile.ts': 'host',
 	'src/ops/plan.ts': 'host',
 	'src/ops/meters/platform-limits.ts': 'host',
 	// drupal.org release-history and announcement feeds
@@ -430,19 +441,33 @@ export const MODULE_SIDES: Readonly<Record<string, Side>> = {
 	'src/ops/replica/write-forwarding.ts': 'mixed',
 	'src/site-do.ts': 'mixed',
 	'src/site.ts': 'mixed',
-	// drupal/* package search and module upload
 	'src/ui/admin/index.ts': 'mixed',
-	'src/ui/admin/access.ts': 'host',
 	// drush aliases and the `/__ops` operations are Drupal's
-	'src/ui/admin/commands.ts': 'mixed',
-	'src/ui/admin/deploy.ts': 'host',
-	// drupal/* package search and module upload
-	'src/ui/admin/extend.ts': 'mixed',
-	'src/ui/admin/git.ts': 'host',
-	'src/ui/admin/limits.ts': 'host',
+	'src/ui/admin/drush-aliases.ts': 'mixed',
+	// each retired page maps to the screen of whichever CMS the site runs
+	'src/ui/admin/legacy.ts': 'mixed',
+	'src/ui/admin/home.ts': 'host',
 	'src/ui/admin/operate.ts': 'host',
 	'src/ui/admin/shell.ts': 'host',
-	'src/vendor.d.ts': 'host'
+	'src/vendor.d.ts': 'host',
+	'src/do/compile-lane.ts': 'mixed',
+	'src/do/container-lane.ts': 'mixed',
+	// publishes from the statements that change a user, which are each CMS's own tables
+	'src/do/fence.ts': 'mixed',
+	'src/ops/edge/identity-writes.ts': 'mixed',
+	'src/ops/edge/keeper.ts': 'host',
+	'src/ops/edge/keeper-types.ts': 'host',
+	'src/site/kept-plan.ts': 'host',
+	'src/ops/prerender/core.ts': 'host',
+	'src/ops/prerender/types.ts': 'host',
+	'src/do/prerender-copy.ts': 'mixed',
+	'src/do/prerender-lane.ts': 'mixed',
+	'src/do/prerender-unlogged.ts': 'mixed',
+	'src/do/prerender/held.ts': 'mixed',
+	'src/do/prerender/one-shot.ts': 'host',
+	'src/do/prerender/payload.ts': 'mixed',
+	'src/do/prerender/joomla.ts': 'cms',
+	'src/do/prerender/wordpress.ts': 'cms'
 };
 
 /** every `DO_ROUTE` key in `src/site/routes.ts`, by what its handler does */
@@ -518,6 +543,7 @@ export const ROUTE_SIDES: Readonly<Record<string, Side>> = {
 	'/invalidate': 'mixed',
 	'/health': 'host',
 	'/updb': 'cms',
+	'/cron': 'mixed',
 	'/reconcile': 'mixed',
 	'/sweep': 'mixed',
 	'/modify': 'mixed',

@@ -67,6 +67,8 @@ export type RowContext = {
 	fixture: CmsRepo;
 	/** the account the run is on: `local`, or the Cloudflare plan of a deployed worker */
 	plan: string;
+	/** the Joomla version the site reports, set by the install row once it is logged in */
+	running?: string;
 };
 
 /** the rows a fixture is judged on, read from its corpus file; the Drupal entry type satisfies it */
@@ -76,6 +78,30 @@ export type CmsRepo = Pick<
 > & {
 	install: string;
 	licence?: string;
+	/**
+	 * a stock pack's tree: `default` is the locked release, `bare` drops its plugins and all but one theme;
+	 * `project` installs a composer WordPress project through buildsmith in its own layout;
+	 * a Joomla legacy fixture's source: `package` is its Full Package, `git` its commit plus composer's vendor
+	 */
+	tree?: 'default' | 'bare' | 'project' | 'package' | 'git';
+	/** a project's own theme, which its install activates; the stock default is not in a project that drops it */
+	theme?: string;
+	package_url?: string;
+	package_sha256?: string;
+	/** packages installed in order through buildsmith; the install row reads each back by its element */
+	packages?: {
+		name: string;
+		url: string;
+		sha256: string;
+		version: string;
+		element: string;
+		/** the rows also render this component's front and administrator pages */
+		probe?: boolean;
+		/** the view the front probe requests, for a component with no default view */
+		view?: string;
+		/** the name the manage view lists the extension under, when it is not the element's stem */
+		title?: string;
+	}[];
 };
 
 /** the rows and fixtures one corpus file lists */

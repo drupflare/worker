@@ -33,11 +33,13 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
 	copyFileSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	rmSync,
 	writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,7 +55,8 @@ import {
 	statusFile,
 	type CertRecord,
 	type CertRow,
-	type Standing
+	type Standing,
+	type StatusFile
 } from './certification';
 import { measure } from './certify-cost';
 import { cmsOfFixture } from './corpus/cms-driver';
@@ -138,6 +141,24 @@ export function reachedDeployed(
 	sha: string
 ): boolean {
 	return block !== undefined && block.sha === sha && block.partial === undefined;
+}
+
+/**
+ * Removes the fixture's earlier deployed block, so only this run's can be read; the harness keeps the old
+ * one when a run writes none. The returned call puts it back if nothing replaced it.
+ */
+export function setAsideDeployed(file: string, fixture: string): () => void {
+	if (!existsSync(file)) return () => undefined;
+	const original = readFileSync(file, 'utf8');
+	const parsed = JSON.parse(original) as Compatibility;
+	const entry = parsed.repos[fixture];
+	if (entry?.deployed === undefined) return () => undefined;
+	delete entry.deployed;
+	writeFileSync(file, `${JSON.stringify(parsed, null, '\t')}\n`);
+	return () => {
+		const now = JSON.parse(readFileSync(file, 'utf8')) as Compatibility;
+		if (now.repos[fixture]?.deployed === undefined) writeFileSync(file, original);
+	};
 }
 
 /** every row unknown with one reason, for a run that never reached the rows */
@@ -308,8 +329,12 @@ async function certify(args: string[]): Promise<number> {
 	let residue = '';
 	// landing a native database rewrites the pack's database and its chunks in this tree, so both are put back
 	const packDb = join(ROOT, 'assets', 'drupal', 'site.sqlite');
-	const packBackup = join(mkdtempSync(join(tmpdir(), 'certify-pack-')), 'site.sqlite');
+	const packBackupDir = mkdtempSync(join(tmpdir(), 'certify-pack-'));
+	const packBackup = join(packBackupDir, 'site.sqlite');
+	const packChunks = join(ROOT, 'assets', 'drupal-sql');
+	const chunksBackup = join(packBackupDir, 'drupal-sql');
 	copyFileSync(packDb, packBackup);
+	if (existsSync(packChunks)) cpSync(packChunks, chunksBackup, { recursive: true });
 	try {
 		const work = process.env['CORPUS_DIR'] ?? join(ROOT, '.corpus');
 		const nativeDb = join(nativeRoot(), nativeFixtureOf(repo), 'site.sqlite');
@@ -343,20 +368,22 @@ async function certify(args: string[]): Promise<number> {
 			console.error(limitProblem);
 		} else {
 			statsFile = join(mkdtempSync(join(tmpdir(), 'certify-stats-')), 'stats.json');
-			const lane = run('bun', certifyLaneArgs(fixture, plan, laneFlags), {
-				CORPUS_ORIGIN: origin,
-				CORPUS_STATS_OUT: statsFile
-			});
-			meters = await readMeters(origin);
 			const file = join(
 				ROOT,
 				'docs',
 				anachron ? 'compatibility-anachron.json' : 'compatibility.json'
 			);
+			const restore = setAsideDeployed(file, fixture);
+			const lane = run('bun', certifyLaneArgs(fixture, plan, laneFlags), {
+				CORPUS_ORIGIN: origin,
+				CORPUS_STATS_OUT: statsFile
+			});
+			meters = await readMeters(origin);
 			const got = existsSync(file)
 				? (JSON.parse(readFileSync(file, 'utf8')) as Compatibility).repos[fixture]?.deployed
 				: undefined;
 			reached = reachedDeployed(got, sha);
+			restore();
 			if (existsSync(nativeDb))
 				skipped = nativeNotes(
 					join(nativeRoot(), nativeFixtureOf(repo)),
@@ -373,7 +400,8 @@ async function certify(args: string[]): Promise<number> {
 	} finally {
 		if (digestOf(packDb) !== digestOf(packBackup)) {
 			copyFileSync(packBackup, packDb);
-			run('bun', ['run', 'assets:drupal:sql']);
+			rmSync(packChunks, { recursive: true, force: true });
+			if (existsSync(chunksBackup)) cpSync(chunksBackup, packChunks, { recursive: true });
 		}
 		await teardownByName(name, ROOT).catch((e) => {
 			residue = `teardown threw: ${e instanceof Error ? e.message : String(e)}`;
@@ -653,7 +681,10 @@ async function aggregate(args: string[]): Promise<void> {
 		corpus,
 		new Date().toISOString().slice(0, 10),
 		interval,
-		upstream
+		upstream,
+		existsSync(statusPath)
+			? (JSON.parse(readFileSync(statusPath, 'utf8')) as StatusFile)
+			: undefined
 	);
 	writeFileSync(statusPath, `${JSON.stringify(status, null, '\t')}\n`);
 	console.log(

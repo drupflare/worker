@@ -3,12 +3,18 @@
  * The two exempt rows, container build and config import, are left out, so `driveRows` never calls them.
  */
 
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { resolvePinned } from '../../../src/wordpress/registry';
 import { activationLink, excerpt, isListedActive } from '../../wp/plugin-drive';
 import {
 	cookiesOf,
 	noteOf,
 	ownerTokenOf,
 	type CmsReply,
+	type CmsRepo,
 	type CmsRowDriver,
 	type RowContext,
 	type RowOutcome
@@ -67,6 +73,41 @@ function records(text: string): Json[] {
 	}
 }
 
+/** core's path under the site root, read from the running site; unset on a stock layout */
+const cores = new WeakMap<RowContext, string>();
+
+/** a path of one of core's own scripts, moved under the site's core path */
+export function underCore(core: string, path: string): string {
+	return /^\/(wp-admin|wp-login\.php|wp-cron\.php|wp-comments-post\.php)/.test(path)
+		? core + path
+		: path;
+}
+
+const at = (ctx: RowContext, path: string) => underCore(cores.get(ctx) ?? '', path);
+
+/** core's path under `home`, from the REST index's `url` (siteurl) and `home` */
+export function coreOfIndex(index: Json): string | undefined {
+	const path = (value: unknown) =>
+		typeof value === 'string' && URL.canParse(value)
+			? new URL(value).pathname.replace(/\/+$/, '')
+			: undefined;
+	const url = path(index['url']);
+	const home = path(index['home']);
+	return url === undefined || home === undefined || !url.startsWith(home)
+		? undefined
+		: url.slice(home.length);
+}
+
+/** the content path a theme's stylesheet URL sits under, such as `/app` */
+export function contentOfThemes(themes: readonly Json[]): string | undefined {
+	for (const theme of themes) {
+		const uri = theme['stylesheet_uri'];
+		const match = /^https?:\/\/[^/]+(\/[\w./-]+?)\/themes\//.exec(`${String(uri)}/`);
+		if (match !== null) return match[1];
+	}
+	return undefined;
+}
+
 function secretsOf(ctx: RowContext): string[] {
 	return [ctx.owner, ctx.admin.pass, nonces.get(ctx) ?? ''].filter((s) => s.length > 0);
 }
@@ -106,7 +147,7 @@ function unsupported(note: string): RowOutcome {
 async function nonceOf(ctx: RowContext): Promise<string> {
 	const held = nonces.get(ctx);
 	if (held !== undefined) return held;
-	const got = await ctx.http.reach('/wp-admin/admin-ajax.php?action=rest-nonce', true);
+	const got = await ctx.http.reach(at(ctx, '/wp-admin/admin-ajax.php?action=rest-nonce'), true);
 	const nonce = got.body.trim();
 	if (!/^[0-9a-f]{10}$/.test(nonce))
 		throw new Error(`rest-nonce answered no nonce: ${snip(ctx, got)}`);
@@ -137,7 +178,7 @@ async function call(
 		form.append('file', new Blob([o.file.bytes.slice()], { type: o.file.type }), o.file.name);
 		body = form;
 	}
-	const res = await fetch(new URL(path, ctx.origin), {
+	const res = await fetch(new URL(at(ctx, path), ctx.origin), {
 		method,
 		redirect: 'manual',
 		headers,
@@ -161,16 +202,179 @@ async function readPost(
 	return { status: String(body['status']), title: title?.raw ?? '' };
 }
 
-async function installWordPress(ctx: RowContext): Promise<RowOutcome> {
-	// the claim answers 503 "migrating" until the database is unpacked, and that page answers 200 first
-	let page = await ctx.http.reach('/wp-login.php', false);
+/** the WordPress packages a fixture's composer file names, split by what the registry pins */
+export type WpPlan = {
+	packages: { slug: string; kind: 'plugin' | 'theme'; version: string }[];
+	unpinned: string[];
+	/** composer requires the lane does not deliver (libraries, mu-plugins shipped by composer); named in the note */
+	ignored: string[];
+};
+
+const plans = new WeakMap<CmsRepo, WpPlan>();
+const undelivered = new WeakMap<CmsRepo, string>();
+
+const COMPOSER_CORE = /^(roots\/wordpress|johnpbloch\/wordpress-core)$/;
+/** the stock pack's default theme; the pack already holds it */
+const STOCK_THEME = 'wp-theme/twentytwentyfive';
+const IN_REPO_CODE = [
+	'wp-content/themes',
+	'wp-content/plugins',
+	'web/app/themes',
+	'web/app/plugins'
+];
+
+/** reads a checked-out fixture: its composer requires and the code it carries in the repository */
+export function wpPlanFromTree(tree: string): WpPlan {
+	const file = join(tree, 'composer.json');
+	if (!existsSync(file)) throw new Error('the pinned sha has no composer.json to read');
+	const doc = JSON.parse(readFileSync(file, 'utf8')) as {
+		require?: Record<string, string>;
+		repositories?: unknown;
+	};
+	const repos = Array.isArray(doc.repositories)
+		? doc.repositories
+		: Object.values((doc.repositories ?? {}) as Record<string, unknown>);
+	for (const repo of repos) {
+		const type = (repo as { type?: string }).type;
+		if (type !== undefined && type !== 'composer' && type !== 'package')
+			throw new Error(
+				`composer repositories name a ${type} source, which the lane cannot deliver`
+			);
+	}
+	for (const dir of IN_REPO_CODE) {
+		const path = join(tree, dir);
+		if (!existsSync(path)) continue;
+		const own = readdirSync(path).filter((e) => !['.gitkeep', 'index.php'].includes(e));
+		if (own.length > 0)
+			throw new Error(`${dir} holds ${own.join(', ')}, code in the repository`);
+	}
+	const plan: WpPlan = { packages: [], unpinned: [], ignored: [] };
+	for (const name of Object.keys(doc.require ?? {})) {
+		if (name === STOCK_THEME) {
+			plan.ignored.push(`${name} (held by the stock pack)`);
+			continue;
+		}
+		const m = /^(wp-theme|wp-plugin|wpackagist-theme|wpackagist-plugin)\/(.+)$/.exec(name);
+		if (m === null) {
+			if (!/^(php$|ext-|composer\/)/.test(name) && !COMPOSER_CORE.test(name))
+				plan.ignored.push(name);
+			continue;
+		}
+		const kind = m[1]!.endsWith('theme') ? 'theme' : 'plugin';
+		const pinned = resolvePinned(m[2]!);
+		if ('error' in pinned || pinned.kind !== kind) plan.unpinned.push(name);
+		else plan.packages.push({ slug: pinned.slug, kind, version: pinned.version });
+	}
+	return plan;
+}
+
+/** why a plan cannot be delivered whole, or undefined; a refusal leaves every row unknown */
+export function refusalOf(id: string, plan: WpPlan): string | undefined {
+	if (plan.unpinned.length > 0)
+		return `${id} names WordPress packages the registry does not pin: ${plan.unpinned.join(', ')}`;
+	if (plan.packages.length === 0)
+		return `${id} names no WordPress plugin or theme the lane can deliver, so there is nothing to deliver`;
+	return undefined;
+}
+
+/** clones the fixture at its pinned sha, the way the Drupal lane does, into a directory of its own */
+function checkoutAt(fixture: CmsRepo): string {
+	const into = join(process.env.CORPUS_DIR ?? tmpdir(), 'wp-src', fixture.id);
+	rmSync(into, { recursive: true, force: true });
+	mkdirSync(into, { recursive: true });
+	for (const args of [
+		['init', '-q'],
+		['remote', 'add', 'origin', fixture.repo],
+		['fetch', '-q', '--depth', '1', 'origin', fixture.sha],
+		['checkout', '-q', 'FETCH_HEAD']
+	]) {
+		const r = spawnSync('git', args, { cwd: into, encoding: 'utf8' });
+		if (r.status !== 0)
+			throw new Error(`git ${args[0]} for ${fixture.id}: ${r.stderr.slice(0, 200)}`);
+	}
+	return into;
+}
+
+/** delivers each planned package through `/wp-packages`, then activates the themes; a refusal throws */
+async function deliverPlan(ctx: RowContext, plan: WpPlan): Promise<void> {
+	for (const p of plan.packages) {
+		const r = await call(
+			ctx,
+			'POST',
+			`/wp-packages?op=install&slug=${p.slug}&version=${p.version}`,
+			{
+				bearer: true
+			}
+		);
+		if (r.res.status !== 200 || json(r.body)?.['ok'] !== true)
+			throw new Error(`${p.slug} ${p.version} was not delivered: ${snip(ctx, r)}`);
+		if (p.kind !== 'theme') continue;
+		const screen = await call(ctx, 'GET', '/wp-admin/themes.php', { cookie: true });
+		const href = new RegExp(`href="([^"]*action=activate[^"]*stylesheet=${p.slug}[^"]*)"`).exec(
+			screen.body
+		)?.[1];
+		if (href === undefined) throw new Error(`no activate link for ${p.slug} on themes.php`);
+		await ctx.http.reach(`/wp-admin/${href.replaceAll('&amp;', '&')}`, true);
+		const after = await call(ctx, 'GET', '/wp-admin/themes.php', { cookie: true });
+		if (!new RegExp(`class="theme active[^"]*"[^>]*data-slug="${p.slug}"`).test(after.body))
+			throw new Error(`${p.slug} is not the active theme after its activate link`);
+	}
+}
+
+/** a page the site answers 200 once it is up; 503 "migrating" answers until the database is unpacked */
+async function ready(ctx: RowContext, path: string): Promise<CmsReply> {
+	let page = await ctx.http.reach(path, false);
 	for (let i = 0; page.res.status !== 200 && i < 40; i++) {
 		await sleep(2000);
-		page = await ctx.http.reach('/wp-login.php', false);
+		page = await ctx.http.reach(path, false);
 	}
+	return page;
+}
+
+/**
+ * A project fixture is only verified on its own layout, so the install reads core path, content path
+ * and Bedrock's autoloader option from the site; a read that fails leaves every row unknown.
+ */
+async function installWordPress(ctx: RowContext): Promise<RowOutcome> {
+	if (ctx.fixture.tree !== 'project') return claimAndLogin(ctx);
+	const refuse = (why: string): RowOutcome => {
+		undelivered.set(ctx.fixture, `the project layout was not confirmed: ${why}`);
+		return unknownRow(`the project layout was not confirmed: ${why}`);
+	};
+	const index = await ready(ctx, '/wp-json/');
+	const core = index.res.status === 200 ? coreOfIndex(json(index.body) ?? {}) : undefined;
+	if (core === undefined) return refuse(`/wp-json/ named no siteurl: ${snip(ctx, index)}`);
+	if (core === '') return refuse('siteurl equals home, so the site serves the stock layout');
+	cores.set(ctx, core);
+	const installed = await claimAndLogin(ctx);
+	if (installed.state !== 'inline') return refuse(installed.note ?? installed.state);
+	const themes = await call(ctx, 'GET', '/wp-json/wp/v2/themes?status=active', {
+		cookie: true,
+		nonce: true
+	});
+	const active = records(themes.body);
+	const { theme } = ctx.fixture;
+	if (theme !== undefined && active[0]?.['stylesheet'] !== theme)
+		return refuse(`the active theme is ${String(active[0]?.['stylesheet'])}, not ${theme}`);
+	const content = contentOfThemes(active);
+	if (content === undefined)
+		return refuse(`the themes route named no stylesheet URL: ${snip(ctx, themes)}`);
+	if (content === '/wp-content') return refuse('content is served from /wp-content');
+	const options = await ctx.http.reach(at(ctx, '/wp-admin/options.php'), true);
+	if (!options.body.includes('name="bedrock_autoloader"'))
+		return refuse('options.php lists no bedrock_autoloader option');
+	return {
+		state: 'inline',
+		note: `${installed.note}; core at ${core}, content at ${content}, active theme ${String(active[0]?.['stylesheet'])}, bedrock_autoloader option present`
+	};
+}
+
+async function claimAndLogin(ctx: RowContext): Promise<RowOutcome> {
+	const loginPath = at(ctx, '/wp-login.php');
+	const page = await ready(ctx, loginPath);
 	if (page.res.status !== 200)
 		return unsupported(
-			`/wp-login.php answered ${snip(ctx, page)} for 80 s; the site never became ready`
+			`${loginPath} answered ${snip(ctx, page)} for 80 s; the site never became ready`
 		);
 	const claimBody = {
 		adminName: ctx.admin.name,
@@ -188,11 +392,11 @@ async function installWordPress(ctx: RowContext): Promise<RowOutcome> {
 	ctx.owner = token;
 	// wp-login.php refuses a POST with testcookie set unless the test cookie came back
 	ctx.http.cookie = TEST_COOKIE;
-	const login = await ctx.http.post('/wp-login.php', {
+	const login = await ctx.http.post(loginPath, {
 		log: ctx.admin.name,
 		pwd: ctx.admin.pass,
 		'wp-submit': 'Log In',
-		redirect_to: '/wp-admin/',
+		redirect_to: at(ctx, '/wp-admin/'),
 		testcookie: '1'
 	});
 	ctx.http.cookie = cookiesOf(login.res);
@@ -200,9 +404,22 @@ async function installWordPress(ctx: RowContext): Promise<RowOutcome> {
 		return unsupported(
 			`the login answered ${login.res.status} with no logged-in cookie: ${excerpt(login.body, secretsOf(ctx))}`
 		);
+	const plan = plans.get(ctx.fixture);
+	const claimed = `claim answered an owner token (not printed); login ${login.res.status} with a logged-in cookie`;
+	if (plan === undefined) {
+		const tree = ctx.fixture.tree === 'project' ? 'the composer project' : 'the stock pack';
+		return { state: 'inline', note: `${claimed}; ${tree}, no repository code` };
+	}
+	try {
+		await deliverPlan(ctx, plan);
+	} catch (e) {
+		undelivered.set(ctx.fixture, `the package delivery was refused: ${noteOf(e)}`);
+		return unknownRow(`delivery refused: ${noteOf(e)}`);
+	}
+	const kept = plan.ignored.length > 0 ? `; not delivered: ${plan.ignored.join(', ')}` : '';
 	return {
 		state: 'inline',
-		note: `claim answered an owner token (not printed); login ${login.res.status} with a logged-in cookie; no packages named by ${ctx.fixture.id}, so none delivered`
+		note: `${claimed}; delivered and activated ${plan.packages.map((p) => `${p.slug} ${p.version}`).join(', ')}${kept}`
 	};
 }
 
@@ -215,8 +432,9 @@ async function anonRender(ctx: RowContext): Promise<RowOutcome> {
 	if (DB_ERROR.test(r.body))
 		return unsupported(`database error in the front page: ${excerpt(r.body, secretsOf(ctx))}`);
 	const generator = /<meta name="generator" content="WordPress[^"]*"/.exec(r.body)?.[0];
-	const marker =
-		generator ?? (r.body.includes('/wp-content/') ? 'a wp-content asset path' : undefined);
+	// a project layout serves its themes from /app, so the stock content path never appears
+	const asset = ['/wp-content/', '/app/themes/'].find((path) => r.body.includes(path));
+	const marker = generator ?? (asset === undefined ? undefined : `an asset path under ${asset}`);
 	if (marker === undefined) return unsupported('no WordPress marker in the front page markup');
 	return {
 		state: 'inline',
@@ -225,7 +443,7 @@ async function anonRender(ctx: RowContext): Promise<RowOutcome> {
 }
 
 async function authRender(ctx: RowContext): Promise<RowOutcome> {
-	const r = await ctx.http.reach('/wp-admin/', true);
+	const r = await ctx.http.reach(at(ctx, '/wp-admin/'), true);
 	if ((r.via ?? []).some((hop) => hop.includes('wp-login.php')))
 		return unsupported(
 			'/wp-admin/ redirected to wp-login.php; the session cookie did not hold'
@@ -374,7 +592,7 @@ async function queueCron(ctx: RowContext): Promise<RowOutcome> {
 	if (created.res.status !== 201 || !Number.isInteger(id))
 		return unsupported(`scheduling a future post answered ${snip(ctx, created)}`);
 	await sleep(Math.max(0, when - Date.now()) + 2000);
-	const cron = await ctx.http.reach('/wp-cron.php', false);
+	const cron = await ctx.http.reach(at(ctx, '/wp-cron.php'), false);
 	const after = await readPost(ctx, id);
 	await call(ctx, 'DELETE', `/wp-json/wp/v2/posts/${id}?force=true`, {
 		cookie: true,
@@ -540,14 +758,26 @@ function deactivationLink(html: string, slug: string): string | undefined {
 }
 
 async function moduleWorkflow(ctx: RowContext): Promise<RowOutcome> {
-	const screen = () => ctx.http.reach('/wp-admin/plugins.php', true);
-	const settings = () => ctx.http.reach('/wp-admin/options-writing.php', true);
+	// a 503 with a retry is followed as a browser would, and counted in the note
+	let waited = 0;
+	const screen = async () => {
+		let page = await ctx.http.reach(at(ctx, '/wp-admin/plugins.php'), true);
+		for (let i = 0; page.res.status === 503 && i < 5; i++) {
+			waited++;
+			await sleep(2000);
+			page = await ctx.http.reach(at(ctx, '/wp-admin/plugins.php'), true);
+		}
+		return page;
+	};
+	const settings = () => ctx.http.reach(at(ctx, '/wp-admin/options-writing.php'), true);
 	const fieldOn = async () => (await settings()).body.includes('classic-editor-replace');
 	let s = await screen();
 	if (!isListedActive(s.body, PLUGIN)) {
 		const href = activationLink(s.body, PLUGIN);
 		if (href === undefined)
-			return unsupported(`no activation link for ${PLUGIN} on the plugins screen`);
+			return unsupported(
+				`no activation link for ${PLUGIN} on the plugins screen (HTTP ${s.res.status}, ${s.body.length} bytes, its row: ${(/<tr[^>]*classic-editor[\s\S]{0,600}/.exec(s.body)?.[0] ?? 'none').replace(/\s+/g, ' ')})`
+			);
 		const a = await call(ctx, 'GET', `/wp-admin/${href}`, { cookie: true });
 		if (a.res.status !== 302) return unsupported(`activation answered ${snip(ctx, a)}`);
 		s = await screen();
@@ -581,24 +811,44 @@ async function moduleWorkflow(ctx: RowContext): Promise<RowOutcome> {
 		);
 	return {
 		state: 'inline',
-		note: `${PLUGIN}: active, then deactivated, then active; plugins row class and the options-writing.php field (classic-editor-replace) read at each state`
+		note: `${PLUGIN}: active, then deactivated, then active; plugins row class and the options-writing.php field (classic-editor-replace) read at each state; the plugins screen answered 503 ${waited} time(s) first`
 	};
 }
 
 /** the WordPress row drivers, keyed by row name; the exempt rows are not in the map */
 export const wordpressDriver: CmsRowDriver = {
 	cms: 'wordpress',
+	// a non-pack fixture is cloned and its composer requires read; a refusal throws before any row
+	prepare: async (ctx) => {
+		const { id, install } = ctx.fixture;
+		// a project's packages come from its own composer install, so there is nothing to plan
+		if (install === 'pack' || ctx.fixture.tree === 'project') return;
+		const plan = wpPlanFromTree(checkoutAt(ctx.fixture));
+		const refused = refusalOf(id, plan);
+		if (refused !== undefined) throw new Error(refused);
+		plans.set(ctx.fixture, plan);
+	},
 	rows: {
 		install: installWordPress,
-		'anon render': anonRender,
-		'auth render': needsClaim(authRender),
-		'entity crud': needsClaim(entityCrud),
-		'form submit': needsClaim(formSubmit),
-		'file rw': needsClaim(fileRw),
-		'queue cron': needsClaim(queueCron),
-		'outbound http': needsClaim(outboundHttp),
-		update: needsClaim(updatePackage),
-		'cache rebuild': needsClaim(cacheRebuild),
-		'module workflow': needsClaim(moduleWorkflow)
+		'anon render': gated(anonRender),
+		'auth render': gated(needsClaim(authRender)),
+		'entity crud': gated(needsClaim(entityCrud)),
+		'form submit': gated(needsClaim(formSubmit)),
+		'file rw': gated(needsClaim(fileRw)),
+		'queue cron': gated(needsClaim(queueCron)),
+		'outbound http': gated(needsClaim(outboundHttp)),
+		update: gated(needsClaim(updatePackage)),
+		'cache rebuild': gated(needsClaim(cacheRebuild)),
+		'module workflow': gated(needsClaim(moduleWorkflow))
 	}
 };
+
+/** a row that reads unknown when the install's delivery was refused after the claim */
+function gated(
+	row: (ctx: RowContext) => Promise<RowOutcome>
+): (ctx: RowContext) => Promise<RowOutcome> {
+	return async (ctx) => {
+		const why = undelivered.get(ctx.fixture);
+		return why === undefined ? row(ctx) : unknownRow(why);
+	};
+}

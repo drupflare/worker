@@ -5,15 +5,9 @@
 		"to": "getting-started/building-from-source/index",
 		"anchors": {
 			"the-steps": "getting-started/building-from-source/steps",
-			"1-2-the-interpreter": "getting-started/building-from-source/steps",
-			"3-4-the-driver-pack": "getting-started/building-from-source/steps",
-			"5-8-the-drupal-tree": "getting-started/building-from-source/steps",
-			"9-16-the-assets": "getting-started/building-from-source/steps",
-			"14-the-aggregates": "getting-started/building-from-source/steps",
+			"the-interpreter": "getting-started/building-from-source/steps",
 			"why-the-order-is-the-order": "getting-started/building-from-source/build-order",
-			"15-the-container-row": "getting-started/building-from-source/build-order",
 			"caching": "getting-started/building-from-source/build-order",
-			"a-step-is-judged-by-its-artifact": "getting-started/building-from-source/build-order",
 			"rebuilding-only-part-of-it": "getting-started/building-from-source/build-order",
 			"upgrading-drupal-core": "getting-started/building-from-source/upgrading-core",
 			"the-sequence": "getting-started/building-from-source/upgrading-core",
@@ -215,7 +209,6 @@
 			"vendor": "getting-started/repository-layout/paths",
 			"drupal-src": "getting-started/repository-layout/paths",
 			"siblings": "getting-started/repository-layout/paths",
-			"unwired-scripts": "getting-started/repository-layout/automation",
 			"test-coverage-of-headline-claims": "getting-started/repository-layout/automation",
 			"nightly-automation": "getting-started/repository-layout/automation"
 		}

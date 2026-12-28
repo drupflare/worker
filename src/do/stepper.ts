@@ -5,11 +5,13 @@ import { errorMessage } from '../util/errors';
 import { isModuleName } from '../util/php';
 import { firstRow } from '../util/sql';
 import { admissionOn, admissionWaitMs, admit, reclaimAdmission } from './admission';
+import type { CompileLane } from './compile-lane';
 import {
 	continuationEnabled,
 	ContinuationFailed,
 	continuationPolls,
 	CutRefused,
+	endLiveChain,
 	flatCheckpointTables,
 	halvedPagedPolls,
 	halvedPolls,
@@ -33,6 +35,7 @@ import { GrowthRefused, syncGrowthCap } from './growth/cap';
 import { keelStats } from './keel-stats';
 import {
 	chainMax,
+	chainNowaitOn,
 	chainPolls,
 	chainRefusals,
 	chainSlicesOn,
@@ -47,6 +50,7 @@ import { startFlatCooldown } from './route-ledger';
 import {
 	commitBudgetBytes,
 	escalatedFrames,
+	nextSliceBoost,
 	noProgressSlices,
 	retryAttempt,
 	SliceOverrun,
@@ -126,7 +130,16 @@ export interface StepJob {
 	paged?: number;
 	/** the object's row meter when the job began; the row cap counts from it, absent when no cap was passed */
 	rowsAt?: number;
+	/** slices lost over the whole job; a commit does not reset it, and a claim ends failed at its ceiling */
+	lostTotal?: number;
+	/** the container lane a container job compiles on, present while the lane runs it */
+	compile?: CompileLane;
+	/** a container lane compile fell back, so the primary compiles this job itself */
+	laneTried?: true;
 }
+
+/** the slices a claim may lose across its whole job before it ends failed, whatever commits between them */
+const CLAIM_MAX_LOST_TOTAL = 10;
 
 /** what `ELASTIC_TRIGGER` asks for: `refusal` pages a step the governor refused, `always` every step */
 export function elasticTrigger(env: SiteEnv | undefined): 'off' | 'refusal' | 'always' {
@@ -373,6 +386,78 @@ async function confirmSlice(
 	ran.report.phases.commitMs = await ran.pending();
 }
 
+/** a commit a mid-chain confirm started and did not wait for; `before` is the job its slice started from */
+interface InFlight {
+	before: StepJob;
+	ran: { report: { phases: SlicePhases } };
+	polls: number;
+	settled: Promise<{ ok: true; ms: number } | { ok: false; error: unknown }>;
+}
+
+/** the commits a chain started and has not checked; they land in the order they were started */
+interface Pipe {
+	flights: InFlight[];
+}
+
+/** a chain's last commit, left running when the invocation ends; the next chain end settles it */
+const carriedCommits = new WeakMap<SitePhpDurableObject, Pipe>();
+
+/** starts a slice's deferred commit without awaiting it; the next confirm or the chain's end settles it */
+function startCommit(
+	site: SitePhpDurableObject,
+	ran: { report: { phases: SlicePhases }; pending?: () => Promise<number> },
+	before: StepJob,
+	polls: number,
+	reason: ChainEnd
+): InFlight | undefined {
+	if (ran.pending === undefined) return undefined;
+	keelStats.chainConfirms = (keelStats.chainConfirms ?? 0) + 1;
+	keelTrace(site, 'chain-confirm', { reason, pipelined: true });
+	const settled = ran.pending().then(
+		(ms) => ({ ok: true as const, ms }),
+		(error: unknown) => ({ ok: false as const, error })
+	);
+	return { before, ran, polls, settled };
+}
+
+/** awaits every started commit; the first rejected one is returned so the job retries from it */
+async function settleCommit(pipe: Pipe): Promise<{ flight: InFlight; error: unknown } | undefined> {
+	for (const flight of pipe.flights.splice(0)) {
+		const done = await flight.settled;
+		if (!done.ok) return { flight, error: done.error };
+		flight.ran.report.phases.commitMs = done.ms;
+	}
+	return undefined;
+}
+
+/** the lost path for a commit that did not land: the job retries from the checkpoint its slice started from */
+function lostFromCommit(
+	site: SitePhpDurableObject,
+	flight: InFlight,
+	error: unknown,
+	steps: number
+): StepOutcome {
+	const { before } = flight;
+	site.dropInterpreter();
+	keelStats.chainLost = (keelStats.chainLost ?? 0) + 1;
+	keelTrace(site, 'slice-retry', {
+		error: errorMessage(error),
+		index: before.next,
+		paged: false,
+		lost: before.attempt?.lost ?? 0
+	});
+	const job: StepJob = {
+		...before,
+		attempt: retryAttempt(
+			before.attempt ?? { k: (before.cont?.slices ?? 0) + 1, polls: flight.polls, lost: 0 },
+			undefined,
+			error
+		)
+	};
+	site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
+	return { state: 'more', job, steps, why: 'lost' };
+}
+
 /** the reply a poll gets for a job that ended with a named reason */
 function failureReply(failure: { reason: ContReason; detail: string }): Payload {
 	return {
@@ -430,6 +515,7 @@ export async function advanceStepJob(
 		keelTrace(site, 'admission-busy', { waitedMs: admission.waitedMs });
 		return { state: 'busy' };
 	} finally {
+		endLiveChain(site);
 		const dropped = releaseLease(site, lease);
 		if (dropped !== undefined) keelTrace(site, 'php-drop-performed', { caller: dropped });
 	}
@@ -496,6 +582,39 @@ async function runStepSlices(
 	prepare?: string,
 	options?: StepOptions
 ): Promise<StepOutcome> {
+	const pipe: Pipe = carriedCommits.get(site) ?? { flights: [] };
+	carriedCommits.delete(site);
+	let outcome: StepOutcome;
+	try {
+		outcome = await runSliceLoop(site, name, plan, fragment, prepare, options, pipe);
+	} catch (e) {
+		await settleCommit(pipe);
+		throw e;
+	}
+	if (
+		chainNowaitOn(site.env) &&
+		pipe.flights.length > 0 &&
+		outcome.state === 'more' &&
+		outcome.why === 'continuation'
+	) {
+		carriedCommits.set(site, pipe);
+		return outcome;
+	}
+	const late = await settleCommit(pipe);
+	if (late === undefined) return outcome;
+	return lostFromCommit(site, late.flight, late.error, 'steps' in outcome ? outcome.steps : 0);
+}
+
+/** the loop of {@link runStepSlices}; a chain's mid-run commit is left in `pipe` for the caller to settle */
+async function runSliceLoop(
+	site: SitePhpDurableObject,
+	name: string,
+	plan: () => Promise<string[]>,
+	fragment: (step: string) => string,
+	prepare: string | undefined,
+	options: StepOptions | undefined,
+	pipe: Pipe
+): Promise<StepOutcome> {
 	let job = readStepJob(site, name);
 	if (!job) {
 		const planned = await plan();
@@ -520,6 +639,7 @@ async function runStepSlices(
 	if (armed && job.attempt) {
 		// the slice that wrote this attempt never committed: it was killed, so the next runs shorter
 		const lost = job.attempt.lost + 1;
+		const lostTotal = (job.lostTotal ?? 0) + 1;
 		const totals = (site.continuation ??= {
 			cuts: 0,
 			resumes: 0,
@@ -549,6 +669,16 @@ async function runStepSlices(
 				`${lost - 1} slices in a row did not commit`
 			);
 		}
+		// a commit resets `lost`, so a claim that creeps forward between losses is bounded by its total
+		if (options?.kind === 'claim' && lostTotal >= CLAIM_MAX_LOST_TOTAL) {
+			return endFailed(
+				site,
+				job,
+				0,
+				'slice-lost',
+				`the claim's setup ran out of memory after ${lostTotal} lost slices; send the claim again`
+			);
+		}
 		const pagedRetry =
 			String(site.env?.KEEL_PAGED_BUDGET ?? '') === '1' &&
 			(job.cont?.paged !== undefined ||
@@ -558,14 +688,23 @@ async function runStepSlices(
 		polls = pagedRetry
 			? halvedPagedPolls(job.attempt.polls, frames, site.env)
 			: halvedPolls(job.attempt.polls);
-		job = { ...job, attempt: { ...job.attempt, lost } };
+		job = { ...job, attempt: { ...job.attempt, lost }, lostTotal };
 		// a flat compile that was killed once runs paged, since alarm work is never growth-refused
 		if (
 			(options?.kind === 'container' || options?.kind === 'flush') &&
 			elasticTrigger(site.env) !== 'off'
-		)
+		) {
+			// a flat checkpoint cannot move to the paged interpreter, and resuming it is what died;
+			// both steps may run again from the start
+			if (job.cont && !job.cont.paged) {
+				retireCheckpoints(site, flatCheckpointTables());
+				job = { ...job, cont: undefined };
+			}
 			job = { ...job, paged: job.paged ?? job.next };
+		}
 	}
+	// unsaved pages lived in the invocation that cut them; a new one starts the step over
+	if (job.cont?.unsaved) job = { ...job, cont: undefined };
 	let spent = 0;
 	let steps = 0;
 	let last: Payload | undefined;
@@ -573,9 +712,11 @@ async function runStepSlices(
 	const chaining = chainSlicesOn(site.env);
 	const chainStartedAt = Date.now();
 	let chainRun = 0;
+	let boost = 1;
 	let spanPolls = 0;
 	let unconfirmedBytes = 0;
-	let unconfirmed: boolean = false;
+	// a commit carried from the last invocation is still unconfirmed when this one's first slice runs
+	let unconfirmed: boolean = pipe.flights.length > 0;
 	while (job.next < job.plan.length) {
 		if (
 			options?.rowCap !== undefined &&
@@ -623,7 +764,8 @@ async function runStepSlices(
 				added: [...(before.added ?? []), ...added],
 				cont: undefined,
 				attempt: undefined,
-				paged: undefined
+				// a job started paged stays paged through its steps; a refused step still escalates alone
+				paged: options?.startPaged ? index + 1 : undefined
 			};
 			site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 		};
@@ -656,6 +798,8 @@ async function runStepSlices(
 			site.growthExempt = 0;
 			syncGrowthCap(site);
 		}
+		const slicePolls = polls;
+		const sliceFrom = Date.now();
 		try {
 			const ran: ContinuedResult | undefined =
 				armed && before.plain !== index
@@ -676,7 +820,17 @@ async function runStepSlices(
 								step: index
 							},
 							deferCommit: chaining,
+							keep: chaining,
+							// only a render: it has no writes that a restart from the top would repeat badly
+							...(chaining && options?.kind === 'render' ? { deferSave: true } : {}),
 							...(unconfirmed ? { unconfirmed: true as const } : {}),
+							...(runPaged && boost > 1 ? { boost } : {}),
+							// a pinned render is only worth it run to its end, with no cut to save
+							...(runPaged &&
+							options?.kind === 'render' &&
+							Number(site.env.KEEL_PIN_MIB) > 0
+								? { whole: true }
+								: {}),
 							attempt: {
 								k: (before.cont?.slices ?? 0) + 1,
 								polls,
@@ -710,11 +864,8 @@ async function runStepSlices(
 					before.cont?.escalated || stall.action === 'escalate'
 						? (true as const)
 						: undefined;
-				const cont: ContRecord = {
-					...ran.cont,
-					idle: stall.idle,
-					...(escalated ? { escalated } : {})
-				};
+				const counted = { idle: stall.idle, ...(escalated ? { escalated } : {}) };
+				let cont: ContRecord = { ...ran.cont, ...counted };
 				if (stall.idle > 0) {
 					keelStats.noProgress += 1;
 					keelTrace(site, 'no-progress', {
@@ -725,6 +876,9 @@ async function runStepSlices(
 					});
 				}
 				if (stall.action === 'fail') {
+					const late = await settleCommit(pipe);
+					if (late !== undefined)
+						return lostFromCommit(site, late.flight, late.error, steps);
 					await confirmSlice(site, ran, 'stall');
 					keelStats.noProgressFailures += 1;
 					return endFailed(
@@ -750,6 +904,7 @@ async function runStepSlices(
 					polls = invocationPolls;
 					// the clock is frozen across PHP; yield once so the elapsed wall includes its CPU
 					await refreshClock();
+					boost = nextSliceBoost(boost, Date.now() - sliceFrom);
 					const end = chainStop(site, {
 						wallMs: Date.now() - chainStartedAt,
 						chainRun,
@@ -769,13 +924,21 @@ async function runStepSlices(
 							spanPolls + Math.min(polls, chainPolls(site.env)) >
 								chainSpanPolls(site.env);
 						if (confirm) {
-							await confirmSlice(site, ran, refused ? 'refusals' : 'span');
+							// no wait: the chain's end checks every commit before it answers
+							const flight = startCommit(
+								site,
+								ran,
+								before,
+								slicePolls,
+								refused ? 'refusals' : 'span'
+							);
+							if (flight !== undefined) pipe.flights.push(flight);
 							spanPolls = 0;
 							unconfirmedBytes = 0;
 						} else {
 							keelStats.chained = (keelStats.chained ?? 0) + 1;
 						}
-						unconfirmed = !confirm;
+						unconfirmed = true;
 						job = { ...job, cont };
 						site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 						keelTrace(site, 'chain-continue', {
@@ -785,7 +948,16 @@ async function runStepSlices(
 						});
 						continue;
 					}
-					await confirmSlice(site, ran, end);
+					const late = await settleCommit(pipe);
+					if (late !== undefined)
+						return lostFromCommit(site, late.flight, late.error, steps);
+					// the chain ends here, so the pages a deferred save left in memory go down now
+					if (ran.save !== undefined) cont = { ...ran.save(), ...counted };
+					// the next invocation's chain end settles this commit
+					if (chainNowaitOn(site.env)) {
+						const flight = startCommit(site, ran, before, slicePolls, end);
+						if (flight !== undefined) pipe.flights.push(flight);
+					} else await confirmSlice(site, ran, end);
 				}
 				job = { ...job, cont };
 				site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
@@ -798,6 +970,8 @@ async function runStepSlices(
 					reply: last
 				};
 			} else {
+				const late = await settleCommit(pipe);
+				if (late !== undefined) return lostFromCommit(site, late.flight, late.error, steps);
 				await confirmSlice(site, ran, 'finished');
 				chainRun = 0;
 				spanPolls = 0;

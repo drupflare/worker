@@ -1,5 +1,6 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { EpochCheckpointAdapter } from '../../../src/elastic/epoch-checkpoint';
 import { type EpochRoot, EpochRootStore, epochRootKey } from '../../../src/elastic/epoch-root';
@@ -508,5 +509,140 @@ describe('EpochCheckpointAdapter', () => {
 			};
 			adapter.publish(published);
 			expect(adapter.latest()).toEqual(published);
+		}));
+});
+
+const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest();
+
+describe('EpochPageStore content dedup', () => {
+	it('does not write a page again when the store already holds its content', () =>
+		withSql((sql) => {
+			const store = new EpochPageStore(sql, 'dedup', {
+				poolBytes: PAGE * 4,
+				committedEpoch: 0
+			});
+			store.write(0, filled(3));
+			store.flush();
+			store.write(0, filled(3));
+			expect(store.pendingPages).toBe(0);
+			expect(store.deduped).toBe(1);
+			store.flush();
+			expect(store.pagesWritten).toBe(1);
+		}));
+
+	it('writes a page whose content goes back to an earlier value', () =>
+		withSql((sql) => {
+			const store = new EpochPageStore(sql, 'dedup-back', {
+				poolBytes: PAGE * 4,
+				committedEpoch: 0
+			});
+			store.write(0, filled(3));
+			store.flush();
+			store.write(0, filled(4));
+			store.flush();
+			store.write(0, filled(3));
+			store.flush();
+			expect(store.pagesWritten).toBe(3);
+			const out = new Uint8Array(PAGE);
+			expect(store.readAt(3, 0, out)).toBe(true);
+			expect(out).toEqual(filled(3));
+		}));
+
+	it('keeps a page out of the next epoch when the committed root digests are seeded', () =>
+		withSql((sql) => {
+			const first = new EpochPageStore(sql, 'seed', {
+				poolBytes: PAGE * 4,
+				committedEpoch: 0
+			});
+			first.write(0, filled(3));
+			first.write(1, filled(6));
+			first.flush();
+			const hashes = new Uint8Array(64);
+			hashes.set(sha(filled(3)), 0);
+			hashes.set(sha(filled(6)), 32);
+			const next = new EpochPageStore(sql, 'seed', {
+				poolBytes: PAGE * 4,
+				committedEpoch: 1
+			});
+			next.seedDigests(hashes);
+			next.write(0, filled(3));
+			next.write(1, filled(7));
+			next.flush();
+			expect(next.pagesWritten).toBe(1);
+			const out = new Uint8Array(PAGE);
+			expect(next.readAt(2, 0, out)).toBe(true);
+			expect(out).toEqual(filled(3));
+			expect(next.readAt(2, 1, out)).toBe(true);
+			expect(out).toEqual(filled(7));
+		}));
+
+	it('forgets its digests when a discard drops the pages they describe', () =>
+		withSql((sql) => {
+			const store = new EpochPageStore(sql, 'discard', {
+				poolBytes: PAGE * 4,
+				committedEpoch: 0
+			});
+			store.write(0, filled(3));
+			store.flush();
+			store.write(0, filled(4));
+			store.discard();
+			store.write(0, filled(4));
+			expect(store.pendingPages).toBe(1);
+			expect(store.deduped).toBe(0);
+		}));
+
+	it('measures bytes and milliseconds per save for a slice that rewrites most pages unchanged', () =>
+		withSql((sql) => {
+			if ((env as { DRUPFLARE_MEASURE?: string }).DRUPFLARE_MEASURE !== '1') return;
+			const pages = 240;
+			// version 1 changes 16 of 240 pages; the rest are written again with the bytes they hold
+			// the first 16 KiB is noise and the rest is text-like, so deflate has real work to do
+			const content = (page: number, version: number) => {
+				let x = ((page + 1) * 2654435) | 7;
+				return Uint8Array.from({ length: PAGE }, (_, i) => {
+					if (version > 0 && page % 15 === 0) return (i * 31 + version) & 255;
+					if (i < 16_384) {
+						x ^= x << 13;
+						x ^= x >>> 17;
+						x ^= x << 5;
+						return x & 255;
+					}
+					return i % 97 === 0 ? page & 255 : 65;
+				});
+			};
+			const digests = () => {
+				const out = new Uint8Array(pages * 32);
+				for (let p = 0; p < pages; p++) out.set(sha(content(p, 0)), p * 32);
+				return out;
+			};
+			const slice = (op: string, seed: boolean) => {
+				const base = new EpochPageStore(sql, op, {
+					poolBytes: PAGE * 8,
+					committedEpoch: 0,
+					codec: deflatePageCodec()
+				});
+				for (let p = 0; p < pages; p++) base.write(p, content(p, 0));
+				base.flush();
+				const store = new EpochPageStore(sql, op, {
+					poolBytes: PAGE * 8,
+					committedEpoch: 1,
+					codec: deflatePageCodec()
+				});
+				if (seed) store.seedDigests(digests());
+				const next = Array.from({ length: pages }, (_, p) => content(p, 1));
+				const t0 = performance.now();
+				for (let p = 0; p < pages; p++) store.write(p, next[p]!);
+				store.flush();
+				const ms = performance.now() - t0;
+				return { pagesWritten: store.pagesWritten, bytesStored: store.bytesStored, ms };
+			};
+			console.log(
+				'measure save unseeded (before)',
+				JSON.stringify(slice('measure-before', false))
+			);
+			console.log(
+				'measure save seeded (after)',
+				JSON.stringify(slice('measure-after', true))
+			);
 		}));
 });

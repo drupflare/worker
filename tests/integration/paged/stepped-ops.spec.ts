@@ -495,27 +495,14 @@ describe('a module enable that runs a step at a time', () => {
 	};
 
 	it(
-		'answers 202 until the last module lands, then 200 with the body a single run gives',
+		'enables a module and its dependencies in one step, with the body a single run gives',
 		async () => {
 			const out = await inObject(freshSite(), async (site: ServeDo) => {
 				await site.fetch(new Request('https://do.local/__migrate?all=1&prefill=0'));
 				return withVars(
 					site,
 					{ STEPPED_OPS: 'always', STEP_BUDGET_MS: '0.01', CONTINUATION: '0' },
-					async () => {
-						const seen: { status: number; next?: unknown; total?: unknown }[] = [];
-						let last = await enable(site);
-						for (let i = 0; i < 8; i++) {
-							seen.push({
-								status: last.status,
-								next: last.body['next'],
-								total: last.body['total']
-							});
-							if (last.status === 200) break;
-							last = await enable(site);
-						}
-						return { seen, last };
-					}
+					() => enable(site)
 				);
 			});
 			const single = await inObject(freshSite(), async (site: ServeDo) => {
@@ -523,10 +510,9 @@ describe('a module enable that runs a step at a time', () => {
 				return withVars(site, { STEPPED_OPS: '0' }, () => enable(site));
 			});
 
-			expect(out.seen[0]?.status).toBe(202);
-			expect(out.seen.at(-1)?.status).toBe(200);
-			expect(out.seen.length).toBeGreaterThan(1);
-			const stepped = out.last.body;
+			// the plan is one install(), so a budget no module fits in still answers at once
+			expect(out.status).toBe(200);
+			const stepped = out.body;
 			expect(stepped['ok']).toBe(true);
 			expect(stepped['nowEnabled']).toBe(true);
 			expect(stepped['module']).toBe(MODULE);

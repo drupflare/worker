@@ -1,13 +1,14 @@
 import type { PagedGuest } from '@gmitch215/folio/continuation';
+import type { HandleRecord, StreamRecord } from '../db/heap-store';
 import { GROUP } from '../elastic/epoch-store';
 import type { PagedStreamRoot, PagedStreamStore } from '../elastic/epoch-types';
 import { DAILY_ROWS_QUOTA, MIN_AUTH_ROWS_FRACTION } from '../ops/meters/auth-budget';
-import { loadPagedStreaming, PagedStreamError } from './paged-stream';
+import { loadPagedStreaming, PagedStreamError, savePagedStreaming } from './paged-stream';
 
 /** the op the image's pages and root live under, apart from the continuation's `cut` */
 export const PAGED_IMAGE_OP = 'image';
 
-/** where `assets:drupal:bootimage` publishes the paged variant, under the asset root */
+/** where the Drupal bake in `build:local` publishes the paged variant, under the asset root */
 export const PAGED_IMAGE_DIR = 'bootimage/paged';
 
 /**
@@ -41,6 +42,9 @@ export type PagedImageIndex = {
 	/** rows the import writes, derived from the pages at bake time and re-derived at import */
 	rows: number;
 	chunks: { file: string; pages: number[] }[];
+	/** the host handles and open files the pages name by number */
+	handles?: HandleRecord[];
+	streams?: StreamRecord[];
 };
 
 /** the identity a paged image is valid under; `context` is the native boot context's digest */
@@ -93,6 +97,17 @@ export function pagedImageRows(pages: readonly number[]): number {
 	return new Set(pages.map((page) => Math.floor(page / GROUP))).size;
 }
 
+/** the index a stored root stands for: its identity and length, with no chunks to import */
+export function pagedImageOfRoot(root: PagedStreamRoot): PagedImageIndex {
+	return {
+		version: 1,
+		identity: root.identity ?? {},
+		byteLength: root.byteLength,
+		rows: 0,
+		chunks: []
+	};
+}
+
 /** a refused or failed import; `code` says which check refused it */
 export class PagedImageError extends Error {
 	constructor(
@@ -110,7 +125,8 @@ export class PagedImageError extends Error {
 export function bundlePagedImage(
 	store: PagedStreamStore,
 	root: PagedStreamRoot,
-	identity: Record<string, string>
+	identity: Record<string, string>,
+	host: Pick<PagedImageIndex, 'handles' | 'streams'> = {}
 ): { index: PagedImageIndex; files: Record<string, Uint8Array> } {
 	const count = root.byteLength / PAGE_BYTES;
 	const page = new Uint8Array(PAGE_BYTES);
@@ -141,7 +157,8 @@ export function bundlePagedImage(
 			identity,
 			byteLength: root.byteLength,
 			rows: pagedImageRows(kept),
-			chunks
+			chunks,
+			...host
 		},
 		files
 	};
@@ -290,10 +307,46 @@ export function restorePagedImage(
 }
 
 /**
+ * Saves the guest as the store's next root over whatever root it holds. The cut runs inside `txn`;
+ * the returned commit marks the guest once the root is durable.
+ */
+export function savePagedImage(
+	store: PagedStreamStore,
+	guest: PagedGuest,
+	identity: Record<string, string>,
+	txn: <T>(fn: () => T) => T = (fn) => fn()
+): () => void {
+	stagePagerPages(store, guest);
+	return txn(() => savePagedStreaming(store, guest, { identity })).committed;
+}
+
+/**
+ * The store a save writes through when it replaces the stored root. The previous root reads as
+ * empty, so every page the guest holds is written at the new epoch and no older row is needed.
+ */
+export function freshCutView(store: PagedStreamStore): PagedStreamStore {
+	return {
+		latest: () => {
+			const root = store.latest();
+			return root
+				? { epoch: root.epoch, byteLength: 0, hashes: new Uint8Array(0), globals: {} }
+				: undefined;
+		},
+		write: (page, bytes) => store.write(page, bytes),
+		flush: () => store.flush(),
+		hash: (bytes) => store.hash(bytes),
+		read: (epoch, page, into, digest) => store.read(epoch, page, into, digest),
+		publish: (root) => store.publish(root)
+	};
+}
+
+/**
  * Copies every page the pager wrote into the image store, and flushes it. The pager keeps those
  * pages in its own store, which a save does not read, so a save without this finds them missing.
  */
 export function stagePagerPages(store: PagedStreamStore, guest: PagedGuest): number {
+	// a page dirty in a frame is not in `written()` until it is written back
+	guest.flush();
 	const scratch = new Uint8Array(PAGE_BYTES);
 	const pages = guest.written();
 	for (const page of pages) {

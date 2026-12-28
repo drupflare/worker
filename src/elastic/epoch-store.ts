@@ -1,4 +1,5 @@
 import { isZeroPage } from '@gmitch215/folio/derived';
+import { createHash } from 'node:crypto';
 import { SpillBudgetSpent } from './packed-store';
 import type { PageCodec } from './page-codec';
 import type { PageStore } from './pager';
@@ -6,6 +7,7 @@ import type { SqlLike } from './tiered-store';
 
 export const GROUP = 8;
 const PAGE = 65_536;
+const DIGEST = 32;
 
 /** Epoch-versioned page rows for one paged operation, with a bounded pool in front of them. */
 export class EpochPageStore implements PageStore {
@@ -19,7 +21,7 @@ export class EpochPageStore implements PageStore {
 	private dirty = new Map<number, Uint8Array>();
 	private clean = new Map<number, Uint8Array>();
 	private bytes = 0;
-	private readonly epoch: number;
+	private epoch: number;
 	private rows = 0;
 	private pages = 0;
 	private peak = 0;
@@ -51,7 +53,7 @@ export class EpochPageStore implements PageStore {
 
 	/** The rows a lost attempt left above the committed epoch, deleted on first use; see {@link prepare} */
 	staleRowsDeleted = 0;
-	private readonly committedEpoch: number;
+	private committedEpoch: number;
 	private prepared = false;
 	/** P2: the epoch each page was last written at, seeded from the root; 0 means use the scan */
 	private last: Uint32Array = new Uint32Array(0);
@@ -114,6 +116,13 @@ export class EpochPageStore implements PageStore {
 		return this.bytes;
 	}
 
+	/** Moves the store past a cut it wrote itself; `committed` must be the epoch that cut wrote. */
+	advance(committed: number) {
+		if (committed !== this.epoch) throw new RangeError('advance past an unwritten epoch');
+		this.committedEpoch = committed;
+		this.epoch = committed + 1;
+	}
+
 	/** The epoch this store writes: committedEpoch + 1. */
 	get pendingEpoch() {
 		return this.epoch;
@@ -144,6 +153,11 @@ export class EpochPageStore implements PageStore {
 	rowsRead = 0;
 	/** pages handed to `write`, the evictions the pool absorbed or spilled */
 	writes = 0;
+	/** writes dropped because the store already held the same bytes for that page */
+	deduped = 0;
+	/** the content digests the store holds, 32 bytes a page, valid where `digested` is 1 */
+	private digests = new Uint8Array(0);
+	private digested = new Uint8Array(0);
 	/** pages passed through the codec's `encode`, at pool entry */
 	encodes = 0;
 	/** pages passed through the codec's `decode`, from the pool or from a row */
@@ -257,6 +271,14 @@ export class EpochPageStore implements PageStore {
 	/** Buffers a copy of a page, moving groups into rows while the pool is over budget. */
 	write(page: number, bytes: Uint8Array) {
 		this.prepare();
+		const sum = createHash('sha256').update(bytes).digest();
+		if (this.digestMatches(page, sum)) {
+			this.deduped++;
+			this.writes++;
+			this.onWrite?.(this.writes);
+			return;
+		}
+		this.setDigest(page, sum);
 		const clean = this.clean.get(page);
 		if (clean) {
 			this.clean.delete(page);
@@ -284,6 +306,35 @@ export class EpochPageStore implements PageStore {
 		this.dirty.clear();
 		this.clean.clear();
 		this.bytes = 0;
+		this.digested.fill(0);
+	}
+
+	/** Seeds the page digests of the committed root, so a write of unchanged bytes is dropped. */
+	seedDigests(hashes: Uint8Array) {
+		const pages = Math.floor(hashes.length / DIGEST);
+		this.digests = hashes.slice(0, pages * DIGEST);
+		this.digested = new Uint8Array(pages).fill(1);
+	}
+
+	private digestMatches(page: number, sum: Uint8Array): boolean {
+		if (!this.digested[page]) return false;
+		const at = page * DIGEST;
+		for (let i = 0; i < DIGEST; i++) if (this.digests[at + i] !== sum[i]) return false;
+		return true;
+	}
+
+	private setDigest(page: number, sum: Uint8Array) {
+		if (page >= this.digested.length) {
+			const pages = Math.max(page + 1, this.digested.length * 2, 1024);
+			const digests = new Uint8Array(pages * DIGEST);
+			digests.set(this.digests);
+			const digested = new Uint8Array(pages);
+			digested.set(this.digested);
+			this.digests = digests;
+			this.digested = digested;
+		}
+		this.digests.set(sum, page * DIGEST);
+		this.digested[page] = 1;
 	}
 
 	private readRow(epoch: number, page: number, into: Uint8Array): boolean {

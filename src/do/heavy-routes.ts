@@ -1,11 +1,11 @@
 import type { SiteEnv } from '../env';
 import { parseJsonReply } from '../ops/json-reply';
-import { isPaid } from '../ops/plan';
 import type { SitePhpDurableObject } from '../site-do';
 import {
 	type ContinuedResult,
 	type ContRecord,
 	continuationPolls,
+	endLiveChain,
 	flatCheckpointTables,
 	pagedPolls,
 	runContinued
@@ -35,6 +35,13 @@ export function heavyRoutesOn(env: SiteEnv | undefined): boolean {
 	return String(env?.KEEL_HEAVY_ROUTES ?? '') === '1';
 }
 
+/**
+ * reads a paid site starts paged; the module list and reports stay flat, because their paged render
+ * is killed where the flat one answers
+ */
+const HEAVY_PAGES: readonly string[] = [];
+const HEAVY_PAGE_PREFIXES: readonly string[] = ['/media/add/'];
+
 /** `KEEL_HEAVY_PATHS`: extra exact paths, comma separated, heavy for any method */
 function extraPaths(env: SiteEnv | undefined): string[] {
 	return String(env?.KEEL_HEAVY_PATHS ?? '')
@@ -48,9 +55,15 @@ export function isHeavyRoute(env: SiteEnv | undefined, method: string, path: str
 	if (!heavyRoutesOn(env)) return false;
 	const pathname = path.split('?')[0] ?? path;
 	if (extraPaths(env).includes(pathname)) return true;
-	// paged costs 2 to 4 times the flat cpu, and a free cache clear died inside it
-	if (pathname === CACHE_CLEAR_PATH && !isPaid(env)) return false;
-	return method.toUpperCase() === 'POST' && HEAVY_POSTS.includes(pathname);
+	const verb = method.toUpperCase();
+	// paged costs 2 to 4 times the flat cpu, and a cache clear died inside it on a free site
+	if (verb === 'GET' || verb === 'HEAD') {
+		return (
+			HEAVY_PAGES.includes(pathname) ||
+			HEAVY_PAGE_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+		);
+	}
+	return verb === 'POST' && HEAVY_POSTS.includes(pathname);
 }
 
 /** the stand-in for a refusal that never happened: nothing has run, so nothing needs undoing */
@@ -76,11 +89,14 @@ export function inlineSlicesOn(env: SiteEnv | undefined): boolean {
 	return String(extraVar(env, 'KEEL_INLINE_SLICES') ?? '') === '1';
 }
 
-/** the most slices one inline run takes, `KEEL_INLINE_MAX_SLICES`; default 60 */
-export const DEFAULT_INLINE_MAX_SLICES = 60;
+/** the most slices one inline run takes, `KEEL_INLINE_MAX_SLICES`; a varbase cache clear took 88 */
+export const DEFAULT_INLINE_MAX_SLICES = 240;
 
-/** the longest an inline run may start new slices, in ms, `KEEL_INLINE_MAX_MS`; default 120,000 */
-export const DEFAULT_INLINE_MAX_MS = 120_000;
+/**
+ * the longest an inline run may start new slices, in ms, `KEEL_INLINE_MAX_MS`; the same clear took
+ * 165 s locally, and `limits.cpu_ms` still bounds the request
+ */
+export const DEFAULT_INLINE_MAX_MS = 300_000;
 
 /** a whole number of at least 1 from a var, or the fallback */
 function atLeastOne(value: unknown, fallback: number): number {
@@ -166,6 +182,7 @@ async function inlineSlices(
 				polls,
 				pollsFor: (frames) => pagedPolls(base, false, frames, site.env),
 				paged: config,
+				keep: true,
 				cont,
 				attempt: { k: slice, polls, lost: 0 },
 				markAttempt: async () => undefined,
@@ -184,7 +201,9 @@ async function inlineSlices(
 				return await site.settleReply(parseJsonReply(sink.out));
 			}
 			cuts += 1;
-			// the next slice boots a new interpreter, and a new tally
+			// a cut has committed, so a later refusal must not say that nothing was saved
+			site.sliceWrites = (site.sliceWrites ?? 0) + 1;
+			// the fold holds whether the next slice boots or reuses the kept session
 			foldEffects(site, site.effectBase);
 			const progressed = ran.report.faults === undefined || ran.report.faults > 0;
 			const stall = stallVerdict(
@@ -197,6 +216,7 @@ async function inlineSlices(
 			cont = { ...ran.cont, idle: stall.idle };
 		}
 	} finally {
+		endLiveChain(site);
 		if (cuts > 0) {
 			site.storage.transactionSync(() => retireCheckpoints(site, flatCheckpointTables()));
 			site.contOpen = openBefore;
@@ -241,48 +261,105 @@ export async function renderHeavyPaged<T>(
 const UPDB_PATH = '/updb';
 
 /**
- * Runs one unit of a database update the way a stepped enable runs its steps: paged first on a paid
- * site with heavy routes on, otherwise flat. A flat run the governor refuses is re-run paged. That run is not
- * untouched, because the unit may already have written, so the effects ledger decides.
+ * A flat run; a refusal the governor made re-runs on the paged interpreter when the trigger allows
+ * it. The effects ledger decides whether the re-run may repeat what the refused run did.
  */
-export async function runUpdbUnit<T>(
+export async function runFlatOrPaged<T>(
+	site: SitePhpDurableObject,
+	path: string,
+	render: () => Promise<T>,
+	program?: () => string
+): Promise<T> {
+	try {
+		return await render();
+	} catch (e) {
+		if (!(e instanceof GrowthRefused)) throw e;
+		return rerunPagedAfterRefusal(
+			site,
+			e,
+			elasticTrigger(site.env),
+			render,
+			path,
+			false,
+			program
+		);
+	}
+}
+
+/**
+ * Runs one heavy unit paged first: a paid site with heavy routes on starts it on the paged interpreter,
+ * a free one starts flat unless the weight table learned it is heavy. A flat run the governor refuses
+ * is re-run paged. That run is not untouched, because the unit may already have written, so the
+ * effects ledger decides.
+ */
+export async function runPagedFirst<T>(
+	site: SitePhpDurableObject,
+	path: string,
+	render: () => Promise<T>,
+	program?: () => string
+): Promise<T> {
+	const flat = () => runFlatOrPaged(site, path, render, program);
+	if (!heavyRoutesOn(site.env) || elasticTrigger(site.env) === 'off') return flat();
+	// a free unit starts flat, because its paged run outlives the invocation
+	return renderHeavyPaged(site, path, render, flat, program);
+}
+
+/** one unit of a database update, run as {@link runPagedFirst} runs it */
+export function runUpdbUnit<T>(
 	site: SitePhpDurableObject,
 	render: () => Promise<T>,
 	program?: () => string
 ): Promise<T> {
-	const flat = async (): Promise<T> => {
-		try {
-			return await render();
-		} catch (e) {
-			if (!(e instanceof GrowthRefused)) throw e;
-			return rerunPagedAfterRefusal(
-				site,
-				e,
-				elasticTrigger(site.env),
-				render,
-				UPDB_PATH,
-				false,
-				program
-			);
-		}
-	};
-	if (!heavyRoutesOn(site.env) || elasticTrigger(site.env) === 'off') return flat();
-	// a free unit starts flat, because its paged run outlives the invocation
-	if (!isPaid(site.env) && !learnedHeavy(site, UPDB_PATH)) return flat();
-	return renderHeavyPaged(site, UPDB_PATH, render, flat, program);
+	return runPagedFirst(site, UPDB_PATH, render, program);
+}
+
+const readOnly = (method: string) => ['GET', 'HEAD'].includes(method.toUpperCase());
+
+/** the weight row of a site the platform killed; a route class starts with a slash */
+const KILLED_CLASS = 'killed';
+
+/**
+ * For a while the site's renders, updates and rebuilds start on the paged interpreter, then the flat
+ * one is tried again. The paged one costs several times the CPU, so one kill must not keep it.
+ */
+export function notePlatformKill(site: SitePhpDurableObject): void {
+	loadedWeightsOf(site).noteKill(KILLED_CLASS, Date.now());
+}
+
+/**
+ * whether the platform has lately killed this site for memory or for a storage timeout, so nothing
+ * should wait for our own limit to refuse
+ */
+export function platformKilled(site: SitePhpDurableObject): boolean {
+	if (!heavyRoutesOn(site.env) || elasticTrigger(site.env) === 'off') return false;
+	return loadedWeightsOf(site).killed(KILLED_CLASS, Date.now());
 }
 
 /** whether the weight table has learned that this route refused, or was killed, on its flat run */
-export function learnedHeavy(site: SitePhpDurableObject, path: string): boolean {
+export function learnedHeavy(site: SitePhpDurableObject, path: string, method = 'GET'): boolean {
 	if (!heavyRoutesOn(site.env) || elasticTrigger(site.env) === 'off') return false;
-	return loadedWeightsOf(site).rows.get(routeClassOf(path))?.escalated === true;
+	if (platformKilled(site)) return true;
+	const rows = loadedWeightsOf(site).rows;
+	const route = routeClassOf(path);
+	if (rows.get(route)?.escalated === true) return true;
+	return !readOnly(method) && rows.get(`${method.toUpperCase()} ${route}`)?.escalated === true;
 }
 
-/** files a route that refused on its flat run as escalated, so its next request runs paged first */
-export function learnRefusal(site: SitePhpDurableObject, path: string, e: GrowthRefused): void {
+/**
+ * files a route that refused on its flat run as escalated, so its next request runs paged first; a
+ * write's refusal says nothing about reading the same page
+ */
+export function learnRefusal(
+	site: SitePhpDurableObject,
+	path: string,
+	e: GrowthRefused,
+	method = 'GET'
+): void {
 	if (!plannerOn(site.env)) return;
 	const peakMib = (e.refusal?.toBytes ?? 0) / 1_048_576;
-	loadedWeightsOf(site).note(routeClassOf(path), peakMib, true);
+	const route = routeClassOf(path);
+	const key = readOnly(method) ? route : `${method.toUpperCase()} ${route}`;
+	loadedWeightsOf(site).note(key, peakMib, true);
 }
 
 /**

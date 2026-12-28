@@ -1,4 +1,5 @@
 import type { PagedGuest } from '@gmitch215/folio/continuation';
+import { replayHandles, replayStreams, type StreamFS } from '../db/heap-store';
 import { EpochCheckpointAdapter } from '../elastic/epoch-checkpoint';
 import { epochRootKey, EpochRootStore } from '../elastic/epoch-root';
 import { EpochPageStore } from '../elastic/epoch-store';
@@ -94,7 +95,13 @@ export function parsePagedImageIndex(value: unknown): PagedImageIndex | string {
 		identity: v.identity as Record<string, string>,
 		byteLength,
 		rows: pagedImageRows(chunks.flatMap((chunk) => chunk.pages)),
-		chunks
+		chunks,
+		...(Array.isArray(v.handles) && Array.isArray(v.streams)
+			? {
+					handles: v.handles as PagedImageIndex['handles'],
+					streams: v.streams as PagedImageIndex['streams']
+				}
+			: {})
 	};
 }
 
@@ -313,11 +320,31 @@ export function pagedImageFor(
 	const plan = pagedImagePlan(state.index, identity);
 	if (!plan.use) return { reason: plan.reason };
 	const adapter = state.adapter;
+	const index = state.index;
 	return {
 		reason: 'paged image',
 		generation: JSON.stringify(identity),
-		restore: () => restorePagedImage(adapter, pager as PagedGuest, identity)
+		restore: () => {
+			const refused = replayHost(site as SitePhpDurableObject, index);
+			return refused === undefined
+				? restorePagedImage(adapter, pager as PagedGuest, identity)
+				: { restored: false, reason: refused };
+		}
 	};
+}
+
+/** opens the image's files and re-registers its host handles, or says why it cannot */
+function replayHost(site: SitePhpDurableObject, index: PagedImageIndex): string | undefined {
+	const { handles, streams } = index;
+	// pages copied without these call a handle that was never registered
+	if (!handles || !streams) return 'image carries no handle table';
+	if (handles.length === 0 && streams.length === 0) return undefined;
+	const binary = site.php?.binary as unknown as
+		(Record<string, unknown> & { FS: StreamFS }) | undefined;
+	if (!binary) return 'no interpreter to hold its handles';
+	if (replayStreams(binary.FS, streams).failed.length > 0) return 'fd replay failed';
+	const replayed = replayHandles(site.handleIndex(binary as never), binary, handles);
+	return replayed.failed.length > 0 ? 'vrzno handle replay failed' : undefined;
 }
 
 /** runs the paged image's restore at the boot's restore point and records what it cost */

@@ -130,6 +130,8 @@ export interface StreamSave {
 	identityWritten: number;
 	/** heap pages the cut hashed */
 	pagesHashed: number;
+	/** writes the epoch store dropped as unchanged, cumulative for the slice */
+	deduped: number;
 }
 
 /**
@@ -154,7 +156,8 @@ export function saveStream(
 		evictionPages,
 		cutPages: pages.pagesWritten - evictionPages,
 		identityWritten: cut.identityWritten,
-		pagesHashed: cut.pagesHashed
+		pagesHashed: cut.pagesHashed,
+		deduped: pages.kind === 'epoch' ? pages.deduped : 0
 	};
 }
 
@@ -178,6 +181,7 @@ export function loadStream(
 		identity,
 		expectEpoch
 	});
+	if (root && pages.kind === 'epoch') pages.seedDigests(root.hashes);
 	return root ? { epoch: root.epoch } : undefined;
 }
 

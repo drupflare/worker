@@ -3,12 +3,14 @@ import { SPILL_TABLE } from '../../../src/do/elastic';
 import { fillOne } from '../../../src/do/fill';
 import { GrowthRefused, syncGrowthCap } from '../../../src/do/growth/cap';
 import { effectBase } from '../../../src/do/growth/retry';
+import { notePlatformKill } from '../../../src/do/heavy-routes';
 import { RENDER_JOB_KEY, RERUN_MARKS_KEY, STEP_JOB_KEY } from '../../../src/do/keys';
 import { renderJobStats } from '../../../src/do/render-job';
 import { serve } from '../../../src/do/routes/serve';
-import { elasticArm } from '../../../src/runtime/elastic-binary-call';
+import { elasticArm } from '../../../src/runtime/elastic-binary';
 import type { SitePhpDurableObject } from '../../../src/site-do';
 import { differing, digestTables } from '../../helpers/db-digest';
+import { loginJar } from '../../helpers/drupal-forms';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 /**
@@ -37,7 +39,11 @@ const KEYS = [
 	'KEEL_RENDER_JOB',
 	'CONTINUATION',
 	'CONTINUATION_POLLS',
-	'CMS'
+	'KEEL_HEAVY_ROUTES',
+	'CMS',
+	'KEEL_CHAIN_SLICES',
+	'KEEL_CUT',
+	'KEEL_INLINE_SLICES'
 ];
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
@@ -205,6 +211,24 @@ describe('a refused serve render re-run on the paged interpreter', () => {
 	);
 
 	it(
+		'starts on the paged interpreter once the platform has killed the site, with no refusal from us',
+		async () => {
+			const want = await renderOnce({ GROWTH_GOVERNOR: '0' });
+			const got = await renderOnce(
+				{ ELASTIC_TRIGGER: 'refusal', ELASTIC_FRAMES: '1024', KEEL_HEAVY_ROUTES: '1' },
+				false,
+				notePlatformKill
+			);
+			expect(got.refused, JSON.stringify(got.retry)).toBe(false);
+			expect(got.retry).toMatchObject({ failed: 0, refused: {} });
+			// the rebuild owed by a killed site starts paged too, so it counts beside the render
+			expect(got.retry!.retried).toBeGreaterThan(0);
+			expect(normal(got.html!)).toBe(normal(want.html!));
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
 		'with the guard on, a rerun that ends leaves no in-flight mark and answers the page',
 		async () => {
 			const arm = await renderOnce(
@@ -297,7 +321,7 @@ const FLAG_ON = {
 	ELASTIC_TRIGGER: 'refusal',
 	ELASTIC_FRAMES: '1024',
 	KEEL_RENDER_JOB: '1',
-	CONTINUATION_POLLS: '30000'
+	CONTINUATION_POLLS: '150000'
 };
 const FLAG_OFF = { ELASTIC_TRIGGER: 'refusal', ELASTIC_FRAMES: '1024' };
 
@@ -440,20 +464,120 @@ describe('a refused visitor render built as a stepped job (KEEL_RENDER_JOB=1)', 
 				for (let i = 0; i < 60; i++) {
 					const res = await visit(host, COOKIE_A);
 					out.push(res);
-					if (res.status !== 503 || res.headers['x-cfw-render-job'] !== 'pending') break;
+					if (res.headers['x-cfw-render-job'] !== 'pending') break;
 				}
 				return out;
 			});
 			expect(control.status).toBe(200);
 			const first = seen[0]!;
-			expect(first.status).toBe(503);
+			expect(first.status).toBe(200);
 			expect(first.headers['x-cfw-render-job']).toBe('pending');
-			expect(first.headers['retry-after']).toBe('2');
+			expect(first.headers['x-cfw-loading']).toBe('1');
+			expect(first.headers['retry-after']).toBeUndefined();
 			expect(first.body).toContain('<meta http-equiv="refresh" content="2">');
 			expect(seen.length, 'the job never cut').toBeGreaterThan(1);
 			const last = seen.at(-1)!;
 			expect(last.status, 'no 200 within 60 repeats').toBe(200);
 			expect(normal(last.body)).toBe(normal(control.body));
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'boots the paged interpreter at most once per request while its slices chain',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				const host = await provision(site, {
+					...FLAG_ON,
+					KEEL_CHAIN_SLICES: '1',
+					KEEL_CUT: 'stream'
+				});
+				refuseFlatRender(host, true);
+				const requests: { boots: number; status: number; pending: boolean }[] = [];
+				let res = { status: 0, body: '', headers: {} as Record<string, string> };
+				for (let i = 0; i < 60; i++) {
+					const before = host.bootCount ?? 0;
+					res = await visit(host, COOKIE_A);
+					requests.push({
+						boots: (host.bootCount ?? 0) - before,
+						status: res.status,
+						pending: res.headers['x-cfw-render-job'] === 'pending'
+					});
+					if (!requests[requests.length - 1]!.pending) break;
+				}
+				return {
+					requests,
+					cuts: host.continuation?.cuts ?? 0,
+					status: res.status
+				};
+			});
+			const boots = out.requests.reduce((n, r) => n + r.boots, 0);
+			console.log(
+				'render-job boots',
+				JSON.stringify({ requests: out.requests.length, boots, cuts: out.cuts })
+			);
+			// one flat refusal boot on the first request, then at most one paged boot per request
+			expect(boots).toBeLessThanOrEqual(out.requests.length + 1);
+			expect(out.status).toBe(200);
+			expect(out.cuts).toBeGreaterThan(out.requests.length);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'saves the session a render job ran under, so a shown message is not shown again',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				const host = await provision(site, FLAG_ON);
+				const cookie = await loginJar(
+					site,
+					'admin',
+					'cfw-Paged-Serve-Pass',
+					'https://do.local'
+				);
+				const queued = () =>
+					site.sql
+						.exec(
+							"SELECT COUNT(*) AS n FROM sessions WHERE uid = 1 AND instr(CAST(session AS TEXT), 'cfwprobemsg') > 0"
+						)
+						.toArray()[0]?.['n'];
+				const queue = () =>
+					site.sql.exec(
+						'UPDATE sessions SET session = CAST(CAST(session AS TEXT) || ? AS BLOB) WHERE uid = 1',
+						'_symfony_flashes|a:1:{s:6:"status";a:1:{i:0;s:11:"cfwprobemsg";}}'
+					);
+				const view = async () => {
+					let res = await visit(host, cookie);
+					for (let i = 0; i < 60 && res.headers['x-cfw-render-job'] === 'pending'; i++)
+						res = await visit(host, cookie);
+					return {
+						status: res.status,
+						shown: res.body.includes('cfwprobemsg'),
+						left: queued()
+					};
+				};
+				const env = site.env as unknown as Record<string, string>;
+				queue();
+				const flat = await view();
+				host.dropInterpreter();
+				queue();
+				const cold = await view();
+				queue();
+				refuseFlatRender(host, true);
+				env['KEEL_RENDER_JOB'] = '0';
+				env['KEEL_INLINE_SLICES'] = '1';
+				const paged = await view();
+				delete env['KEEL_INLINE_SLICES'];
+				env['KEEL_RENDER_JOB'] = '1';
+				env['CONTINUATION_POLLS'] = '40000000';
+				queue();
+				const oneSlice = await view();
+				env['CONTINUATION_POLLS'] = '150000';
+				queue();
+				return { flat, cold, paged, oneSlice, cut: await view() };
+			});
+			const ok = { status: 200, shown: true, left: 0 };
+			expect({ ...out }).toEqual({ flat: ok, cold: ok, paged: ok, oneSlice: ok, cut: ok });
 		},
 		REQUEST_TIMEOUT
 	);
@@ -485,7 +609,9 @@ describe('a refused visitor render built as a stepped job (KEEL_RENDER_JOB=1)', 
 						bVisits += 1;
 						bStatuses.push(b.status);
 						if (host.metaGet(STEP_JOB_KEY) !== slot) moved += 1;
-						if (b.status === 200 || b.body.includes(marker)) crossings += 1;
+						const loading = b.headers['x-cfw-loading'] === '1';
+						if ((b.status === 200 && !loading) || b.body.includes(marker))
+							crossings += 1;
 					}
 					const a = await visit(host, COOKIE_A);
 					aVisits += 1;
@@ -502,11 +628,13 @@ describe('a refused visitor render built as a stepped job (KEEL_RENDER_JOB=1)', 
 				};
 			});
 			expect(run.firstPending).toBe('pending');
+			// the alarm carries the first job between requests, so it can finish after one round
 			expect(
 				run.bVisits,
-				'the first job finished before 100 interleaved requests'
-			).toBeGreaterThanOrEqual(100);
-			expect(run.bStatuses.every((s) => s === 503)).toBe(true);
+				'the first job finished before the second visitor interleaved'
+			).toBeGreaterThanOrEqual(10);
+			// B waits on A's job as a loading page, which is a 200 navigation now, never a page of A's
+			expect(run.bStatuses.every((s) => s === 200)).toBe(true);
 			expect(run.moved, "the second visitor's requests moved the first job").toBe(0);
 			expect(run.crossings, "the second visitor received the first visitor's page").toBe(0);
 			expect(run.aDone).toBe(true);
@@ -599,6 +727,7 @@ describe('a refused visitor render built as a stepped job (KEEL_RENDER_JOB=1)', 
 					foreign: renderJobStats().foreign - foreignBefore
 				};
 			});
+			// observed on paisley: a foreign job in the slot answers this 503, not the loading page
 			expect(out.status).toBe(503);
 			expect(out.pending).toBeUndefined();
 			expect(out.slotAfter).toBe(out.slotBefore);

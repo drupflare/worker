@@ -30,19 +30,19 @@ const {
 	isHeavyRoute,
 	InlineSlicesStopped,
 	renderHeavyPaged,
+	runFlatOrPaged,
 	runSlicedInline,
 	runUpdbUnit
 } = await import('../../../src/do/heavy-routes');
 const { maxSlicePolls } = await import('../../../src/do/slice-budget');
 const { effectBase, effectsSince } = await import('../../../src/do/growth/retry');
 const learn = await import('../../../src/do/heavy-routes');
-const { loadedWeightsOf } = await import('../../../src/do/growth/weights');
+const { KILL_PAGED_MS, loadedWeightsOf } = await import('../../../src/do/growth/weights');
 
 const MIB = 1_048_576;
 
 const env = (vars: Record<string, string>) => vars as unknown as SiteEnv;
-const ON = env({ KEEL_HEAVY_ROUTES: '1', PLAN: 'paid' });
-const FREE = env({ KEEL_HEAVY_ROUTES: '1', PLAN: 'free' });
+const ON = env({ KEEL_HEAVY_ROUTES: '1' });
 const PERFORMANCE = '/admin/config/development/performance';
 
 describe('isHeavyRoute', () => {
@@ -55,11 +55,6 @@ describe('isHeavyRoute', () => {
 	it('takes the cache clear post on the performance page, with or without a query', () => {
 		expect(isHeavyRoute(ON, 'POST', PERFORMANCE)).toBe(true);
 		expect(isHeavyRoute(ON, 'post', `${PERFORMANCE}?destination=/admin`)).toBe(true);
-	});
-
-	it('leaves a free cache clear flat and still takes its cron run', () => {
-		expect(isHeavyRoute(FREE, 'POST', PERFORMANCE)).toBe(false);
-		expect(isHeavyRoute(FREE, 'POST', '/admin/config/system/cron')).toBe(true);
 	});
 
 	it('takes the cron run post on the cron page', () => {
@@ -146,7 +141,7 @@ describe('renderHeavyPaged', () => {
 
 describe('runUpdbUnit', () => {
 	const flatRefusal = () => new GrowthRefused(undefined, new Error('cap'), true);
-	const heavy = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal', PLAN: 'paid' });
+	const heavy = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal' });
 	const plain = env({ ELASTIC_TRIGGER: 'refusal' });
 	const unit = (environment: SiteEnv) =>
 		({ env: environment, serveRetry: { retried: 0 } }) as never;
@@ -161,20 +156,6 @@ describe('runUpdbUnit', () => {
 		const render = vi.fn(async () => 'flat');
 		await expect(runUpdbUnit(unit(heavy), render)).resolves.toBe('paged');
 		expect(render).not.toHaveBeenCalled();
-	});
-
-	it('starts a free unit flat, because its paged run outlives the invocation', async () => {
-		const free = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal', PLAN: 'free' });
-		const render = vi.fn(async () => 'flat');
-		// no stored weight for /updb, so nothing has learned that this site needs the paged run
-		const site = {
-			env: free,
-			serveRetry: { retried: 0 },
-			sql: { exec: () => ({ toArray: () => [] }) }
-		} as never;
-		await expect(runUpdbUnit(site, render)).resolves.toBe('flat');
-		expect(render).toHaveBeenCalledTimes(1);
-		expect(rerunArgs).toEqual([]);
 	});
 
 	it('stays flat with heavy routes on and the trigger off', async () => {
@@ -214,6 +195,78 @@ describe('runUpdbUnit', () => {
 		});
 		await expect(runUpdbUnit(unit(plain), render)).rejects.toBe(failure);
 		expect(rerunArgs).toEqual([]);
+	});
+});
+
+describe('runFlatOrPaged', () => {
+	const refusal = () => new GrowthRefused(undefined, new Error('cap'), true);
+	const plain = env({ ELASTIC_TRIGGER: 'refusal' });
+	const unit = { env: plain, serveRetry: { retried: 0 } } as never;
+
+	beforeEach(() => {
+		behavior = async () => 'rerun';
+		rerunArgs = [];
+	});
+
+	it('answers the flat value and re-runs nothing when the flat run succeeds', async () => {
+		const render = vi.fn(async () => 'flat');
+		await expect(runFlatOrPaged(unit, '/__cron', render)).resolves.toBe('flat');
+		expect(rerunArgs).toEqual([]);
+	});
+
+	it('re-runs a governor refusal of the flat run on the paged lane, with the path and the program', async () => {
+		const render = vi.fn(async () => {
+			throw refusal();
+		});
+		const program = () => 'code';
+		await expect(runFlatOrPaged(unit, '/__cron', render, program)).resolves.toBe('rerun');
+		expect(render).toHaveBeenCalledTimes(1);
+		expect(rerunArgs).toEqual([
+			{ trigger: 'refusal', path: '/__cron', untouched: false, program }
+		]);
+	});
+
+	it('passes a flat error that is not a refusal through, without a re-run', async () => {
+		const failure = new Error('boom');
+		const render = vi.fn(async () => {
+			throw failure;
+		});
+		await expect(runFlatOrPaged(unit, '/__cron', render)).rejects.toBe(failure);
+		expect(rerunArgs).toEqual([]);
+	});
+});
+
+describe('isHeavyRoute on the admin and media pages', () => {
+	it('starts media add form reads on the paged lane, and leaves the module list flat', () => {
+		expect(isHeavyRoute(ON, 'HEAD', '/media/add/image?x=1')).toBe(true);
+		expect(isHeavyRoute(ON, 'GET', '/admin/modules')).toBe(false);
+		expect(isHeavyRoute(ON, 'GET', '/admin/reports/status')).toBe(false);
+	});
+
+	it('leaves a media form post flat', () => {
+		expect(isHeavyRoute(ON, 'POST', '/media/add/image')).toBe(false);
+	});
+});
+
+describe('runPagedFirst', () => {
+	const paid = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal' });
+	const unit = (environment: SiteEnv) =>
+		({ env: environment, serveRetry: { retried: 0 } }) as never;
+
+	beforeEach(() => {
+		behavior = async () => 'paged';
+		rerunArgs = [];
+	});
+
+	it('starts a paid unit paged with no refusal first, under the path it names', async () => {
+		const render = vi.fn(async () => 'flat');
+		await expect(
+			learn.runPagedFirst(unit(paid), '/__firstrun', render, () => 'code')
+		).resolves.toBe('paged');
+		expect(render).not.toHaveBeenCalled();
+		expect(rerunArgs).toEqual([
+			expect.objectContaining({ path: '/__firstrun', untouched: true })
+		]);
 	});
 });
 
@@ -471,7 +524,7 @@ describe('the program reaches the paged re-run', () => {
 	});
 
 	it('passes runUpdbUnit its program thunk to the paged re-run', async () => {
-		const heavy = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal', PLAN: 'paid' });
+		const heavy = env({ KEEL_HEAVY_ROUTES: '1', ELASTIC_TRIGGER: 'refusal' });
 		const unit = { env: heavy, serveRetry: { retried: 0 } } as never;
 		await runUpdbUnit(
 			unit,
@@ -528,6 +581,96 @@ describe('learned heavy routes', () => {
 			const off = siteOf(object, { ...ON_ENV, ARENA_PLANNER: '0' });
 			learn.learnRefusal(off, '/other', new GrowthRefused(undefined, undefined, true));
 			expect(loadedWeightsOf(off).rows.has('/other')).toBe(false);
+		}));
+
+	it('keeps a refused POST from sending reads of the same page to the paged lane', () =>
+		inObject(freshSite(), async (object) => {
+			const site = siteOf(object, ON_ENV);
+			const refused = new GrowthRefused({ toBytes: 80 * MIB } as never, undefined, true);
+			learn.learnRefusal(site, '/form', refused, 'POST');
+			expect(learn.learnedHeavy(site, '/form', 'POST')).toBe(true);
+			expect(learn.learnedHeavy(site, '/form', 'GET')).toBe(false);
+			// a page too big to render is too big to submit
+			learn.learnRefusal(site, '/page', refused, 'GET');
+			expect(learn.learnedHeavy(site, '/page', 'POST')).toBe(true);
+		}));
+
+	it('sends every route of a site the platform killed to the paged lane, reads included', () =>
+		inObject(freshSite(), async (object) => {
+			const site = siteOf(object, ON_ENV);
+			expect(learn.learnedHeavy(site, '/small')).toBe(false);
+			learn.notePlatformKill(site);
+			// a later instance reads it from the table
+			const next = siteOf(object, ON_ENV);
+			expect(learn.platformKilled(next)).toBe(true);
+			expect(learn.learnedHeavy(next, '/small')).toBe(true);
+			expect(learn.learnedHeavy(next, '/form', 'POST')).toBe(true);
+			expect(
+				learn.platformKilled(siteOf(object, { ...ON_ENV, KEEL_HEAVY_ROUTES: '0' }))
+			).toBe(false);
+		}));
+
+	it('tries the flat interpreter again after a kill, waiting longer after each one', () =>
+		inObject(freshSite(), async (object) => {
+			const site = object as unknown as SitePhpDurableObject;
+			const table = loadedWeightsOf(site);
+			table.noteKill('killed', 0);
+			// reported again while still paged: the same episode, so the window does not grow
+			table.noteKill('killed', 1);
+			expect(table.killed('killed', KILL_PAGED_MS - 1)).toBe(true);
+			expect(table.killed('killed', KILL_PAGED_MS)).toBe(false);
+			table.noteKill('killed', KILL_PAGED_MS);
+			expect(table.killed('killed', KILL_PAGED_MS * 3 - 1)).toBe(true);
+			expect(table.killed('killed', KILL_PAGED_MS * 3)).toBe(false);
+		}));
+
+	it('records the kill the front worker reports to the next instance', () =>
+		inObject(freshSite(), async (object) => {
+			const site = object as unknown as SitePhpDurableObject;
+			const res = await site.fetch(new Request('https://do.local/__killed'));
+			expect(res.status).toBe(204);
+			expect(loadedWeightsOf(site).rows.get('killed')?.escalated).toBe(true);
+		}));
+
+	const flagged = (site: SitePhpDurableObject) =>
+		loadedWeightsOf(site).rows.get('killed')?.escalated === true;
+	const firing = (retryCount: number, scheduledTime = Date.now()) => ({
+		isRetry: retryCount > 0,
+		retryCount,
+		scheduledTime
+	});
+
+	it('flags a site whose alarm the platform killed, which only the retry can say', () =>
+		inObject(freshSite(), async (object) => {
+			const site = object as unknown as SitePhpDurableObject;
+			await site.alarm(firing(0));
+			expect(flagged(site)).toBe(false);
+			await site.alarm(firing(1));
+			expect(flagged(site)).toBe(true);
+		}));
+
+	it('does not take a retry after a deploy for a kill', () =>
+		inObject(freshSite(), async (object) => {
+			const site = object as unknown as SitePhpDurableObject;
+			const holder = site as unknown as { env: object };
+			holder.env = {
+				...holder.env,
+				CF_VERSION_METADATA: { id: 'v2', timestamp: new Date().toISOString() }
+			};
+			await site.alarm(firing(1, Date.now() - 60_000));
+			expect(flagged(site)).toBe(false);
+		}));
+
+	it('does not take a retry after a thrown alarm for a kill', () =>
+		inObject(freshSite(), async (object) => {
+			const site = object as unknown as SitePhpDurableObject;
+			const spy = vi.spyOn(site, 'backgroundHold').mockImplementation(() => {
+				throw new Error('boom');
+			});
+			await expect(site.alarm(firing(0))).rejects.toThrow('boom');
+			spy.mockRestore();
+			await site.alarm(firing(1));
+			expect(flagged(site)).toBe(false);
 		}));
 
 	it('marks a flat run of a class near the cap until it finishes, and clears it on a throw', () =>

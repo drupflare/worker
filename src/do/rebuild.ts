@@ -3,6 +3,7 @@ import type { SiteEnv } from '../env';
 import { DRIVER_DIGEST } from '../ops/driver-digest';
 import { DRIVER_DIGEST_KEY, enabledModules } from '../ops/reconcile';
 import { FIRST_RUN_KEY } from '../ops/setup-page';
+import { isNavigation, warmingResponse } from '../ops/warm/page';
 import type { SitePhpDurableObject } from '../site-do';
 import {
 	CLAIM_BOOT_PHP,
@@ -16,9 +17,11 @@ import { cmsOf } from '../util/cms';
 import { errorMessage } from '../util/errors';
 import { phpRender } from '../util/php';
 import { firstRow } from '../util/sql';
-import { clearContainerDrop, containerDropPending } from './container-drop';
+import { abandonCompileLane, containerLaneOn, laneCompileStep } from './compile-lane';
+import { clearContainerDrop, containerDropPending, markContainerDrop } from './container-drop';
 import { GROWTH_REFUSED_HEADER } from './growth/cap';
-import { heavyRoutesOn } from './heavy-routes';
+import { heavyRoutesOn, platformKilled } from './heavy-routes';
+import { holdBudgetMs, holdWhile } from './hold';
 import { REBUILD_LAST_KEY, REBUILD_STREAK_KEY, STEP_JOB_KEY } from './keys';
 import { updbActive } from './reconcile';
 import { nextRestartStreak, rebuildRestarts, rebuildRowCap, restartLoop } from './slice-budget';
@@ -234,10 +237,39 @@ export function claimInstallOwed(site: SitePhpDurableObject): boolean {
  * owed. A claim that asks again retries a failed install, so a site that cannot page stays
  * unclaimed rather than compiling flat.
  */
+/** whether a rebuild starts paged: every rebuild does once heavy routes are on */
+function rebuildPagedFirst(site: SitePhpDurableObject): boolean {
+	return heavyRoutesOn(site.env) && elasticTrigger(site.env) !== 'off';
+}
+
 export function claimRebuildKind(site: SitePhpDurableObject): RebuildKind | undefined {
 	if (!rebuildStepped(site.env) || cmsOf(site.env) !== 'drupal') return undefined;
-	if (claimInstallOwed(site)) return 'claim';
+	if (claimInstallOwed(site)) {
+		// a job that lost its slices dies reloading its checkpoints, so the next claim runs inline
+		return claimLightPath(site) ? undefined : 'claim';
+	}
 	return containerOwed(site) ? 'container' : undefined;
+}
+
+/**
+ * Whether the claim's install job lost its slices, so the claim runs inline on the light path: the
+ * driver and drupflare are listed without `ModuleInstaller::install()`, and the container is dropped.
+ */
+export function claimLightPath(site: SitePhpDurableObject): boolean {
+	const last = lastRebuild(site);
+	return last?.['kind'] === 'claim' && last['reason'] === 'slice-lost';
+}
+
+/**
+ * Ends the light path once a claim's answer says it listed both modules: the container is dropped for
+ * a job to rebuild, and the slice-lost record goes, so the next claim waits for that job instead of
+ * running inline. An answer without the light marker leaves the record as it was.
+ */
+export function endLightPath(site: SitePhpDurableObject, answer: Payload | undefined): void {
+	const fixed = answer?.['packConsistency'];
+	if (!Array.isArray(fixed) || !fixed.some((f) => String(f).startsWith('light:'))) return;
+	markContainerDrop(site);
+	site.sql.exec('DELETE FROM cfw_meta WHERE k = ?', REBUILD_LAST_KEY);
 }
 
 /**
@@ -265,8 +297,8 @@ export function startRebuild(
 		(last?.['state'] === 'refused' &&
 			last['step'] === plan[0] &&
 			elasticTrigger(site.env) === 'refusal') ||
-		// only the claim install starts paged; a paged flush or compile did not finish on free
-		(kind === 'claim' && heavyRoutesOn(site.env) && elasticTrigger(site.env) !== 'off');
+		rebuildPagedFirst(site) ||
+		platformKilled(site);
 	const job: StepJob = {
 		name: REBUILD_JOB,
 		plan,
@@ -277,7 +309,8 @@ export function startRebuild(
 	};
 	site.metaSet(STEP_JOB_KEY, JSON.stringify(job));
 	site.sql.exec('DELETE FROM cfw_meta WHERE k = ?', REBUILD_LAST_KEY);
-	clearContainerDrop(site);
+	// a claim does not recompile the container, so a drop stays owed for the next container job
+	if (kind !== 'claim') clearContainerDrop(site);
 	site.contOpen = undefined;
 	return { ok: true, job };
 }
@@ -307,13 +340,69 @@ export async function armRebuildAlarm(site: SitePhpDurableObject): Promise<void>
 }
 
 /**
- * The 503 a route that boots a kernel answers while a rebuild job is stored, or right after it
+ * The answer a route that boots a kernel gives while a rebuild job is stored, or right after it
  * starts one because the container is owed, so the compile runs as the job and not inline. Undefined
  * when the route may boot. `owed` is the kind the caller already worked out (a claim's install).
+ *
+ * A navigation gets the loading page as its first paint. Any other request is held for up to
+ * `REBUILD_HOLD_MS` while the job runs (the alarm drives it), then answered again; a 503 remains
+ * only where the wait ran out, and the job is still open.
  */
 export async function holdForRebuild(
 	site: SitePhpDurableObject,
-	owed: RebuildKind | undefined = containerOwed(site) ? 'container' : undefined
+	owed: RebuildKind | undefined = containerOwed(site) ? 'container' : undefined,
+	request?: Request
+): Promise<Response | undefined> {
+	const first = await holdStep(site, owed, request);
+	if (!isJobWait(first)) return first;
+	await holdWhile(() => rebuildOpen(site) || updbActive(site), holdBudgetMs(site.env));
+	return holdStep(site, owed, request);
+}
+
+/** waits out a stored job for a render: a navigation is not held, the loading page is its first paint */
+export async function holdRender(site: SitePhpDurableObject, request: Request): Promise<void> {
+	await holdWhile(
+		() => rebuildOpen(site) || updbActive(site),
+		isNavigation(request) ? 0 : holdBudgetMs(site.env)
+	);
+}
+
+/** whether an answer is a job still running, which a held request may wait out */
+function isJobWait(res: Response | undefined): boolean {
+	return (
+		res !== undefined &&
+		res.status === 503 &&
+		(res.headers.get('x-cfw-rebuild') === 'running' ||
+			res.headers.get('x-cfw-rebuild') === 'waiting')
+	);
+}
+
+/** the answer for a job that is still running: the loading page for a navigation, else a 503 to wait on */
+function busyAnswer(
+	request: Request | undefined,
+	stage: 'installing' | 'rebuilding',
+	body: Record<string, unknown>,
+	state: 'running' | 'waiting',
+	retry: number
+): Response {
+	if (isNavigation(request))
+		return warmingResponse({
+			stage,
+			retryAfterSeconds: retry,
+			request,
+			headers: { 'x-cfw-rebuild': state }
+		});
+	return Response.json(body, {
+		status: 503,
+		headers: { 'retry-after': String(retry), 'x-cfw-rebuild': state }
+	});
+}
+
+/** one look at the rebuild state, answered as the route would answer it */
+async function holdStep(
+	site: SitePhpDurableObject,
+	owed: RebuildKind | undefined,
+	request: Request | undefined
 ): Promise<Response | undefined> {
 	const last = String(site.env?.KEEL_NO_FLAT_RETRY ?? '') === '1' ? lastRebuild(site) : undefined;
 	if (
@@ -326,17 +415,40 @@ export async function holdForRebuild(
 			{ ok: false, error: 'paged rebuild failed; abandon it before retrying' },
 			{ status: 503, headers: { 'retry-after': '60', 'x-cfw-rebuild': 'failed' } }
 		);
-	if (!rebuildOpen(site) && owed !== undefined && updbActive(site))
+	// a failed install is answered once, or every poll starts another and the reason is never seen
+	const failed = owed === 'claim' && !rebuildOpen(site) ? lastRebuild(site) : undefined;
+	if (
+		failed?.['state'] === 'failed' &&
+		failed['kind'] === 'claim' &&
+		failed['reported'] !== true
+	) {
+		site.metaSet(REBUILD_LAST_KEY, JSON.stringify({ ...failed, reported: true }));
 		return Response.json(
+			{
+				ok: false,
+				error: `the install failed: ${String(failed['error'] || failed['reason'])}`,
+				how: 'send the claim again to retry'
+			},
+			{ status: 500, headers: { 'x-cfw-rebuild': 'failed' } }
+		);
+	}
+	if (!rebuildOpen(site) && owed !== undefined && updbActive(site))
+		return busyAnswer(
+			request,
+			'installing',
 			{ ok: false, error: 'a database update is running; retry when it finishes' },
-			{ status: 503, headers: { 'retry-after': '5', 'x-cfw-rebuild': 'waiting' } }
+			'waiting',
+			5
 		);
 	if (!rebuildOpen(site) && !(owed !== undefined && startRebuild(site, owed).ok))
 		return undefined;
 	await armRebuildAlarm(site);
-	return Response.json(
+	return busyAnswer(
+		request,
+		'rebuilding',
 		{ ok: false, error: 'rebuilding', how: 'the container is being compiled; retry shortly' },
-		{ status: 503, headers: { 'retry-after': '2', 'x-cfw-rebuild': 'running' } }
+		'running',
+		2
 	);
 }
 
@@ -364,35 +476,60 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 	if (!job) return { status: 200, body: { ok: true, idle: true }, open: false };
 	const kind: RebuildKind =
 		job.plan[0] === CLAIM_STEP ? 'claim' : job.plan.length === 1 ? 'container' : 'flush';
-	const prior = site.suppressBump;
-	site.suppressBump = true;
 	let stepped: StepOutcome;
-	try {
-		stepped = await advanceStepJob(
-			site,
-			REBUILD_JOB,
-			async () => job.plan,
-			rebuildFragment,
-			undefined,
-			{
-				kind,
-				rowCap: rebuildRowCap(site.env),
-				endTrace: () => ({ missing: site.containerMissing() })
-			}
-		);
-	} catch (e) {
-		// a paged slice that threw (a spent spill budget, a failed restore) must not leave a job
-		// that every request waits on and every poll repeats
-		site.dropInterpreter();
-		stepped = {
-			state: 'failed',
-			job,
-			steps: 0,
-			reply: { ok: false, error: errorMessage(e) }
+	const laned =
+		kind === 'container' && job.laneTried !== true && containerLaneOn(site.env)
+			? await laneCompileStep(site, job.compile)
+			: undefined;
+	if (laned?.state === 'more') {
+		site.metaSet(STEP_JOB_KEY, JSON.stringify({ ...job, compile: laned.compile }));
+		if (site.alarmDepth === 0) await armRebuildAlarm(site);
+		return {
+			status: 202,
+			body: { ok: true, done: false, kind, lane: laned.reply, poll: '/__rebuild' },
+			headers: { 'retry-after': '1' },
+			open: true
 		};
-	} finally {
-		site.suppressBump = prior;
 	}
+	if (laned?.state === 'fallback') {
+		await abandonCompileLane(site, job.compile);
+		site.metaSet(STEP_JOB_KEY, JSON.stringify({ ...job, compile: undefined, laneTried: true }));
+	}
+	if (laned?.state === 'done') {
+		stepped = { state: 'done', job, steps: 1, reply: laned.reply };
+	} else {
+		const prior = site.suppressBump;
+		site.suppressBump = true;
+		try {
+			stepped = await advanceStepJob(
+				site,
+				REBUILD_JOB,
+				async () => job.plan,
+				rebuildFragment,
+				undefined,
+				{
+					kind,
+					startPaged: rebuildPagedFirst(site),
+					rowCap: rebuildRowCap(site.env),
+					endTrace: () => ({ missing: site.containerMissing() })
+				}
+			);
+		} catch (e) {
+			// a paged slice that threw (a spent spill budget, a failed restore) must not leave a job
+			// that every request waits on and every poll repeats
+			site.dropInterpreter();
+			stepped = {
+				state: 'failed',
+				job,
+				steps: 0,
+				reply: { ok: false, error: errorMessage(e) }
+			};
+		} finally {
+			site.suppressBump = prior;
+		}
+	}
+	// nothing else drives a job a poll left open; an alarm firing re-arms its own chain
+	if (site.alarmDepth === 0 && stepped.state === 'more') await armRebuildAlarm(site);
 	if (stepped.state === 'busy') {
 		return {
 			status: 202,
@@ -461,15 +598,28 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 		stepped.state === 'refused'
 			? `refused: ${stepped.step}`
 			: `failed: ${String(stepped.reply['error'] ?? '')}`;
+	// written before the job goes: a poll that lands while it is being abandoned reads this, or it
+	// finds no job and no outcome and starts another
+	site.metaSet(
+		REBUILD_LAST_KEY,
+		JSON.stringify(
+			stepped.state === 'refused'
+				? { state: 'refused', kind, at, step: stepped.step, ...pagedOutcome }
+				: {
+						state: 'failed',
+						kind,
+						at,
+						...pagedOutcome,
+						reason: stepped.reply['reason'],
+						error: String(stepped.reply['error'] ?? '')
+					}
+		)
+	);
 	await abandonStepJobStaged(site, reason);
 	// the drop path ends the run's db handle and releases its growth cap; the setter does neither
 	site.dropInterpreter();
 	site.php = undefined;
 	if (stepped.state === 'refused') {
-		site.metaSet(
-			REBUILD_LAST_KEY,
-			JSON.stringify({ state: 'refused', kind, at, step: stepped.step, ...pagedOutcome })
-		);
 		return {
 			status: 503,
 			body: {
@@ -483,17 +633,6 @@ export async function advanceRebuild(site: SitePhpDurableObject): Promise<Rebuil
 			open: false
 		};
 	}
-	site.metaSet(
-		REBUILD_LAST_KEY,
-		JSON.stringify({
-			state: 'failed',
-			kind,
-			at,
-			...pagedOutcome,
-			reason: stepped.reply['reason'],
-			error: String(stepped.reply['error'] ?? '')
-		})
-	);
 	return { status: 500, body: { ...stepped.reply, ...progress }, open: false };
 }
 

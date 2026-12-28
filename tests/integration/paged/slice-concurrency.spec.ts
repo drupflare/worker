@@ -13,7 +13,7 @@ import { ROUTES } from '../../../src/do/routes/index';
 import { acquireLease, releaseLease } from '../../../src/do/slice-lease';
 import { busyGates } from '../../../src/do/stats';
 import { advanceStepJob } from '../../../src/do/stepper';
-import { elasticArm } from '../../../src/runtime/elastic-binary-call';
+import { elasticArm } from '../../../src/runtime/elastic-binary';
 import { differing, digestTables } from '../../helpers/db-digest';
 import { freshSite, inObject, queuePath, type ServeDo, tick } from '../../helpers/serve-do';
 
@@ -52,7 +52,8 @@ const KEYS = [
 	'GROWTH_GOVERNOR',
 	'KEEL_CUT',
 	'KEEL_WRITE_BUDGET',
-	'KEEL_PREWARM'
+	'KEEL_PREWARM',
+	'KEEL_SLICE_WALL_MS'
 ];
 
 // 1 advanceRebuild, 2 advanceStepJob, 3 drop, 4 drop then ensurePhp, 5 the /__rebuild route, 6 a
@@ -597,6 +598,8 @@ describe('owner routes and alarms wait for a held lease', () => {
 			setUp(site);
 			vars(site).KEEL_ADMISSION = '1';
 			vars(site).KEEL_ADMISSION_WAIT_MS = '20';
+			// a held request asks again until its hold runs out; none here, so one refusal
+			vars(site).REBUILD_HOLD_MS = '0';
 			let open!: () => void;
 			const blocked = new Promise<void>((resolve) => (open = resolve));
 			const spy = vi.spyOn(phpish(site), 'runJson').mockResolvedValue({});

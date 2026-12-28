@@ -23,7 +23,7 @@ import { DRIVER_DIGEST } from '../../../src/ops/driver-digest';
 import { enabledModules } from '../../../src/ops/reconcile';
 import { FIRST_RUN_KEY } from '../../../src/ops/setup-page';
 import { ensureUpdbTables } from '../../../src/ops/updb';
-import { elasticArm } from '../../../src/runtime/elastic-binary-call';
+import { elasticArm } from '../../../src/runtime/elastic-binary';
 import { differing, digestTables, type TableDigest } from '../../helpers/db-digest';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
@@ -71,6 +71,11 @@ beforeEach(() => {
 });
 
 const vars = (site: ServeDo) => site.env as unknown as Record<string, string | undefined>;
+// the hold waits for the job before its 503; these cases assert the 503 it answers, so the wait is off
+const clearKeys = (site: ServeDo) => {
+	for (const k of KEYS) delete vars(site)[k];
+	vars(site)['REBUILD_HOLD_MS'] = '0';
+};
 const host = (site: ServeDo) => site as any;
 
 /** a node and a menu link, so a flush has something to rebuild; needs a booted kernel */
@@ -144,7 +149,7 @@ const normal = (html: string) =>
 
 /** removes every setting a spec sets, so one run does not inherit the last */
 function reset(site: ServeDo): void {
-	for (const k of KEYS) delete vars(site)[k];
+	clearKeys(site);
 	host(site).elasticArm = elasticArm;
 	syncGrowthCap(host(site));
 }
@@ -813,6 +818,7 @@ async function claimedOf(site: ServeDo, pass?: string): Promise<Claimed> {
 /** key_value rows the claim sets from its clock or mints per site, so they differ between any two arms */
 const CLAIM_NOISE = new Set([
 	'state/install_time',
+	'state/system.cron_key',
 	'state/system.cron_last',
 	'state/system.private_key'
 ]);
@@ -1107,6 +1113,45 @@ describe('the automatic starts', () => {
 	);
 
 	it(
+		'arms the alarm when a poll of /__rebuild starts the job, so nothing else has to poll it',
+		async () => {
+			const stub = freshSite();
+			const kicked = await inObject(stub, async (site: ServeDo) => {
+				await install(site, false);
+				Object.assign(vars(site), PAGED, {
+					REBUILD_STEPPED: '1',
+					ELASTIC_TRIGGER: 'always'
+				});
+				host(site).dropInterpreter();
+				site.sql.exec('DELETE FROM cache_container');
+				const res = await site.fetch(
+					new Request('https://do.local/__rebuild', { method: 'POST' })
+				);
+				await res.text();
+				return {
+					status: res.status,
+					job: rebuildJob(host(site))?.name,
+					dueIn: host(site).alarmDueMs - host(site).nowMs()
+				};
+			});
+			// a paged compile cuts, so the first answer leaves the job open for a later slice
+			expect(kicked.status).toBe(202);
+			expect(kicked.job).toBe(REBUILD_JOB);
+			expect(kicked.dueIn, 'no alarm was armed for the stored job').toBeLessThanOrEqual(
+				1_000
+			);
+			const settled = await alarms(stub, 40);
+			expect(settled, trace()).toBeLessThan(40);
+			const last = await inObject(
+				stub,
+				async (site: ServeDo) => lastRebuild(host(site))?.['state']
+			);
+			expect(last).toBe('done');
+		},
+		TIMEOUT
+	);
+
+	it(
 		'with the var off a request that finds no container behaves as before: no job, no hold header',
 		async () => {
 			const out = await inObject(freshSite(), async (site: ServeDo) => {
@@ -1291,7 +1336,7 @@ describe('the admin routes that boot a kernel', () => {
 describe('a retry after a refused step', () => {
 	const startedWith = async (last: Record<string, unknown> | undefined, trigger?: string) =>
 		inObject(freshSite(), async (site: ServeDo) => {
-			for (const k of KEYS) delete vars(site)[k];
+			clearKeys(site);
 			if (trigger !== undefined) vars(site)['ELASTIC_TRIGGER'] = trigger;
 			if (last !== undefined) host(site).metaSet(REBUILD_LAST_KEY, JSON.stringify(last));
 			const started = startRebuild(host(site), 'claim');
@@ -1314,29 +1359,30 @@ describe('a retry after a refused step', () => {
 		).toBeUndefined();
 	});
 
-	it('starts a flush or container rebuild flat, leaving the paged start to the claim', async () => {
+	it('starts every rebuild paged once heavy routes are on, and flat when they are off', async () => {
 		const heavy = async (
 			trigger: string,
 			flag: string,
 			kind: 'flush' | 'container' | 'claim'
 		) =>
 			inObject(freshSite(), async (site: ServeDo) => {
-				for (const k of KEYS) delete vars(site)[k];
+				clearKeys(site);
 				vars(site)['ELASTIC_TRIGGER'] = trigger;
 				vars(site)['KEEL_HEAVY_ROUTES'] = flag;
 				const started = startRebuild(host(site), kind);
 				return started.ok ? started.job : undefined;
 			});
-		expect((await heavy('refusal', '1', 'flush'))?.paged).toBeUndefined();
-		expect((await heavy('always', '1', 'flush'))?.paged).toBeUndefined();
-		expect((await heavy('refusal', '1', 'container'))?.paged).toBeUndefined();
-		expect((await heavy('refusal', '1', 'claim'))?.paged).toBe(0);
+		for (const kind of ['flush', 'container', 'claim'] as const) {
+			expect((await heavy('refusal', '1', kind))?.paged, kind).toBe(0);
+		}
+		expect((await heavy('refusal', '0', 'flush'))?.paged).toBeUndefined();
+		expect((await heavy('refusal', '0', 'container'))?.paged).toBeUndefined();
 	});
 
 	it('starts the install claim on the paged interpreter when heavy routes are on and the trigger is not off', async () => {
 		const heavy = async (trigger: string, flag: string) =>
 			inObject(freshSite(), async (site: ServeDo) => {
-				for (const k of KEYS) delete vars(site)[k];
+				clearKeys(site);
 				vars(site)['ELASTIC_TRIGGER'] = trigger;
 				vars(site)['KEEL_HEAVY_ROUTES'] = flag;
 				const started = startRebuild(host(site), 'claim');
@@ -1354,7 +1400,7 @@ describe('a claim while a database update is running', () => {
 		'waits for the update instead of storing a job the update gate would starve',
 		async () => {
 			const out = await inObject(freshSite(), async (site: ServeDo) => {
-				for (const k of KEYS) delete vars(site)[k];
+				clearKeys(site);
 				vars(site)['REBUILD_STEPPED'] = '1';
 				ensureUpdbTables(host(site).sql);
 				host(site).sql.exec(
@@ -1423,6 +1469,100 @@ describe('the container diagnostic and the restart loop', () => {
 			expect(out.owed).toBe(false);
 			expect(out.job).toBeNull();
 			expect(out.last).toMatchObject({ state: 'failed', reason: 'restart-loop', diag });
+		},
+		TIMEOUT
+	);
+});
+
+describe('the claim after an install job that lost its slices', () => {
+	it(
+		'runs inline, while any other failure starts the job again',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await install(site, false);
+				Object.assign(vars(site), { REBUILD_STEPPED: '1' });
+				const startsAfter = (reason: string) => {
+					host(site).metaSet(
+						REBUILD_LAST_KEY,
+						JSON.stringify({ state: 'failed', kind: 'claim', at: 0, reason })
+					);
+					return claimRebuildKind(host(site));
+				};
+				return { other: startsAfter('unit-error'), lost: startsAfter('slice-lost') };
+			});
+			expect(out.other).toBe('claim');
+			expect(out.lost).toBeUndefined();
+		},
+		TIMEOUT
+	);
+
+	it(
+		'installs both modules without ModuleInstaller::install, and the container job then serves their route',
+		async () => {
+			const out = await inObject(freshSite(), async (site: ServeDo) => {
+				await install(site, false);
+				Object.assign(vars(site), { REBUILD_STEPPED: '1', STEP_FLOOR_MS: '1' });
+				// a migrated database never had the platform module, so the claim owes both modules
+				await host(site).runJson(
+					drupalOp(`$cfg = \\Drupal::configFactory()->getEditable('core.extension');
+$modules = $cfg->get('module');
+unset($modules['drupflare']);
+$cfg->set('module', $modules)->save();
+$out['ok'] = true;`)
+				);
+				host(site).metaSet(
+					REBUILD_LAST_KEY,
+					JSON.stringify({
+						state: 'failed',
+						kind: 'claim',
+						at: 0,
+						reason: 'slice-lost',
+						error: 'seeded'
+					})
+				);
+				host(site).dropInterpreter();
+				const phase = await claimPost(site, 'consistency');
+				const phased = await phase.text();
+				let res = await claimPost(site);
+				const held = res.status;
+				if (held === 503) {
+					await drive(site, 'container');
+					res = await claimPost(site);
+				}
+				const body = await res.text();
+				// the route table is what the reconcile step rebuilds after a claim; a request is on the stack for it
+				const router = await host(site).runJson(
+					drupalOp(`\\Drupal::service('request_stack')->push(\\Symfony\\Component\\HttpFoundation\\Request::create('/', 'GET'));
+$builder = \\Drupal::service('router.builder');
+$builder->setRebuildNeeded();
+$builder->rebuildIfNeeded();
+$out['drupflareRoutes'] = (int) \\Drupal::database()->query("SELECT COUNT(*) FROM {router} WHERE name LIKE 'drupflare.%'")->fetchField();
+$out['ok'] = $out['drupflareRoutes'] > 0;`)
+				);
+				host(site).dropInterpreter();
+				const modules = await claimedState(site);
+				const route = await site.fetch(
+					new Request('https://do.local/__serve?path=/drupflare/oidc/complete&edge=0')
+				);
+				return {
+					phaseStatus: phase.status,
+					phased,
+					held,
+					status: res.status,
+					body,
+					modules,
+					router,
+					route: route.status,
+					routeBody: (await route.text()).slice(0, 300)
+				};
+			});
+			expect(out.phaseStatus).toBe(200);
+			expect(out.phased).toContain('light:cfw_do_sqlite,drupflare');
+			expect(out.status, out.body).toBe(200);
+			expect(out.body).not.toContain('module:');
+			expect(out.modules).toMatchObject({ driverOn: true, drupflareOn: true, adminOk: true });
+			expect(out.router, JSON.stringify(out.router)).toMatchObject({ ok: true });
+			expect(out.route, out.routeBody).not.toBe(404);
 		},
 		TIMEOUT
 	);

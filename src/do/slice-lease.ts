@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { isNavigation, warmingResponse } from '../ops/warm/page';
 
 /** an interpreter a slice booted is gone, and a replacement would boot over the old one's state */
 export class SliceInterpreterLost extends Error {
@@ -58,8 +59,15 @@ export function busyIfSliceRunning(host: LeaseHost): Response | undefined {
 	return leaseHeld(host) ? busyResponse() : undefined;
 }
 
-/** the 503 for a route that waited out the slice bound on a held lease */
-export function busyResponse(): Response {
+/** the answer for a route that waited out the slice bound on a held lease: the loading page for a navigation */
+export function busyResponse(request?: Request): Response {
+	if (isNavigation(request))
+		return warmingResponse({
+			stage: 'rendering',
+			retryAfterSeconds: 5,
+			request,
+			headers: { 'x-cfw-busy': 'slice' }
+		});
 	return Response.json(
 		{ ok: false, error: 'busy', how: 'a stepped job slice holds the interpreter; retry' },
 		{ status: 503, headers: { 'retry-after': '5', 'x-cfw-busy': 'slice' } }

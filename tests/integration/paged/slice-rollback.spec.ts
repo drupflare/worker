@@ -4,6 +4,8 @@ import {
 	GrowthRefused,
 	ROLLED_BACK_HEADER
 } from '../../../src/do/growth/cap';
+import { EFFECTS_HEADER } from '../../../src/do/growth/retry';
+import { heavyRefusal, runSlicedInline } from '../../../src/do/heavy-routes';
 import type { RunHost } from '../../../src/do/host';
 import { run } from '../../../src/do/run';
 import {
@@ -246,6 +248,49 @@ describe('a governed run is one transaction', () => {
 	);
 
 	it(
+		'refuses an exit(1) from a failed malloc that no governor counted',
+		async () => {
+			const run = async (code: string, noMemory: boolean) =>
+				capped({}, async (site) => {
+					const inst = await site.ensurePhp();
+					const binary = inst.binary as unknown as {
+						ccall: (...args: unknown[]) => unknown;
+					};
+					const real = binary.ccall;
+					binary.ccall = function (this: unknown, ...args: unknown[]) {
+						const ret = real.apply(this, args);
+						if (args[0] !== 'pib_run') return ret;
+						throw Object.assign(new Error('exit'), {
+							name: 'ExitStatus',
+							status: 1,
+							noMemory
+						});
+					};
+					const thrown = await refused(site, `<?php ${insert('before')} ${code}`);
+					binary.ccall = real;
+					return { thrown, rows: rowsOf(site) };
+				});
+
+			// PHP's own out of memory, and the glue's refusal to write at address 0
+			for (const out of [
+				await run(`echo "Out of memory\n";`, false),
+				await run(`echo 'x';`, true)
+			]) {
+				expect(out.thrown).toBeInstanceOf(GrowthRefused);
+				expect((out.thrown as GrowthRefused).rolledBack).toBe(true);
+				expect((out.thrown as GrowthRefused).refusal).toBeUndefined();
+				expect(out.rows).toEqual([]);
+			}
+
+			// the control: an exit(1) with neither stays the script's own
+			const control = await run(`echo 'x';`, false);
+			expect(control.thrown).not.toBeInstanceOf(GrowthRefused);
+			expect(control.rows).toEqual(['before']);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
 		'rolls back the refused slice only, and keeps a slice that returned before it',
 		async () => {
 			const out = await capped({}, async (site) => {
@@ -365,6 +410,38 @@ describe('what the front door says after a refusal', () => {
 			expect(out.rolled).toBe('slice');
 			expect(out.body).toContain('Steps that finished before it were saved');
 			expect(out.rows).toEqual(['one']);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'does not offer a repeat of a heavy POST that stopped after a slice had committed',
+		async () => {
+			const out = await capped({}, async (site) => {
+				site.handle = async () => {
+					const cut = { state: 'cut', report: { faults: 1 }, cont: { epoch: 1 } };
+					await runSlicedInline(site as never, '<?php', { frames: 800 } as never, {
+						continued: (async () => cut) as never,
+						// the clock passes the cap after the first slice
+						now: (
+							(at) => () =>
+								(at += 90_000)
+						)(0)
+					}).catch(() => undefined);
+					throw heavyRefusal('/admin/config/development/performance');
+				};
+				const res = await site.fetch(
+					new Request('https://do.local/__serve?path=%2Fnode%2Fadd', {
+						method: 'POST',
+						body: 'a=b'
+					})
+				);
+				return {
+					rolled: res.headers.get(ROLLED_BACK_HEADER),
+					effects: res.headers.get(EFFECTS_HEADER)
+				};
+			});
+			expect(out).toEqual({ rolled: 'slice', effects: 'unknown' });
 		},
 		REQUEST_TIMEOUT
 	);

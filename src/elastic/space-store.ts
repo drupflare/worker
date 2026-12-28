@@ -77,17 +77,19 @@ export class SpacePageStore implements PageStore {
 	/** the most open-capsule bytes seen at a sample */
 	peakBytes = 0;
 	/** the epoch the cut publishes: committedEpoch + 1 */
-	readonly pendingEpoch: number;
+	pendingEpoch: number;
+	/** the epoch this store opened at, the oldest a reader may name */
+	private readonly oldestEpoch: number;
 	private committed: Uint8Array = new Uint8Array(0);
 	private readonly pending = new Map<number, 0 | 1 | 'zero'>();
 	private readonly written = new Set<number>();
 	private readonly space: SpaceLike;
-	private readonly baseline: { stored: number; rows: number };
+	private baseline: { stored: number; rows: number };
 	private open = 0;
 
 	constructor(
 		private readonly host: SpaceHost,
-		private readonly options: {
+		private options: {
 			committedEpoch: number;
 			rowBudget?: number;
 			delta?: boolean;
@@ -99,6 +101,7 @@ export class SpacePageStore implements PageStore {
 		if (!Number.isSafeInteger(options.committedEpoch) || options.committedEpoch < 0)
 			throw new RangeError('invalid page store limits');
 		this.pendingEpoch = options.committedEpoch + 1;
+		this.oldestEpoch = options.committedEpoch;
 		this.space = host.space(SPACE_DOMAIN, PAGE, {
 			delta: options.delta !== false,
 			...(options.shadow === true ? { shadow: true } : {})
@@ -136,6 +139,21 @@ export class SpacePageStore implements PageStore {
 		return Buffer.from(out).toString('base64');
 	}
 
+	/** the cut of `pendingEpoch` committed, so this slice's slots are now the committed ones */
+	advance(committed: number) {
+		if (committed !== this.pendingEpoch)
+			throw new RangeError('advance past an unwritten epoch');
+		let pages = this.committed.length;
+		for (const page of this.pending.keys()) if (page >= pages) pages = page + 1;
+		this.committed = Uint8Array.from(Buffer.from(this.encodeLast(pages), 'base64'));
+		this.pending.clear();
+		this.written.clear();
+		this.options = { ...this.options, committedEpoch: committed };
+		this.pendingEpoch = committed + 1;
+		const at = this.host.stats();
+		this.baseline = { stored: at.storedBytes ?? 0, rows: at.capsuleRows ?? 0 };
+	}
+
 	/** the slot a page is written to: never the one that holds its committed copy */
 	private targetSlot(page: number): 0 | 1 {
 		const known = this.pending.get(page);
@@ -171,7 +189,9 @@ export class SpacePageStore implements PageStore {
 
 	/** Reads a page as of the committed epoch; false for a page never written. */
 	readAt(epoch: number, page: number, into: Uint8Array): boolean {
-		if (epoch !== this.options.committedEpoch) throw new RangeError('invalid epoch');
+		// a kept session restored from an older root; the root's page digests catch a changed page
+		if (epoch > this.options.committedEpoch || epoch < this.oldestEpoch)
+			throw new RangeError('invalid epoch');
 		return this.fetch(page, undefined, into);
 	}
 

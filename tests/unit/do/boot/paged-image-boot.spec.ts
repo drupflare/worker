@@ -182,9 +182,17 @@ function siteWithMeta(meta: Map<string, string>): SitePhpDurableObject {
 
 describe('the paged boot restore', () => {
 	const identity = pagedImageIdentity(LAYOUT, 4, 4 * PAGE, 'ctx-1');
-	const index = { version: 1 as const, identity, byteLength: 4 * PAGE, rows: 1, chunks: [] };
+	const index = {
+		version: 1 as const,
+		identity,
+		byteLength: 4 * PAGE,
+		rows: 1,
+		chunks: [],
+		handles: [],
+		streams: []
+	};
 
-	function seeded(failAt?: number) {
+	function seeded(failAt?: number, published: PagedImageIndex = index) {
 		const meta = new Map<string, string>();
 		const site = siteWithMeta(meta);
 		const source = publishedImage(identity);
@@ -192,7 +200,7 @@ describe('the paged boot restore', () => {
 		seedPagedImageState(site, {
 			ready: true,
 			reason: 'paged image, imported',
-			index,
+			index: published,
 			adapter: source.store as never,
 			context: 'ctx-1',
 			rows: 1,
@@ -209,6 +217,32 @@ describe('the paged boot restore', () => {
 		expect(guest.attachedBytes).toBe(4 * PAGE);
 		expect(meta.has('paged-image-failed')).toBe(false);
 		expect(pagedBootOf(site)).toEqual(record);
+	});
+
+	// its pages name host handles by number, so copying them alone leaves calls to nothing
+	it('refuses an image that carries no handle table, before it touches the guest', () => {
+		const { site, guest } = seeded(undefined, {
+			version: 1,
+			identity,
+			byteLength: 4 * PAGE,
+			rows: 1,
+			chunks: []
+		});
+		const record = restorePagedBoot(site, pagedImageFor(site, 4, LAYOUT_OF, guest));
+		expect(record).toMatchObject({
+			restored: false,
+			reason: 'restore failed: image carries no handle table'
+		});
+		expect(guest.attachedBytes).toBeUndefined();
+	});
+
+	it('keeps the handle table through the published index', () => {
+		const parsed = parsePagedImageIndex({
+			...index,
+			handles: [{ id: 9, name: 'x' }],
+			streams: []
+		});
+		expect(parsed).toMatchObject({ handles: [{ id: 9, name: 'x' }], streams: [] });
 	});
 
 	it('falls back to a plain boot when a read fails before the guest is touched, and does not retry', () => {

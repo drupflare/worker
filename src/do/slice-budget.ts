@@ -51,6 +51,24 @@ export function maxSlicePolls(env: SiteEnv | undefined): number {
 	return set !== undefined && set >= MIN_MAX_SLICE_POLLS ? set : DEFAULT_MAX_SLICE_POLLS;
 }
 
+/** the slice wall a boost aims at; a slice at the slowest deployed rate already takes longer */
+const BOOST_TARGET_MS = 4_000;
+/** a paged slice starts well under the cap, so the boost runs past what the ceiling allows */
+const MAX_SLICE_BOOST = 16;
+/** the most polls a boosted slice may run, in slice caps */
+export const BOOST_CEILING = 4;
+
+/**
+ * How many times its own size the next chained slice may run, from how long the last one took.
+ * Ending a slice saves its pages, so a host that runs PHP fast should end fewer of them. A clock
+ * that did not move reads as unknown and earns nothing.
+ */
+export function nextSliceBoost(boost: number, elapsedMs: number): number {
+	if (!(elapsedMs >= 1)) return 1;
+	const fit = Math.floor((boost * BOOST_TARGET_MS) / elapsedMs);
+	return Math.max(1, Math.min(MAX_SLICE_BOOST, boost * 2, fit));
+}
+
 /** the most pages a cut writes: every frame may be dirty, plus every identity page */
 export function cutReserve(frames: number, identityPages: number): number {
 	return frames + identityPages;

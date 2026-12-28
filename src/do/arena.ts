@@ -1,4 +1,5 @@
 import type { SiteEnv } from '../env';
+import { isNavigation, warmingResponse } from '../ops/warm/page';
 
 const MIB = 1_048_576;
 const PAGE_BYTES = 65_536;
@@ -36,6 +37,7 @@ let created = 0;
 let denied = 0;
 let hooks: Hooks | undefined;
 let crossing: { atMiB: number; route: string | undefined } | undefined;
+let holderDrop: (() => void) | undefined;
 const logicalPeaks = new WeakMap<object, Record<string, number>>();
 const grantedBytes = new WeakMap<object, number>();
 
@@ -120,7 +122,13 @@ export interface ArenaOptions {
 	route: () => string | undefined;
 	/** called once, at the first grow past the watermark */
 	onCross: (mib: number, route: string | undefined) => void;
+	/** drops the owner's interpreter when it is idle, so a denied object can take the arena from it */
+	drop?: () => void;
 }
+
+/** how long a denied boot waits for the arena; a cold background render holds it 3 to 8 s */
+export const ARENA_WAIT_MS = 10_000;
+const ARENA_POLL_MS = 20;
 
 /**
  * Asks for the isolate's arena on behalf of an object. The arena has one owner at a time: it is
@@ -129,8 +137,36 @@ export interface ArenaOptions {
  * {@link releaseArena} when it drops its interpreter.
  */
 export function acquireArena(bytes: number, owner: string, options: ArenaOptions): ArenaGrant {
-	if (heldBy !== undefined && heldBy !== owner) return deny();
-	if (arena && arenaBytes !== bytes) return deny();
+	const grant = tryAcquire(bytes, owner, options);
+	if ('denied' in grant) denied += 1;
+	return grant;
+}
+
+/**
+ * {@link acquireArena} retried every poll until `maxMs` passes. One refusal is counted, however
+ * many polls it took.
+ */
+export async function acquireArenaWithin(
+	bytes: number,
+	owner: string,
+	options: ArenaOptions,
+	maxMs: number
+): Promise<ArenaGrant> {
+	const until = Date.now() + maxMs;
+	let grant = tryAcquire(bytes, owner, options);
+	while ('denied' in grant && Date.now() < until) {
+		await new Promise((resolve) => setTimeout(resolve, ARENA_POLL_MS));
+		grant = tryAcquire(bytes, owner, options);
+	}
+	if ('denied' in grant) denied += 1;
+	return grant;
+}
+
+/** one attempt; an idle holder gives the arena up here through its drop, a busy one keeps it */
+function tryAcquire(bytes: number, owner: string, options: ArenaOptions): ArenaGrant {
+	if (heldBy !== undefined && heldBy !== owner) holderDrop?.();
+	if (heldBy !== undefined && heldBy !== owner) return { denied: true };
+	if (arena && arenaBytes !== bytes) return { denied: true };
 	hooks = { route: options.route, onCross: options.onCross, watermark: options.watermarkBytes };
 	if (!arena) {
 		const memory = newMemory({
@@ -144,12 +180,31 @@ export function acquireArena(bytes: number, owner: string, options: ArenaOptions
 		new Uint8Array(arena.buffer).fill(0);
 	}
 	heldBy = owner;
+	holderDrop = options.drop;
 	return { memory: arena };
 }
 
-function deny(): { denied: true } {
-	denied += 1;
-	return { denied: true };
+/** a boot refused the arena because another object holds it; the object answers it, it does not reset */
+export class ArenaBusy extends Error {
+	constructor() {
+		super('the interpreter arena is held by another object');
+		this.name = 'ArenaBusy';
+	}
+}
+
+/** the answer a request gets when its boot is refused the arena: the loading page for a navigation */
+export function arenaBusyResponse(request?: Request): Response {
+	if (isNavigation(request))
+		return warmingResponse({
+			stage: 'warming',
+			retryAfterSeconds: 2,
+			request,
+			headers: { 'x-cfw-busy': 'arena' }
+		});
+	return Response.json(
+		{ ok: false, error: 'busy', how: 'the interpreter arena is held by another object; retry' },
+		{ status: 503, headers: { 'retry-after': '2', 'x-cfw-busy': 'arena' } }
+	);
 }
 
 /**
@@ -157,7 +212,9 @@ function deny(): { denied: true } {
  * that is not the arena does nothing.
  */
 export function releaseArena(memory: WebAssembly.Memory): void {
-	if (memory === arena) heldBy = undefined;
+	if (memory !== arena) return;
+	heldBy = undefined;
+	holderDrop = undefined;
 }
 
 /** whether `memory` is the isolate's arena */
@@ -257,6 +314,7 @@ export function resetArenaForTest(): void {
 	arena = undefined;
 	arenaBytes = 0;
 	heldBy = undefined;
+	holderDrop = undefined;
 	created = 0;
 	denied = 0;
 	hooks = undefined;

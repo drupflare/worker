@@ -13,6 +13,7 @@ import {
 	escalatedFrames,
 	maxSlicePolls,
 	nextRestartStreak,
+	nextSliceBoost,
 	noProgressSlices,
 	PAGED_FACTOR_MAX,
 	PAGED_FACTOR_MIN,
@@ -356,5 +357,29 @@ describe('the paged slice cap', () => {
 		expect(halvedPagedPolls(9_250_000, 800, env({ KEEL_MAX_SLICE_POLLS: '100000' }))).toBe(
 			100_000
 		);
+	});
+});
+
+describe('the slice boost', () => {
+	it('doubles while slices end fast, and drops back after a slow one', () => {
+		let boost = 1;
+		for (const [ms, grown] of [
+			[300, 2],
+			[600, 4],
+			[900, 8],
+			[900, 16],
+			[900, 16]
+		] as const) {
+			boost = nextSliceBoost(boost, ms);
+			expect(boost).toBe(grown);
+		}
+		// the slowest deployed rate runs the capped slice in about 12 s
+		expect(nextSliceBoost(boost, 96_000)).toBe(1);
+		expect(nextSliceBoost(1, 12_000)).toBe(1);
+	});
+
+	it('earns nothing from a clock that did not move', () => {
+		expect(nextSliceBoost(4, 0)).toBe(1);
+		expect(nextSliceBoost(1, Number.NaN)).toBe(1);
 	});
 });

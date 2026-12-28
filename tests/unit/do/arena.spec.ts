@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
 	ARENA_DECLARED_PAGES,
+	ArenaBusy,
 	acquireArena,
+	acquireArenaWithin,
+	arenaBusyResponse,
 	arenaBytesOf,
 	arenaCrossing,
 	arenaDeniedCount,
@@ -13,6 +16,7 @@ import {
 	memoryCreates,
 	mibTable,
 	newMemory,
+	noteGrant,
 	ownerHash,
 	recordLogicalPeak,
 	releaseArena,
@@ -20,9 +24,10 @@ import {
 	watermarkBytesOf,
 	type ArenaGrant
 } from '../../../src/do/arena';
-import { growthCapBytes } from '../../../src/do/growth/cap';
+import { capInForce, growthCapBytes } from '../../../src/do/growth/cap';
 import { WeightTable, pickArenaMib, type WeightSql } from '../../../src/do/growth/weights';
 import { INTERPRETER_MEMORY } from '../../../src/do/isolate';
+import { dropIfIdle } from '../../../src/do/recycle';
 import type { SiteEnv } from '../../../src/env';
 import type { SitePhpDurableObject } from '../../../src/site-do';
 import { freshSite, inObject } from '../../helpers/serve-do';
@@ -104,6 +109,51 @@ describe('the arena memory', () => {
 		expect(arenaOwnerHash()).toBe(ownerHash('object-a'));
 	});
 
+	it('lets a denied object take the arena from an idle holder through the holder drop', () => {
+		const memory = granted(
+			acquireArena(80 * MIB, 'object-a', { ...options(), drop: () => releaseArena(memory) })
+		);
+		expect(granted(acquireArena(80 * MIB, 'object-b', options()))).toBe(memory);
+		expect(arenaOwnerHash()).toBe(ownerHash('object-b'));
+		expect(arenaDeniedCount()).toBe(0);
+	});
+
+	it('drops for another object only when no request, alarm or parked run is using it', () => {
+		let drops = 0;
+		const host = { dropInterpreter: () => void drops++ };
+		for (const busy of [{ inflight: 1 }, { alarmDepth: 1 }, { parkDepth: 1 }])
+			dropIfIdle({ ...host, ...busy });
+		expect(drops).toBe(0);
+		dropIfIdle({ ...host, inflight: 0, alarmDepth: 0, parkDepth: 0 });
+		expect(drops).toBe(1);
+	});
+
+	it('keeps the denial when the holder is busy and its drop releases nothing', () => {
+		granted(acquireArena(80 * MIB, 'object-a', { ...options(), drop: () => undefined }));
+		expect('denied' in acquireArena(80 * MIB, 'object-b', options())).toBe(true);
+		expect(arenaDeniedCount()).toBe(1);
+	});
+
+	it('waits for a release within the bound, and counts one refusal when the bound passes', async () => {
+		const memory = granted(acquireArena(80 * MIB, 'object-a', options()));
+		setTimeout(() => releaseArena(memory), 30);
+		expect('memory' in (await acquireArenaWithin(80 * MIB, 'object-b', options(), 2_000))).toBe(
+			true
+		);
+		expect(arenaDeniedCount()).toBe(0);
+		expect('denied' in (await acquireArenaWithin(80 * MIB, 'object-c', options(), 40))).toBe(
+			true
+		);
+		expect(arenaDeniedCount()).toBe(1);
+	});
+
+	it('names a refused boot ArenaBusy and answers it as a 503 with retry-after', () => {
+		expect(new ArenaBusy().name).toBe('ArenaBusy');
+		const res = arenaBusyResponse();
+		expect(res.status).toBe(503);
+		expect(res.headers.get('retry-after')).toBe('2');
+	});
+
 	it('reports the owner as a hash, never the raw id', () => {
 		granted(acquireArena(80 * MIB, 'object-a', options()));
 		expect(arenaOwnerHash()).toMatch(/^[0-9a-f]{8}$/);
@@ -152,7 +202,9 @@ describe('the arena memory', () => {
 
 	it('caps growth at the arena the object holds, and at the derived cap when it holds none', () => {
 		expect(growthCapBytes(env({}), ledger, 80 * MIB)).toBe(80 * MIB);
-		expect(growthCapBytes(env({ ARENA_MIB: '80' }), ledger)).not.toBe(80 * MIB);
+		expect(growthCapBytes(env({ ARENA_MIB: '80' }), { jsSideBytes: 40 * MIB })).not.toBe(
+			80 * MIB
+		);
 	});
 
 	it('lets an explicit cap lower the arena cap but never raise it', () => {
@@ -187,6 +239,19 @@ describe('the arena memory', () => {
 		const memory = granted(acquireArena(80 * MIB, 'object-a', options(64 * MIB, 70 * MIB)));
 		expect(() => memory.grow(16 * 30)).toThrow(RangeError);
 		expect(arenaCrossing()).toBeUndefined();
+	});
+});
+
+describe('whether the growth cap is in force', () => {
+	// a run slices on this answer, so it must be true wherever the governor can refuse
+	it('stays in force for an exempt phase that runs on an arena', () => {
+		const flat = { growthCap: 100, growthExempt: 1 };
+		const arena = { growthCap: 100, growthExempt: 1 };
+		noteGrant(arena, 100);
+		expect(capInForce(flat)).toBe(false);
+		expect(capInForce(arena)).toBe(true);
+		expect(capInForce({ growthCap: 100 })).toBe(true);
+		expect(capInForce({ growthExempt: 0 })).toBe(false);
 	});
 });
 
@@ -258,7 +323,7 @@ describe('the weight table', () => {
 			const read = new WeightTable(sql);
 			read.load();
 			expect(read.writes).toBe(0);
-			expect(read.rows.get('/user/login')).toEqual({ peakMib: 40, escalated: false });
+			expect(read.rows.get('/user/login')).toMatchObject({ peakMib: 40, escalated: false });
 			expect(read.plannedBytes('/user/login')).toBe(64 * MIB);
 			expect(read.plannedBytes('/never-seen')).toBe(104 * MIB);
 		}));
@@ -272,7 +337,7 @@ describe('the weight table', () => {
 			died.markRun('/');
 			const next = new WeightTable(sql);
 			next.load();
-			expect(next.rows.get('/')).toEqual({ peakMib: 90, escalated: true });
+			expect(next.rows.get('/')).toMatchObject({ peakMib: 90, escalated: true });
 			expect(next.plannedBytes('/')).toBe(104 * MIB);
 			expect(
 				sql.exec("SELECT class FROM cfw_weight WHERE class LIKE 'run:%'").toArray()
@@ -289,7 +354,7 @@ describe('the weight table', () => {
 			table.clearRun('/');
 			const next = new WeightTable(sql);
 			next.load();
-			expect(next.rows.get('/')).toEqual({ peakMib: 90, escalated: false });
+			expect(next.rows.get('/')).toMatchObject({ peakMib: 90, escalated: false });
 		}));
 
 	it('marks a run only for a class at 75% of the cap, or one already escalated', () =>

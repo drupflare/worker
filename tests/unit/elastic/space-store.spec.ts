@@ -99,6 +99,39 @@ function pageOf(rand: () => number, zero: boolean) {
 const same = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
 
 describe('the space page store', () => {
+	it('carries on after its own commit as a fresh store seeded from that root would', () => {
+		const capsules = new FakeCapsules();
+		const fill = (byte: number) => new Uint8Array(PAGE).fill(byte);
+		const kept = new SpacePageStore(capsules.host(), { committedEpoch: 0 });
+		kept.write(1, fill(1));
+		kept.write(2, fill(2));
+		kept.flush();
+		const first = kept.encodeLast(PAGES);
+		kept.advance(1);
+		expect(kept.pendingEpoch).toBe(2);
+		// a second slice rewrites one page; the other keeps its committed copy
+		kept.write(1, fill(3));
+		const into = new Uint8Array(PAGE);
+		kept.read(2, into);
+		expect(into[0]).toBe(2);
+		// the first root still reads its own bytes, so the slot written is not the committed one
+		const older = new SpacePageStore(capsules.host(), { committedEpoch: 1 });
+		older.seedLast(first);
+		kept.flush();
+		older.readAt(1, 1, into);
+		expect(into[0]).toBe(1);
+		const fresh = new SpacePageStore(capsules.host(), { committedEpoch: 2 });
+		fresh.seedLast(kept.encodeLast(PAGES));
+		fresh.readAt(2, 1, into);
+		expect(into[0]).toBe(3);
+		expect(() => kept.advance(7)).toThrow(RangeError);
+		// the kept pager still reads untouched pages under the epoch it restored from
+		kept.advance(2);
+		kept.readAt(1, 2, into);
+		expect(into[0]).toBe(2);
+		expect(() => kept.readAt(3, 2, into)).toThrow(RangeError);
+	});
+
 	const fuzz = (shadow: boolean) => {
 		const rand = prng(20261210);
 		const capsules = new FakeCapsules();

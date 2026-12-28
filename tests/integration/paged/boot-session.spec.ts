@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { resetArenaForTest } from '../../../src/do/arena';
+import { describe, expect, it, vi } from 'vitest';
+import { memoryCreates, resetArenaForTest } from '../../../src/do/arena';
 import { elasticConfig, startPaged } from '../../../src/do/elastic';
+import { spareMemoryBytes } from '../../../src/do/isolate';
 import { assertSessionFree, SliceInterpreterLost } from '../../../src/do/slice-lease';
-import { elasticArm } from '../../../src/runtime/elastic-binary-call';
+import { elasticArm } from '../../../src/runtime/elastic-binary';
 import type { SitePhpDurableObject } from '../../../src/site-do';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
@@ -54,6 +55,32 @@ it(
 	REQUEST_TIMEOUT
 );
 
+it('a paged start takes the flat memory it drops, so the GET then POST sequence allocates no second one', async () => {
+	await inObject(freshSite(), async (serve: ServeDo) => {
+		const site = real(serve);
+		resetArenaForTest();
+		try {
+			await site.ensurePhp({ skipRestore: true });
+			const flat = (site.php as unknown as { binary: { wasmMemory?: WebAssembly.Memory } })
+				.binary.wasmMemory;
+			const created = memoryCreates();
+			const session = startPaged(site, config(), elasticArm);
+			await site.ensurePhp({ skipRestore: true });
+			expect(memoryCreates()).toBe(created);
+			expect(
+				(site.php as unknown as { binary: { wasmMemory?: WebAssembly.Memory } }).binary
+					.wasmMemory
+			).toBe(flat);
+			expect(spareMemoryBytes()).toBe(0);
+			expect(await site.run('<?php echo 1 + 1;')).toContain('2');
+			session.end();
+		} finally {
+			site.dropInterpreter();
+			resetArenaForTest();
+		}
+	});
+});
+
 it('refuses a second boot over a live paged session instead of instantiating over it', async () => {
 	await inObject(freshSite(), async (serve: ServeDo) => {
 		const site = real(serve);
@@ -73,6 +100,41 @@ it('refuses a second boot over a live paged session instead of instantiating ove
 		}
 	});
 }, 60_000);
+
+const PHASES = ['boot-begin', 'boot-compiled', 'boot-mounted', 'paged-boot', 'boot-shimmed'];
+
+it(
+	'traces a paged boot in phases: compile, mount, the paged restore, then the shims',
+	async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+		try {
+			await inObject(freshSite(), async (serve: ServeDo) => {
+				const site = real(serve);
+				const target = site.env as unknown as Record<string, string | undefined>;
+				target['KEEL_TRACE'] = '1';
+				resetArenaForTest();
+				const session = startPaged(site, config(), elasticArm);
+				try {
+					await site.ensurePhp();
+				} finally {
+					session.end();
+					delete target['KEEL_TRACE'];
+					site.dropInterpreter();
+					resetArenaForTest();
+				}
+			});
+			const phases = log.mock.calls
+				.map((c: unknown[]) => String(c[0]))
+				.filter((l: string) => l.startsWith('keel: '))
+				.map((l: string) => (JSON.parse(l.slice(6)) as { at: string }).at)
+				.filter((at: string) => PHASES.includes(at));
+			expect(phases).toEqual(PHASES);
+		} finally {
+			log.mockRestore();
+		}
+	},
+	REQUEST_TIMEOUT
+);
 
 it(
 	'lets a flat site with no paged session boot twice',

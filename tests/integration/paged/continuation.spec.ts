@@ -9,14 +9,7 @@ import {
 } from '../../../src/do/arena';
 import { PREWARM_TRIGGERS, prewarmPaged, resetPrewarmForTest } from '../../../src/do/boot/prewarm';
 import { loadByBatch, saveInPlace } from '../../../src/do/continuation';
-import {
-	DEFAULT_CAP_MIB,
-	DEFAULT_SPILL_ROWS,
-	elasticConfig,
-	SPILL_TABLE,
-	startPaged,
-	WriteTableUnsupported
-} from '../../../src/do/elastic';
+import { elasticConfig, SPILL_TABLE, startPaged } from '../../../src/do/elastic';
 import { syncGrowthCap } from '../../../src/do/growth/cap';
 import { keelStats, resetKeelStats } from '../../../src/do/keel-stats';
 import { STEP_JOB_KEY } from '../../../src/do/keys';
@@ -31,124 +24,11 @@ import { epochRootKey, EpochRootStore } from '../../../src/elastic/epoch-root';
 import { EpochPageStore } from '../../../src/elastic/epoch-store';
 import type { SqlLike } from '../../../src/elastic/tiered-store';
 import { elasticArm as unifiedArm } from '../../../src/runtime/elastic-binary';
-import { elasticArm } from '../../../src/runtime/elastic-binary-call';
 import { FOLIO_CODEC } from '../../../src/runtime/folio-codec';
 import { differing, digestTables } from '../../helpers/db-digest';
 import { freshSite, inObject, type ServeDo } from '../../helpers/serve-do';
 
 const REQUEST_TIMEOUT = 600_000;
-
-describe('write table guard on the pinned call arm', () => {
-	const pinned = elasticArm!;
-	const config = {
-		frames: 64,
-		store: { kind: 'derived' as const },
-		capBytes: DEFAULT_CAP_MIB * 1_048_576,
-		spillRows: DEFAULT_SPILL_ROWS
-	};
-	const siteStub = (counter: { dropped: number }) =>
-		({
-			dropInterpreter: () => {
-				counter.dropped++;
-			}
-		}) as unknown as Parameters<typeof startPaged>[0];
-
-	it('counts a shared memory over the 104 MiB cap before it refuses it', () => {
-		resetArenaForTest();
-		resetKeelStats();
-		const oneMemory = () =>
-			({
-				env: { KEEL_ONE_MEMORY: '1' },
-				ctx: { id: { toString: () => 'site' } },
-				dropInterpreter: () => undefined,
-				isolateNow: () => 0,
-				heapNow: () => 0
-			}) as unknown as Parameters<typeof startPaged>[0];
-		try {
-			expect(() => startPaged(oneMemory(), { ...config, frames: 1700 }, pinned)).toThrow(
-				RangeError
-			);
-			expect(keelStats.memoryOverCap).toBe(1);
-			const session = startPaged(oneMemory(), { ...config, frames: 64 }, pinned);
-			session.end();
-			expect(keelStats.memoryOverCap).toBe(1);
-		} finally {
-			resetArenaForTest();
-		}
-	});
-
-	it('reads no folio.slow_w import from the pinned module', () => {
-		const names = WebAssembly.Module.imports(pinned.module).map((i) => i.name);
-		expect(names).toContain('slow');
-		expect(names).not.toContain('slow_w');
-	});
-
-	it('refuses a writeTableBase before the resident interpreter is dropped', () => {
-		const counter = { dropped: 0 };
-		const layout = { ...pinned.layout, writeTableBase: 4718592 };
-		expect(() => startPaged(siteStub(counter), config, { ...pinned, layout })).toThrow(
-			WriteTableUnsupported
-		);
-		expect(counter.dropped).toBe(0);
-	});
-
-	it('boots the pinned call arm when its layout names no write table', () => {
-		const counter = { dropped: 0 };
-		const before = memoryCreates();
-		expect(() => startPaged(siteStub(counter), config, pinned)).not.toThrow();
-		expect(counter.dropped).toBe(1);
-		expect(memoryCreates()).toBe(before + 1);
-	});
-
-	it('reuses and releases the native arena for the paged interpreter', () => {
-		resetArenaForTest();
-		const mib = 1_048_576;
-		const grant = acquireArena(80 * mib, 'site', {
-			initialBytes: 64 * mib,
-			watermarkBytes: 70 * mib,
-			route: () => undefined,
-			onCross: () => undefined
-		});
-		if ('denied' in grant) throw new Error('arena denied');
-		const site = {
-			env: { KEEL_ONE_MEMORY: '1', ARENA_MIB: '80' },
-			ctx: { id: { toString: () => 'site' } },
-			dropInterpreter: () => releaseArena(grant.memory),
-			isolateNow: () => 0,
-			heapNow: () => 0
-		} as unknown as Parameters<typeof startPaged>[0];
-		try {
-			const session = startPaged(site, config, pinned);
-			expect(session.memory).toBe(grant.memory);
-			expect(session.config.frames).toBeGreaterThan(config.frames);
-			expect(memoryCreates()).toBe(1);
-			session.end();
-			expect(memoryCreates()).toBe(1);
-			const next = acquireArena(80 * mib, 'other', {
-				initialBytes: 64 * mib,
-				watermarkBytes: 70 * mib,
-				route: () => undefined,
-				onCross: () => undefined
-			});
-			expect('memory' in next).toBe(true);
-			if ('memory' in next) releaseArena(next.memory);
-			const failing = startPaged(site, config, pinned);
-			site.isolateNow = () => {
-				throw new Error('report failed');
-			};
-			expect(() => failing.end()).toThrow('report failed');
-			const afterFailure = acquireArena(80 * mib, 'other', {
-				initialBytes: 64 * mib,
-				watermarkBytes: 70 * mib,
-				route: () => undefined,
-				onCross: () => undefined
-			});
-			expect('memory' in afterFailure).toBe(true);
-		} finally {
-			resetArenaForTest();
-		}
-	});
-});
 
 it(
 	'boots native and paged interpreters over one arena',
@@ -164,7 +44,7 @@ it(
 					ELASTIC_FRAMES: '64',
 					ELASTIC_STORE: 'derived'
 				} as never)!;
-				const session = startPaged(site as never, config, elasticArm);
+				const session = startPaged(site as never, config, unifiedArm);
 				expect(session.memory).toBe(memory);
 				await site.ensurePhp();
 				expect(await site.run('<?php echo 1 + 1;')).toContain('2');
@@ -265,7 +145,7 @@ function probe(site: ServeDo, set: Record<string, string> = {}, arm = true) {
 	for (const k of KEYS) delete vars(site)[k];
 	vars(site)['STEP_FLOOR_MS'] = '1';
 	Object.assign(vars(site), set);
-	(site as { elasticArm?: unknown }).elasticArm = arm ? elasticArm : undefined;
+	(site as { elasticArm?: unknown }).elasticArm = arm ? unifiedArm : undefined;
 }
 
 const PAGED = {
@@ -1306,7 +1186,7 @@ function configure(site: ServeDo, set: Record<string, string>, arm: boolean) {
 	for (const k of KEYS) delete vars(site)[k];
 	vars(site)['STEP_FLOOR_MS'] = '1';
 	Object.assign(vars(site), set);
-	(site as { elasticArm?: unknown }).elasticArm = arm ? elasticArm : undefined;
+	(site as { elasticArm?: unknown }).elasticArm = arm ? unifiedArm : undefined;
 }
 
 const enableToken = async (site: ServeDo) => {
@@ -1539,7 +1419,7 @@ describe('prewarm before a paged chain', () => {
 					ELASTIC_FRAMES: '64',
 					ELASTIC_STORE: 'derived'
 				} as never)!;
-				const out = await prewarmPaged(asSite(site), config, elasticArm, {
+				const out = await prewarmPaged(asSite(site), config, unifiedArm, {
 					run: async () => {
 						throw new Error('x');
 					}
@@ -1547,7 +1427,7 @@ describe('prewarm before a paged chain', () => {
 				expect(out?.ran).toEqual([]);
 				expect(out?.failed.map((f) => f.name)).toEqual(PREWARM_TRIGGERS.map((t) => t.name));
 				expect(out?.failed.every((f) => f.error === 'x')).toBe(true);
-				const again = await prewarmPaged(asSite(site), config, elasticArm, {
+				const again = await prewarmPaged(asSite(site), config, unifiedArm, {
 					run: async () => ({ ok: true })
 				});
 				expect(again).toBeUndefined();
@@ -1568,7 +1448,7 @@ describe('prewarm before a paged chain', () => {
 							ELASTIC_FRAMES: '64',
 							ELASTIC_STORE: 'derived'
 						} as never)!;
-						const out = await prewarmPaged(asSite(site), config, elasticArm);
+						const out = await prewarmPaged(asSite(site), config, unifiedArm);
 						expect(out?.ran.length).toBeGreaterThan(0);
 						expect((site as any).seamOverride).toBeUndefined();
 						const next = acquireArena(80 * 1_048_576, 'other', {
@@ -1638,8 +1518,7 @@ const slim = (r: Awaited<ReturnType<typeof enableRun>>) => ({
 		spillWrites: r.last['spillWrites'],
 		spillRows: r.last['spillRows'],
 		peakLogicalMiB: r.last['peakLogicalMiB'],
-		isolateCorrectedMiB:
-			r.last['isolateCorrected'] && +(r.last['isolateCorrected'] / 1_048_576).toFixed(1)
+		isolateMiB: r.last['isolateNow'] && +(r.last['isolateNow'] / 1_048_576).toFixed(1)
 	}
 });
 

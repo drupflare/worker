@@ -72,6 +72,7 @@ import { PagedStreamError } from './paged-stream';
 import { REAP_ROWS_PER_COMMIT, reapRetired } from './retire';
 import {
 	attemptPageCeiling,
+	BOOST_CEILING,
 	collectorOnStack,
 	commitBudgetBytes,
 	commitBudgetReached,
@@ -125,6 +126,8 @@ export interface ContIdentity {
 
 /** what a cut leaves in the job row beside the checkpoint rows */
 export interface ContRecord {
+	/** the pages were not written; only the session that cut them holds them */
+	unsaved?: true;
 	/** the epoch the checkpoint committed at */
 	epoch: number;
 	/** the linear memory size to boot at before the memory is loaded */
@@ -579,8 +582,16 @@ export interface ContinuedStep {
 	onNoState(program: string): never;
 	/** leaves the slice's commit to the caller, which awaits the result's `pending` instead */
 	deferCommit?: boolean;
+	/** the chain runs another cut slice next, so a paged cut keeps its session for it */
+	keep?: boolean;
 	/** earlier writes are not yet confirmed, so the run marker does not wait on them */
 	unconfirmed?: boolean;
+	/** how many times the slice cap this paged slice may run */
+	boost?: number;
+	/** run the step to its end in one pinned paged slice */
+	whole?: boolean;
+	/** a kept paged slice may leave its pages unwritten; the caller saves before the chain ends */
+	deferSave?: boolean;
 	/** which job and step this slice belongs to, for the slice-end line only; the slice never reads it back */
 	jobTrace?: JobTrace;
 }
@@ -623,6 +634,8 @@ export type ContinuedResult =
 			cont: ContRecord;
 			/** the commit, when the slice was asked to defer it; resolves to the sync's wall ms */
 			pending?: () => Promise<number>;
+			/** writes the pages a deferred save left in memory, and records the saved checkpoint */
+			save?: () => ContRecord;
 	  };
 
 /**
@@ -635,13 +648,45 @@ export type ContinuedResult =
  * cursor and the checkpoint commit together or not at all. A trap park (a fetch or a socket) is
  * answered by the park loop and is never a checkpoint boundary.
  */
+/** a paged session a chain keeps between its own cut slices, so the next slice skips the boot */
+interface LiveChain {
+	session: PagedSession;
+	store: NonNullable<PagedSession['epochStore']>;
+	/** the interpreter the session runs; a reuse needs the object to still hold it */
+	binary: unknown;
+	/** the epoch the cut wrote, which the next slice's checkpoint names */
+	epoch: number;
+}
+
+const liveChains = new WeakMap<SitePhpDurableObject, LiveChain>();
+
+/** ends the object's kept paged session; the stepper calls it when the invocation releases its lease */
+export function endLiveChain(site: SitePhpDurableObject): void {
+	const live = liveChains.get(site);
+	if (live === undefined) return;
+	liveChains.delete(site);
+	live.session.end();
+}
+
+/** whether the kept session is the checkpoint the slice names, still on the interpreter it runs */
+function reusableChain(site: SitePhpDurableObject, live: LiveChain, held: ContRecord): boolean {
+	return (
+		live.epoch === held.epoch &&
+		site.php?.binary === live.binary &&
+		identityMismatch(held.identity, contIdentity(site, live.session)) === undefined
+	);
+}
+
 export async function runContinued(
 	site: SitePhpDurableObject,
 	step: ContinuedStep
 ): Promise<ContinuedResult | undefined> {
 	// a chain finishes on the interpreter it began on: a flat checkpoint cannot restore a paged guest
 	const paged = step.cont ? step.cont.paged !== undefined : step.paged !== undefined;
-	if (!paged) return runSlice(site, step, undefined);
+	if (!paged) {
+		endLiveChain(site);
+		return runSlice(site, step, undefined, false);
+	}
 	if (!step.paged)
 		throw new ContinuationFailed(
 			'checkpoint-identity',
@@ -652,22 +697,41 @@ export async function runContinued(
 			'checkpoint-identity',
 			'the checkpoint is paged and this bundle carries no paged interpreter'
 		);
-	const stream = streamCutOn(site.env, step.cont);
-	const space =
-		stream && spaceCutOn(site.env, step.cont, capsuleSpaceOf(site.env, site.fragment));
-	if (stream && !step.cont) clearStream(site);
-	await prewarmPaged(site, step.paged, site.elasticArm);
-	const session = startPaged(site, step.paged, undefined, {
-		...(stream
-			? {
-					stream: {
-						committedEpoch: step.cont?.epoch ?? 0,
-						...(space ? { space: true as const } : {})
+	const paging = step.paged;
+	const live = liveChains.get(site);
+	const resumed =
+		live !== undefined && step.cont !== undefined && reusableChain(site, live, step.cont)
+			? live
+			: undefined;
+	if (live !== undefined && resumed === undefined) endLiveChain(site);
+	// an unsaved checkpoint is only the live session's; without it the step starts over
+	if (!resumed && step.cont?.unsaved) step = { ...step, cont: undefined };
+	let session: PagedSession;
+	if (resumed) {
+		liveChains.delete(site);
+		// an unsaved cut committed no epoch, so the pending one carries on
+		if (!step.cont?.unsaved) resumed.store.advance(resumed.epoch);
+		session = resumed.session;
+	} else {
+		const stream = streamCutOn(site.env, step.cont);
+		const space =
+			stream && spaceCutOn(site.env, step.cont, capsuleSpaceOf(site.env, site.fragment));
+		if (stream && !step.cont) clearStream(site);
+		await prewarmPaged(site, paging, site.elasticArm);
+		session = startPaged(site, paging, undefined, {
+			...(stream
+				? {
+						stream: {
+							committedEpoch: step.cont?.epoch ?? 0,
+							...(space ? { space: true as const } : {})
+						}
 					}
-				}
-			: {}),
-		...(step.escalated ? { escalated: true as const } : {})
-	});
+				: {}),
+			...(step.escalated ? { escalated: true as const } : {}),
+			...(step.whole ? { pinned: true } : {})
+		});
+	}
+	let kept = false;
 	try {
 		let sized = step;
 		if (step.pollsFor) {
@@ -680,12 +744,27 @@ export async function runContinued(
 			});
 		}
 		// the stepper sizes a paged slice only under KEEL_PAGED_BUDGET; the cap holds either way
-		const max = maxSlicePolls(site.env);
-		if (sized.polls > max)
-			sized = { ...sized, polls: max, attempt: { ...sized.attempt, polls: max } };
-		return await runSlice(site, sized, session);
+		// a fast host runs bigger slices; see nextSliceBoost
+		const cap = maxSlicePolls(site.env);
+		const want = step.whole
+			? MAX_POLLS
+			: Math.min(Math.min(sized.polls, cap) * (step.boost ?? 1), cap * BOOST_CEILING);
+		if (sized.polls !== want)
+			sized = { ...sized, polls: want, attempt: { ...sized.attempt, polls: want } };
+		const ran = await runSlice(site, sized, session, resumed !== undefined);
+		const store = session.epochStore;
+		if (step.keep && ran?.state === 'cut' && store !== undefined) {
+			liveChains.set(site, {
+				session,
+				store,
+				binary: site.php?.binary,
+				epoch: ran.cont.epoch
+			});
+			kept = true;
+		}
+		return ran;
 	} finally {
-		session.end();
+		if (!kept) session.end();
 	}
 }
 
@@ -693,10 +772,11 @@ export async function runContinued(
 async function runSlice(
 	site: SitePhpDurableObject,
 	step: ContinuedStep,
-	session: PagedSession | undefined
+	session: PagedSession | undefined,
+	reused: boolean
 ): Promise<ContinuedResult | undefined> {
 	try {
-		return await runSliceBody(site, step, session);
+		return await runSliceBody(site, step, session, reused);
 	} finally {
 		unbindLease(site);
 	}
@@ -705,7 +785,8 @@ async function runSlice(
 async function runSliceBody(
 	site: SitePhpDurableObject,
 	step: ContinuedStep,
-	session: PagedSession | undefined
+	session: PagedSession | undefined,
+	reused: boolean
 ): Promise<ContinuedResult | undefined> {
 	const totals = (site.continuation ??= { cuts: 0, resumes: 0, finished: 0, lost: 0, failed: 0 });
 	const held = step.cont;
@@ -792,9 +873,9 @@ async function runSliceBody(
 		return undefined;
 	}
 	if (held) {
-		restoreInto(site, binary, held, session);
+		if (!reused) restoreInto(site, binary, held, session);
 		totals.resumes += 1;
-		trace('restored', { pages: held.pages, epoch: held.epoch });
+		trace('restored', { pages: held.pages, epoch: held.epoch, reused });
 	} else {
 		const names = captureHandles(site.handleIndex(binary as never) as never, binary as never);
 		if (names.unnameable.length > 0) return undefined;
@@ -942,6 +1023,7 @@ async function runSliceBody(
 
 	let finished = false;
 	let cut: ContRecord | undefined;
+	let save: (() => ContRecord) | undefined;
 	let report: Omit<SliceReport, 'slice' | 'phases'> | undefined;
 	// pages the cut wrote to the store, the `written` of its cut-done trace line
 	let cutWritten = 0;
@@ -964,23 +1046,30 @@ async function runSliceBody(
 			arm(binary, 0);
 			const refusals = stat(binary, 8) - refusalsBefore;
 			// read before the save, which faults pages in of its own
+			// a reused session keeps its frames resident, so no faults says nothing about progress
 			const faults =
-				session && faultsBefore !== undefined
+				session && faultsBefore !== undefined && !reused
 					? pagerFaults(session.pager) - faultsBefore
 					: undefined;
 			const captured = captureState(site, binary);
 			const blobs = { n: 0 };
 			const rowsAt = site.rowsSinceFlush ?? 0;
 			trace('save-start');
+			const deferred =
+				step.deferSave && step.keep && session?.epochStore
+					? { session, store: session.epochStore }
+					: undefined;
 			// a paged guest's checkpoint is its logical pages, so `pages` is the logical size
-			const saved = session?.epochStore
-				? cutStream(site, session, session.epochStore, blobs)
-				: session
-					? savePaged(site, session.pager, blobs)
-					: saveInPlace(
-							openStore(site, kind, blobs),
-							binary.wasmMemory as WebAssembly.Memory
-						);
+			const saved = deferred
+				? { epoch: held?.epoch ?? 0 }
+				: session?.epochStore
+					? cutStream(site, session, session.epochStore, blobs)
+					: session
+						? savePaged(site, session.pager, blobs)
+						: saveInPlace(
+								openStore(site, kind, blobs),
+								binary.wasmMemory as WebAssembly.Memory
+							);
 			const pages = session
 				? session.pager.logicalBytes / WASM_PAGE_BYTES
 				: (binary.wasmMemory as WebAssembly.Memory).buffer.byteLength / WASM_PAGE_BYTES;
@@ -1023,6 +1112,17 @@ async function runSliceBody(
 			};
 			cutWritten = session?.epochStore?.pagesWritten ?? 0;
 			trace('save-done', { epoch: saved.epoch, pages, bytes: blobs.n, rows: report.rows });
+			if (deferred) {
+				cut = { ...cut, unsaved: true };
+				const parked = cut;
+				save = () => {
+					const written = cutStream(site, deferred.session, deferred.store, blobs);
+					const { unsaved: _, ...record } = parked;
+					const done = { ...record, epoch: written.epoch };
+					step.onCut(done);
+					return done;
+				};
+			}
 			step.onCut(cut);
 			trace('cut-recorded');
 		}
@@ -1178,7 +1278,7 @@ async function runSliceBody(
 		totals.cuts += 1;
 		const slice: SliceReport = { slice: cut.slices, ...report, phases };
 		totals.last = { ...slice, state: 'cut' };
-		return { state: 'cut', report: slice, cont: cut, pending };
+		return { state: 'cut', report: slice, cont: cut, pending, ...(save ? { save } : {}) };
 	}
 	const refusals = refusalsNow - refusalsBefore;
 	const polls = Math.max(0, step.polls - left) + refusals;
@@ -1221,6 +1321,7 @@ function cutStream(
 	keelStats.cutPeakBytes = pages.peakBytes + WASM_PAGE_BYTES;
 	keelTrace(site, 'cut-done', {
 		epoch: streamed.epoch,
+		deduped: streamed.deduped,
 		cutPages: streamed.cutPages,
 		written: pages.pagesWritten,
 		peakBytes: pages.peakBytes

@@ -1,9 +1,10 @@
 import type { RenderRequest } from '../drupal/php/site';
 import type { SiteEnv } from '../env';
 import { randomKeyBase64 } from '../ops/site/secrets';
+import { warmingHtml } from '../ops/warm/page';
 import type { SitePhpDurableObject } from '../site-do';
 import { continuationEnabled } from './continuation';
-import { elasticConfig } from './elastic';
+import { elasticConfig, rerunCooldownMs } from './elastic';
 import type { GrowthRefused } from './growth/cap';
 import { keelTrace } from './keel-trace';
 import { RENDER_JOB_KEY, RENDER_KEY_SECRET_KEY, STEP_JOB_KEY } from './keys';
@@ -26,9 +27,25 @@ const tally = { started: 0, done: 0, pending: 0, abandoned: 0, foreign: 0, resum
 const endedBy: Record<string, number> = {};
 let lastDetail = '';
 
-const PENDING_HTML =
-	'<!doctype html><meta http-equiv="refresh" content="2"><title>Working</title>' +
-	'<p>This page is being built. It will reload on its own.</p>';
+/** a render that ended refused or threw, by owner key and path; see `rememberEnded` */
+interface Ended {
+	generation: number;
+	at: number;
+	error?: string;
+}
+
+const endedRenders = new WeakMap<SitePhpDurableObject, Map<string, Ended>>();
+const MAX_ENDED = 256;
+
+/** a finished render its owner has not collected yet; keyed by owner key, never stored elsewhere */
+interface Held {
+	generation: number;
+	at: number;
+	reply: Payload;
+}
+
+const heldRenders = new WeakMap<SitePhpDurableObject, Map<string, Held>>();
+
 const PENDING_TEXT = 'This page is being built. Try again in a few seconds.\n';
 
 /** the render is not finished; the visitor's own retry drives the job on */
@@ -56,18 +73,28 @@ export function renderJobStats(): typeof tally & {
 	return { ...tally, endedBy: { ...endedBy }, lastDetail };
 }
 
-/** the 503 a visitor gets while a render is still being built */
+/** whether the render job holds the slot, so a request for another visitor may wait on it */
+export function renderJobOpen(site: SitePhpDurableObject): boolean {
+	return slotOf(site)?.name === RENDER_JOB_NAME;
+}
+
+/** the answer while a render is still being built: a loading page for a navigation, else a 503 */
 export function renderPendingResponse(method: string, accept: string): Response {
 	const html = method === 'GET' && accept.includes('text/html');
-	return new Response(method === 'HEAD' ? null : html ? PENDING_HTML : PENDING_TEXT, {
-		status: 503,
-		headers: {
-			'content-type': html ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8',
-			'retry-after': '2',
-			'x-cfw-render-job': 'pending',
-			'cache-control': 'no-store'
+	return new Response(
+		method === 'HEAD' ? null : html ? warmingHtml('rendering', 2) : PENDING_TEXT,
+		{
+			status: html ? 200 : 503,
+			headers: {
+				'content-type': html ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8',
+				...(html
+					? { 'x-robots-tag': 'noindex', 'x-cfw-loading': '1' }
+					: { 'retry-after': '2' }),
+				'x-cfw-render-job': 'pending',
+				'cache-control': 'no-store'
+			}
 		}
-	});
+	);
 }
 
 /** one visitor's render: the path it asked for, the origin it renders against, and the request */
@@ -158,8 +185,36 @@ function ownerOf(site: SitePhpDurableObject): string | undefined {
 	}
 }
 
+/** the path the render job was started for, or '' when no record exists */
+function pathOf(site: SitePhpDurableObject): string {
+	const raw = site.metaGet(RENDER_JOB_KEY);
+	if (raw === null) return '';
+	try {
+		return (JSON.parse(raw) as { path?: string }).path ?? '';
+	} catch {
+		return '';
+	}
+}
+
 function clearOwner(site: SitePhpDurableObject): void {
 	site.sql.exec('DELETE FROM cfw_meta WHERE k = ?', RENDER_JOB_KEY);
+}
+
+/** keeps a finished render for its owner's next request, and for no one else */
+function holdReply(site: SitePhpDurableObject, key: string, reply: Payload): void {
+	const held = heldRenders.get(site) ?? new Map<string, Held>();
+	heldRenders.set(site, held);
+	held.set(key, { generation: site.generation(), at: site.nowMs(), reply });
+}
+
+/** hands over the owner's held render once; a generation change or the age ceiling drops it */
+function takeHeld(site: SitePhpDurableObject, key: string): Payload | undefined {
+	const held = heldRenders.get(site);
+	const entry = held?.get(key);
+	if (held === undefined || entry === undefined) return undefined;
+	held.delete(key);
+	const fresh = entry.generation === site.generation() && site.nowMs() - entry.at < MAX_AGE_MS;
+	return fresh ? entry.reply : undefined;
 }
 
 /** ends the render job in the slot; the caller has checked that the slot holds it */
@@ -206,6 +261,29 @@ function resumableJob(site: SitePhpDurableObject, key: string): StepJob | undefi
 }
 
 /**
+ * Keeps a render that ended without an answer, so the same visitor's retry within the cooldown gets
+ * that answer and starts no job. A generation change drops it.
+ */
+function rememberEnded(
+	site: SitePhpDurableObject,
+	key: string,
+	path: string,
+	error?: string
+): void {
+	const ended = endedRenders.get(site) ?? new Map<string, Ended>();
+	endedRenders.set(site, ended);
+	const now = site.nowMs();
+	const generation = site.generation();
+	const cooldown = rerunCooldownMs(site.env);
+	for (const [k, v] of ended) {
+		if (now - v.at >= cooldown || v.generation !== generation) ended.delete(k);
+	}
+	const oldest = ended.keys().next().value;
+	if (ended.size >= MAX_ENDED && oldest !== undefined) ended.delete(oldest);
+	ended.set(`${key} ${path}`, { generation, at: now, error });
+}
+
+/**
  * Builds a refused visitor render as a stepped job, one slice per request, or throws.
  *
  * Only the request the job was started with drives it. Any other request gets the refusal it would
@@ -222,6 +300,24 @@ export async function renderViaJob(
 	refusal: GrowthRefused
 ): Promise<Payload> {
 	const key = await ownerKey(site, at);
+	const handed = takeHeld(site, key);
+	if (handed !== undefined) {
+		keelTrace(site, 'render-job-handed', { path: bare(at.path) });
+		return handed;
+	}
+	const endedKey = `${key} ${bare(at.path)}`;
+	const ended = endedRenders.get(site)?.get(endedKey);
+	if (ended !== undefined) {
+		if (
+			ended.generation === site.generation() &&
+			site.nowMs() - ended.at < rerunCooldownMs(site.env)
+		) {
+			keelTrace(site, 'render-job-cooled', { path: bare(at.path) });
+			if (ended.error !== undefined) throw new Error(ended.error);
+			throw refusal;
+		}
+		endedRenders.get(site)?.delete(endedKey);
+	}
 	let slot = slotOf(site);
 	if (slot?.name === RENDER_JOB_NAME && site.nowMs() - slot.startedAt > MAX_AGE_MS) {
 		const ageMs = site.nowMs() - slot.startedAt;
@@ -254,7 +350,10 @@ export async function renderViaJob(
 		throw refusal;
 	}
 	if (slot === undefined) {
-		site.metaSet(RENDER_JOB_KEY, JSON.stringify({ key, startedAt: site.nowMs() }));
+		site.metaSet(
+			RENDER_JOB_KEY,
+			JSON.stringify({ key, path: bare(at.path), startedAt: site.nowMs() })
+		);
 		tally.started += 1;
 		keelTrace(site, 'render-job-started', { path: bare(at.path) });
 	}
@@ -269,12 +368,9 @@ export async function renderViaJob(
 			{ kind: 'render', path: bare(at.path), acceptAny: true, startPaged: true }
 		);
 	} catch (e) {
-		await abandon(
-			site,
-			'render-job-threw',
-			String(e instanceof Error ? e.message : e).slice(0, 200),
-			bare(at.path)
-		);
+		const error = String(e instanceof Error ? e.message : e).slice(0, 200);
+		await abandon(site, 'render-job-threw', error, bare(at.path));
+		rememberEnded(site, key, bare(at.path), error);
 		throw e;
 	}
 	if (outcome.state === 'done' && outcome.reply !== undefined) {
@@ -287,6 +383,8 @@ export async function renderViaJob(
 	if (outcome.state === 'more' || outcome.state === 'busy') {
 		tally.pending += 1;
 		keelTrace(site, 'render-job-pending', { state: outcome.state, path: bare(at.path) });
+		// the alarm carries the job on between requests
+		await site.setAlarmAt(site.nowMs() + 1);
 		throw new RenderPending();
 	}
 	if (outcome.state === 'failed') {
@@ -297,5 +395,71 @@ export async function renderViaJob(
 			bare(at.path)
 		);
 	} else await abandon(site, outcome.state, '', bare(at.path));
+	rememberEnded(site, key, bare(at.path));
 	throw refusal;
+}
+
+/**
+ * Whether the alarm may advance the render job in the slot: a checkpoint is cut, an owner is
+ * recorded, and the job is within its age ceiling. The checkpoint holds the state, so no request
+ * or cookie is needed.
+ */
+export function renderJobAlarmDue(site: SitePhpDurableObject): boolean {
+	if (ownerOf(site) === undefined || slotOf(site)?.name !== RENDER_JOB_NAME) return false;
+	const job = readStepJob(site, RENDER_JOB_NAME);
+	return (
+		job?.cont !== undefined &&
+		job.failure === undefined &&
+		job.cont.escalated !== true &&
+		(job.cont.idle ?? 0) === 0 &&
+		site.nowMs() - job.startedAt <= MAX_AGE_MS
+	);
+}
+
+/**
+ * One invocation of a cut render job, run by the alarm. It resumes the checkpoint and starts no
+ * job. A finished render is held for its owner; a failure is remembered for the owner's path.
+ */
+export async function advanceRenderJob(site: SitePhpDurableObject): Promise<{ state: string }> {
+	if (!renderJobAlarmDue(site)) return { state: 'idle' };
+	const owner = ownerOf(site) ?? '';
+	const path = pathOf(site);
+	let outcome: Awaited<ReturnType<typeof advanceStepJob>>;
+	try {
+		outcome = await advanceStepJob(
+			site,
+			RENDER_JOB_NAME,
+			async () => ['render'],
+			() => '',
+			undefined,
+			{ kind: 'render', path, acceptAny: true, startPaged: true }
+		);
+	} catch (e) {
+		const error = String(e instanceof Error ? e.message : e).slice(0, 200);
+		await abandon(site, 'render-job-threw', error, path);
+		rememberEnded(site, owner, path, error);
+		return { state: 'threw' };
+	}
+	if (outcome.state === 'done' && outcome.reply !== undefined) {
+		clearStepJob(site);
+		clearOwner(site);
+		tally.done += 1;
+		keelTrace(site, 'render-job-done', { steps: outcome.steps, by: 'alarm' });
+		holdReply(site, owner, outcome.reply);
+		return { state: 'done' };
+	}
+	if (outcome.state === 'more' || outcome.state === 'busy') {
+		tally.pending += 1;
+		return { state: outcome.state };
+	}
+	if (outcome.state === 'failed') {
+		await abandon(
+			site,
+			String(outcome.reply['reason'] ?? 'failed'),
+			String(outcome.reply['detail'] ?? ''),
+			path
+		);
+	} else await abandon(site, outcome.state, '', path);
+	rememberEnded(site, owner, path);
+	return { state: outcome.state };
 }

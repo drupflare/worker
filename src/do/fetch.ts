@@ -1,11 +1,13 @@
 import { degradeHeaders } from '../ops/meters/degrade';
 import { noteLimit } from '../ops/meters/platform-limits';
 import { ReplicaRequiresPrimary } from '../ops/replica/policy';
+import { isNavigation, warmingResponse } from '../ops/warm/page';
 import type { SitePhpDurableObject } from '../site-do';
 import { jsonError } from '../util/reply';
 import { admissionOn, admissionWaitMs, admit } from './admission';
-import { ownerHash } from './arena';
+import { ArenaBusy, arenaBusyResponse, ownerHash } from './arena';
 import { elasticAsk, serveElastic } from './elastic-diag';
+import { identityOf, settleFence } from './fence';
 import { recordInDeployment } from './fleet';
 import { FRESH_FIRST_RETRY_HEADER, FRESH_FIRST_RETRY_VALUE } from './fresh/first';
 import {
@@ -18,6 +20,7 @@ import {
 } from './growth/cap';
 import { growthRouteOf } from './growth/log';
 import { GROWTH_RETRY_VALUE, effectsSince, growthRetryEnabled } from './growth/retry';
+import { HOLD_POLL_MS, holdBudgetMs, resendable } from './hold';
 import { alarmShape, sleepBudgetMs } from './levers';
 import { adoptRetained } from './retention';
 import { isGatedRoute } from './route-gates';
@@ -26,6 +29,38 @@ import { route as routeImpl, withKvGrant } from './serve';
 import { sliceWallMs } from './slice-budget';
 import { awaitLeaseFree, busyResponse } from './slice-lease';
 import { busyGates } from './stats';
+
+/** a body this size is buffered so a request the arena refused can be sent again; a larger one is not retried */
+const REPLAY_BODY_MAX = 64 * 1024;
+
+/**
+ * Runs `fetchRequest`, holding a request the arena refused until the arena frees or the hold ends. A
+ * refusal happens at boot, before any PHP runs, so the same request is sent again. A body over
+ * `REPLAY_BODY_MAX` is not buffered, so it is sent again only while PHP has not read it. Navigations
+ * are answered at once with the loading page.
+ */
+export async function fetchHeld(site: SitePhpDurableObject, request: Request): Promise<Response> {
+	const { method } = request;
+	const bodied = method !== 'GET' && method !== 'HEAD';
+	const length = Number(request.headers.get('content-length'));
+	const bytes =
+		bodied && length > 0 && length <= REPLAY_BODY_MAX ? await request.arrayBuffer() : undefined;
+	const until = Date.now() + (isNavigation(request) ? 0 : holdBudgetMs(site.env));
+	const send = () =>
+		bytes === undefined
+			? request
+			: new Request(request.url, { method, headers: request.headers, body: bytes });
+	for (;;) {
+		try {
+			return await fetchRequest(site, send());
+		} catch (error) {
+			if (!(error instanceof ArenaBusy)) throw error;
+			if (!resendable(bytes !== undefined, request) || Date.now() >= until)
+				return arenaBusyResponse(request);
+			await new Promise<void>((resolve) => setTimeout(resolve, HOLD_POLL_MS));
+		}
+	}
+}
 
 /** serves one request: routes it, hands refusals to the primary, classifies platform limits */
 export async function fetchRequest(
@@ -36,9 +71,10 @@ export async function fetchRequest(
 	// before any bookkeeping below, so a refusal leaves the in-flight count and arming untouched
 	// a slice holds the lease for at most its wall budget, so a gated route waits that long for it
 	if (isGatedRoute(new URL(request.url).pathname)) {
-		if (!(await awaitLeaseFree(site, sliceWallMs(site.env)))) {
+		const bound = sliceWallMs(site.env) + (isNavigation(request) ? 0 : holdBudgetMs(site.env));
+		if (!(await awaitLeaseFree(site, bound))) {
 			busyGates.lease += 1;
-			return busyResponse();
+			return busyResponse(request);
 		}
 	}
 	adoptRetained(site);
@@ -73,10 +109,11 @@ export async function fetchRequest(
 	const exempt = growthPhaseExempt(request);
 	if (exempt) enterGrowthExempt(site);
 	else syncGrowthCap(site);
+	site.identityAtStart = identityOf(site);
 	const routed = () => routeImpl(site, request);
 	const routeRun =
 		admissionOn(site.env) && exempt && isGatedRoute(requestUrl.pathname)
-			? () => admitRoute(site, requestUrl.pathname, routed)
+			? () => admitRoute(site, request, requestUrl.pathname, routed)
 			: routed;
 	try {
 		const linearBefore = site.heapNow();
@@ -102,8 +139,11 @@ export async function fetchRequest(
 			return site.replicaHandoff(refusal);
 		}
 		await auditOwnerCall(site, request, res.status);
+		await settleFence(site, request.headers.get('cookie'));
 		return withTagDeltas(site, withKvGrant(site, request, withDegradeHeaders(site, res)));
 	} catch (e) {
+		// refused before any PHP ran, so the caller retries it rather than log a 500
+		if (e instanceof ArenaBusy) throw e;
 		// the interpreter is already dropped; the front worker repeats a safe method on a fresh one
 		if (e instanceof GrowthRefused) {
 			if (e.standIn) site.growthStandIns = (site.growthStandIns ?? 0) + 1;
@@ -113,9 +153,9 @@ export async function fetchRequest(
 				: (site.sliceWrites ?? 0) > 0
 					? 'earlier'
 					: 'none';
-			// no run began in this request, so a stand-in cannot have left an effect
+			// no run or slice committed in this request, so a stand-in cannot have left an effect
 			const effects =
-				e.standIn && site.effectBase === undefined
+				e.standIn && site.effectBase === undefined && writes !== 'earlier'
 					? 'none'
 					: effectsSince(site, site.effectBase);
 			return growthRefusedResponse(request.method, writes, effects);
@@ -170,6 +210,7 @@ function withTagDeltas(site: SitePhpDurableObject, res: Response): Response {
 	if (value.length > TAG_DELTA_HEADER_MAX) value = '[]';
 	const headers = new Headers(res.headers);
 	headers.set('x-cfw-tag-deltas', value);
+	headers.set('x-cfw-identity', String(site.identityAtStart));
 	return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
@@ -192,28 +233,43 @@ function withDegradeHeaders(site: SitePhpDurableObject, res: Response): Response
 /** runs an owner route once the isolate's slot is free; a refusal names the holder by hash only */
 async function admitRoute(
 	site: SitePhpDurableObject,
+	request: Request,
 	pathname: string,
 	run: () => Promise<Response>
 ): Promise<Response> {
-	const admission = await admit(`route:${pathname}`, run, {
-		waitMs: admissionWaitMs(site.env),
-		owner: site.ctx.id.toString()
-	});
-	if (admission.admitted) return admission.value;
-	busyGates.admission += 1;
-	return Response.json(
-		{
-			ok: false,
-			error: 'busy',
-			how: 'another owner route holds the isolate; retry',
-			heldBy: admission.heldBy === undefined ? null : ownerHash(admission.heldBy)
-		},
-		{
-			status: 503,
-			headers: {
-				'retry-after': admission.waitedMs === 0 ? '2' : '5',
-				'x-cfw-busy': 'admission'
-			}
+	const until = Date.now() + (isNavigation(request) ? 0 : holdBudgetMs(site.env));
+	for (;;) {
+		const admission = await admit(`route:${pathname}`, run, {
+			waitMs: admissionWaitMs(site.env),
+			owner: site.ctx.id.toString()
+		});
+		if (admission.admitted) return admission.value;
+		if (Date.now() < until) {
+			await new Promise<void>((resolve) => setTimeout(resolve, HOLD_POLL_MS));
+			continue;
 		}
-	);
+		busyGates.admission += 1;
+		if (isNavigation(request))
+			return warmingResponse({
+				stage: 'rendering',
+				retryAfterSeconds: 5,
+				request,
+				headers: { 'x-cfw-busy': 'admission' }
+			});
+		return Response.json(
+			{
+				ok: false,
+				error: 'busy',
+				how: 'another owner route holds the isolate; retry',
+				heldBy: admission.heldBy === undefined ? null : ownerHash(admission.heldBy)
+			},
+			{
+				status: 503,
+				headers: {
+					'retry-after': admission.waitedMs === 0 ? '2' : '5',
+					'x-cfw-busy': 'admission'
+				}
+			}
+		);
+	}
 }

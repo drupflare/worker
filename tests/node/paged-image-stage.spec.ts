@@ -3,8 +3,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import {
 	bundlePagedImage,
+	freshCutView,
 	PAGED_IMAGE_OP,
 	pagedImageIdentity,
+	pagedImageRows,
+	savePagedImage,
 	stagePagerPages,
 	type PagedImageLayout
 } from '../../src/do/paged-image';
@@ -39,9 +42,9 @@ function sqlOf(db: DatabaseSync): SqlLike {
 	} as SqlLike;
 }
 
-function open(db: DatabaseSync) {
+// each open is one store, as one save is in production; a reopen over the same `values` sees the root
+function open(db: DatabaseSync, values = new Map<string, string>()) {
 	const sql = sqlOf(db);
-	const values = new Map<string, string>();
 	const sealed: SealedStore = {
 		get: (key) => values.get(key),
 		put: (key, value) => void values.set(key, value),
@@ -62,7 +65,12 @@ class PagerGuest implements PagedGuest {
 	readonly identityRanges: readonly (readonly [number, number])[] = [[0, 2]];
 	logicalBytes = 16 * PAGE;
 	readonly heap = new Map<number, Uint8Array>();
-	flush() {}
+	// pages changed in a frame and not yet written back, so `written()` does not name them
+	readonly dirty = new Map<number, Uint8Array>();
+	flush() {
+		for (const [page, bytes] of this.dirty) this.heap.set(page, bytes);
+		this.dirty.clear();
+	}
 	written(): readonly number[] {
 		return [...this.heap.keys()].sort((a, b) => a - b);
 	}
@@ -95,6 +103,16 @@ describe('the paged image save reads the pages the pager wrote', () => {
 		);
 	});
 
+	it('stages a page that is still dirty in a frame', () => {
+		const adapter = open(new DatabaseSync(':memory:'));
+		const guest = pagerWith([4]);
+		guest.dirty.set(5, new Uint8Array(PAGE).fill(15));
+		expect(stagePagerPages(adapter, guest)).toBe(2);
+		const cut = savePagedStreaming(adapter, guest, { identity: IDENTITY });
+		cut.committed();
+		expect(() => bundlePagedImage(adapter, adapter.latest()!, IDENTITY)).not.toThrow();
+	});
+
 	it('bundles the pager pages once they are staged into the image store', () => {
 		const adapter = open(new DatabaseSync(':memory:'));
 		const guest = pagerWith([4, 5]);
@@ -108,5 +126,89 @@ describe('the paged image save reads the pages the pager wrote', () => {
 		expect(files[chunk.file]!.subarray(2 * PAGE, 3 * PAGE)).toEqual(
 			new Uint8Array(PAGE).fill(14)
 		);
+	});
+
+	describe('the object saves its own booted state over the stored root', () => {
+		const NEXT = pagedImageIdentity(LAYOUT, 4, 16 * PAGE, 'ctx-2');
+
+		it('writes only the changed page rows and bundles the carried pages', () => {
+			const db = new DatabaseSync(':memory:');
+			const values = new Map<string, string>();
+			const guest = pagerWith([4, 5]);
+			savePagedImage(open(db, values), guest, IDENTITY)();
+
+			guest.heap.set(4, new Uint8Array(PAGE).fill(44));
+			const adapter = open(db, values);
+			savePagedImage(adapter, guest, NEXT)();
+			const root = adapter.latest()!;
+			expect(root).toMatchObject({ epoch: 2, identity: NEXT });
+
+			// the pager's two pages are staged on every save, and they share one row group
+			const secondRows = db
+				.prepare('SELECT COUNT(*) AS n FROM cfw_pg_epoch WHERE op = ? AND epoch = 2')
+				.get(PAGED_IMAGE_OP) as { n: number };
+			expect(secondRows.n).toBe(pagedImageRows([4, 5]));
+
+			const { index, files } = bundlePagedImage(adapter, root, NEXT);
+			expect(index.chunks.flatMap((chunk) => chunk.pages)).toEqual([0, 1, 4, 5]);
+			const chunk = index.chunks[0]!;
+			expect(files[chunk.file]!.subarray(2 * PAGE, 3 * PAGE)).toEqual(
+				new Uint8Array(PAGE).fill(44)
+			);
+			expect(files[chunk.file]!.subarray(3 * PAGE, 4 * PAGE)).toEqual(
+				new Uint8Array(PAGE).fill(15)
+			);
+		});
+
+		it('a fresh cut writes every page at the new epoch, so older epochs can be dropped', () => {
+			const db = new DatabaseSync(':memory:');
+			const values = new Map<string, string>();
+			const guest = pagerWith([4, 5]);
+			savePagedImage(open(db, values), guest, IDENTITY)();
+
+			guest.heap.set(4, new Uint8Array(PAGE).fill(44));
+			const adapter = open(db, values);
+			const dropOlder = <T>(fn: () => T): T => {
+				const out = fn();
+				db.prepare('DELETE FROM cfw_pg_epoch WHERE op = ? AND epoch < ?').run(
+					PAGED_IMAGE_OP,
+					adapter.latest()!.epoch
+				);
+				return out;
+			};
+			savePagedImage(freshCutView(adapter), guest, NEXT, dropOlder)();
+
+			const left = db
+				.prepare('SELECT DISTINCT epoch AS e FROM cfw_pg_epoch WHERE op = ?')
+				.all(PAGED_IMAGE_OP) as { e: number }[];
+			expect(left.map((row) => row.e)).toEqual([2]);
+			const root = adapter.latest()!;
+			expect(root).toMatchObject({ epoch: 2, identity: NEXT });
+			const { index, files } = bundlePagedImage(adapter, root, NEXT);
+			expect(index.chunks.flatMap((chunk) => chunk.pages)).toEqual([0, 1, 4, 5]);
+			const chunk = index.chunks[0]!;
+			expect(files[chunk.file]!.subarray(0, 2 * PAGE)).toEqual(
+				new Uint8Array(2 * PAGE).fill(3)
+			);
+			expect(files[chunk.file]!.subarray(2 * PAGE, 3 * PAGE)).toEqual(
+				new Uint8Array(PAGE).fill(44)
+			);
+			expect(files[chunk.file]!.subarray(3 * PAGE, 4 * PAGE)).toEqual(
+				new Uint8Array(PAGE).fill(15)
+			);
+		});
+
+		it('runs the cut inside the transaction it is given and returns its commit', () => {
+			const adapter = open(new DatabaseSync(':memory:'));
+			const guest = pagerWith([4]);
+			let wrapped = 0;
+			const commit = savePagedImage(adapter, guest, IDENTITY, (fn) => {
+				wrapped += 1;
+				return fn();
+			});
+			expect(wrapped).toBe(1);
+			expect(adapter.latest()).toMatchObject({ epoch: 1, identity: IDENTITY });
+			expect(commit).toBeTypeOf('function');
+		});
 	});
 });

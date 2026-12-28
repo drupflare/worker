@@ -20,7 +20,7 @@ import {
 	clearStepJob,
 	type StepJob
 } from '../../../src/do/stepper';
-import { elasticArm } from '../../../src/runtime/elastic-binary-call';
+import { elasticArm } from '../../../src/runtime/elastic-binary';
 import { differing, digestTables } from '../../helpers/db-digest';
 import { freshSite, inObject, markProvisioned, type ServeDo } from '../../helpers/serve-do';
 
@@ -406,6 +406,40 @@ describe('a lost slice is retried, not abandoned', () => {
 			expect(got.ran.rows).toEqual(want.rows);
 			expect(differing(got.digest, want.digest)).toEqual([]);
 			expect(got.seen.every(Boolean), 'a slice ran flat').toBe(true);
+		},
+		REQUEST_TIMEOUT
+	);
+
+	it(
+		'restarts a killed flat compile on the paged interpreter instead of resuming its checkpoint',
+		async () => {
+			const got = await inObject(freshSite(), async (site: ServeDo) => {
+				probe(site, { ...PAGED, ELASTIC_TRIGGER: 'refusal' });
+				const seen = lose(
+					site,
+					onceWithCheckpoint(site),
+					() => new SliceInterpreterLost('injected')
+				);
+				const states: string[] = [];
+				for (let i = 0; i < 80 && states.at(-1) !== 'done'; i++) {
+					const outcome = await advanceStepJob(
+						asSite(site),
+						'op',
+						async () => ['a'],
+						() => LOOP(),
+						undefined,
+						{ kind: 'container' }
+					);
+					states.push(outcome.state);
+					site.dropInterpreter();
+				}
+				return { states, seen };
+			});
+			expect(got.states.at(-1)).toBe('done');
+			// flat up to and including the lost slice, paged on every one after it
+			const first = got.seen.indexOf(true);
+			expect(first, 'the compile never moved to the paged interpreter').toBeGreaterThan(0);
+			expect(got.seen.slice(first).every(Boolean)).toBe(true);
 		},
 		REQUEST_TIMEOUT
 	);

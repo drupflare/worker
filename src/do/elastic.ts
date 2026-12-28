@@ -18,6 +18,7 @@ import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
 import {
 	acquireArena,
+	ArenaBusy,
 	arenaBytesOf,
 	currentArenaBytes,
 	initialBytesOf,
@@ -27,14 +28,16 @@ import {
 } from './arena';
 import { GrowthRefused } from './growth/cap';
 import { framesFor, limitModelOf, MIN_FRAMES } from './growth/frames';
+import { setGrowthVerdict } from './growth/log';
 import { effectsSince } from './growth/retry';
 import { inlineSlicesOn, InlineSlicesStopped, runSlicedInline } from './heavy-routes';
-import { isolateResidency, markFixedMemory } from './isolate';
+import { isolateResidency, markFixedMemory, takeSpareMemory } from './isolate';
 import { keelStats } from './keel-stats';
 import { keelTrace } from './keel-trace';
 import { RERUN_MARKS_KEY } from './keys';
 import { STREAM_OP } from './paged-cut';
 import { pagedImageFor, primePagedImage } from './paged-image-boot';
+import { dropIfIdle } from './recycle';
 import { epochPoolBytes, pagedGcOff } from './slice-budget';
 import { leaseHeld } from './slice-lease';
 import { continuationOpen } from './stepper';
@@ -198,21 +201,32 @@ export function startPaged(
 	site: SitePhpDurableObject,
 	config: ElasticConfig,
 	arm: ElasticArm | undefined = site.elasticArm,
-	options?: { stream?: { committedEpoch: number; space?: true }; escalated?: true }
+	options?: {
+		stream?: { committedEpoch: number; space?: true };
+		escalated?: true;
+		/** honour `KEEL_PIN_MIB`; only a render asks, since a cut of a pinned range saves all of it */
+		pinned?: boolean;
+	}
 ): PagedSession {
 	if (!arm) throw new Error('this bundle carries no paged interpreter');
 	checkWriteTable(WebAssembly.Module.imports(arm.module), arm.layout);
 	site.dropInterpreter();
-	const layout: Layout = {
-		tableBase: arm.layout.tableBase,
-		writeTableBase: arm.layout.writeTableBase,
-		identity: arm.layout.identity,
-		heapStart: arm.layout.heapStart,
-		frameRuns: arm.layout.frameRuns.map(([lo, hi]) => [lo, hi ?? Infinity])
-	};
+	const pinMiB = options?.pinned ? Number(site.env.KEEL_PIN_MIB ?? 0) : 0;
+	const layout = pinnedLayout(
+		{
+			tableBase: arm.layout.tableBase,
+			writeTableBase: arm.layout.writeTableBase,
+			identity: arm.layout.identity,
+			heapStart: arm.layout.heapStart,
+			frameRuns: arm.layout.frameRuns.map(([lo, hi]) => [lo, hi ?? Infinity])
+		},
+		pinMiB
+	);
+	// a pinned range is the layout's own memory, which the capped shared arena cannot hold
+	const pin = layout.identity.length === 1 ? layout.identity[0]![1] * PAGE : undefined;
 	const framesAsked = config.frames;
 	const physical = physicalPagesFor(layout, config.frames);
-	const shared = String(site.env?.KEEL_ONE_MEMORY ?? '') === '1';
+	const shared = pin === undefined && String(site.env?.KEEL_ONE_MEMORY ?? '') === '1';
 	keelTrace(site, 'paged-start', {
 		frames: config.frames,
 		physicalBytes: physical * PAGE,
@@ -231,9 +245,10 @@ export function startPaged(
 			initialBytes: initialBytesOf(site.env, bytes),
 			watermarkBytes: watermarkBytesOf(site.env, bytes),
 			route: () => site.growthRoute,
-			onCross: () => undefined
+			onCross: () => undefined,
+			drop: () => dropIfIdle(site)
 		});
-		if ('denied' in grant) throw new Error('the interpreter arena is held by another object');
+		if ('denied' in grant) throw new ArenaBusy();
 		memory = grant.memory;
 		try {
 			// P1 (follow-up 7): grow the shared arena to the paged size before the boot, so the frames
@@ -261,7 +276,11 @@ export function startPaged(
 			throw error;
 		}
 	} else {
-		memory = newMemory({ initial: physical, maximum: physical }, true);
+		// a dropped flat interpreter keeps its memory until V8 collects it; a new one beside it doubled linear memory (r12)
+		const reused = takeSpareMemory();
+		memory = reused ?? newMemory({ initial: physical, maximum: physical }, true);
+		if (reused && memory.buffer.byteLength < physical * PAGE)
+			memory.grow(physical - memory.buffer.byteLength / PAGE);
 		markFixedMemory(memory);
 	}
 	try {
@@ -346,6 +365,8 @@ export function startPaged(
 			module: arm.module,
 			elastic: {
 				memory,
+				...(pin === undefined ? {} : { pin }),
+				held: () => memory.buffer.byteLength + store.storedBytes,
 				bound: false,
 				gcOff: pagedGcOff(site.env),
 				image: pagedImageFor(site, framesAsked, arm.layout, pager),
@@ -395,8 +416,6 @@ export function startPaged(
 					moduleBytes: arm.layout.moduleBytes,
 					isolateNow: site.isolateNow(),
 					heapNow: site.heapNow(),
-					// heapNow reads the logical size on a paged interpreter, so isolateNow overstates by the gap
-					isolateCorrected: site.isolateNow() - site.heapNow() + memory.buffer.byteLength,
 					residency: isolateResidency(),
 					...(epochStore
 						? {
@@ -667,6 +686,7 @@ export async function rerunPagedAfterRefusal<T>(
 		rolledBack: refusal.rolledBack,
 		effects: untouched ? 'none' : effectsSince(site, site.effectBase)
 	});
+	setGrowthVerdict(site.sql, refusal.logRow, verdict.retry ? 'retry' : verdict.refused);
 	if (!verdict.retry || config === undefined) {
 		if (!verdict.retry && verdict.refused !== 'trigger-off') {
 			tally.refused[verdict.refused] = (tally.refused[verdict.refused] ?? 0) + 1;
@@ -726,6 +746,16 @@ export async function rerunPagedAfterRefusal<T>(
 		// a reset isolate keeps its mark: the memory kill is the one the next refusal has to see
 		if (key !== undefined && !reset) clearRerunInflight(site);
 	}
+}
+
+/**
+ * The layout with everything under `pinMiB` used directly and the frames above it. The heap below
+ * the pin is never translated or evicted. A pin that would not reach the heap is ignored.
+ */
+export function pinnedLayout(layout: Layout, pinMiB: number): Layout {
+	const pages = Math.floor((pinMiB * MIB) / PAGE);
+	if (!(pages > layout.heapStart)) return layout;
+	return { ...layout, identity: [[0, pages]], frameRuns: [[pages, Infinity]] };
 }
 
 /** P1: the paged lane's arena, `KEEL_PAGED_ARENA_MIB` (default 80 MiB, about 1,170 frames on the call arm) */

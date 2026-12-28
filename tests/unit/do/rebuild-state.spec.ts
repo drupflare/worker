@@ -157,7 +157,7 @@ describe('the rebuild poll route', () => {
 function holdSite(now: { t: number }, arms: number[]) {
 	const meta = new Map<string, string>([[STEP_JOB_KEY, JSON.stringify(job)]]);
 	const site = {
-		env: { REBUILD_STEPPED: '1' },
+		env: { REBUILD_STEPPED: '1', REBUILD_HOLD_MS: '0' },
 		metaGet: (k: string) => meta.get(k) ?? null,
 		nowMs: () => now.t,
 		alarmDueMs: undefined as number | undefined,
@@ -168,6 +168,72 @@ function holdSite(now: { t: number }, arms: number[]) {
 	};
 	return site;
 }
+
+describe('a claim whose install failed', () => {
+	it('answers the reason once, then lets the next claim retry', async () => {
+		const meta = new Map<string, string>([
+			[
+				'rebuild_last',
+				JSON.stringify({ state: 'failed', kind: 'claim', error: 'no profile' })
+			]
+		]);
+		const site = {
+			env: { REBUILD_STEPPED: '1', KEEL_HEAVY_ROUTES: '0', REBUILD_HOLD_MS: '0' },
+			sql: { exec: () => ({ toArray: () => [] }) },
+			metaGet: (k: string) => meta.get(k) ?? null,
+			metaSet: (k: string, v: string) => void meta.set(k, String(v)),
+			nowMs: () => 1_000,
+			alarmDueMs: undefined as number | undefined,
+			setAlarmAt: async () => {}
+		};
+
+		const first = await holdForRebuild(site as never, 'claim');
+		expect(first?.status).toBe(500);
+		expect(await first?.json()).toMatchObject({ error: 'the install failed: no profile' });
+		expect(meta.has(STEP_JOB_KEY)).toBe(false);
+
+		const second = await holdForRebuild(site as never, 'claim');
+		expect(second?.status).toBe(503);
+		expect(meta.has(STEP_JOB_KEY)).toBe(true);
+	});
+});
+
+describe('a held request while a job runs', () => {
+	it('gets the loading page as a 200 for a navigation, without waiting', async () => {
+		const now = { t: 1_000 };
+		const arms: number[] = [];
+		const site = {
+			...holdSite(now, arms),
+			env: { REBUILD_STEPPED: '1', REBUILD_HOLD_MS: '60000' }
+		};
+		const started = Date.now();
+		const res = await holdForRebuild(
+			site as never,
+			'claim',
+			new Request('https://site.local/user/login', { headers: { accept: 'text/html' } })
+		);
+		expect(Date.now() - started).toBeLessThan(1_000);
+		expect(res?.status).toBe(200);
+		expect(res?.headers.get('x-cfw-loading')).toBe('1');
+		expect(res?.headers.get('x-cfw-rebuild')).toBe('running');
+	});
+
+	it('waits the configured bound for a request that is not a navigation, then answers 503', async () => {
+		const now = { t: 1_000 };
+		const arms: number[] = [];
+		const site = {
+			...holdSite(now, arms),
+			env: { REBUILD_STEPPED: '1', REBUILD_HOLD_MS: '120' }
+		};
+		const started = Date.now();
+		const res = await holdForRebuild(site as never, 'claim');
+		const waited = Date.now() - started;
+		expect(res?.status).toBe(503);
+		expect(res?.headers.get('x-cfw-rebuild')).toBe('running');
+		expect(waited).toBeGreaterThanOrEqual(100);
+		expect(waited).toBeLessThan(5_000);
+	});
+});
 
 describe('the rebuild hold arms its alarm once per burst', () => {
 	it('answers 503 and arms one alarm for a burst of holds at one time', async () => {

@@ -1,4 +1,5 @@
 import type { SiteEnv } from '../env';
+import { cpuScaled } from './cpu-limit';
 
 /**
  * N9: the parts Keel turns on, with the values run I needed. A part set explicitly keeps its value,
@@ -92,6 +93,11 @@ export function chainSlicesOn(env: SiteEnv | undefined): boolean {
 	return String(flagOf(env, 'KEEL_CHAIN_SLICES') ?? '') === '1';
 }
 
+/** whether a chain's last commit runs on into the next invocation; `KEEL_CHAIN_NOWAIT=1`, off by default */
+export function chainNowaitOn(env: SiteEnv | undefined): boolean {
+	return String(flagOf(env, 'KEEL_CHAIN_NOWAIT') ?? '') === '1';
+}
+
 /** a whole number of at least 1 from a flag, or the fallback */
 function atLeastOne(value: unknown, fallback: number): number {
 	const n = Number(value);
@@ -103,14 +109,17 @@ export function chainMax(env: SiteEnv | undefined): number {
 	return atLeastOne(flagOf(env, 'KEEL_CHAIN_MAX'), DEFAULT_CHAIN_MAX);
 }
 
-/** {@link DEFAULT_CHAIN_POLLS} unless `KEEL_CHAIN_POLLS` names a budget */
+/** {@link DEFAULT_CHAIN_POLLS} scaled to `CPU_LIMIT_MS`, unless `KEEL_CHAIN_POLLS` names a budget */
 export function chainPolls(env: SiteEnv | undefined): number {
-	return atLeastOne(flagOf(env, 'KEEL_CHAIN_POLLS'), DEFAULT_CHAIN_POLLS);
+	return atLeastOne(flagOf(env, 'KEEL_CHAIN_POLLS'), cpuScaled(env, DEFAULT_CHAIN_POLLS));
 }
 
-/** {@link DEFAULT_CHAIN_SPAN_POLLS} unless `KEEL_CHAIN_SPAN_POLLS` names a budget */
+/** {@link DEFAULT_CHAIN_SPAN_POLLS} scaled to `CPU_LIMIT_MS`, unless `KEEL_CHAIN_SPAN_POLLS` names a budget */
 export function chainSpanPolls(env: SiteEnv | undefined): number {
-	return atLeastOne(flagOf(env, 'KEEL_CHAIN_SPAN_POLLS'), DEFAULT_CHAIN_SPAN_POLLS);
+	return atLeastOne(
+		flagOf(env, 'KEEL_CHAIN_SPAN_POLLS'),
+		cpuScaled(env, DEFAULT_CHAIN_SPAN_POLLS)
+	);
 }
 
 /** {@link DEFAULT_CHAIN_REFUSALS} unless `KEEL_CHAIN_REFUSALS` names a count */

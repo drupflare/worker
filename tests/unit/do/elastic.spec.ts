@@ -6,6 +6,7 @@ import {
 	DEFAULT_SPILL_ROWS,
 	elasticConfig,
 	pagedArenaBytes,
+	pinnedLayout,
 	readRerunMarks,
 	refusalDecision,
 	rerunCooldownMs,
@@ -17,6 +18,7 @@ import {
 } from '../../../src/do/elastic';
 import { GrowthRefused } from '../../../src/do/growth/cap';
 import { RERUN_MARKS_KEY } from '../../../src/do/keys';
+import { heapNow, isolateNow, oversized } from '../../../src/do/recycle';
 import { elasticTrigger, writeAttemptMarker } from '../../../src/do/stepper';
 import type { SiteEnv } from '../../../src/env';
 
@@ -190,6 +192,55 @@ describe('refusalDecision', () => {
 		for (const [patch, refused] of cases) {
 			expect(refusalDecision({ ...good, ...patch })).toEqual({ retry: false, refused });
 		}
+	});
+});
+
+describe('the memory guard on a paged session', () => {
+	const mib = 1024 * 1024;
+
+	it('counts the bytes the session holds, not the logical size its views span', () => {
+		const host = {
+			env: {},
+			php: { binary: {} },
+			bootLinear: 64 * mib,
+			mountInfo: undefined,
+			heapBytes: () => ({ byteLength: 130 * mib }),
+			seamOverride: { elastic: { held: () => 72 * mib } } as unknown,
+			heapNow: (): number => heapNow(host as never),
+			isolateNow: (): number => isolateNow(host as never)
+		};
+		expect(heapNow(host as never)).toBe(72 * mib);
+		expect(oversized(host as never)).toBe(false);
+		// a flat heap of that size is over both ceilings
+		host.seamOverride = undefined;
+		expect(oversized(host as never)).toBe(true);
+	});
+});
+
+describe('pinnedLayout', () => {
+	const layout = {
+		tableBase: 68 * 65_536,
+		identity: [
+			[0, 72],
+			[179, 196]
+		] as [number, number][],
+		heapStart: 196,
+		frameRuns: [
+			[72, 179],
+			[196, Infinity]
+		] as [number, number][]
+	};
+
+	it('uses everything under the pin directly and puts the frames above it', () => {
+		const pinned = pinnedLayout(layout, 96);
+		expect(pinned.identity).toEqual([[0, 1536]]);
+		expect(pinned.frameRuns).toEqual([[1536, Infinity]]);
+	});
+
+	it('leaves the layout alone when no pin is set or it stops short of the heap', () => {
+		expect(pinnedLayout(layout, 0)).toBe(layout);
+		expect(pinnedLayout(layout, Number.NaN)).toBe(layout);
+		expect(pinnedLayout(layout, 12)).toBe(layout);
 	});
 });
 

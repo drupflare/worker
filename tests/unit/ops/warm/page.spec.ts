@@ -6,24 +6,52 @@ import { wantsHtml, warmingHtml, warmingResponse } from '../../../../src/ops/war
  *
  * Two of these assertions are the module's whole reason for existing and must not be relaxed:
  *
- *   - **THE STATUS STAYS 503.** A 202 is a SUCCESS status, so a crawler may index the placeholder
- *     and "Starting up..." becomes what the site says in search results. The body changed; the code
- *     did not.
- *   - **`Retry-After` AND THE META REFRESH CARRY THE SAME NUMBER.** They are the same instruction to
- *     two different clients, and nothing but a test couples them -- one is a header, one is inside a
- *     string of HTML, and a change to either alone is invisible.
+ *   - **A NAVIGATION IS NOT INDEXABLE, WHATEVER ITS STATUS.** A browser navigation gets a 200 loading
+ *     page, and a 200 is a success status, so the placeholder must never reach a crawler or a cache:
+ *     `x-robots-tag: noindex`, the robots meta, `no-store` and `x-cfw-loading` (which keeps the
+ *     chrome cache and the edge from storing it) carry that. Anything that is not a GET navigation
+ *     stays a 503 with `Retry-After`.
+ *   - **ONE RETRY INSTRUCTION PER ANSWER.** A 503 carries `Retry-After`; a loading page carries the
+ *     meta refresh and no `Retry-After`, so a bot does not come back on a success.
  */
 
 const req = (accept?: string) =>
 	new Request('https://site.local/', accept ? { headers: { accept } } : undefined);
 
 describe('the response an unready site returns', () => {
-	it('is a 503 with a Retry-After, whatever the stage', () => {
-		for (const stage of ['warming', 'migrating'] as const) {
-			const res = warmingResponse({ stage, retryAfterSeconds: 3 });
+	it('is a 503 with a Retry-After for a client that is not navigating, whatever the stage', () => {
+		for (const stage of ['warming', 'migrating', 'rendering'] as const) {
+			const res = warmingResponse({ stage, retryAfterSeconds: 3, request: req('*/*') });
 			expect(res.status, stage).toBe(503);
 			expect(res.headers.get('retry-after'), stage).toBe('3');
 		}
+	});
+
+	it('is a 200 loading page for a navigation, which is not indexable and not stored', () => {
+		for (const stage of [
+			'warming',
+			'migrating',
+			'installing',
+			'rebuilding',
+			'rendering'
+		] as const) {
+			const res = warmingResponse({
+				stage,
+				retryAfterSeconds: 3,
+				request: req('text/html'),
+				headers: { 'x-cfw-cache': 'MISS' }
+			});
+			expect(res.status, stage).toBe(200);
+			expect(res.headers.get('x-robots-tag'), stage).toBe('noindex');
+			expect(res.headers.get('x-cfw-loading'), stage).toBe('1');
+			expect(res.headers.get('retry-after'), stage).toBeNull();
+			expect(res.headers.get('cache-control'), stage).toBe('no-store');
+		}
+	});
+
+	it('shows the rendering stage with its own words', async () => {
+		const res = warmingResponse({ stage: 'rendering', request: req('text/html') });
+		expect(await res.text()).toContain('Building this page...');
 	});
 
 	it('is never cacheable, at the edge or in the browser', () => {
@@ -79,16 +107,16 @@ describe('the response an unready site returns', () => {
 });
 
 describe('the html the browser gets', () => {
-	it('refreshes itself at exactly the second Retry-After names', async () => {
-		// THE COUPLING. A bot obeys the header, a human obeys the meta tag, and they must agree or
-		// the page a person sees is stale for as long as the two differ
+	it('refreshes itself at the given second', async () => {
 		const res = warmingResponse({
 			stage: 'warming',
 			retryAfterSeconds: 4,
 			request: req('text/html')
 		});
 		const body = await res.text();
-		expect(res.headers.get('retry-after')).toBe('4');
+		// a navigation is a 200 now, so the meta tag is the only retry instruction; a Retry-After
+		// there would tell a bot to come back on a success
+		expect(res.headers.get('retry-after')).toBeNull();
 		expect(body).toContain('<meta http-equiv="refresh" content="4">');
 	});
 
@@ -155,14 +183,15 @@ describe('a submission is never auto-retried, because the retry would drop it', 
 		expect(html).toContain('Go back and send it again');
 	});
 
-	it('CONTROL: a GET still refreshes itself, and on the same second as Retry-After', async () => {
+	it('CONTROL: a GET navigation refreshes itself on the given second, with no Retry-After', async () => {
 		const res = warmingResponse({
 			stage: 'warming',
 			retryAfterSeconds: 2,
 			request: new Request('https://site.local/', { headers: { accept: 'text/html' } })
 		});
+		expect(res.status).toBe(200);
 		expect(await res.text()).toContain('<meta http-equiv="refresh" content="2">');
-		expect(res.headers.get('retry-after')).toBe('2');
+		expect(res.headers.get('retry-after')).toBeNull();
 	});
 
 	it('still answers 503 with a Retry-After, since only the navigation was withheld', () => {

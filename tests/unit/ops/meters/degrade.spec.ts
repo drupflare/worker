@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { DAILY_DO_QUOTA, DAILY_ROWS_QUOTA } from '../../../../src/ops/meters/auth-budget';
 import {
 	dailyLimit,
 	degradation,
@@ -99,21 +98,10 @@ describe('the ladder', () => {
 });
 
 describe('dailyLimit', () => {
-	it('reads the allowance out of THRESHOLDS rather than restating it', () => {
-		expect(dailyLimit('rows-written')).toBe(100_000);
-		expect(dailyLimit('do-requests')).toBe(100_000);
-	});
-
-	/**
-	 * THE SAME NUMBER LIVES IN TWO PLACES, so pin them together.
-	 *
-	 * `auth-budget.ts` declares its own `DAILY_ROWS_QUOTA` and `DAILY_DO_QUOTA`. They agree with
-	 * `THRESHOLDS` today. Nothing made them agree, so the first plan change would have moved one and
-	 * left the other, and the two surfaces would disagree about when a site is out of quota.
-	 */
-	it('agrees with the copy in auth-budget.ts', () => {
-		expect(dailyLimit('rows-written')).toBe(DAILY_ROWS_QUOTA);
-		expect(dailyLimit('do-requests')).toBe(DAILY_DO_QUOTA);
+	it('reads zero from THRESHOLDS, which is unlimited: paid has no daily allowance', () => {
+		// zero means no ceiling to every caller (sweep, laneFitsRows, degradationFor)
+		expect(dailyLimit('rows-written')).toBe(0);
+		expect(dailyLimit('do-requests')).toBe(0);
 	});
 
 	it('returns 0 for a meter that does not exist, rather than guessing', () => {

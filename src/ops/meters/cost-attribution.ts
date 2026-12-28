@@ -9,7 +9,6 @@
  * @module
  */
 
-import { isPaid, type PlanEnv } from '../plan';
 import { replicaCount } from '../replica/routing';
 import {
 	THRESHOLDS,
@@ -42,8 +41,8 @@ export type SiteSpend = {
 	managedImages?: number | null;
 };
 
-/** the environment a spend report reads: the plan, and the configured replica pool */
-export type SpendEnv = PlanEnv & { REPLICA_COUNT?: string };
+/** the environment a spend report reads: the configured replica pool */
+export type SpendEnv = { REPLICA_COUNT?: string };
 
 /** what a dimension is counted in */
 export type SpendUnit = 'requests' | 'rows' | 'bytes' | 'transformations';
@@ -64,7 +63,7 @@ export type SpendLine = {
 	meterLabel: string;
 	/** `level` is a stored amount rather than a rate, which no meter period describes */
 	period: MeterPeriod | 'level';
-	/** the allowance for the resolved plan; null when the plan does not meter it */
+	/** the allowance; null when nothing meters it */
 	allowance: number | null;
 	percentOfAllowance: number | null;
 	status: MeterStatus;
@@ -76,7 +75,6 @@ export type SpendLine = {
 
 /** every dimension's line for one site; there is never a dollar figure (`usd` is null) */
 export type SpendReport = {
-	plan: 'free' | 'paid';
 	lines: SpendLine[];
 	/** lines carrying a real quantity */
 	counted: number;
@@ -91,7 +89,6 @@ export const ROWS_READ_METER: Threshold = {
 	id: 'rows-read',
 	label: 'Durable Object rows read',
 	period: 'day',
-	free: 5_000_000,
 	paid: null,
 	failure: 'error',
 	spentBy: 'a cached page served off the storage lane, and every render',
@@ -104,7 +101,6 @@ export const ROWS_READ_METER: Threshold = {
 export const STORAGE_METER = {
 	id: 'storage-bytes',
 	label: 'Durable Object storage',
-	free: 5_000_000_000,
 	paid: null,
 	failure: 'error' as FailureMode
 } as const;
@@ -148,7 +144,7 @@ function meteredLine(
 	source: string,
 	env: SpendEnv | undefined
 ): SpendLine {
-	const reading = readMeter(meter, quantity, env);
+	const reading = readMeter(meter, quantity);
 	return {
 		id: dimension.id,
 		label: dimension.label,
@@ -172,7 +168,7 @@ function storageLine(
 	source: string,
 	env: SpendEnv | undefined
 ): SpendLine {
-	const allowance = isPaid(env) ? STORAGE_METER.paid : STORAGE_METER.free;
+	const allowance = STORAGE_METER.paid;
 	const { fraction, status } = scoreLevel(quantity, allowance);
 	return {
 		id: dimension.id,
@@ -211,7 +207,7 @@ export function attributeSpend(spend: SiteSpend, env?: SpendEnv): SpendReport {
 			{ id: 'image-transforms', label: 'Image transformations', unit: 'transformations' },
 			imageTransforms,
 			styles !== null && images !== null
-				? projectImageTransforms({ images, styles }, env).uniques
+				? projectImageTransforms({ images, styles }).uniques
 				: null,
 			styles !== null && images !== null
 				? `${styles} image styles over ${images} managed images, one transformation each`
@@ -282,7 +278,6 @@ export function attributeSpend(spend: SiteSpend, env?: SpendEnv): SpendReport {
 	];
 
 	return {
-		plan: isPaid(env) ? 'paid' : 'free',
 		lines,
 		counted: lines.filter((l) => l.quantity !== null).length,
 		uncounted: lines.filter((l) => l.quantity === null).length,

@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { shellCandidates } from '../../../src/do/shell';
-import { dailyLimit, READ_ONLY_AT, REDUCE_AT } from '../../../src/ops/meters/degrade';
 import type { SitePhpDurableObject } from '../../../src/site-do';
 import {
-	type ServeDo,
 	freshSite,
 	inObject,
 	markProvisioned,
@@ -11,152 +9,14 @@ import {
 	seedPage
 } from '../../helpers/serve-do';
 
-/**
- * The ladder, reached through the object rather than called directly.
- *
- * `degrade.spec.ts` proves the arithmetic. This proves the object CONSULTS it, which is the half
- * that was missing for the whole health layer and for seven of eleven KV levers. A ladder nothing
- * reads is a chart, not a failback.
- *
- * Puts today's row counter at a chosen fraction of the daily allowance.
- */
-function spendRows(site: ServeDo, fraction: number): void {
-	seedDailyRows(site, Math.ceil(dailyLimit('rows-written') * fraction));
-}
-
 describe('the object reads its own meters', () => {
-	it('reports normal on a fresh site', async () => {
-		const d = await inObject(freshSite(), (obj) => obj.degradation());
+	it('stays normal however many rows are spent, since no daily meter caps them', async () => {
+		const d = await inObject(freshSite(), (obj) => {
+			seedDailyRows(obj, 10_000_000);
+			return obj.degradation();
+		});
 		expect(d.level).toBe('normal');
 		expect(d.cron).toBe(true);
-	});
-
-	it('crosses to reduced once the day is 80% spent', async () => {
-		const d = await inObject(freshSite(), (obj) => {
-			spendRows(obj, REDUCE_AT);
-			return obj.degradation();
-		});
-		expect(d.level).toBe('reduced');
-		expect(d.driver).toBe('rows');
-		// the rung that matters: background work stops, serving does not
-		expect(d.cron).toBe(false);
-		expect(d.render).toBe(true);
-	});
-
-	it('crosses to read-only at 95%', async () => {
-		const d = await inObject(freshSite(), (obj) => {
-			spendRows(obj, READ_ONLY_AT);
-			return obj.degradation();
-		});
-		expect(d.level).toBe('read-only');
-		expect(d.writes).toBe(false);
-	});
-
-	/**
-	 * The counter is per UTC day and nothing persists the LEVEL, so recovery needs no flag clear.
-	 *
-	 * A stored level would have to be reset by something, and whatever reset it would be the thing
-	 * that breaks. Reading the day's key directly means midnight does it.
-	 */
-	it('recovers on its own when the day rolls over', async () => {
-		const d = await inObject(freshSite(), (obj) => {
-			// yesterday's spend, which must not count toward today
-			seedDailyRows(obj, dailyLimit('rows-written'), Date.now() - 86_400_000);
-			return obj.degradation();
-		});
-		expect(d.level).toBe('normal');
-	});
-});
-
-describe('the read-only rung on the serving path', () => {
-	const serve = (site: ReturnType<typeof freshSite>, method: string) =>
-		inObject(site, async (obj) => {
-			// a never-migrated object answers `warming` before any of this, so the rung would
-			// never be reached and the test would pass on the wrong 503
-			markProvisioned(obj);
-			obj.metaSet('first_run_at', String(Date.now()));
-			spendRows(obj, 0.99);
-			const url = new URL('https://site.example/__serve?path=/');
-			return obj.handle(new Request(url, { method }), url);
-		});
-
-	/**
-	 * THE CASE THAT MAKES THE WRITES GUARD LOAD-BEARING, and it took a failed falsification to find.
-	 *
-	 * `writes` and `render` both flip at 95%, so on a path with no cached page a POST is refused by
-	 * the render guard and the writes guard looks redundant -- removing it left the suite green.
-	 * The discriminating case is a POST to a path that DOES have a cached page: the cache read
-	 * returns before the render guard is ever reached, so without the writes check a form
-	 * submission is answered with a stale GET body and a 200.
-	 */
-	it('refuses a POST to a path that has a cached page, rather than serving the cache', async () => {
-		const res = await inObject(freshSite(), async (obj) => {
-			markProvisioned(obj);
-			obj.metaSet('first_run_at', String(Date.now()));
-			seedPage(obj, '/', '<html><body>cached</body></html>');
-			spendRows(obj, 0.99);
-			const url = new URL('https://site.example/__serve?path=/');
-			return obj.handle(new Request(url, { method: 'POST' }), url);
-		});
-		expect(res.status, 'a submission must never be answered from the page cache').toBe(503);
-		expect(res.headers.get('x-cfw-degrade')).toBe('read-only');
-	});
-
-	/**
-	 * A NON-GET IS REFUSED BEFORE THE CACHE READ, not after.
-	 *
-	 * What a POST would do is WRITE, so whether a cached copy of that path happens to exist is
-	 * irrelevant to whether it may proceed.
-	 */
-	it('refuses a POST with 503 and a retry-after', async () => {
-		const res = await serve(freshSite(), 'POST');
-		expect(res.status).toBe(503);
-		expect(res.headers.get('x-cfw-degrade')).toBe('read-only');
-		expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
-	});
-
-	/**
-	 * A CACHED GET STILL SERVES, which is why the rung sits where it does.
-	 *
-	 * Measured, a cache HIT costs the object 0 ms of cpuTime and writes nothing, so there is no
-	 * quota argument for refusing it. Refusing it would take the site dark for the rest of the day
-	 * over work that is already paid for.
-	 */
-	it('still serves a GET that hits the page cache', async () => {
-		const res = await inObject(freshSite(), async (obj) => {
-			markProvisioned(obj);
-			obj.metaSet('first_run_at', String(Date.now()));
-			seedPage(obj, '/', '<html><body>cached</body></html>');
-			spendRows(obj, 0.99);
-			const url = new URL('https://site.example/__serve?path=/');
-			return obj.handle(new Request(url), url);
-		});
-		expect(res.status).toBe(200);
-		expect(await res.text()).toContain('cached');
-		expect(res.headers.get('x-cfw-cache')).toBe('HIT');
-	});
-
-	/**
-	 * A GET THAT MISSES IS REFUSED, and that asymmetry is intended.
-	 *
-	 * A miss would render, and a render costs ~13 rows the quota cannot pay for. The path stays on
-	 * the fill queue, so it appears once the day rolls over.
-	 */
-	it('refuses a GET that would have to render', async () => {
-		const res = await serve(freshSite(), 'GET');
-		expect(res.status).toBe(503);
-		expect(res.headers.get('x-cfw-degrade')).toBe('read-only');
-	});
-
-	it('leaves a POST alone while the site is under the rung', async () => {
-		const res = await inObject(freshSite(), async (obj) => {
-			markProvisioned(obj);
-			obj.metaSet('first_run_at', String(Date.now()));
-			spendRows(obj, 0.5);
-			const url = new URL('https://site.example/__serve?path=/');
-			return obj.handle(new Request(url, { method: 'POST' }), url);
-		});
-		expect(res.headers.get('x-cfw-degrade')).toBeNull();
 	});
 });
 
@@ -319,64 +179,5 @@ describe('invalidating the version-pinned caches', () => {
 		});
 		expect(out.first).toBe(2);
 		expect(out.second, 'a warm object must not re-read meta on every request').toBeUndefined();
-	});
-});
-
-/**
- * The band an ANSWERED response reports, which for the whole life of the ladder was nothing.
- *
- * `readOnlyResponse()` names the band on a refusal, so `read-only` was observable and `reduced`
- * was not: a site can spend the whole way from 80% of a daily quota to 95% while every response
- * looks identical, and the first signal an operator gets is the 503 at the end of it.
- * `degradeHeaders()` existed for exactly that, was covered by its own unit test, and was called by
- * nothing in `src/` -- the same tested-but-never-called shape as the health layer.
- *
- * Driven through `stub.fetch()` rather than `obj.handle()`, because the seam is the object's own
- * `fetch()` and a spec calling the router directly would pass without ever reaching it.
- */
-describe('a degraded site says so on every response, not only on a refusal', () => {
-	const statusOf = async (fraction: number) => {
-		const stub = freshSite();
-		await inObject(stub, (obj) => {
-			markProvisioned(obj);
-			obj.metaSet('first_run_at', String(Date.now()));
-			spendRows(obj, fraction);
-		});
-		return stub.fetch(new Request('https://do.local/__health'));
-	};
-
-	it('carries nothing at all while the site is normal', async () => {
-		const res = await statusOf(0.1);
-		expect(res.headers.get('x-cfw-degrade')).toBeNull();
-		expect(res.headers.get('x-cfw-degrade-driver')).toBeNull();
-		expect(res.headers.get('x-cfw-degrade-at')).toBeNull();
-	});
-
-	// THE CASE THE WHOLE ITEM IS ABOUT: this band still answers, so nothing else reports it
-	it('names the reduced band, the driver and the fraction', async () => {
-		const res = await statusOf(REDUCE_AT);
-		expect(res.headers.get('x-cfw-degrade')).toBe('reduced');
-		expect(res.headers.get('x-cfw-degrade-driver')).toBe('rows');
-		expect(Number(res.headers.get('x-cfw-degrade-at'))).toBeGreaterThanOrEqual(REDUCE_AT);
-	});
-
-	it('names the read-only band on a response that was not itself refused', async () => {
-		const res = await statusOf(READ_ONLY_AT);
-		expect(res.status).toBe(200);
-		expect(res.headers.get('x-cfw-degrade')).toBe('read-only');
-	});
-
-	// the body has to survive being re-wrapped, or the header would arrive on an empty response.
-	// Compared against the SAME route on an undegraded object, so this cannot pass by both
-	// answering nothing
-	it('leaves the body and the status alone', async () => {
-		const degraded = await statusOf(REDUCE_AT);
-		const normal = await statusOf(0.1);
-		expect(degraded.status).toBe(normal.status);
-		const body = (await degraded.json()) as Record<string, unknown>;
-		expect(Object.keys(body).length).toBe(
-			Object.keys((await normal.json()) as Record<string, unknown>).length
-		);
-		expect(Object.keys(body).length).toBeGreaterThan(0);
 	});
 });

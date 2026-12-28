@@ -223,8 +223,8 @@ export function coldEncounterRate(
  * nothing is persisted (two warm reads, no await).
  */
 export function degradation(site: MeterHost, nowMs = site.nowMs()): Degradation {
-	const rowsLimit = dailyLimit('rows-written', site.env);
-	const doLimit = dailyLimit('do-requests', site.env);
+	const rowsLimit = dailyLimit('rows-written');
+	const doLimit = dailyLimit('do-requests');
 	return degradationFor({
 		rowsFraction: rowsLimit > 0 ? dailyRows(site, nowMs) / rowsLimit : 0,
 		doFraction: doLimit > 0 ? dailyDoRequests(site, nowMs) / doLimit : 0

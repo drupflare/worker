@@ -279,7 +279,7 @@ export const ROWS_PER_FILL = {
 	/** a path never routed on this object, once the object has filled something else */
 	firstEverForPath: 14,
 	/** the first fill on a fresh object, which pays the shared-bin warm-up once; not a per-path rate */
-	firstFillOnFreshObject: 91
+	firstFillOnFreshObject: 85
 } as const;
 
 /** the four classes at the shipping default, with `dynamic_page_cache` and `menu` in memory */
@@ -288,7 +288,7 @@ export const ROWS_PER_FILL_MEMORY_BINS = {
 	realRender: 1,
 	firstFillAfterMigrate: ROWS_PER_FILL.firstFillAfterMigrate,
 	firstEverForPath: 11,
-	firstFillOnFreshObject: 87
+	firstFillOnFreshObject: 81
 } as const;
 
 /**
@@ -306,7 +306,7 @@ export const ROWS_PER_FILL_WORDPRESS = {
 	/** a path never routed on this object, once the object has filled something else */
 	firstEverForPath: 1,
 	/** the first render of a baked site writes WordPress's bookkeeping options and is not stored */
-	firstFillOnFreshObject: 44,
+	firstFillOnFreshObject: 279,
 	/** rows a purge adds per stored page it reaches: the row (deleted or marked stale) and its refill */
 	purgeRowsPerPage: 2
 } as const;

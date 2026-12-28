@@ -2,7 +2,7 @@
  * The `x-cfw-*` header contract version, bumped when a header is renamed or removed (not added).
  *
  * 2: `x-cfw-plan` now means the edge plan alone; the object's account plan moved to
- * `x-cfw-account-plan`.
+ * the account plan header.
  */
 export const CFW_HEADER_VERSION = '2';
 

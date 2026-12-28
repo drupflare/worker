@@ -9,15 +9,14 @@
  * UTC. The monthly image-transform cap is not (a site would stay throttled for weeks).
  * @module
  */
-import type { PlanEnv } from '../plan';
 import { limitFor, THRESHOLDS } from './thresholds';
 
 /** the daily allowance for one meter, read from `THRESHOLDS` (not a second copy of the number) */
-export function dailyLimit(id: 'rows-written' | 'do-requests', env?: PlanEnv): number {
+export function dailyLimit(id: 'rows-written' | 'do-requests'): number {
 	const threshold = THRESHOLDS.find((t) => t.id === id);
 	if (!threshold) return 0;
-	// null means unmetered on this plan (not zero; must not degrade anything)
-	return limitFor(threshold, env) ?? 0;
+	// null means unmetered (not zero; must not degrade anything)
+	return limitFor(threshold) ?? 0;
 }
 
 /** the fraction at which discretionary work stops */

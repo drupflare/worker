@@ -1,9 +1,9 @@
 /**
  * What a visitor sees while the site is coming up.
  *
- * A cold object cannot render the first request, so it answers 503 "not yet". A browser gets an
- * HTML page with a meta refresh and everything else gets `warming\n`; both retry after the same
- * second.
+ * A cold object cannot render the first request, so it is still working. A page navigation (a GET that
+ * accepts HTML) gets a 200 loading page with a meta refresh, which is the first paint, and everything
+ * else gets a 503 with `Retry-After` and the one-word body.
  * @module
  */
 
@@ -22,10 +22,15 @@ export function wantsHtml(request: Request): boolean {
 	return accept.includes('text/html');
 }
 
+/** a GET that accepts HTML: the visitor is waiting on a page, so it gets the loading page at once */
+export function isNavigation(request: Request | undefined): boolean {
+	return request !== undefined && request.method === 'GET' && wantsHtml(request);
+}
+
 /** what to answer with and how to word it */
 export interface WarmingOptions {
 	/** what the site is doing, in the visitor's words */
-	stage: 'warming' | 'migrating' | 'installing' | 'rebuilding';
+	stage: 'warming' | 'migrating' | 'installing' | 'rebuilding' | 'rendering';
 	/** seconds until the page is worth asking for again; drives Retry-After AND the meta refresh */
 	retryAfterSeconds?: number;
 	/** extra response headers, which is where every `x-cfw-*` diagnostic already goes */
@@ -51,6 +56,10 @@ const STAGE_TEXT: Record<WarmingOptions['stage'], { title: string; detail: strin
 	rebuilding: {
 		title: 'Updating',
 		detail: 'The site is rebuilding its caches and will answer again when it finishes.'
+	},
+	rendering: {
+		title: 'Building this page',
+		detail: 'The page is built in steps and will appear when it is done.'
 	}
 };
 
@@ -82,8 +91,9 @@ export function warmingHtml(
 }
 
 /**
- * Builds the "not yet" response: a 503 with a refreshing page for a browser and the one-word body
- * for everything else, diagnostic headers preserved.
+ * Builds the "still working" response: a 200 loading page for a navigation, which is not indexable
+ * and is never stored (`x-cfw-loading` keeps the edge and the chrome cache away from it), and a 503
+ * with `Retry-After` for everything else, diagnostic headers preserved.
  */
 export function warmingResponse(opts: WarmingOptions): Response {
 	const retry = Math.max(1, Math.round(opts.retryAfterSeconds ?? 1));
@@ -92,11 +102,14 @@ export function warmingResponse(opts: WarmingOptions): Response {
 	// anonymous copy of the form; `Retry-After` still says when to come back
 	const method = (opts.request?.method ?? 'GET').toUpperCase();
 	const refresh = method === 'GET' || method === 'HEAD';
+	const loading = html && method === 'GET';
 	return new Response(html ? warmingHtml(opts.stage, retry, refresh) : `${opts.stage}\n`, {
-		status: 503,
+		status: loading ? 200 : 503,
 		headers: {
 			'content-type': html ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8',
-			'retry-after': String(retry),
+			...(loading
+				? { 'x-robots-tag': 'noindex', 'x-cfw-loading': '1' }
+				: { 'retry-after': String(retry) }),
 			'cache-control': 'no-store',
 			...(opts.headers ?? {})
 		}

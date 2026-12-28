@@ -4,8 +4,8 @@ import {
 	type ServeDo,
 	freshSite,
 	inObject,
+	markProvisioned,
 	pageFor,
-	seedDailyRows,
 	stubRender
 } from '../../helpers/serve-do';
 
@@ -167,19 +167,23 @@ describe('the health layer is reachable from the object, not only from its own s
 		});
 	});
 
+	/** a lock row left behind is a warning to act on, not a fault to strike on */
+	const leaveLock = (site: ServeDo) => {
+		site.sql.exec('CREATE TABLE IF NOT EXISTS semaphore (name TEXT PRIMARY KEY, value TEXT)');
+		site.sql.exec("INSERT OR IGNORE INTO semaphore (name, value) VALUES ('cron', 'x')");
+	};
+
 	it('a WARN-severity finding never strikes, so a busy healthy site is not quarantined', async () => {
 		await inObject(freshSite(), (site) => {
 			const h = health(site);
+			markProvisioned(h);
 			h.ensureServeTables();
-			// budget pressure at 80% of the daily allowance is a warning to act on, not a fault:
-			// striking on it would quarantine exactly the sites that are working hardest
-			h.env.PLAN = 'free';
+			leaveLock(h);
 			for (let i = 0; i < 5; i++) {
-				seedDailyRows(h, 95_000 + i);
 				h.supervise([{ filled: '/a', bytes: 4096, remaining: 0 }]);
 			}
 			const found = h.lastFindings ?? [];
-			expect(found.map((f) => f.code)).toContain('budget.rows_written');
+			expect(found.map((f) => f.code)).toContain('db.semaphore_dirty');
 			const state = JSON.parse(String(h.metaGet('repair_state') ?? '{}'));
 			expect(state.rung ?? 'observe').toBe('observe');
 			expect(state.strikes ?? 0).toBe(0);
@@ -189,14 +193,14 @@ describe('the health layer is reachable from the object, not only from its own s
 	it('a warn that stays true writes one ledger row, not one per alarm', async () => {
 		await inObject(freshSite(), (site) => {
 			const h = health(site);
+			markProvisioned(h);
 			h.ensureServeTables();
-			h.env.PLAN = 'free';
+			leaveLock(h);
 			for (let i = 0; i < 5; i++) {
-				seedDailyRows(h, 95_000 + i);
 				h.supervise([{ filled: '/a', bytes: 4096, remaining: 0 }]);
 			}
 			const n = h.sql
-				.exec(`SELECT COUNT(*) AS n FROM cfw_health WHERE code = 'budget.rows_written'`)
+				.exec(`SELECT COUNT(*) AS n FROM cfw_health WHERE code = 'db.semaphore_dirty'`)
 				.toArray()[0] as { n: number };
 			expect(n.n).toBe(1);
 		});
@@ -342,70 +346,6 @@ describe('the size-anomaly baseline is previous renders, not the row just writte
 				const found = h.supervise([{ filled: '/', bytes: 12_296, remaining: 0 }]);
 				expect(found.map((f) => f.code)).not.toContain('render.size_anomaly');
 			}
-		});
-	});
-});
-
-describe('the image-transformation cap is projected, not waited for', () => {
-	/** the two counts the projection multiplies; `countOrNull` reads these tables directly */
-	function seedImages(h: HealthDo, styles: number, images: number): void {
-		h.sql.exec('CREATE TABLE IF NOT EXISTS config (name TEXT)');
-		h.sql.exec('CREATE TABLE IF NOT EXISTS file_managed (fid INTEGER, filemime TEXT)');
-		for (let i = 0; i < styles; i++) {
-			h.sql.exec('INSERT INTO config (name) VALUES (?)', `image.style.s${i}`);
-		}
-		for (let i = 0; i < images; i++) {
-			h.sql.exec('INSERT INTO file_managed (fid, filemime) VALUES (?, ?)', i, 'image/jpeg');
-		}
-	}
-
-	it('fires on ten styles over 2,000 images, which is 4x over and silent today', async () => {
-		await inObject(freshSite(), (site) => {
-			const h = health(site);
-			h.ensureServeTables();
-			h.env.PLAN = 'free';
-			// the worked example from the cost model: 10 x 2,000 = 20,000 against a 5,000/month cap
-			seedImages(h, 10, 2000);
-			const found = h.supervise([{ filled: '/a', bytes: 4096, remaining: 0 }]);
-			const hit = found.find((f) => f.code === 'budget.image_transforms');
-			expect(hit).toBeDefined();
-			expect(hit?.severity).toBe('warn');
-			expect(hit?.context).toContain('4.00x over');
-		});
-	});
-
-	it('stays quiet on a configuration that fits', async () => {
-		await inObject(freshSite(), (site) => {
-			const h = health(site);
-			h.ensureServeTables();
-			h.env.PLAN = 'free';
-			seedImages(h, 2, 100);
-			const found = h.supervise([{ filled: '/a', bytes: 4096, remaining: 0 }]);
-			expect(found.map((f) => f.code)).not.toContain('budget.image_transforms');
-		});
-	});
-
-	it('never quarantines on it: the fix is a human configuration decision', async () => {
-		await inObject(freshSite(), (site) => {
-			const h = health(site);
-			h.ensureServeTables();
-			h.env.PLAN = 'free';
-			seedImages(h, 10, 2000);
-			for (let i = 0; i < 5; i++) h.supervise([{ filled: '/a', bytes: 4096, remaining: 0 }]);
-			const state = JSON.parse(String(h.metaGet('repair_state') ?? '{}'));
-			expect(state.rung ?? 'observe').toBe('observe');
-		});
-	});
-
-	it('says nothing on an unmigrated site, where null is not zero', async () => {
-		await inObject(freshSite(), (site) => {
-			const h = health(site);
-			h.ensureServeTables();
-			h.env.PLAN = 'free';
-			// no `config` and no `file_managed`: reporting 0 would read as a verified "nothing to
-			// worry about" on precisely the sites nobody has configured yet
-			const found = h.supervise([{ filled: '/a', bytes: 4096, remaining: 0 }]);
-			expect(found.map((f) => f.code)).not.toContain('budget.image_transforms');
 		});
 	});
 });

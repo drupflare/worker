@@ -19,6 +19,15 @@ Checked when the request is queued and again next to the `fetch()` in the drain,
 reach `cfw_http_queue` by another path. `0` turns it off, which is what the e2e rig uses to point a
 site at containers on the host.
 
+## `LDAP_ALLOW_HOSTS`
+
+A directory often sits on a private address the guard refuses. List the ones LDAP may reach, as
+`host` or `host:port` separated by commas: `10.0.0.5:636,ldap.internal`. It applies to LDAP only,
+and to the name PHP connects with, so list the name and the address if a module uses both.
+
+A deployed Worker can't open a socket to a private address at all, whatever this says. There a
+private directory needs a route that reaches it, such as a Workers VPC service.
+
 ## `MAX_BODY_BYTES`
 
 This guards the heap, and leaves bandwidth alone. `parse_str()` on a form body allocates inside a

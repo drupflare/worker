@@ -11,36 +11,20 @@ import { ruleDocumentRefusal } from './edge/rules';
 import { spoolExcludeRefusal } from './spool';
 import { parseWarmWindow } from './warm/window';
 
-/** the subset of the environment a plan decision reads */
-export type PlanEnv = { PLAN?: string };
-
-/**
- * True when the site is on the paid plan. An absent or unrecognised value is free: a typo in `PLAN`
- * must not grant a 30 s CPU budget to something that has 10 ms.
- */
-export function isPaid(env?: PlanEnv): boolean {
-	return String(env?.PLAN ?? 'free').toLowerCase() === 'paid';
-}
-
-/** true when the site is on the free plan (the complement of {@link isPaid}) */
-export function isFree(env?: PlanEnv): boolean {
-	return !isPaid(env);
-}
-
 /**
  * The CSP mode in force: the `CSP_MODE` lever when it names one of the three, otherwise
- * `report-only` on the paid plan and `off` on free. An unrecognised value falls back to that
- * default rather than to `off`, so a typo cannot switch the baseline off on a paid site.
+ * `report-only`. An unrecognised value falls back to that default rather than to `off`, so a typo
+ * cannot switch the baseline off.
  */
-export function cspMode(env?: PlanEnv & { CSP_MODE?: unknown }): CspMode {
+export function cspMode(env?: { CSP_MODE?: unknown }): CspMode {
 	const named = String(env?.CSP_MODE ?? '')
 		.trim()
 		.toLowerCase();
-	return CSP_MODES.find((mode) => mode === named) ?? (isPaid(env) ? 'report-only' : 'off');
+	return CSP_MODES.find((mode) => mode === named) ?? 'report-only';
 }
 
 /** the `SPOOL*` levers the front worker reads */
-export type SpoolEnv = PlanEnv & {
+export type SpoolEnv = {
 	SPOOL?: unknown;
 	SPOOL_IMAGES?: unknown;
 	SPOOL_VIDEO?: unknown;
@@ -64,48 +48,10 @@ export function spoolFeature(env: SpoolEnv | undefined, name: keyof SpoolEnv): b
 }
 
 /**
- * Resolves a per-plan boolean through the override chain.
- *
- * An empty string defers rather than reading as false: `url.searchParams.get()` returns `''` for
- * `?prefill=`, and a stray ampersand must not switch behaviour off.
- *
- * @param explicit the most specific signal, usually a request parameter; `''` and null defer
- * @param envValue an environment override; same three values defer
- * @param paidDefault what the paid plan gets when nothing overrides
- * @param env the environment carrying `PLAN`
- */
-export function planFlag(
-	explicit: string | null | undefined,
-	envValue: string | undefined,
-	paidDefault: boolean,
-	env?: PlanEnv
-): boolean {
-	if (explicit !== undefined && explicit !== null && explicit !== '') {
-		return explicit !== '0';
-	}
-	if (envValue !== undefined && String(envValue) !== '') {
-		return String(envValue) !== '0';
-	}
-	return isPaid(env) ? paidDefault : !paidDefault;
-}
-
-/**
- * Where the effective plan came from: the deployed `PLAN` binding (`var`), an operator override
- * flipped without a redeploy (`kv`), or the free fallback (`default`).
- */
-export type PlanSource = 'kv' | 'var' | 'default';
-
-/** the effective plan and where it came from */
-export type ResolvedPlan = { plan: 'free' | 'paid'; source: PlanSource };
-
-/** the KV key the plan override lives under */
-export const PLAN_KV_KEY = 'plan';
-
-/**
- * The per-site key for `plan` or `settings`. A global key lets one site's owner (or an
- * administrator with `administer drupflare settings`) write levers every other site reads. The
- * global key is still read as a fleet-wide default and the per-site document overlays it; writes
- * land only on the per-site key.
+ * The per-site key for `settings`. A global key lets one site's owner (or an administrator with
+ * `administer drupflare settings`) write levers every other site reads. The global key is still
+ * read as a fleet-wide default and the per-site document overlays it; writes land only on the
+ * per-site key.
  */
 export function siteScopedKey(base: string, site?: string): string {
 	const name = String(site ?? '').trim();
@@ -119,11 +65,11 @@ function keyChain(base: string, site?: string): string[] {
 }
 
 /**
- * How long an isolate reuses a resolved plan before reading KV again. Free KV allows 100,000
+ * How long an isolate reuses resolved settings before reading KV again. Free KV allows 100,000
  * reads/day, the order of the Worker-request ceiling, so a read per request would spend one meter
  * to consult another.
  */
-export const PLAN_MEMO_MS = 60_000;
+export const SETTINGS_MEMO_MS = 60_000;
 
 /** the minimal KV surface, so the resolver is drivable over a stand-in */
 export type PlanKv = { get(key: string): Promise<string | null> };
@@ -138,68 +84,6 @@ export function canWriteKv(kv?: PlanKv): kv is PlanKvWriter {
 	return !!kv && typeof (kv as PlanKvWriter).put === 'function';
 }
 
-const memo = new Map<string, { at: number; value: ResolvedPlan }>();
-// the last plan a KV read answered per site, however old; served when a later read hangs
-const lastPlan = new Map<string, ResolvedPlan>();
-
-/** drops the isolate's memo; tests use it, and so does an explicit refresh */
-export function resetPlanMemo(): void {
-	memo.clear();
-}
-
-/**
- * The effective plan: KV first, then the deployed var, then free.
- *
- * KV wins, so an upgrade is one KV key, picked up within {@link PLAN_MEMO_MS}. A missing binding,
- * a KV error or an unrecognised value falls through to the var: this is the serving path, and a KV
- * blip must not take a site from paid to broken.
- */
-export async function resolvePlan(
-	env?: PlanEnv,
-	kv?: PlanKv,
-	nowMs: number = Date.now(),
-	site?: string
-): Promise<ResolvedPlan> {
-	// memoised per site: one isolate-wide memo would serve the first site's plan to every other
-	const cacheKey = String(site ?? '');
-	const held = memo.get(cacheKey);
-	if (held && nowMs - held.at < PLAN_MEMO_MS) return held.value;
-
-	let value: ResolvedPlan = { plan: isPaid(env) ? 'paid' : 'free', source: 'var' };
-	if (env?.PLAN === undefined || env.PLAN === '') {
-		value = { plan: 'free', source: 'default' };
-	}
-	if (kv) {
-		let timedOut = false;
-		try {
-			// the deployment-wide default first, then this site's own document on top
-			for (const key of keyChain(PLAN_KV_KEY, site)) {
-				const read = await within(kv.get(key), KV_READ_TIMEOUT_MS);
-				if (read === TIMED_OUT) {
-					timedOut = true;
-					break;
-				}
-				const raw = read?.trim().toLowerCase();
-				if (raw === 'paid' || raw === 'free') value = { plan: raw, source: 'kv' };
-			}
-			if (!timedOut) lastPlan.set(cacheKey, value);
-		} catch {
-			// a KV read that failed leaves the deployed var in force; never an outage
-		}
-		if (timedOut) {
-			kvReadFallbacks.plan++;
-			value = lastPlan.get(cacheKey) ?? value;
-		}
-	}
-	memo.set(cacheKey, { at: nowMs, value });
-	return value;
-}
-
-/** overlays the resolved plan onto an env, so existing `isPaid(env)` call sites need no change */
-export function withPlan<T extends PlanEnv>(env: T, resolved: ResolvedPlan): T {
-	return { ...env, PLAN: resolved.plan };
-}
-
 /**
  * The KV key holding every lever override as one JSON object: one atomic read against the daily
  * KV read budget, and one place to see what is in force.
@@ -209,7 +93,7 @@ export const SETTINGS_KV_KEY = 'settings';
 /**
  * The only env names KV may override, a privilege boundary: merging an arbitrary object would let
  * a KV writer set `PW_DIAGNOSTICS=1`, which reaches `/sql` and `/restore`. Every name is a lever
- * whose worst case is a slow site. `PLAN` has its own key; the mail credentials (`SMTP_*`,
+ * whose worst case is a slow site. The mail credentials (`SMTP_*`,
  * `CF_EMAIL_*`, `MAIL_FROM`) must never join, since `SMTP_HOST` would receive every reset link.
  */
 export const KV_OVERRIDABLE = [
@@ -491,7 +375,7 @@ export async function resolveSettings(
 ): Promise<Partial<Record<KvOverridable, string>>> {
 	const cacheKey = String(site ?? '');
 	const held = settingsMemo.get(cacheKey);
-	if (held && nowMs - held.at < PLAN_MEMO_MS) return held.value;
+	if (held && nowMs - held.at < SETTINGS_MEMO_MS) return held.value;
 	let out: Partial<Record<KvOverridable, string>> = {};
 	if (kv) {
 		let timedOut = false;
@@ -542,8 +426,7 @@ export type SettingsWrite = {
  *
  * The filter is enforced here as well as in {@link resolveSettings}: a reader-side filter makes an
  * unlisted name inert, a writer-side one makes it unstorable, which matters once another reader
- * exists. A name mapped to `null` or `''` is removed, not stored empty. `PLAN` is never accepted;
- * it has {@link writePlan}.
+ * exists. A name mapped to `null` or `''` is removed, not stored empty.
  */
 export async function writeSettings(
 	kv: PlanKvWriter,
@@ -599,27 +482,9 @@ export async function writeSettings(
 		}
 	}
 	await kv.put(key, JSON.stringify(next));
-	// else the old document is served for up to PLAN_MEMO_MS
+	// else the old document is served for up to SETTINGS_MEMO_MS
 	resetSettingsMemo();
 	return { written: next as Partial<Record<KvOverridable, string>>, refused, cleared, invalid };
-}
-
-/**
- * Sets or clears the plan override.
- *
- * Separate from {@link writeSettings} so the two authorisations stay separable: `PLAN` selects a
- * limits profile whose quotas are account-wide, set by one tenant.
- *
- * @param plan `undefined` removes the override, so the deployed var comes back into force.
- */
-export async function writePlan(
-	kv: PlanKvWriter,
-	plan: 'free' | 'paid' | undefined,
-	site?: string
-): Promise<ResolvedPlan> {
-	await kv.put(siteScopedKey(PLAN_KV_KEY, site), plan ?? '');
-	resetPlanMemo();
-	return plan === undefined ? { plan: 'free', source: 'default' } : { plan, source: 'kv' };
 }
 
 /**

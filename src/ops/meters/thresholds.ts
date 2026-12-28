@@ -5,8 +5,6 @@
  * with no warning; a unique is (source image x style), so it tracks content, not traffic.
  * @module
  */
-import { isPaid, type PlanEnv } from '../plan';
-
 /** how a meter behaves when it runs out */
 export type FailureMode =
 	/** stops working until the period resets; no bill, no error a site owner sees */
@@ -25,9 +23,7 @@ export type Threshold = {
 	id: string;
 	label: string;
 	period: MeterPeriod;
-	/** the free-plan allowance; null when the plan does not meter it */
-	free: number | null;
-	/** the paid allowance, or null when it is effectively unmetered */
+	/** the allowance, or null when it is effectively unmetered */
 	paid: number | null;
 	failure: FailureMode;
 	/** what spends it, in the site's own terms rather than Cloudflare's */
@@ -44,7 +40,6 @@ export const THRESHOLDS: readonly Threshold[] = [
 		id: 'image-transforms',
 		label: 'Image transformations (unique)',
 		period: 'month',
-		free: 5_000,
 		paid: null,
 		failure: 'hard-cap',
 		spentBy: 'one per image style per image; a style added later re-spends every image',
@@ -54,7 +49,6 @@ export const THRESHOLDS: readonly Threshold[] = [
 		id: 'worker-requests',
 		label: 'Worker requests',
 		period: 'day',
-		free: 100_000,
 		paid: null,
 		failure: 'error',
 		spentBy: 'every visit, including a cache HIT',
@@ -66,7 +60,6 @@ export const THRESHOLDS: readonly Threshold[] = [
 		id: 'rows-written',
 		label: 'Durable Object rows written',
 		period: 'day',
-		free: 100_000,
 		paid: null,
 		failure: 'error',
 		spentBy:
@@ -77,7 +70,6 @@ export const THRESHOLDS: readonly Threshold[] = [
 		id: 'do-requests',
 		label: 'Durable Object requests',
 		period: 'day',
-		free: 100_000,
 		paid: null,
 		failure: 'error',
 		spentBy: 'every cache miss, and every alarm invocation',
@@ -87,7 +79,6 @@ export const THRESHOLDS: readonly Threshold[] = [
 		id: 'workflow-steps',
 		label: 'Workflow steps',
 		period: 'day',
-		free: 3_000,
 		paid: 500_000,
 		failure: 'error',
 		spentBy: 'a module install, sliced into 10 ms steps',
@@ -97,7 +88,6 @@ export const THRESHOLDS: readonly Threshold[] = [
 		id: 'workflow-steps-instance',
 		label: 'Workflow steps in one instance',
 		period: 'invocation',
-		free: 1_024,
 		paid: 25_000,
 		failure: 'error',
 		spentBy: 'one install run',
@@ -105,9 +95,9 @@ export const THRESHOLDS: readonly Threshold[] = [
 	}
 ] as const;
 
-/** the allowance for a plan, or null when that plan does not meter it */
-export function limitFor(threshold: Threshold, env?: PlanEnv): number | null {
-	return isPaid(env) ? threshold.paid : threshold.free;
+/** the allowance, or null when nothing meters it */
+export function limitFor(threshold: Threshold): number | null {
+	return threshold.paid;
 }
 
 /** the meters that stop working rather than billing, which are the ones worth a warning */
@@ -136,18 +126,9 @@ export type MeterReading = {
  *
  * @param used null when nothing measures it yet, which is not the same as zero
  */
-export function readMeter(threshold: Threshold, used: number | null, env?: PlanEnv): MeterReading {
-	const limit = limitFor(threshold, env);
-	if (limit === null) {
-		return {
-			threshold,
-			limit,
-			used,
-			fraction: null,
-			status: 'unmetered',
-			message: 'not metered on this plan'
-		};
-	}
+export function readMeter(threshold: Threshold, used: number | null): MeterReading {
+	const limit = limitFor(threshold);
+	// checked first so a dimension nothing counts reads unknown, not "not metered"
 	if (used === null) {
 		// unmeasured is not zero (it would read as healthy); `unmeasurable` marks a structural gap
 		return {
@@ -157,6 +138,16 @@ export function readMeter(threshold: Threshold, used: number | null, env?: PlanE
 			fraction: null,
 			status: 'unknown',
 			message: threshold.unmeasurable ?? 'nothing measures this yet'
+		};
+	}
+	if (limit === null) {
+		return {
+			threshold,
+			limit,
+			used,
+			fraction: null,
+			status: 'unmetered',
+			message: 'not metered'
 		};
 	}
 	const fraction = limit > 0 ? used / limit : 0;
@@ -207,9 +198,9 @@ export type ImageProjection = {
 };
 
 /** projects images x styles against the monthly cap before the cap is reached */
-export function projectImageTransforms(plan: ImagePlan, env?: PlanEnv): ImageProjection {
+export function projectImageTransforms(plan: ImagePlan): ImageProjection {
 	const threshold = THRESHOLDS.find((t) => t.id === 'image-transforms') as Threshold;
-	const limit = limitFor(threshold, env);
+	const limit = limitFor(threshold);
 	const images = Math.max(0, Math.floor(plan.images));
 	const styles = Math.max(0, Math.floor(plan.styles));
 	const uniques = images * styles + Math.max(0, Math.floor(plan.alreadyUsed ?? 0));
@@ -275,17 +266,13 @@ export function projectImageTransforms(plan: ImagePlan, env?: PlanEnv): ImagePro
 }
 // #endregion
 
-/** the environment a threshold report reads */
-export type ThresholdEnv = PlanEnv;
-
 /** a full report, for a UI or a diagnostic route */
-export function thresholdReport(
-	used: Partial<Record<string, number>> = {},
-	env?: ThresholdEnv
-): { plan: 'free' | 'paid'; readings: MeterReading[]; hardCapCount: number } {
+export function thresholdReport(used: Partial<Record<string, number>> = {}): {
+	readings: MeterReading[];
+	hardCapCount: number;
+} {
 	return {
-		plan: isPaid(env) ? 'paid' : 'free',
-		readings: THRESHOLDS.map((t) => readMeter(t, used[t.id] ?? null, env)),
+		readings: THRESHOLDS.map((t) => readMeter(t, used[t.id] ?? null)),
 		hardCapCount: hardCaps().length
 	};
 }

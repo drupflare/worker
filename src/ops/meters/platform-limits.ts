@@ -34,7 +34,10 @@ const PATTERNS: readonly { kind: LimitClass; re: RegExp }[] = [
 	{ kind: 'io-context', re: /different request|I\/O on behalf of|invalid I\/O context/i },
 	{ kind: 'subrequest-limit', re: /too many subrequests/i },
 	{ kind: 'memory-limit', re: /exceeded its memory limit|memory limit/i },
-	{ kind: 'storage-reset', re: /storage caused object to be reset|object was reset/i },
+	{
+		kind: 'storage-reset',
+		re: /storage caused object to be reset|object was reset|storage operation exceeded timeout/i
+	},
 	{ kind: 'time-limit', re: /exceeded cpu|cpu time limit|exceeded resource limits|time limit/i },
 	{ kind: 'output-gate', re: /output gate/i }
 ];

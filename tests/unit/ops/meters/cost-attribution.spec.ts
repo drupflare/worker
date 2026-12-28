@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { FREE_QUOTAS } from '../../../../scripts/measure/free-envelope';
 import {
 	DAYS_PER_MONTH,
-	ROWS_READ_METER,
-	STORAGE_METER,
 	attributeSpend,
 	projectMonth,
 	type SiteSpend,
@@ -40,12 +37,7 @@ const lineFor = (report: SpendReport, id: string): SpendLine => {
 	return line as SpendLine;
 };
 
-describe('the local meters are pinned to the envelope script', () => {
-	it('reads the same allowances the model does', () => {
-		expect(ROWS_READ_METER.free).toBe(FREE_QUOTAS.rowsReadPerDay);
-		expect(STORAGE_METER.free).toBe(FREE_QUOTAS.storageBytes);
-	});
-
+describe('the local meters', () => {
 	it('projects a month over the same 30 days', () => {
 		expect(DAYS_PER_MONTH).toBe(30);
 	});
@@ -69,19 +61,16 @@ describe('a site with nothing spent', () => {
 		managedImages: 0
 	};
 
-	it('scores a real zero as ok rather than as unknown', () => {
-		const report = attributeSpend(idle, { PLAN: 'free' });
+	it('reports a real zero as a zero rather than as unknown', () => {
+		const report = attributeSpend(idle);
 		for (const id of ['rows-written', 'object-hops', 'stored-bytes', 'image-transforms']) {
-			const line = lineFor(report, id);
-			expect(line.quantity, id).toBe(0);
-			expect(line.status, id).toBe('ok');
-			expect(line.percentOfAllowance, id).toBe(0);
+			expect(lineFor(report, id).quantity, id).toBe(0);
 		}
 	});
 
 	it('still reports the dimensions nothing counts, so the table is not half a story', () => {
 		// the three activity counters are absent from this payload, so they are null rather than 0
-		const report = attributeSpend(idle, { PLAN: 'free' });
+		const report = attributeSpend(idle);
 		expect(report.counted).toBe(5);
 		expect(report.uncounted).toBe(5);
 		expect(report.lines).toHaveLength(10);
@@ -89,14 +78,14 @@ describe('a site with nothing spent', () => {
 
 	it('charges no storage to a pool that does not exist', () => {
 		// zero lanes is a measured zero: nothing is configured, so nothing holds a second copy
-		const line = lineFor(attributeSpend(idle, { PLAN: 'free' }), 'replica-copies');
+		const line = lineFor(attributeSpend(idle), 'replica-copies');
 		expect(line.quantity).toBe(0);
 		expect(line.source).toContain('REPLICA_COUNT is 0');
 	});
 });
 
 describe('a dimension nothing counts is reported, never zeroed', () => {
-	const report = attributeSpend(full, { PLAN: 'free' });
+	const report = attributeSpend(full);
 
 	it.each([
 		['page-views', 'edge cache'],
@@ -134,10 +123,7 @@ describe('a dimension nothing counts is reported, never zeroed', () => {
 	});
 
 	it('omits the image projection rather than guessing on an unmigrated site', () => {
-		const line = lineFor(
-			attributeSpend({ rowsToday: 5 }, { PLAN: 'free' }),
-			'image-transforms'
-		);
+		const line = lineFor(attributeSpend({ rowsToday: 5 }), 'image-transforms');
 		expect(line.quantity).toBeNull();
 		expect(line.source).toContain('verified zero');
 	});
@@ -159,11 +145,11 @@ describe('several dimensions draw on one meter, which is the whole point', () =>
 
 	it('routes the replica pool at the storage meter, in bytes rather than lanes', () => {
 		// a lane count against a byte allowance is a percentage of nothing; the cost is the copy
-		const report = attributeSpend(full, { PLAN: 'free', REPLICA_COUNT: '4' });
+		const report = attributeSpend(full, { REPLICA_COUNT: '4' });
 		const line = lineFor(report, 'replica-copies');
 		expect(line.unit).toBe('bytes');
 		expect(line.quantity).toBe(14_000_000 * 4);
-		expect(line.meter).toBe(STORAGE_METER.id);
+		expect(line.meter).toBe('storage-bytes');
 	});
 
 	it('cannot price the pool when it cannot price one copy', () => {
@@ -185,96 +171,17 @@ describe('several dimensions draw on one meter, which is the whole point', () =>
 	});
 });
 
-describe('over an allowance', () => {
-	it('says the image cap stops working rather than bills', () => {
-		const report = attributeSpend(
-			{ ...full, imageStyles: 10, managedImages: 2_000 },
-			{ PLAN: 'free' }
+describe('the quantity survives every meter being unmetered', () => {
+	it('keeps the quantity on a daily meter, because unmetered is not uncounted', () => {
+		expect(lineFor(attributeSpend({ rowsToday: 90_000 }), 'rows-written').quantity).toBe(
+			90_000
 		);
-		const line = lineFor(report, 'image-transforms');
-		expect(line.quantity).toBe(20_000);
-		expect(line.status).toBe('over');
-		expect(line.percentOfAllowance).toBe(400);
-		expect(line.consequence).toBe('stops working');
-	});
-
-	it('says a daily meter refuses requests while the site stays up', () => {
-		const line = lineFor(
-			attributeSpend({ rowsToday: 120_000 }, { PLAN: 'free' }),
-			'rows-written'
-		);
-		expect(line.status).toBe('over');
-		expect(line.consequence).toBe('requests are refused');
-	});
-
-	it('warns at 80% of the allowance and not before', () => {
-		const at = (rows: number) =>
-			lineFor(attributeSpend({ rowsToday: rows }, { PLAN: 'free' }), 'rows-written').status;
-		expect(at(79_999)).toBe('ok');
-		expect(at(80_000)).toBe('warn');
-		expect(at(100_000)).toBe('over');
-	});
-
-	it('applies the same rule to the level meter', () => {
-		const at = (bytes: number) =>
-			lineFor(attributeSpend({ storage: bytes }, { PLAN: 'free' }), 'stored-bytes').status;
-		expect(at(4_000_000_000)).toBe('warn');
-		expect(at(5_000_000_000)).toBe('over');
-		expect(at(100_000_000)).toBe('ok');
-	});
-});
-
-describe('the free and paid plans do not fail the same way', () => {
-	it('caps on free and bills on paid, for the same site', () => {
-		const spend: SiteSpend = { rowsToday: 90_000, doRequestsToday: 90_000, storage: 4_000_000 };
-		const free = lineFor(attributeSpend(spend, { PLAN: 'free' }), 'rows-written');
-		const paid = lineFor(attributeSpend(spend, { PLAN: 'paid' }), 'rows-written');
-
-		expect(free.allowance).toBe(FREE_QUOTAS.rowsWrittenPerDay);
-		expect(free.status).toBe('warn');
-		expect(free.consequence).toBe('requests are refused');
-
-		expect(paid.allowance).toBeNull();
-		expect(paid.status).toBe('unmetered');
-		expect(paid.percentOfAllowance).toBeNull();
-		expect(paid.consequence).toBe('bills');
-	});
-
-	it('resolves the plan on every line, not only the ones another test names', () => {
-		// an env argument missed on one dimension scores a paid site against free's allowance, and
-		// nothing but that dimension's own assertion would see it
-		const paid = attributeSpend(full, { PLAN: 'paid', REPLICA_COUNT: '2' });
-		expect(paid.lines.filter((l) => l.allowance !== null).map((l) => l.id)).toEqual([]);
-		const free = attributeSpend(full, { PLAN: 'free', REPLICA_COUNT: '2' });
-		expect(free.lines.filter((l) => l.allowance === null).map((l) => l.id)).toEqual([]);
-	});
-
-	it('keeps the quantity on paid, because unmetered is not uncounted', () => {
-		const paid = lineFor(
-			attributeSpend({ rowsToday: 90_000 }, { PLAN: 'paid' }),
-			'rows-written'
-		);
-		expect(paid.quantity).toBe(90_000);
-	});
-
-	it('treats an absent or unrecognised plan as free', () => {
-		expect(attributeSpend(full).plan).toBe('free');
-		expect(attributeSpend(full, { PLAN: 'enterprise' }).plan).toBe('free');
-		expect(lineFor(attributeSpend(full, { PLAN: '' }), 'stored-bytes').allowance).toBe(
-			STORAGE_METER.free
-		);
-	});
-
-	it('bills the level meter on paid too', () => {
-		const line = lineFor(attributeSpend(full, { PLAN: 'paid' }), 'stored-bytes');
-		expect(line.allowance).toBeNull();
-		expect(line.consequence).toBe('bills');
 	});
 });
 
 describe('no line carries a dollar figure', () => {
 	it('reports the quantity and the percentage instead, with the reason', () => {
-		const report = attributeSpend(full, { PLAN: 'paid' });
+		const report = attributeSpend(full);
 		expect(report.usd).toBeNull();
 		expect(report.usdReason).toContain('no per-unit price');
 		expect(
@@ -285,28 +192,25 @@ describe('no line carries a dollar figure', () => {
 
 describe('the percentages agree with the allowances', () => {
 	it('round-trips every scored line back to its quantity', () => {
-		for (const plan of ['free', 'paid'] as const) {
-			for (const line of attributeSpend(full, { PLAN: plan, REPLICA_COUNT: '2' }).lines) {
-				if (line.quantity === null || line.allowance === null) {
-					expect(line.percentOfAllowance, line.id).toBeNull();
-					continue;
-				}
-				expect(line.percentOfAllowance, line.id).not.toBeNull();
-				const back = ((line.percentOfAllowance as number) / 100) * line.allowance;
-				expect(back, line.id).toBeCloseTo(line.quantity, 6);
+		for (const line of attributeSpend(full, { REPLICA_COUNT: '2' }).lines) {
+			if (line.quantity === null || line.allowance === null) {
+				expect(line.percentOfAllowance, line.id).toBeNull();
+				continue;
 			}
+			expect(line.percentOfAllowance, line.id).not.toBeNull();
+			const back = ((line.percentOfAllowance as number) / 100) * line.allowance;
+			expect(back, line.id).toBeCloseTo(line.quantity, 6);
 		}
 	});
 });
 
 describe('the month projection', () => {
-	it('multiplies today by the days in the month, and the allowance with it', () => {
+	it('multiplies today by the days in the month', () => {
 		const line = projectMonth({ rowsToday: 2_000 }, 15).lines.find(
 			(l) => l.id === 'rows-written'
 		);
 		expect(line?.perDay).toBe(2_000);
 		expect(line?.month).toBe(2_000 * 30);
-		expect(line?.allowance).toBe(FREE_QUOTAS.rowsWrittenPerDay * 30);
 		expect(line?.basis).toBe('projected from today');
 	});
 
@@ -357,7 +261,6 @@ describe('the month projection', () => {
 		);
 		expect(line?.perDay).toBeNull();
 		expect(line?.month).toBe(400);
-		expect(line?.allowance).toBe(FREE_QUOTAS.imageTransformsPerMonth);
 		expect(line?.basis).toBe('already a whole month');
 	});
 
@@ -375,25 +278,5 @@ describe('the month projection', () => {
 		expect(line?.month).toBeNull();
 		expect(line?.percentOfAllowance).toBeNull();
 		expect(line?.basis).toBe('nothing counts it');
-	});
-
-	it('carries the plan through, so a paid month is unmetered rather than over', () => {
-		const line = projectMonth({ rowsToday: 90_000 }, 15, { PLAN: 'paid' }).lines.find(
-			(l) => l.id === 'rows-written'
-		);
-		expect(line?.allowance).toBeNull();
-		expect(line?.status).toBe('unmetered');
-	});
-
-	it('leaves a daily meter at the same percentage, because its allowance resets too', () => {
-		// the month multiplies the usage AND the allowance by 30, so the share does not move. A
-		// projection that compared a month of rows against ONE day's allowance would read 30x over
-		const day = lineFor(attributeSpend({ rowsToday: 4_000 }, { PLAN: 'free' }), 'rows-written');
-		const month = projectMonth({ rowsToday: 4_000 }, 15).lines.find(
-			(l) => l.id === 'rows-written'
-		);
-		expect(day.percentOfAllowance).toBe(4);
-		expect(month?.percentOfAllowance).toBeCloseTo(4, 6);
-		expect(month?.status).toBe(day.status);
 	});
 });

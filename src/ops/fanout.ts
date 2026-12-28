@@ -29,7 +29,7 @@ export const ROWS_PER_TAGGED_PAGE = 8;
 export const ROWS_PER_UNTAGGED_PAGE = 2;
 
 /**
- * The thresholds in rows, the unit the budget is spent in (a fill is 2 to 91 rows, so a page
+ * The thresholds in rows, the unit the budget is spent in (a fill is 2 to 85 rows, so a page
  * count alone is not a fixed cost); derived from the page counts at the tagged cost.
  */
 export const FANOUT_SMALL_ROWS = FANOUT_SMALL * ROWS_PER_TAGGED_PAGE;

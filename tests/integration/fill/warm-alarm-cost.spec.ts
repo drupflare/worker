@@ -147,7 +147,8 @@ describe('an idle tick with the idle fade on', () => {
 		async () => {
 			const seen = await inObject(await provisionedSite(), async (site: ServeDo) => {
 				markProvisioned(site);
-				site.env = { ...site.env, IDLE_CEILING_MS: '3600000' };
+				// unset SITE_WARM warms, and a warming site never fades to the ceiling
+				site.env = { ...site.env, IDLE_CEILING_MS: '3600000', SITE_WARM: '0' };
 				site.ensureServeTables();
 				site.ensureHttpTables();
 				(site as unknown as { lastRenderAtMs?: number }).lastRenderAtMs =

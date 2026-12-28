@@ -6,8 +6,6 @@ import {
 	warmForced,
 	warmIntervalConfigured
 } from '../ops/cron';
-import { resolvePlanNumber } from '../ops/meters/plan-profile';
-import { isPaid } from '../ops/plan';
 import { parseState } from '../ops/repair';
 import {
 	RATE_WINDOW_MS,
@@ -20,6 +18,7 @@ import {
 	writeRenderWindow,
 	type RenderWindow
 } from '../ops/thermal';
+import { leverInt } from '../util/lever';
 import type { WarmingHost } from './host';
 import { retainInterpreterEnabled } from './isolate';
 import { RENDER_WINDOW_KEY } from './keys';
@@ -37,7 +36,7 @@ export function inlineBudgetMs(site: WarmingHost, url: URL): number {
 	const explicit = url.searchParams.get('budget');
 	const n = Number(explicit);
 	if (explicit !== null && explicit !== '' && Number.isFinite(n) && n >= 0) return n;
-	return resolvePlanNumber(site.env?.RENDER_BUDGET_MS, 'inlineBudgetMs', 60_000, site.env);
+	return Math.min(leverInt(site.env?.RENDER_BUDGET_MS) ?? 10_000, 60_000);
 }
 
 /**
@@ -64,9 +63,9 @@ export function estimateRenderMs(site: WarmingHost): number {
  */
 export function thermalRearmMs(site: WarmingHost, queued = false): number {
 	const headroom = site.degradation().cron;
-	const configured = idleRearmMs(site.env, headroom, isPaid(site.env), site.nowMs());
+	const configured = idleRearmMs(site.env, headroom, site.nowMs());
 	if (!headroom) return noteRearm(site, configured, 'degraded');
-	const forced = warmForced(site.env, isPaid(site.env), site.nowMs());
+	const forced = warmForced(site.env, site.nowMs());
 	const stored = storedRenderWindow(site);
 	const decision = warmDecision(site.arrivals ?? [], site.nowMs(), {
 		thresholdMs: HIBERNATION_IDLE_MS,

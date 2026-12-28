@@ -27,7 +27,7 @@
 		"drupal/ctools": "^4.1",
 		"drupal/pathauto": "^1.15",
 		"drupal/token": "^1.17",
-		"drupflare/drupflare": "0.*",
+		"drupflare/drupflare": "1.*",
 		"drupflare/rom": "0.*"
 	},
 	"config": {

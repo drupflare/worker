@@ -29,6 +29,7 @@
 
 !/robots.txt
 !/driver.json
+!/anachron.json
 !/prefill.json
 
 # the Drupal static tree, which the BROWSER fetches at /core/**. Every pack skips these extensions

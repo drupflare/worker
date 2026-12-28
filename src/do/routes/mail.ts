@@ -25,6 +25,7 @@ import {
 	type TokenSet
 } from '../../ops/owner/cf-oauth';
 import type { SitePhpDurableObject } from '../../site-do';
+import { cmsOf, cmsScreen } from '../../util/cms';
 import { jsonError } from '../../util/reply';
 import {
 	CF_OAUTH_ACCOUNT_KEY,
@@ -175,16 +176,17 @@ export async function cfoauth(
 	}
 
 	if (action === 'callback') {
-		// the return leg is a browser navigation, so send it to the Deploy page with the outcome;
+		// the return leg is a browser navigation, so send it to the CMS mail screen with the outcome;
 		// anything else still gets JSON for the CLI and the specs
 		const wantsHtml = (request.headers.get('accept') ?? '').includes('text/html');
+		// the recovery page's literal rather than an import, so the object does not pull the UI module
+		// into its bundle; a CMS without a mail screen lands there
+		const mailScreen = cmsScreen(cmsOf(site.env), 'mail') ?? '/_cfw';
 		const backTo = (params: string): Response =>
 			new Response(null, {
 				status: 303,
 				headers: {
-					// the literal rather than an import, so the object does not pull the UI module
-					// into its bundle
-					location: `/_cfw/deploy?${params}`,
+					location: `${mailScreen}${mailScreen.includes('?') ? '&' : '?'}${params}`,
 					'cache-control': 'no-store'
 				}
 			});

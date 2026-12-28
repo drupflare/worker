@@ -1,7 +1,9 @@
 import {
 	FRESH_FIRST_RETRY_HEADER,
 	FRESH_FIRST_RETRY_VALUE,
-	isFreshFirstAbort
+	isFreshFirstAbort,
+	KILL_HEADER,
+	KILL_PATH
 } from '../do/fresh/first';
 import { GROWTH_REFUSED_HEADER, ROLLED_BACK_HEADER } from '../do/growth/cap';
 import {
@@ -14,8 +16,9 @@ import { ATTEMPT_HEADER } from '../ops/attempt';
 import { ABSORBED_HEADER } from '../ops/cold/encounter';
 import { AUTH_REQUEST_HEADER } from '../ops/meters/auth-budget';
 import { classifyLimit } from '../ops/meters/platform-limits';
-import { shouldFailover } from '../ops/replica/routing';
+import { refusedStale, shouldFailover, writeFenceFrom } from '../ops/replica/routing';
 import { siteStubOptions } from '../ops/site/id';
+import { errorMessage } from '../util/errors';
 import { objectResetPage, resetRecovery, writesOnGet } from './guards';
 import { drainAbsorbed } from './memos';
 import { DO_ROUTE } from './routes';
@@ -65,6 +68,8 @@ export async function buildHop(f: FrontContext, auth: AuthState): Promise<HopReq
 	innerRequest.headers.delete(ATTEMPT_HEADER);
 	// only the front worker's own repeat after an abort may carry this
 	innerRequest.headers.delete(FRESH_FIRST_RETRY_HEADER);
+	// a client must not be able to push a site onto the slow interpreter
+	innerRequest.headers.delete(KILL_HEADER);
 	// a lane forwards its writes elsewhere, so only the primary's serve route may be repeated
 	const attempt =
 		buffered !== undefined && inner.pathname === '/__serve' && laneOf().role !== 'replica'
@@ -83,6 +88,11 @@ export async function buildHop(f: FrontContext, auth: AuthState): Promise<HopReq
 		innerRequest.headers.delete('cookie');
 		innerRequest.headers.delete('authorization');
 	}
+	// a read after this session's own write asks a lane for that write (a lane behind it refuses STALE)
+	const required = writeFenceFrom(request.headers.get('cookie'));
+	if (required !== undefined && (request.method === 'GET' || request.method === 'HEAD')) {
+		innerRequest.headers.set('x-cfw-require-generation', String(required));
+	}
 	return { innerRequest, buffered, attempt };
 }
 
@@ -95,9 +105,9 @@ export async function sendHop(f: FrontContext, hop: HopRequest): Promise<Respons
 	const recovery = (e: unknown) =>
 		resetRecovery(e, innerRequest.method, attempt !== undefined, writes);
 	const resetPage = (error?: unknown) => {
-		if (error === undefined) return objectResetPage(innerRequest.method, writes);
+		if (error === undefined) return objectResetPage(innerRequest, writes);
 		console.warn('object reset:', error instanceof Error ? error.message : String(error));
-		return objectResetPage(innerRequest.method, writes, classifyLimit(error));
+		return objectResetPage(innerRequest, writes, classifyLimit(error));
 	};
 	// built before the send (a refusing replica consumes the request); a body is rebuilt from
 	// `buffered`, never cloned: an unread tee never releases and a forwarded POST hung forever
@@ -131,11 +141,26 @@ export async function sendHop(f: FrontContext, hop: HopRequest): Promise<Respons
 		// object's own abort for a fresh-first route is repeated for any method, because it
 		// aborts before anything has run
 		const aborted = isFreshFirstAbort(e);
-		if (!aborted && recovery(e) !== 'retry') return resetPage(e);
+		// both mean a run too big for one turn; a storage fault of the platform's own does not
+		const killed =
+			!aborted &&
+			(classifyLimit(e) === 'memory-limit' ||
+				/storage operation exceeded timeout/i.test(errorMessage(e)));
+		if (!aborted && recovery(e) !== 'retry') {
+			if (killed) {
+				f.forgetStub();
+				// best effort; the visitor's answer does not depend on it
+				await stubOf()
+					.fetch(`https://do.local${KILL_PATH}`)
+					.catch(() => undefined);
+			}
+			return resetPage(e);
+		}
 		f.forgetStub();
 		retriedReset = true;
 		try {
 			const again = rebuilt();
+			if (killed) again.headers.set(KILL_HEADER, '1');
 			if (aborted) again.headers.set(FRESH_FIRST_RETRY_HEADER, FRESH_FIRST_RETRY_VALUE);
 			res = await stubOf().fetch(again);
 		} catch (second) {
@@ -179,9 +204,11 @@ export async function sendHop(f: FrontContext, hop: HopRequest): Promise<Respons
 	let failedOverFrom: number | undefined;
 	// why it handed back (the retry discards the lane's response; only this names the refusal)
 	let failoverReason: string | undefined;
-	if (retryOnPrimary !== undefined && shouldFailover(res)) {
+	// a STALE refusal comes before the lane runs anything, so the primary's retry cannot repeat a write
+	const stale = refusedStale(res);
+	if (retryOnPrimary !== undefined && (stale || shouldFailover(res))) {
 		failedOverFrom = laneOf().lane;
-		failoverReason = res.headers.get('x-cfw-requires-primary') ?? undefined;
+		failoverReason = stale ? 'stale' : (res.headers.get('x-cfw-requires-primary') ?? undefined);
 		// safety is the replica's `x-cfw-retry-safe` (`didMutate()`), never the status alone
 		const primary = () => env.SITE.get(env.SITE.idFromName(site), siteStubOptions(env));
 		try {

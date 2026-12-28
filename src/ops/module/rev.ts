@@ -9,7 +9,23 @@
  */
 import { bytesToHex } from '../../util/hex';
 import type { SelectedFile } from '../git/sync.js';
-import { type BlobEncoding, blobBytes, bytesToSource } from './bytes';
+import {
+	type BlobEncoding,
+	base64ToBytes,
+	blobBytes,
+	bytesToBase64,
+	bytesToSource,
+	PART_MARK
+} from './bytes';
+import {
+	ensurePartTable,
+	fullSource,
+	MAX_PARTS,
+	parseMarker,
+	PART_BYTES,
+	releaseParts,
+	splitSource
+} from './parts';
 
 /** the reads and writes this module needs, narrowed so it stays drivable over a fake */
 export interface RevSql {
@@ -57,6 +73,10 @@ export interface Blob {
 	source: string;
 	/** how `source` is written; text when absent. The hash covers the decoded bytes either way */
 	encoding?: BlobEncoding;
+	/** with `parts`, which slice of the file this entry carries; `hash` is the whole file's */
+	seq?: number;
+	/** how many slices the file is sent in, from 2 to {@link MAX_PARTS} */
+	parts?: number;
 }
 
 /**
@@ -118,6 +138,7 @@ export function ensureRevTables(sql: RevSql): void {
      )`
 	);
 	sql.exec('CREATE INDEX IF NOT EXISTS cfw_module_rev_pkg ON cfw_module_rev (package, id)');
+	ensurePartTable(sql);
 }
 
 /** what a client already has on the site against what it still has to send */
@@ -210,11 +231,13 @@ export function planDeclared(
 			counts.modified++;
 			writes++;
 		} else {
-			held.push({ path: file.path, source: String(blob['source']) });
+			held.push({ path: file.path, source: fullSource(sql, String(blob['source'])) });
 		}
 	}
 	// a held blob is the client's bytes; the stored row is what the delivery pipeline made of them
 	for (const file of executed ? executed(held) : held) {
+		// a generated file is part of the delivery, so it is not one the commit removes
+		seen.add(file.path);
 		if (file.source === stored.get(file.path)) {
 			counts.unchanged++;
 		} else {
@@ -288,6 +311,35 @@ export interface BlobStoreResult {
 	bytes: number;
 	/** blobs whose bytes did not hash to the hash they were sent under */
 	rejected: string[];
+	/** part rows written: uploaded slices plus the parts of a file stored as a marker */
+	partRows: number;
+}
+
+/** one slice of a file sent in parts, decoded; undefined when it breaks the slicing rules */
+function sliceOf(blob: Blob): { seq: number; parts: number; bytes: Uint8Array } | undefined {
+	const { seq, parts } = blob;
+	if (!isRevHash(blob.hash) || blob.encoding !== 'base64') return undefined;
+	if (typeof seq !== 'number' || typeof parts !== 'number') return undefined;
+	if (!Number.isInteger(parts) || parts < 2 || parts > MAX_PARTS) return undefined;
+	if (!Number.isInteger(seq) || seq < 0 || seq >= parts) return undefined;
+	const bytes = blobBytes(blob.source, 'base64');
+	if (bytes === undefined || bytes.length > PART_BYTES) return undefined;
+	// every slice but the last is full, so the split matches the one splitSource writes
+	const last = seq === parts - 1;
+	if (last ? bytes.length === 0 : bytes.length !== PART_BYTES) return undefined;
+	return { seq, parts, bytes };
+}
+
+function joinSlices(chunks: (Uint8Array | undefined)[]): Uint8Array | undefined {
+	if (chunks.includes(undefined)) return undefined;
+	const parts = chunks as Uint8Array[];
+	const out = new Uint8Array(parts.reduce((n, chunk) => n + chunk.length, 0));
+	let at = 0;
+	for (const chunk of parts) {
+		out.set(chunk, at);
+		at += chunk.length;
+	}
+	return out;
 }
 
 /**
@@ -301,8 +353,40 @@ export async function storeBlobs(
 ): Promise<BlobStoreResult> {
 	const verified: { hash: string; source: string; bytes: number }[] = [];
 	const rejected: string[] = [];
+	const slices: { key: string; seq: number; source: string }[] = [];
+	const partsOf = new Map<string, number>();
 	let skipped = 0;
+	let partRows = 0;
 	for (const blob of blobs) {
+		if (blob?.parts !== undefined || blob?.seq !== undefined) {
+			const slice = sliceOf(blob);
+			if (slice === undefined) {
+				rejected.push(String(blob?.hash ?? ''));
+				continue;
+			}
+			const held = sql
+				.exec('SELECT hash FROM cfw_module_blob WHERE hash = ?', blob.hash)
+				.toArray()
+				.at(0);
+			if (held) {
+				skipped++;
+				continue;
+			}
+			partsOf.set(blob.hash, slice.parts);
+			const seen = sql
+				.exec(
+					'SELECT seq FROM cfw_source_part WHERE key = ? AND seq = ?',
+					blob.hash,
+					slice.seq
+				)
+				.toArray()
+				.at(0);
+			if (!seen) {
+				slices.push({ key: blob.hash, seq: slice.seq, source: bytesToBase64(slice.bytes) });
+				partRows++;
+			}
+			continue;
+		}
 		const bytes = isRevHash(blob?.hash) ? blobBytes(blob.source, blob.encoding) : undefined;
 		if (bytes === undefined) {
 			rejected.push(String(blob?.hash ?? ''));
@@ -325,20 +409,50 @@ export async function storeBlobs(
 	// one transaction: a partly stored batch would leave a manifest naming a blob that is not there
 	txn(() => {
 		for (const blob of verified) {
+			const row = splitSource(sql, blob.source);
+			if (parseMarker(row)) partRows += Math.ceil(blob.bytes / PART_BYTES);
 			sql.exec(
 				'INSERT OR IGNORE INTO cfw_module_blob (hash, source, bytes) VALUES (?, ?, ?)',
 				blob.hash,
-				blob.source,
+				row,
 				blob.bytes
 			);
 		}
+		for (const slice of slices) {
+			sql.exec(
+				'INSERT OR IGNORE INTO cfw_source_part (key, seq, source) VALUES (?, ?, ?)',
+				slice.key,
+				slice.seq,
+				slice.source
+			);
+		}
 	});
-	return {
-		stored: verified.length,
-		skipped,
-		bytes: verified.reduce((n, blob) => n + blob.bytes, 0),
-		rejected
-	};
+	let stored = verified.length;
+	let bytes = verified.reduce((n, blob) => n + blob.bytes, 0);
+	// a file is complete once every slice is held; its bytes must hash to the name or its parts go
+	for (const [key, parts] of partsOf) {
+		const held = sql
+			.exec('SELECT source FROM cfw_source_part WHERE key = ? ORDER BY seq', key)
+			.toArray();
+		if (held.length !== parts) continue;
+		const joined = joinSlices(held.map((row) => base64ToBytes(String(row['source']))));
+		if (joined !== undefined && (await hashBytes(joined)) === key) {
+			txn(() => {
+				sql.exec(
+					'INSERT OR IGNORE INTO cfw_module_blob (hash, source, bytes) VALUES (?, ?, ?)',
+					key,
+					`${PART_MARK}${joined.length}:${key}`,
+					joined.length
+				);
+			});
+			stored++;
+			bytes += joined.length;
+		} else {
+			rejected.push(key);
+			txn(() => releaseParts(sql, [key]));
+		}
+	}
+	return { stored, skipped, bytes, rejected, partRows };
 }
 
 /** every blob a manifest names, in path order, or null when one of them is missing */
@@ -358,7 +472,11 @@ export function materialise(
 			missing.push(path);
 			continue;
 		}
-		files.push({ path, source: String(row.source), bytes: Number(row.bytes) });
+		files.push({
+			path,
+			source: fullSource(sql, String(row.source)),
+			bytes: Number(row.bytes)
+		});
 	}
 	return { files, missing };
 }
@@ -549,12 +667,27 @@ function dropById(
 		for (const hash of Object.values(parseManifest(String(row.manifest)))) doomed.delete(hash);
 	}
 	let blobsFreed = 0;
+	// read before the delete, so the parts a marker row named can be released after it
+	const keys = [...doomed].flatMap((hash) => {
+		const row = sql
+			.exec(
+				'SELECT source FROM cfw_module_blob WHERE hash = ? AND substr(source, 1, ?) = ?',
+				hash,
+				PART_MARK.length,
+				PART_MARK
+			)
+			.toArray()
+			.at(0);
+		const key = row ? parseMarker(String(row['source']))?.key : undefined;
+		return key === undefined ? [] : [key];
+	});
 	txn(() => {
 		sql.exec('DELETE FROM cfw_module_rev WHERE id = ?', id);
 		for (const hash of doomed) {
 			sql.exec('DELETE FROM cfw_module_blob WHERE hash = ?', hash);
 			blobsFreed++;
 		}
+		releaseParts(sql, keys);
 	});
 	return { dropped: true, blobsFreed };
 }

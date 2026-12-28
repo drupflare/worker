@@ -59,10 +59,13 @@ import { errorMessage } from '../../util/errors';
 import { jsonError } from '../../util/reply';
 import { firstRow } from '../../util/sql';
 import { wordpressClaim, type WordpressClaim } from '../../wordpress/claim';
+import { runPagedFirst } from '../heavy-routes';
+import { holdBudgetMs, holdWhile } from '../hold';
 import { DEPLOYMENT_RECORDED_KEY, REBUILD_LAST_KEY } from '../keys';
 import { migrateEngine } from '../levers';
 import { OPS_DRIVERS } from '../limits';
-import { claimRebuildKind, holdForRebuild } from '../rebuild';
+import { prerenderOn, queueInstallPages } from '../prerender-copy';
+import { claimLightPath, claimRebuildKind, endLightPath, holdForRebuild } from '../rebuild';
 import { dropHeapImages } from '../reconcile';
 import type { Payload, Row } from '../types';
 
@@ -807,24 +810,28 @@ export async function firstrun(
 	const replaying = unprovisioned ? undefined : site.migratePartial();
 	if (unprovisioned || replaying !== undefined) {
 		if (unprovisioned) await site.requestProvision();
-		return Response.json(
-			{
-				ok: false,
-				error: 'migrating',
-				how: 'the database is still being unpacked; retry once a page answers 200'
-			},
-			{
-				status: 503,
-				headers: {
-					'retry-after': '2',
-					'x-cfw-migrate':
-						replaying === undefined
-							? 'starting'
-							: `${replaying.chunk}/${replaying.chunks}`,
-					'x-cfw-migrate-state': replaying?.state ?? 'queued'
-				}
-			}
+		const cleared = await holdWhile(
+			() => site.neverMigrated() || site.migratePartial() !== undefined,
+			holdBudgetMs(site.env)
 		);
+		const left = cleared ? undefined : site.migratePartial();
+		if (!cleared)
+			return Response.json(
+				{
+					ok: false,
+					error: 'migrating',
+					how: 'the database is still being unpacked; retry once a page answers 200'
+				},
+				{
+					status: 503,
+					headers: {
+						'retry-after': '2',
+						'x-cfw-migrate':
+							left === undefined ? 'starting' : `${left.chunk}/${left.chunks}`,
+						'x-cfw-migrate-state': left?.state ?? 'queued'
+					}
+				}
+			);
 	}
 
 	// the claim's first invocations come from the front worker; the CPU limit is per invocation, so
@@ -837,6 +844,14 @@ export async function firstrun(
 		});
 	}
 	const prepare = phase === 'warm' || phase === 'consistency';
+	// a claim's PHP starts paged on a paid site, so it does not wait for a refusal or a platform kill
+	const claimRun = (code: string) =>
+		runPagedFirst(
+			site,
+			'/__firstrun',
+			() => site.runJson(code),
+			() => code
+		);
 	let modules = '';
 	if (prepare) {
 		// a site on a baked module set claims in 5.5-8.4 s of CPU as one invocation and ~25 s
@@ -852,6 +867,8 @@ export async function firstrun(
 	// container: the first run's peak, so it runs as the rebuild job when one is owed
 	const held = foreign ? undefined : await holdForRebuild(site, claimRebuildKind(site));
 	if (held) return held;
+	// a claim whose install lost its slices installs the driver and drupflare on the light path
+	const light = claimLightPath(site);
 
 	if (prepare) {
 		if (phase === 'warm' && site.env.CLAIM_WARM_STEPS === '1') {
@@ -859,13 +876,14 @@ export async function firstrun(
 				context: `${site.packGeneration() ?? ''}/${modules}`,
 				read: () => site.metaGet(CLAIM_WARM_KEY),
 				write: (text) => site.metaSet(CLAIM_WARM_KEY, text),
-				run: (step, plugins) => site.runJson(claimWarmRun(step, plugins))
+				run: (step, plugins) => claimRun(claimWarmRun(step, plugins))
 			});
 			return Response.json(progress, { status: progress.ok === true ? 200 : 500 });
 		}
-		const prepared = await site.runJson(
-			phase === 'warm' ? claimWarmRun() : packConsistencyRun()
+		const prepared = await claimRun(
+			phase === 'warm' ? claimWarmRun() : packConsistencyRun(light)
 		);
+		if (light && phase !== 'warm') endLightPath(site, prepared);
 		return Response.json(prepared ?? { ok: false, error: 'no result' }, {
 			status: prepared?.ok ? 200 : 500
 		});
@@ -874,6 +892,8 @@ export async function firstrun(
 	// the pack ships uid 1 with an empty hash (`password_verify()` rejects every input), so a
 	// password is minted here, returned once and stored nowhere (a lost one means password reset)
 	const minted = str('adminPass') === undefined && !migrated ? randomKeyBase64(18) : undefined;
+	// a visit's render leaves its heap resident; the platform kills a claim on top of it before the growth cap refuses
+	if (!foreign) site.resetPhp();
 
 	const applied = joomla
 		? await claimJoomla(site, {
@@ -890,7 +910,7 @@ export async function firstrun(
 					siteName: str('siteName'),
 					siteMail: str('siteMail')
 				})
-			: await site.runJson(
+			: await claimRun(
 					firstRunConfig({
 						siteName: str('siteName'),
 						siteMail: str('siteMail'),
@@ -903,10 +923,12 @@ export async function firstrun(
 							doneAt === null && !migrated
 								? Math.floor(site.nowMs() / 1000)
 								: undefined,
-						migrated
+						migrated,
+						lightModules: light
 					})
 				);
 	if (applied?.ok) {
+		if (light) endLightPath(site, applied);
 		// same reason as the drop at the end of `/__migrate`: a claim leaves a heap that puts
 		// the first authenticated render past the isolate limit
 		site.dropInterpreter();
@@ -951,6 +973,9 @@ export async function firstrun(
 		);
 		// config changed, so any cached page is stale
 		site.bumpGeneration('firstrun');
+		if (prerenderOn(site.env)) {
+			site.ctx.waitUntil(queueInstallPages(site, url).catch(() => []));
+		}
 	}
 	// added after the PHP result so a failed run cannot hand back a password it never set
 	// the owner token is handed out only here, once; only its hash is stored, so a repeat claim

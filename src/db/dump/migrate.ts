@@ -1,4 +1,3 @@
-import { isPaid } from '../../ops/plan';
 import { errorMessage } from '../../util/errors';
 /** a value `sql.exec()` can bind; wide integers arrive as decimal strings (see `decodeParam`) */
 export type SqlParam = null | number | bigint | string | Uint8Array;
@@ -137,7 +136,6 @@ export interface MigrateAssetEnv {
 
 /** the two bindings the chunk budget reads; wrangler delivers them as strings */
 export interface MigratePlanEnv {
-	PLAN?: string;
 	MIGRATE_CHUNKS_PER_INVOCATION?: string | number;
 }
 
@@ -504,26 +502,12 @@ export function assetChunkLoader(env: MigrateAssetEnv, prefix = 'drupal-sql'): M
 }
 
 /**
- * How many chunks a plan should replay per invocation.
- *
- * The bound is subrequests, not the 10 ms cap (an object invocation read 1,882 ms of `cpuTime`
- * on free): free allows 50 and {@link assetChunkLoader} spends one fetch per chunk plus one for the
- * memoised manifest, so free replays 40 per invocation. Paid is one invocation (30 s CPU, 10,000
- * subrequests by default, and 1,500 asset fetches in one object invocation ran clean on 2026-10-16),
- * so chunking there is only crash-resume.
+ * How many chunks one invocation replays: all of them, unless `MIGRATE_CHUNKS_PER_INVOCATION` names
+ * a count. Each chunk is one subrequest through {@link assetChunkLoader}, so a count above the
+ * invocation's subrequest limit fails the invocation.
  */
 export function chunksPerInvocation(env?: MigratePlanEnv): number {
 	const explicit = Number(env?.MIGRATE_CHUNKS_PER_INVOCATION ?? 0);
 	if (Number.isFinite(explicit) && explicit > 0) return explicit;
-	// a count, so it shares the predicate but not the `planFlag()` boolean chain
-	return isPaid(env) ? Infinity : FREE_CHUNKS_PER_INVOCATION;
+	return Infinity;
 }
-
-/**
- * Chunks a free invocation replays; one fetch per chunk plus the manifest must stay under
- * {@link FREE_SUBREQUEST_LIMIT} (`tests/node/dump/migrate.spec.ts`).
- */
-export const FREE_CHUNKS_PER_INVOCATION = 40;
-
-/** subrequests a single free-plan Worker invocation may issue */
-export const FREE_SUBREQUEST_LIMIT = 50;

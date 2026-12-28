@@ -235,6 +235,7 @@ export interface PoolHost extends SiteStore {
 	secretStore(): SecretStore;
 	sealGeneration(): Promise<{ generation: number; statements: number } | undefined>;
 	copyableGeneration(): number;
+	commitSeq(): number;
 	tableNames(): string[];
 	snapshotRows(
 		table: string,
@@ -265,6 +266,7 @@ export interface RecycleHost extends SiteStore {
 	php: RecyclePhp | undefined;
 	/** the stepped-job invocation that owns the interpreter, which no recycle may take from it */
 	sliceLease?: import('./slice-lease').SliceLease;
+	seamOverride?: import('./boot/php').PhpSeam;
 	rebuildBoot: boolean;
 	uploadSeen: boolean;
 	recycles?: number;
@@ -326,6 +328,7 @@ export interface RunHost
 			SitePhpDurableObject,
 			| 'php'
 			| 'out'
+			| 'restoreProbe'
 			| 'lastRet'
 			| 'trappedRuns'
 			| 'lastTrap'

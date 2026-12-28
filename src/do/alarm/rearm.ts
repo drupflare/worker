@@ -1,6 +1,5 @@
 import { idleRearmMs } from '../../ops/cron';
 import { MAIL_IN_OUTBOX, mailDrainEnabled } from '../../ops/mail';
-import { isPaid } from '../../ops/plan';
 import { isQuarantined, parseState } from '../../ops/repair';
 import { alarmRearmDelayMs, classifyAlarmOutcome } from '../alarm';
 import { noteResident } from '../isolate';
@@ -59,12 +58,7 @@ export async function rearmPhase({
 				// multiplies it; otherwise the predictor decides, never overriding SITE_WARM
 				idleMs: site.laneIsIdle()
 					? Math.max(
-							idleRearmMs(
-								site.env,
-								site.degradation().cron,
-								isPaid(site.env),
-								site.nowMs()
-							),
+							idleRearmMs(site.env, site.degradation().cron, site.nowMs()),
 							240_000
 						)
 					: site.thermalRearmMs(queued)

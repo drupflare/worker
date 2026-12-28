@@ -4,6 +4,7 @@ import { MYSQLI_MANIFEST } from '../generated/mysqli-manifest';
 import { SODIUM_API } from '../generated/sodium-api';
 import { SODIUM_MANIFEST } from '../generated/sodium-manifest';
 import { GD_API } from './gd-surface';
+import { LDAP_API, LDAP_MANIFEST } from './ldap-fix';
 
 /** the names of an extension's API: its functions, constants and classes, and the methods and properties of its classes */
 export type ApiSurface = {
@@ -65,6 +66,7 @@ export const EXTENSION_CATALOG: readonly string[] = [
 	'gmp',
 	'iconv',
 	'intl',
+	'ldap',
 	'mysqli',
 	'mysqlnd',
 	'openssl',
@@ -129,7 +131,11 @@ export type ShimClaim = { api: ApiSurface; manifest: ApiSurface };
 export const SHIM_CLAIMS: Readonly<Record<string, ShimClaim>> = {
 	sodium: { api: surfaceOf(SODIUM_API), manifest: SODIUM_MANIFEST },
 	gd: { api: GD_API, manifest: GD_MANIFEST },
-	mysqli: { api: mysqliSurface(MYSQLI_API), manifest: mysqliSurface(MYSQLI_MANIFEST) }
+	mysqli: { api: mysqliSurface(MYSQLI_API), manifest: mysqliSurface(MYSQLI_MANIFEST) },
+	ldap: {
+		api: { functions: LDAP_API, constants: [], classes: [] },
+		manifest: { functions: LDAP_MANIFEST, constants: [], classes: [] }
+	}
 };
 
 /**

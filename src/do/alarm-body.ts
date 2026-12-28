@@ -15,9 +15,10 @@ import { rearmPhase } from './alarm/rearm';
 import { reconcilePhase } from './alarm/reconcile';
 import { restorePhase } from './alarm/restore';
 import { restorePartsPhase } from './alarm/restore-parts';
-import { opsJobPhase, rebuildPhase, updbPhase } from './alarm/stepped';
+import { opsJobPhase, rebuildPhase, renderJobPhase, updbPhase } from './alarm/stepped';
 import { recordInDeployment } from './fleet';
 import { enterGrowthExempt, leaveGrowthExempt } from './growth/cap';
+import { notePlatformKill } from './heavy-routes';
 import { keelTrace } from './keel-trace';
 import { fillBatchSize, sleepBudgetMs } from './levers';
 import { keepLaneReplicating } from './replica/lane';
@@ -37,6 +38,7 @@ const GATES: GatePhase[] = [
 	updbPhase,
 	opsJobPhase,
 	rebuildPhase,
+	renderJobPhase,
 	quarantinePhase,
 	migratePartialPhase,
 	autoscalePhase,
@@ -65,6 +67,8 @@ export async function alarmBody(
 ): Promise<any> {
 	// the alarm this firing consumed; whatever the firing sets on its way out replaces it
 	site.alarmDueMs = undefined;
+	// a base left by the last request reads unknown after any boot
+	site.effectBase = undefined;
 	// before the budgets are read: an alarm never passes handle(), so KV edits would not reach them
 	await site.adoptSettings();
 	const ctx: AlarmContext = {
@@ -139,10 +143,15 @@ export async function alarmEntry(
 	site.alarmDepth += 1;
 	enterGrowthExempt(site);
 	try {
+		// a retry nothing threw for, on code older than the alarm, is a firing the platform killed
+		const deployed = Date.parse(site.env.CF_VERSION_METADATA?.timestamp ?? '');
+		if (info?.isRetry && !site.alarmThrew && !(deployed > info.scheduledTime))
+			notePlatformKill(site);
 		const outcome = await alarmBody(site, info);
 		noteAlarmDemand(site, outcome, linearBefore);
 		return outcome;
 	} catch (e) {
+		site.alarmThrew = true;
 		site.noteRangeError(e, 'alarm');
 		throw e;
 	} finally {

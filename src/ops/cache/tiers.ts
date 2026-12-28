@@ -16,8 +16,10 @@ export const CACHE_TIERS = [
 	// 7.9-14.0 ms of `x-worker-ms` on a 0.70 ms request)
 	'MEM',
 	'KV',
-	// a compiled plan executed in the front worker with no object hop (the only authenticated tier)
+	// a compiled plan executed in the front worker with no object hop
 	'PLAN',
+	// a session's own page replayed by the object from SQL, with no PHP
+	'PRIVATE',
 	'DENY',
 	// a replica that has not applied the required generation (a retry elsewhere can fix it)
 	'STALE',

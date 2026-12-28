@@ -23,6 +23,7 @@ import { cmsOf } from '../../util/cms';
 import { errorMessage } from '../../util/errors';
 import { wordpressCronPhase } from '../../wordpress/cron';
 import { phasesFor } from '../boot/tree';
+import { runPagedFirst } from '../heavy-routes';
 import type { AlarmContext } from './context';
 
 /** what a cron outbox row carries: the cursor the firing starts from and the hooks it may run */
@@ -60,7 +61,10 @@ function cronOutbox(ctx: AlarmContext) {
 							firing.cursor ?? undefined,
 							{
 								sql: site.sql,
-								runJson: (code: string) => site.runJsonMaybeParked(code)
+								runJson: (code: string) => {
+									const run = () => site.runJsonMaybeParked(code);
+									return runPagedFirst(site, '/__cron', run, () => code);
+								}
 							},
 							firingOptions(ctx, firing.hooks),
 							cronBudget(site.env)
@@ -135,13 +139,14 @@ export async function cronPhase(ctx: AlarmContext): Promise<void> {
 		}
 	}
 	const cronLastRun = await site.storage.get<number>('cronLastRunMs');
-	const cronHeld =
-		hold !== undefined &&
-		drupalCronEnabled(site.env) &&
-		cronLastRun !== undefined &&
-		cronDue(cronLastRun, site.nowMs(), cronIntervalMs(site.env));
+	// an owner's POST /cron skips the interval and nothing else
+	const forced = (await site.storage.get<boolean>('cronForce')) === true;
+	const due =
+		forced ||
+		(cronLastRun !== undefined && cronDue(cronLastRun, site.nowMs(), cronIntervalMs(site.env)));
+	const cronHeld = hold !== undefined && drupalCronEnabled(site.env) && due;
 	if (cronHeld) ctx.held = true;
-	if (drupalCronEnabled(site.env) && cronLastRun === undefined) {
+	if (drupalCronEnabled(site.env) && cronLastRun === undefined && !forced) {
 		// start the clock without running, so the first pass is an interval away and not on the
 		// busiest alarm the site will have
 		await site.storage.put('cronLastRunMs', site.nowMs());
@@ -152,7 +157,7 @@ export async function cronPhase(ctx: AlarmContext): Promise<void> {
 		site.degradation().cron &&
 		// the ladder is a daily meter; only an empty queue says no visitor is waiting for a page
 		site.queueDepth() === 0 &&
-		cronDue(cronLastRun, site.nowMs(), cronIntervalMs(site.env))
+		due
 	) {
 		try {
 			// stamped and flushed before discovery boots a kernel, so a kill there cannot loop; the
@@ -160,6 +165,7 @@ export async function cronPhase(ctx: AlarmContext): Promise<void> {
 			// a firing
 			const stamp = site.nowMs();
 			await site.storage.put('cronLastRunMs', stamp);
+			if (forced) await site.storage.delete('cronForce');
 			// gated like reconciliation: cron runs PHP and a visitor may be mid-render
 			const { hooks, discovered } = await site.gate.run(
 				() => site.cronHooksForSite(),

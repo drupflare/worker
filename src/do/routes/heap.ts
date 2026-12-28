@@ -1,13 +1,20 @@
 import {
 	captureHandles,
+	captureStreams,
 	ensureHeapTables,
 	latestSnapshotMeta,
 	snapshotPageIndex,
-	WASM_PAGE_BYTES
+	WASM_PAGE_BYTES,
+	type StreamFS
 } from '../../db/heap-store';
 import { BOOT_KERNEL, BOOT_PHASES, bootPhaseFragment, type BootPhase } from '../../drupal/php/site';
-import { opcacheMode } from '../../runtime/opcache';
-import type { SitePhpDurableObject } from '../../site-do';
+import {
+	listOpcacheFiles,
+	opcacheMode,
+	opcachePackResponse,
+	type OpcacheFs
+} from '../../runtime/opcache';
+import type { PhpInstance, SitePhpDurableObject } from '../../site-do';
 import { DIAG_BRIDGE_PHP } from '../../site/generated/assets';
 import { cmsOf } from '../../util/cms';
 import { errorMessage } from '../../util/errors';
@@ -30,29 +37,28 @@ import { HEAP_HOT_KEY, HEAP_IMAGE_ATTEMPTS_KEY, HEAP_IMAGE_KEY } from '../keys';
 import {
 	bundlePagedImage,
 	pagedImageIdentity,
-	stagePagerPages,
+	savePagedImage,
 	type PagedImageLayout
 } from '../paged-image';
 import { openPagedImageStore } from '../paged-image-boot';
-import { savePagedStreaming } from '../paged-stream';
 import type { Payload } from '../types';
 
 /** the files of the last boot image capture, which only a bake rig reads back */
 const bakedFiles = new Map<string, Uint8Array>();
 
-/** lists (`op=list`) or reads (`op=read&path=`) the opcache `.bin` files under /tmp */
+/**
+ * lists (`op=list`), reads (`op=read&path=`) or packs (`op=pack`, the bake's one-request capture)
+ * the opcache `.bin` files under /tmp
+ */
 export async function opcache(
 	site: SitePhpDurableObject,
 	request: Request,
 	url: URL
 ): Promise<Response> {
 	const { binary } = await site.ensurePhp();
-	const fs = binary.FS as unknown as {
-		readdir(p: string): string[];
-		stat(p: string): { mode: number; size: number };
-		isDir(mode: number): boolean;
-		readFile(p: string): Uint8Array;
-	};
+	const fs = binary.FS as unknown as OpcacheFs;
+	const mode = opcacheMode(site.env?.OPCACHE_MODE);
+	if (url.searchParams.get('op') === 'pack') return opcachePackResponse(fs, mode);
 	if (url.searchParams.get('op') === 'read') {
 		const path = url.searchParams.get('path') ?? '';
 		if (!path.startsWith('/tmp/') || path.includes('..') || !path.endsWith('.bin')) {
@@ -62,22 +68,7 @@ export async function opcache(
 			headers: { 'content-type': 'application/octet-stream' }
 		});
 	}
-	const files: { path: string; bytes: number }[] = [];
-	const walk = (dir: string) => {
-		for (const name of fs.readdir(dir)) {
-			if (name === '.' || name === '..') continue;
-			const path = `${dir}/${name}`;
-			const st = fs.stat(path);
-			if (fs.isDir(st.mode)) walk(path);
-			else if (path.endsWith('.bin')) files.push({ path, bytes: st.size });
-		}
-	};
-	walk('/tmp');
-	return Response.json({
-		ok: true,
-		mode: opcacheMode(site.env?.OPCACHE_MODE),
-		files
-	});
+	return Response.json({ ok: true, mode, files: listOpcacheFiles(fs) });
 }
 
 /** heap snapshot, restore and the bridge check that stops a false pass */
@@ -141,14 +132,21 @@ export async function heap(
 				context
 			);
 			const { adapter } = openPagedImageStore(site);
-			stagePagerPages(adapter, session.pager as never);
-			const cut = site.storage.transactionSync(() =>
-				savePagedStreaming(adapter, session.pager as never, { identity })
-			);
-			cut.committed();
+			savePagedImage(adapter, session.pager as never, identity, (fn) =>
+				site.storage.transactionSync(fn)
+			)();
 			const root = adapter.latest();
 			if (!root) return jsonError('the save published no root', 500);
-			const { index, files } = bundlePagedImage(adapter, root, identity);
+			const binary = (site.php as PhpInstance | undefined)?.binary as unknown as
+				(Record<string, unknown> & { FS: StreamFS }) | undefined;
+			if (!binary) return jsonError('the paged bake lost its interpreter', 500);
+			const handles = captureHandles(site.handleIndex(binary as never), binary);
+			if (handles.unnameable.length > 0)
+				return jsonError(`${handles.unnameable.length} handles cannot be named`, 500);
+			const { index, files } = bundlePagedImage(adapter, root, identity, {
+				handles: handles.handles,
+				streams: captureStreams(binary.FS)
+			});
 			bakedFiles.clear();
 			for (const [name, bytes] of Object.entries(files)) bakedFiles.set(name, bytes);
 			return Response.json({ index, rendered, rows: index.rows });

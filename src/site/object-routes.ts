@@ -1,5 +1,9 @@
+import { holdBudgetMs } from '../do/hold';
 import { deploymentReport } from './deployment';
 import type { FrontContext } from './types';
+
+/** how often a claim asks the object for the next warm pass while it is incomplete */
+const PREPARE_POLL_MS = 250;
 
 /** The site's own health, plus every other site claimed on this deployment. */
 export async function healthRoute(f: FrontContext): Promise<Response | undefined> {
@@ -48,33 +52,38 @@ export async function claimPhases(f: FrontContext): Promise<Response | undefined
 			prepare.searchParams.set('site', site);
 			prepare.searchParams.set('phase', phase);
 			if (env.CLAIM_WARM_STEPS === '1') {
-				const response = await stubOf().fetch(
-					new Request(prepare, { method: 'POST', body: '{}' })
-				);
-				if (response.status === 409) {
-					await response.body?.cancel();
-					return undefined;
-				}
-				if (!response.ok) return response;
-				const progress = (await response.json()) as {
-					complete?: boolean;
-					completed?: number;
-					total?: number;
-				};
-				if (phase === 'warm' && progress.complete === false) {
-					return Response.json(
-						{
-							ok: false,
-							preparing: true,
-							error: 'Site preparation is in progress. Retry shortly.',
-							completed: progress.completed,
-							total: progress.total
-						},
-						{
-							status: 503,
-							headers: { 'retry-after': '2', 'cache-control': 'no-store' }
-						}
+				// a warm pass that is not complete is repeated until the hold ends, then answered 503
+				const until = Date.now() + holdBudgetMs(env);
+				for (;;) {
+					const response = await stubOf().fetch(
+						new Request(prepare, { method: 'POST', body: '{}' })
 					);
+					if (response.status === 409) {
+						await response.body?.cancel();
+						return undefined;
+					}
+					if (!response.ok) return response;
+					const progress = (await response.json()) as {
+						complete?: boolean;
+						completed?: number;
+						total?: number;
+					};
+					if (phase !== 'warm' || progress.complete !== false) break;
+					if (Date.now() >= until)
+						return Response.json(
+							{
+								ok: false,
+								preparing: true,
+								error: 'Site preparation is in progress. Retry shortly.',
+								completed: progress.completed,
+								total: progress.total
+							},
+							{
+								status: 503,
+								headers: { 'retry-after': '2', 'cache-control': 'no-store' }
+							}
+						);
+					await new Promise<void>((resolve) => setTimeout(resolve, PREPARE_POLL_MS));
 				}
 				continue;
 			}

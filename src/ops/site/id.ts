@@ -149,7 +149,7 @@ export interface SiteIdEnv {
 }
 
 /**
- * How long an isolate reuses a host mapping before reading KV again, as `PLAN_MEMO_MS`; a new
+ * How long an isolate reuses a host mapping before reading KV again, as `SETTINGS_MEMO_MS`; a new
  * mapping applies everywhere within a minute.
  */
 export const HOST_MEMO_MS = 60_000;

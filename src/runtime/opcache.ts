@@ -59,6 +59,79 @@ export function opcacheIni(mode: OpcacheMode = DEFAULT_OPCACHE_MODE): string[] {
 	return mode === 'pack' ? [...file, 'opcache.file_cache_read_only=1'] : file;
 }
 
+/** the interpreter's FS, as far as the opcache walk and pack read it */
+export interface OpcacheFs {
+	readdir(p: string): string[];
+	stat(p: string): { mode: number; size: number };
+	isDir(mode: number): boolean;
+	readFile(p: string): Uint8Array;
+}
+
+/** every `.bin` under /tmp, with its size */
+export function listOpcacheFiles(fs: OpcacheFs): { path: string; bytes: number }[] {
+	const files: { path: string; bytes: number }[] = [];
+	const walk = (dir: string) => {
+		for (const name of fs.readdir(dir)) {
+			if (name === '.' || name === '..') continue;
+			const path = `${dir}/${name}`;
+			const st = fs.stat(path);
+			if (fs.isDir(st.mode)) walk(path);
+			else if (path.endsWith('.bin')) files.push({ path, bytes: st.size });
+		}
+	};
+	walk('/tmp');
+	return files;
+}
+
+/**
+ * The `op=pack` body: a u32 length and a JSON manifest, then each listed file's bytes in manifest
+ * order. It is streamed from one interpreter in one request. Listing and reading in two requests
+ * fails whenever the second lands on a fresh interpreter, whose /tmp holds none of the files.
+ */
+export function opcachePackResponse(fs: OpcacheFs, mode: OpcacheMode): Response {
+	// settings.php carries the baking site's hash_salt, and the pack is a public asset
+	const files = listOpcacheFiles(fs).filter(({ path }) => !path.includes('/drupal/sites/'));
+	const manifest = new TextEncoder().encode(JSON.stringify({ mode, files }));
+	const head = new Uint8Array(4 + manifest.length);
+	new DataView(head.buffer).setUint32(0, manifest.length);
+	head.set(manifest, 4);
+	let next = 0;
+	return new Response(
+		new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(head);
+			},
+			pull(controller) {
+				const file = files[next++];
+				if (file === undefined) controller.close();
+				else controller.enqueue(fs.readFile(file.path));
+			}
+		}),
+		{ headers: { 'content-type': 'application/octet-stream' } }
+	);
+}
+
+/** the mode and files of an `op=pack` body, each file a view into it */
+export function splitOpcachePack(body: Uint8Array): {
+	mode: string;
+	files: Map<string, Uint8Array>;
+} {
+	const headLength = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0);
+	const manifest = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + headLength))) as {
+		mode: string;
+		files: { path: string; bytes: number }[];
+	};
+	const files = new Map<string, Uint8Array>();
+	let at = 4 + headLength;
+	for (const { path, bytes } of manifest.files) {
+		if (at + bytes > body.length) throw new Error(`the pack is cut short at ${path}`);
+		files.set(path, body.subarray(at, at + bytes));
+		at += bytes;
+	}
+	if (at !== body.length) throw new Error(`${body.length - at} bytes follow the pack manifest`);
+	return { mode: manifest.mode, files };
+}
+
 /** the path the shipped cache is mounted at, beside the tree it was compiled from */
 export const OPCACHE_PACK_ROOT = '/drupal/.opcache';
 

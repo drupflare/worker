@@ -160,7 +160,7 @@ export function statementAllowedOnReplica(sql: string): boolean {
 
 // session and catalog statements the MySQL bridge answers from this object's own tables or memory
 const MYSQL_SESSION_READ =
-	/^(?:SET\s+NAMES\b|SET\s+(?:SESSION\s+)?sql_mode\b|SHOW\b|DESCRIBE\b|DESC\b)/i;
+	/^(?:SET\s+NAMES\b|SET\s+(?:SESSION\s+|@@(?:SESSION\.)?)?sql_mode\b|SHOW\b|DESCRIBE\b|DESC\b)/i;
 
 /**
  * Whether a replica may run this MySQL statement: what {@link statementAllowedOnReplica} allows,

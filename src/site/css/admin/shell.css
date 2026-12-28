@@ -1,25 +1,22 @@
+/* colours are the dashboard's tokens */
 :root {
 	color-scheme: light dark;
-	--fg: #111;
-	--bg: #fff;
-	--dim: #666;
-	--line: #d8d8d8;
-	--ok: #1a7f37;
-	--warn: #9a6700;
-	--over: #b42318;
-	--card: #fafafa;
-}
-@media (prefers-color-scheme: dark) {
-	:root {
-		--fg: #e8e8e8;
-		--bg: #151515;
-		--dim: #9a9a9a;
-		--line: #333;
-		--ok: #3fb950;
-		--warn: #d29922;
-		--over: #f85149;
-		--card: #1d1d1d;
-	}
+	--fg: light-dark(oklch(0.2 0.008 60), oklch(0.91 0.008 60));
+	--bg: light-dark(oklch(0.975 0.008 60), oklch(0.145 0.008 60));
+	--dim: light-dark(oklch(0.48 0.008 60), oklch(0.715 0.008 60));
+	--line: light-dark(oklch(0.91 0.008 60), oklch(0.28 0.008 60));
+	--field: light-dark(oklch(0.6 0.008 60), oklch(0.6 0.008 60));
+	--card: light-dark(#fff, oklch(0.2 0.008 60));
+	--soft: light-dark(oklch(0.95 0.008 60), oklch(0.28 0.008 60));
+	--ok: light-dark(#2d8548, #7fd592);
+	--warn: light-dark(#946900, #e8b456);
+	--over: light-dark(#b24d48, #fea199);
+	--accent: light-dark(#fc7c1e, #ffa571);
+	--on-accent: #0a0300;
+	--link: light-dark(#b0540e, #ffbe99);
+	--focus: light-dark(#d56816, #ffa571);
+	--risk: light-dark(#fff6f5, #401614);
+	--risk-line: light-dark(#ffbbb4, #8d3a36);
 }
 * {
 	box-sizing: border-box;
@@ -27,83 +24,404 @@
 body {
 	margin: 0;
 	font:
-		15px/1.5 ui-sans-serif,
+		15px/1.5 'IBM Plex Sans',
+		ui-sans-serif,
 		system-ui,
 		sans-serif;
 	color: var(--fg);
 	background: var(--bg);
+	overflow-wrap: anywhere;
+	-webkit-font-smoothing: antialiased;
+}
+h1,
+h2 {
+	font-family: 'Archivo', 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+	letter-spacing: -0.015em;
+}
+h1 {
+	font-size: 1.5rem;
+	line-height: 1.25;
+	margin: 0;
+}
+h2 {
+	font-size: 1rem;
+	margin: 0;
+}
+h2.group {
+	font-size: 1.125rem;
+	margin: 1.75rem 0 0.75rem;
+}
+p {
+	margin: 0.3rem 0 0.7rem;
+}
+a {
+	color: var(--link);
+}
+:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+svg.i {
+	width: 1rem;
+	height: 1rem;
+	flex: none;
+}
+.dim,
+p.sub {
+	color: var(--dim);
+}
+.sentence {
+	display: inline-block;
+}
+.sentence::first-letter {
+	text-transform: uppercase;
+}
+
+/* #region shell */
+header {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	min-height: 3.6rem;
+	padding: 0.5rem 1rem;
+	background: var(--card);
+	border-bottom: 1px solid var(--line);
+}
+.brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+	margin-right: auto;
+	font-size: 1.125rem;
+	font-weight: 700;
+	color: var(--fg);
+	text-decoration: none;
+}
+.chip {
+	font-size: 0.8rem;
+	font-weight: 600;
+	padding: 0.15rem 0.6rem;
+	border-radius: 999px;
+	background: var(--soft);
+	white-space: nowrap;
+}
+header .btn,
+.brand {
+	white-space: nowrap;
+}
+/* a narrow phone has room for the name and Sign Out, not the plan */
+@media (max-width: 23rem) {
+	.chip {
+		display: none;
+	}
 }
 main {
 	max-width: 60rem;
 	margin: 0 auto;
-	padding: 1.5rem;
+	padding: 1.5rem 1rem 3rem;
 }
-nav {
+/* #endregion */
+
+/* #region page head */
+.head {
 	display: flex;
-	gap: 0.25rem;
 	flex-wrap: wrap;
-	border-bottom: 1px solid var(--line);
-	padding: 0 1.5rem;
+	align-items: flex-start;
+	gap: 0.75rem;
+	margin-bottom: 1.25rem;
 }
-nav a {
-	padding: 0.6rem 0.9rem;
-	text-decoration: none;
+.head-text {
+	flex: 1 1 12rem;
+	min-width: 0;
+}
+.head-text p {
+	margin: 0.2rem 0 0;
 	color: var(--dim);
-	border-bottom: 2px solid transparent;
 }
-nav a[aria-current] {
-	color: var(--fg);
-	border-bottom-color: var(--fg);
+.title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.25rem 0.75rem;
+}
+.verdict {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35rem;
 	font-weight: 600;
 }
-h1 {
-	font-size: 1.3rem;
-	margin: 1.2rem 0 0.3rem;
+.needs {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	margin: 0.25rem 0;
 }
-h2 {
-	font-size: 1.05rem;
-	margin: 1.6rem 0 0.4rem;
+/* #endregion */
+
+/* #region tiles */
+.tile {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 2.5rem;
+	height: 2.5rem;
+	border-radius: 8px;
 }
-p.sub {
-	color: var(--dim);
-	margin: 0.2rem 0 1rem;
+.tile svg.i {
+	width: 1.25rem;
+	height: 1.25rem;
 }
-table {
-	width: 100%;
-	border-collapse: collapse;
-	margin: 0.5rem 0 1rem;
+.tile.large {
+	width: 3rem;
+	height: 3rem;
+}
+.tile.large svg.i {
+	width: 1.5rem;
+	height: 1.5rem;
+}
+.tile.kind {
+	background: var(--soft);
+	border-top: 2px solid #61a7fe;
+}
+.tile.leaf {
+	background: light-dark(#e6f7e8, #092e14);
+	color: light-dark(#1f6836, #a3e1af);
+}
+.tile.violet {
+	background: light-dark(oklch(94.3% 0.029 294.588), oklch(28.3% 0.141 291.089));
+	color: light-dark(oklch(43.2% 0.232 292.759), oklch(81.1% 0.111 293.571));
+}
+.tile.cyan {
+	background: light-dark(oklch(95.6% 0.045 203.388), oklch(30.2% 0.056 229.695));
+	color: light-dark(oklch(45% 0.085 224.283), oklch(86.5% 0.127 207.078));
+}
+.tile.indigo {
+	background: light-dark(oklch(93% 0.034 272.788), oklch(25.7% 0.09 281.288));
+	color: light-dark(oklch(39.8% 0.195 277.366), oklch(78.5% 0.115 274.713));
+}
+/* #endregion */
+
+/* #region cards */
+.grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));
+	gap: 0.75rem;
+	margin-bottom: 0.75rem;
+}
+.card {
 	display: block;
-	overflow-x: auto;
+	background: var(--card);
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	padding: 1rem;
+	margin: 0 0 0.75rem;
 }
-th,
-td {
-	text-align: left;
-	padding: 0.5rem 0.6rem;
-	border-bottom: 1px solid var(--line);
-	vertical-align: top;
+.grid .card {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	margin: 0;
 }
-th {
-	font-size: 0.8rem;
-	text-transform: uppercase;
-	letter-spacing: 0.03em;
+.card-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.75rem;
+}
+.card-head > div {
+	min-width: 0;
+}
+.card-head p {
+	margin: 0.15rem 0 0;
 	color: var(--dim);
+	font-size: 0.9rem;
+}
+.card.signin {
+	max-width: 30rem;
+	margin: 2rem auto;
+}
+.card.bad {
+	border: 2px solid var(--over);
+}
+.card.warn {
+	border: 2px solid var(--warn);
+}
+[data-out]:empty {
+	display: none;
+}
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+	margin-top: auto;
+}
+summary {
+	cursor: pointer;
 	font-weight: 600;
+}
+details > summary + * {
+	margin-top: 0.6rem;
+}
+/* #endregion */
+
+/* #region danger zone */
+.danger {
+	margin: 1.75rem 0 0.75rem;
+	padding: 1.1rem;
+	background: var(--risk);
+	border: 2px solid var(--risk-line);
+	border-left-width: 6px;
+	border-radius: 12px;
+}
+.danger > summary,
+.danger-title {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	color: var(--over);
+	list-style: none;
+}
+.danger > summary::-webkit-details-marker {
+	display: none;
+}
+.danger > summary svg.i,
+.danger-title svg.i {
+	width: 1.25rem;
+	height: 1.25rem;
+}
+.danger h2 {
+	font-size: 1.125rem;
+}
+.danger ul {
+	list-style: none;
+	margin: 0.75rem 0 0;
+	padding: 0;
+}
+.danger li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 0.75rem;
+	margin: 0;
+	padding: 0.85rem 0;
+	border-top: 2px solid var(--risk-line);
+}
+/* the text sits beside its icon at any width; the button wraps under it when there is no room */
+.danger li > div {
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	min-width: min(14rem, calc(100% - 1.75rem));
+}
+.danger li span {
+	font-size: 0.9rem;
+}
+.danger li > form,
+.danger li > p {
+	flex-basis: 100%;
+}
+.danger li > p:empty {
+	display: none;
+}
+/* #endregion */
+
+/* #region controls */
+button,
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.4rem;
+	min-height: 2.25rem;
+	padding: 0.4rem 0.75rem;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: var(--soft);
+	color: var(--fg);
+	font-family: inherit;
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.4;
+	text-decoration: none;
+	cursor: pointer;
+}
+.primary,
+form button {
+	background: var(--accent);
+	color: var(--on-accent);
+}
+.ghost {
+	background: transparent;
+}
+.risk,
+form button.risk {
+	background: var(--card);
+	color: var(--over);
+	border: 2px solid var(--risk-line);
+}
+button[disabled],
+form button[disabled] {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+@media (pointer: coarse) {
+	button,
+	.btn,
+	input,
+	select {
+		min-height: 2.75rem;
+	}
+}
+form {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 0.5rem;
+	margin: 0.6rem 0;
+}
+label {
+	display: flex;
+	flex-direction: column;
+	gap: 0.2rem;
+	font-weight: 600;
+	font-size: 0.85rem;
+}
+input,
+select {
+	padding: 0.45rem 0.6rem;
+	border: 1px solid var(--field);
+	border-radius: 6px;
+	background: var(--card);
+	color: var(--fg);
+	font: inherit;
+	max-width: 100%;
+}
+form > label {
+	flex: 1 1 14rem;
+	max-width: 32rem;
+}
+/* #endregion */
+
+code,
+pre {
+	font:
+		13px 'IBM Plex Mono',
+		ui-monospace,
+		monospace;
 }
 code {
-	font:
-		13px ui-monospace,
-		monospace;
-	background: var(--card);
+	background: var(--soft);
 	padding: 0.1rem 0.3rem;
-	border-radius: 3px;
+	border-radius: 4px;
 }
-.pill {
-	display: inline-block;
-	font-size: 0.75rem;
-	font-weight: 600;
-	padding: 0.1rem 0.45rem;
-	border-radius: 999px;
-	border: 1px solid currentColor;
+pre {
+	margin: 0.4rem 0;
+	white-space: pre-wrap;
+}
+pre code {
+	background: none;
+	padding: 0;
 }
 .ok {
 	color: var(--ok);
@@ -113,55 +431,6 @@ code {
 }
 .over {
 	color: var(--over);
-}
-.dim {
-	color: var(--dim);
-}
-.card {
-	background: var(--card);
-	border: 1px solid var(--line);
-	border-radius: 6px;
-	padding: 0.9rem 1rem;
-	margin: 0.6rem 0;
-}
-.card.bad {
-	border-color: var(--over);
-}
-.card.warn {
-	border-color: var(--warn);
-}
-form {
-	display: flex;
-	gap: 0.5rem;
-	flex-wrap: wrap;
-	margin: 0.6rem 0;
-}
-input[type='text'] {
-	flex: 1;
-	min-width: 16rem;
-	padding: 0.5rem 0.6rem;
-	border: 1px solid var(--line);
-	border-radius: 4px;
-	background: var(--bg);
-	color: var(--fg);
-	font:
-		13px ui-monospace,
-		monospace;
-}
-button {
-	padding: 0.5rem 0.9rem;
-	border: 1px solid var(--line);
-	border-radius: 4px;
-	background: var(--fg);
-	color: var(--bg);
-	font-weight: 600;
-	cursor: pointer;
-}
-button[disabled] {
-	opacity: 0.5;
-	cursor: not-allowed;
-	background: var(--card);
-	color: var(--dim);
 }
 ul {
 	margin: 0.3rem 0 0.8rem 1.2rem;

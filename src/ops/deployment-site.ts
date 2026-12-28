@@ -71,7 +71,6 @@ export type KvKeyClass = 'deployment' | 'settings' | 'retire' | 'hosts';
 
 /** reads that outlasted {@link KV_READ_TIMEOUT_MS} per isolate, by what answered in their place */
 export const kvReadFallbacks = {
-	plan: 0,
 	settings: 0,
 	lanes: 0,
 	grant: 0,

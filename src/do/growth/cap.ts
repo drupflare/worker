@@ -34,16 +34,26 @@ export const STEADY_HEADROOM_BYTES = 36 * MIB;
 export const JS_SIDE_AT_MEASUREMENT_BYTES = 13_012_361 + PACK_INDEX_BYTES + 4 * MIB;
 
 /**
- * The most the derived cap may reach. A cold pack takes the blob and index out of the ledger and the
- * formula then gives about 111 MiB, which is past a cliff measured on a deployed paid worker on
- * 2026-11-12: with linear memory grown to 108 MiB the retained limit read 228 MiB, and at 112 MiB it
- * read 192 (cause unknown). An explicit `GROWTH_CAP_BYTES` is not clamped. Lift this only after a cap
- * sweep with cold pack on shows the cliff no longer holds.
+ * The most the derived cap may reach, so 80 MiB is the default on a warm ledger. It was 108 MiB until
+ * a deployed paid worker on 2026-11-12 read a retained limit of 228 MiB at 108 MiB of linear memory
+ * and 192 at 112 (cause unknown). An explicit `GROWTH_CAP_BYTES` is not clamped. Lift this only after
+ * a cap sweep with cold pack shows the cliff no longer holds.
  */
-export const GROWTH_CAP_CEILING_BYTES = 108 * MIB;
+export const GROWTH_CAP_CEILING_BYTES = 80 * MIB;
 
 /** held back below the headroom for one request landing above the cap; an assumed value */
 export const DEFAULT_GROWTH_MARGIN_BYTES = 4 * MIB;
+
+/**
+ * Whether the governor refuses growth on this object now. An exempt phase keeps it only under an
+ * arena, whose maximum is the cap, so a run takes its slice rollback from this answer.
+ */
+export function capInForce(site: object & { growthCap?: number; growthExempt?: number }): boolean {
+	return (
+		site.growthCap !== undefined &&
+		((site.growthExempt ?? 0) === 0 || grantedArenaOf(site) !== undefined)
+	);
+}
 
 /** what the worker knows about the isolate's non-linear bytes at the moment a cap is chosen */
 export interface GrowthLedger {
@@ -190,8 +200,7 @@ export function syncGrowthCap(site: GrowthSite): void {
 	const binary = site.php?.binary;
 	// an arena's maximum is the cap, so an exempt phase on one gains no memory and would only trade
 	// a refusal for an exit(1)
-	const exempt = (site.growthExempt ?? 0) > 0 && grantedArenaOf(site) === undefined;
-	if (binary) retuneGrowthCap(binary, exempt ? undefined : site.growthCap);
+	if (binary) retuneGrowthCap(binary, capInForce(site) ? site.growthCap : undefined);
 }
 
 /** starts a phase the cap does not apply to; pair with {@link leaveGrowthExempt} */
@@ -204,6 +213,20 @@ export function enterGrowthExempt(site: GrowthSite): void {
 export function leaveGrowthExempt(site: GrowthSite): void {
 	site.growthExempt = Math.max(0, (site.growthExempt ?? 0) - 1);
 	syncGrowthCap(site);
+}
+
+/** runs one cache fill under the cap inside an exempt phase; a refused fill loses nothing and re-runs paged */
+export async function underGrowthCap<T>(site: GrowthSite, render: () => Promise<T>): Promise<T> {
+	const exemptWas = site.growthExempt ?? 0;
+	if (exemptWas === 0) return render();
+	site.growthExempt = 0;
+	syncGrowthCap(site);
+	try {
+		return await render();
+	} finally {
+		site.growthExempt = exemptWas;
+		syncGrowthCap(site);
+	}
 }
 
 /**
@@ -223,6 +246,9 @@ export function growthPhaseExempt(request: Request): boolean {
  * never happened (a route the planner sends paged, or a ledger hit): nothing ran, so nothing to undo.
  */
 export class GrowthRefused extends Error {
+	/** the refusal-log row this run wrote, so the verdict on its re-run can land on it */
+	logRow?: number;
+
 	constructor(
 		readonly refusal: GrowthRefusal | undefined,
 		cause: unknown,

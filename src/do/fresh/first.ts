@@ -1,33 +1,33 @@
 import type { SiteEnv } from '../../env';
 
 /**
- * The route the registry covers when no list is given: the performance page's cache
- * flush. A flush rebuilds the container and the router on top of everything a serving interpreter
- * has compiled, and a Thunder site's grows linear memory past the cap.
+ * The routes the registry covers when no list is given: the cache flush and the cron run. Each does
+ * its work on top of everything a serving interpreter has compiled: a Thunder flush grew linear
+ * memory past the cap, and a Panopoly cron POST was reset for memory on a 25 minute old isolate.
  */
 export const FRESH_FIRST_DEFAULT: readonly string[] = [
-	'POST /admin/config/development/performance'
+	'POST /admin/config/development/performance',
+	'POST /admin/config/system/cron'
 ];
 
 /** how a request on the list is treated: not at all, or the object resets itself before it runs */
 export type FreshFirstMode = 'off' | 'abort';
 
 /**
- * Reads `FRESH_FIRST_ROUTES`. Unset means abort mode on the built-in route, and so does the word
- * `abort`. A comma list of `METHOD /path` entries (a bare path means POST) replaces that route, and
- * `abort` beside entries leaves them as the list. `0` or an empty value is off.
+ * Reads `FRESH_FIRST_ROUTES`. Unset is off, since an abort does not free the interpreter: module
+ * scope keeps it, and the retry booted beside it (r12, 96 MiB resident). The word `abort` turns on
+ * the built-in route, and a comma list of `METHOD /path` entries (a bare path means POST) replaces
+ * it. `0` or an empty value is off.
  *
- * Abort mode resets the object before anything runs and the front worker repeats the request once
- * on the new isolate, under the fresh-attempt allowance. It costs one cold boot and one repeat for
- * each matching request. Dropping the interpreter inside the request was deleted: a fresh boot and
- * the render after such a drop died on the platform.
+ * Abort mode writes the record, aborts the object, and the front worker repeats the request once.
+ * It costs one cold boot and one repeat for each matching request.
  */
 export function freshFirstConfig(env?: SiteEnv): {
 	mode: FreshFirstMode;
 	routes: readonly string[];
 } {
 	const raw = env?.FRESH_FIRST_ROUTES;
-	if (raw === undefined) return { mode: 'abort', routes: FRESH_FIRST_DEFAULT };
+	if (raw === undefined) return { mode: 'off', routes: [] };
 	const entries = String(raw)
 		.split(',')
 		.map((entry) => entry.trim())
@@ -79,6 +79,12 @@ export const FRESH_FIRST_RETRY_HEADER = 'x-cfw-retried';
 
 /** the value of {@link FRESH_FIRST_RETRY_HEADER} that tells the object not to abort again */
 export const FRESH_FIRST_RETRY_VALUE = 'abort';
+
+/** set by the front worker when the platform killed the object before this one */
+export const KILL_HEADER = 'x-cfw-killed';
+
+/** the object path the front worker calls when it has no repeat to carry that news on */
+export const KILL_PATH = '/__killed';
 
 /** the reason the object aborts with, which the front worker reads off the failed fetch */
 export const FRESH_FIRST_ABORT_REASON = 'cfw-fresh-first-abort';

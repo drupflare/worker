@@ -3,26 +3,20 @@
  * adapters in `git/provider.ts`, so a self-hosted Gitea, a bare repository or a mirror all work.
  * @module
  */
-import { bytesToHex } from '../../util/hex';
-import { inflateZlib } from '../inflate-raw';
+import { BudgetMeter, defaultBudget } from '@drupflare/buildsmith/core';
+import {
+	encodePacket,
+	flush,
+	joinPackets,
+	parseCommitObject,
+	parseTreeObject,
+	readPack
+} from '@drupflare/buildsmith/git';
+import { createMemoryBlobStore } from '@drupflare/buildsmith/storage';
 
-const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 // #region pkt-line
-
-/** one pkt-line: four hex length digits covering themselves, then the payload */
-export function pktLine(payload: string): Uint8Array {
-	const body = encoder.encode(payload);
-	const head = encoder.encode((body.length + 4).toString(16).padStart(4, '0'));
-	const out = new Uint8Array(head.length + body.length);
-	out.set(head);
-	out.set(body, head.length);
-	return out;
-}
-
-/** the flush packet, which ends a section */
-export const FLUSH = encoder.encode('0000');
 
 /** one parsed pkt-line */
 export interface PktLine {
@@ -159,18 +153,10 @@ export function requestRefs(ad: Advertisement): { id: string; ref: string; sha: 
  */
 export function uploadPackRequest(want: string, depth = 1): Uint8Array {
 	const caps = 'ofs-delta no-progress agent=drupflare/1';
-	const parts = [pktLine(`want ${want} ${caps}\n`)];
-	if (depth > 0) parts.push(pktLine(`deepen ${depth}\n`));
-	parts.push(FLUSH, pktLine('done\n'));
-
-	const total = parts.reduce((n, p) => n + p.length, 0);
-	const out = new Uint8Array(total);
-	let at = 0;
-	for (const part of parts) {
-		out.set(part, at);
-		at += part.length;
-	}
-	return out;
+	const parts = [encodePacket(`want ${want} ${caps}\n`)];
+	if (depth > 0) parts.push(encodePacket(`deepen ${depth}\n`));
+	parts.push(flush, encodePacket('done\n'));
+	return joinPackets(parts);
 }
 
 /** skips the shallow/NAK preamble and returns where the packfile begins */
@@ -201,108 +187,10 @@ export function packOffset(body: Uint8Array): number {
 /** the four git object kinds */
 export type GitObjectType = 'commit' | 'tree' | 'blob' | 'tag';
 
-const TYPE_NAME: Record<number, GitObjectType> = { 1: 'commit', 2: 'tree', 3: 'blob', 4: 'tag' };
-
 /** a resolved object */
 export interface GitObject {
 	type: GitObjectType;
 	data: Uint8Array;
-}
-
-interface RawEntry {
-	offset: number;
-	kind: number;
-	payload: Uint8Array;
-	baseOffset?: number;
-	baseSha?: string;
-}
-
-function readSize(src: Uint8Array, at: number): { kind: number; size: number; next: number } {
-	let byte = src[at++] as number;
-	const kind = (byte >> 4) & 0b111;
-	let size = byte & 0b1111;
-	let shift = 4;
-	while ((byte & 0x80) !== 0) {
-		byte = src[at++] as number;
-		size |= (byte & 0x7f) << shift;
-		shift += 7;
-	}
-	return { kind, size, next: at };
-}
-
-/** the delta base offset encoding, which is not the same varint as everything else in a packfile */
-function readOffset(src: Uint8Array, at: number): { value: number; next: number } {
-	let byte = src[at++] as number;
-	let value = byte & 0x7f;
-	while ((byte & 0x80) !== 0) {
-		byte = src[at++] as number;
-		value = ((value + 1) << 7) | (byte & 0x7f);
-	}
-	return { value, next: at };
-}
-
-/** the little-endian 7-bit varint a delta header uses for its two sizes */
-function readVarint(src: Uint8Array, at: number): { value: number; next: number } {
-	let value = 0;
-	let shift = 0;
-	for (;;) {
-		const byte = src[at++] as number;
-		value |= (byte & 0x7f) << shift;
-		shift += 7;
-		if ((byte & 0x80) === 0) return { value, next: at };
-	}
-}
-
-/** applies one delta against its base, per the copy/insert instruction stream */
-export function applyDelta(base: Uint8Array, delta: Uint8Array): Uint8Array {
-	const src = readVarint(delta, 0);
-	if (src.value !== base.length) throw new Error('git: delta base size does not match');
-	const target = readVarint(delta, src.next);
-	const out = new Uint8Array(target.value);
-
-	let at = target.next;
-	let written = 0;
-	while (at < delta.length) {
-		const op = delta[at++] as number;
-		if ((op & 0x80) !== 0) {
-			let offset = 0;
-			let size = 0;
-			if (op & 0x01) offset |= delta[at++] as number;
-			if (op & 0x02) offset |= (delta[at++] as number) << 8;
-			if (op & 0x04) offset |= (delta[at++] as number) << 16;
-			if (op & 0x08) offset |= (delta[at++] as number) << 24;
-			if (op & 0x10) size |= delta[at++] as number;
-			if (op & 0x20) size |= (delta[at++] as number) << 8;
-			if (op & 0x40) size |= (delta[at++] as number) << 16;
-			if (size === 0) size = 0x10000;
-			out.set(base.subarray(offset, offset + size), written);
-			written += size;
-		} else if (op !== 0) {
-			out.set(delta.subarray(at, at + op), written);
-			written += op;
-			at += op;
-		} else {
-			throw new Error('git: reserved delta opcode');
-		}
-	}
-	if (written !== out.length) throw new Error('git: delta produced the wrong length');
-	return out;
-}
-
-/** hex of a slice, without the buffer copy `.buffer.slice()` would need */
-function hexOf(src: Uint8Array, from: number, length: number): string {
-	let out = '';
-	for (let i = 0; i < length; i++) out += (src[from + i] as number).toString(16).padStart(2, '0');
-	return out;
-}
-
-/** git's object id: sha1 over `"<type> <len>\0"` and the content */
-export async function objectSha(type: GitObjectType, data: Uint8Array): Promise<string> {
-	const header = encoder.encode(`${type} ${data.length}\0`);
-	const full = new Uint8Array(header.length + data.length);
-	full.set(header);
-	full.set(data, header.length);
-	return bytesToHex(await crypto.subtle.digest('SHA-1', full));
 }
 
 /** a parsed packfile */
@@ -313,121 +201,40 @@ export interface Packfile {
 }
 
 /**
- * Reads a packfile into an object map, resolving both delta forms.
+ * Reads a packfile into an object map through buildsmith's pack reader, which resolves both delta
+ * forms and checks the trailer digest.
  *
- * Deltas are resolved to a fixpoint rather than in one pass because a `ref-delta` may name a base
- * that appears later in the stream.
+ * An object over buildsmith's 64 MiB cap is not kept, so it fails here rather than vanishing from the
+ * tree.
  */
 export async function parsePackfile(pack: Uint8Array, at = 0): Promise<Packfile> {
 	if (decoder.decode(pack.subarray(at, at + 4)) !== 'PACK') {
 		throw new Error('git: not a packfile');
 	}
-	const view = new DataView(pack.buffer, pack.byteOffset);
-	const version = view.getUint32(at + 4);
-	if (version !== 2 && version !== 3) throw new Error(`git: packfile version ${version}`);
-	const count = view.getUint32(at + 8);
-
-	const raw: RawEntry[] = [];
-	let cursor = at + 12;
-	for (let i = 0; i < count; i++) {
-		const offset = cursor;
-		const head = readSize(pack, cursor);
-		cursor = head.next;
-
-		let baseOffset: number | undefined;
-		let baseSha: string | undefined;
-		if (head.kind === 6) {
-			const rel = readOffset(pack, cursor);
-			baseOffset = offset - rel.value;
-			cursor = rel.next;
-		} else if (head.kind === 7) {
-			baseSha = hexOf(pack, cursor, 20);
-			cursor += 20;
+	const bytes = pack.subarray(at);
+	const input = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(bytes);
+			controller.close();
 		}
-
-		const inflated = inflateZlib(pack, cursor, head.size);
-		cursor += inflated.consumed;
-		raw.push({
-			offset,
-			kind: head.kind,
-			payload: inflated.data,
-			...(baseOffset === undefined ? {} : { baseOffset }),
-			...(baseSha === undefined ? {} : { baseSha })
-		});
-	}
-
-	const objects = new Map<string, GitObject>();
-	const byOffset = new Map<number, GitObject>();
-	let pending = raw.filter((entry) => {
-		const name = TYPE_NAME[entry.kind];
-		if (name === undefined) return true;
-		byOffset.set(entry.offset, { type: name, data: entry.payload });
-		return false;
 	});
-	for (const [, object] of byOffset)
-		objects.set(await objectSha(object.type, object.data), object);
-
-	while (pending.length > 0) {
-		const next: RawEntry[] = [];
-		for (const entry of pending) {
-			const base =
-				entry.baseOffset !== undefined
-					? byOffset.get(entry.baseOffset)
-					: objects.get(entry.baseSha ?? '');
-			if (base === undefined) {
-				next.push(entry);
-				continue;
-			}
-			const resolved: GitObject = {
-				type: base.type,
-				data: applyDelta(base.data, entry.payload)
-			};
-			byOffset.set(entry.offset, resolved);
-			objects.set(await objectSha(resolved.type, resolved.data), resolved);
+	const spill = createMemoryBlobStore();
+	const meter = new BudgetMeter(defaultBudget('latency'));
+	const objects = new Map<string, GitObject>();
+	let count = 0;
+	for await (const object of readPack(input, { meter, spill })) {
+		if (object.data === undefined) {
+			throw new Error(`git: object ${object.oid} is over the size cap`);
 		}
-		if (next.length === pending.length) throw new Error('git: a delta base is missing');
-		pending = next;
+		objects.set(object.oid, { type: object.type, data: object.data });
+		count++;
 	}
-
 	return { objects, count };
 }
 
 // #endregion
 
-// #region walking a commit
-
-/** the tree sha out of a commit object */
-export function commitTree(commit: Uint8Array): string | undefined {
-	const match = /^tree ([0-9a-f]{40})$/m.exec(decoder.decode(commit.subarray(0, 512)));
-	return match?.[1];
-}
-
-/** one entry of a tree object */
-export interface TreeEntry {
-	mode: string;
-	name: string;
-	sha: string;
-}
-
-/** one tree object; entries are `<mode> <name>\0<20 raw sha bytes>` with no separator */
-export function parseTree(tree: Uint8Array): TreeEntry[] {
-	const entries: TreeEntry[] = [];
-	let at = 0;
-	while (at < tree.length) {
-		let space = at;
-		while (space < tree.length && tree[space] !== 0x20) space++;
-		let nul = space;
-		while (nul < tree.length && tree[nul] !== 0x00) nul++;
-		if (nul + 21 > tree.length) break;
-		entries.push({
-			mode: decoder.decode(tree.subarray(at, space)),
-			name: decoder.decode(tree.subarray(space + 1, nul)),
-			sha: hexOf(tree, nul + 1, 20)
-		});
-		at = nul + 21;
-	}
-	return entries;
-}
+// #region the working tree
 
 /** one file of a flattened commit */
 export interface WorkingFile {
@@ -446,21 +253,20 @@ export interface WorkingFile {
 export function readWorkingTree(pack: Packfile, commitSha: string): WorkingFile[] {
 	const commit = pack.objects.get(commitSha);
 	if (commit === undefined) throw new Error(`git: ${commitSha.slice(0, 12)} is not in the pack`);
-	const rootSha = commit.type === 'commit' ? commitTree(commit.data) : commitSha;
-	if (rootSha === undefined) throw new Error('git: the commit names no tree');
+	const rootSha = commit.type === 'commit' ? parseCommitObject(commit.data).tree : commitSha;
 
 	const files: WorkingFile[] = [];
 	const walk = (sha: string, prefix: string): void => {
 		const tree = pack.objects.get(sha);
 		if (tree === undefined || tree.type !== 'tree') return;
-		for (const entry of parseTree(tree.data)) {
+		for (const entry of parseTreeObject(tree.data)) {
 			const path = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
 			if (entry.mode === '40000' || entry.mode === '040000') {
-				walk(entry.sha, path);
+				walk(entry.oid, path);
 				continue;
 			}
 			if (entry.mode !== '100644' && entry.mode !== '100755') continue;
-			const blob = pack.objects.get(entry.sha);
+			const blob = pack.objects.get(entry.oid);
 			if (blob !== undefined) files.push({ path, bytes: blob.data, mode: entry.mode });
 		}
 	};

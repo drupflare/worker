@@ -24,6 +24,24 @@ import type { SitePhpDurableObject } from '../site-do';
 import { writeDrupalSettings } from './settings';
 
 /**
+ * `binary` with a `writeFile` that replaces a file instead of rewriting it. A lazy node of
+ * `@drupflare/cartridge` 1.0.0 inflates its packed bytes back under the new ones, so a driver file
+ * shorter than the packed copy keeps that copy's tail.
+ */
+export function overlayBinary(binary: SiteBinary): SiteBinary {
+	const fs = Object.create(binary.FS) as SiteBinary['FS'];
+	fs.writeFile = (path: string, data: Uint8Array | string) => {
+		try {
+			binary.FS.unlink(path);
+		} catch {
+			// not there yet
+		}
+		binary.FS.writeFile(path, data);
+	};
+	return { ...binary, FS: fs };
+}
+
+/**
  * Mounts the Drupal tree, the packed driver and the installed modules, then points `settings.php`
  * at the driver. Everything here names a Drupal path or a Drupal pack.
  */
@@ -53,7 +71,10 @@ export async function bootDrupalTree(
 				? await mountDrupalLazy(binary, mountEnv, {
 						...lazyOptions,
 						layers: [{ prefix: 'drupal-pf' }, { prefix: 'drupal-opc' }]
-					}).catch(() => mountDrupalLazy(binary, mountEnv, lazyOptions))
+					}).catch((e: unknown) => {
+						console.warn('drupflare: the opcache layer did not mount', e);
+						return mountDrupalLazy(binary, mountEnv, lazyOptions);
+					})
 				: await mountDrupalLazy(binary, mountEnv, lazyOptions)
 			: await mountDrupalStreaming(binary, site.env, {
 					dbPrefix: site.env?.SITE_DB_PREFIX || undefined,
@@ -62,7 +83,7 @@ export async function bootDrupalTree(
 					database: migrateEngine(undefined, site.env) === 'php'
 				});
 	bindLiveBlob(site);
-	site.mountInfo.driver = await mountDriver(binary, site.env);
+	site.mountInfo.driver = await mountDriver(overlayBinary(binary), packCachedEnv(site.env));
 	// opcache looks in /tmp/<system id>; the layer sits beside the tree, so a link joins them
 	const opcLayer =
 		'layers' in site.mountInfo && site.mountInfo.layers.some((l) => l.name === 'drupal-opc');

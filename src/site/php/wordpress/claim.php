@@ -32,9 +32,9 @@ if ($cfwHttps) {
 
 $cfwOut = ['ok' => false];
 ob_start();
-chdir('/wordpress');
+chdir(__CFW_WEB_ROOT__);
 try {
-	require '/wordpress/wp-load.php';
+	require __CFW_CORE_DIR__ . '/wp-load.php';
 	global $wpdb;
 
 	$cfwLogin = (string) ($cfwIn['adminName'] ?: 'admin');
@@ -88,7 +88,7 @@ try {
 		// win at read time, and this makes the stored rows true too
 		// the owner supplied the address, so WordPress has nothing to ask them to confirm at login
 		update_option('admin_email_lifespan', time() + 6 * MONTH_IN_SECONDS);
-		update_option('siteurl', $cfwOrigin);
+		update_option('siteurl', $cfwOrigin . __CFW_CORE_URL__);
 		update_option('home', $cfwOrigin);
 		$cfwOut = [
 			'ok' => true,

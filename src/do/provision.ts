@@ -75,6 +75,44 @@ export function ensureServeTables(site: SitePhpDurableObject): void {
 		// another column needs a real `ALTER`: `IF NOT EXISTS` leaves an existing table short and
 		// every INSERT fails with `has no column named`
 	);
+	// a signed-in page kept for the session it was rendered for
+	site.sql.exec(
+		`CREATE TABLE IF NOT EXISTS cfw_private_page (
+        sid TEXT NOT NULL,
+        path TEXT NOT NULL,
+        mark TEXT NOT NULL,
+        checksum INTEGER NOT NULL,
+        tags TEXT NOT NULL,
+        hard_checksum INTEGER NOT NULL DEFAULT 0,
+        hard_tags TEXT NOT NULL DEFAULT '',
+        roles TEXT NOT NULL DEFAULT '',
+        headers TEXT NOT NULL DEFAULT '{}',
+        content_type TEXT NOT NULL,
+        html TEXT NOT NULL,
+        rendered_at INTEGER NOT NULL,
+        once INTEGER NOT NULL DEFAULT 0,
+        generation INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (sid, path)
+      ) WITHOUT ROWID`
+	);
+	// rows kept before the hard fence get hard_tags '', which reads as no tag list, so they render once
+	const privateColumns = site.sql
+		.exec<Row<{ name: string }>>("SELECT name FROM pragma_table_info('cfw_private_page')")
+		.toArray()
+		.map((r) => String(r.name));
+	if (!privateColumns.includes('hard_tags')) {
+		site.sql.exec("ALTER TABLE cfw_private_page ADD COLUMN hard_tags TEXT NOT NULL DEFAULT ''");
+	}
+	if (!privateColumns.includes('generation')) {
+		site.sql.exec(
+			'ALTER TABLE cfw_private_page ADD COLUMN generation INTEGER NOT NULL DEFAULT 0'
+		);
+	}
+	if (!privateColumns.includes('hard_checksum')) {
+		site.sql.exec(
+			'ALTER TABLE cfw_private_page ADD COLUMN hard_checksum INTEGER NOT NULL DEFAULT 0'
+		);
+	}
 	site.sql.exec(
 		`CREATE TABLE IF NOT EXISTS cfw_fill_queue (
         path TEXT PRIMARY KEY,

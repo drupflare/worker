@@ -1,3 +1,5 @@
+import { sessionCookieValue } from '../../ops/meters/auth-budget';
+import { drupalSessionRowId } from '../../ops/replica/policy';
 import type { SitePhpDurableObject } from '../../site-do';
 import { GrowthRefused } from '../growth/cap';
 import { isolateResidency, spareMemoryBytes } from '../isolate';
@@ -22,11 +24,22 @@ export function isolateReading(site: SitePhpDurableObject): IsolateReading {
 	};
 }
 
+/** a reset drops every request on the object, so only a signed in user's cookie may cause one */
+async function signedIn(site: SitePhpDurableObject, cookie?: string | null): Promise<boolean> {
+	const value = sessionCookieValue(cookie);
+	if (!value || !site.hasTable('sessions')) return false;
+	const id = await drupalSessionRowId(value);
+	const found = site.sql.exec('SELECT 1 FROM sessions WHERE sid = ? AND uid > 0 LIMIT 1', id);
+	return found.toArray().length > 0;
+}
+
 /** what one request needs from the surrounding serve path */
 export interface FreshFirstRun {
 	method: string;
 	path: string;
 	retryHeader: string | null;
+	/** the inbound `Cookie` header */
+	cookie?: string | null;
 	/** the render itself, which boots an interpreter when none is resident */
 	render: () => Promise<FillOutcome>;
 }
@@ -45,7 +58,10 @@ export async function runFreshFirst(
 ): Promise<FillOutcome> {
 	const { method, path, retryHeader } = run;
 
-	if (freshFirstAbortDue(site.env, method, path, retryHeader, site.php !== undefined)) {
+	if (
+		freshFirstAbortDue(site.env, method, path, retryHeader, site.php !== undefined) &&
+		(await signedIn(site, run.cookie))
+	) {
 		try {
 			recordFreshFirst(site.sql, {
 				at: site.nowMs(),

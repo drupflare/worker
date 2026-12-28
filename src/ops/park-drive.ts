@@ -21,11 +21,12 @@ import { binaryToBytes } from '../util/base64';
 import { errorMessage } from '../util/errors';
 import { runParkImage, type ParkImageRequest } from './image/runtime';
 import { fetchGuarded, outboundGuardEnabled, refuseOutbound } from './outbound-guard';
+import { ldapAllowList, ParkLdap, type LdapWire } from './park-ldap';
 import { inRequest } from './run-scope';
 import { resolveTcpEndpoint, type TcpEndpoint, type TcpEnv } from './tcp';
 
 /** what the loop needs of the environment: the socket endpoint plus the SSRF lever fetches read */
-export type ParkEnv = TcpEnv & { OUTBOUND_GUARD?: string };
+export type ParkEnv = TcpEnv & { OUTBOUND_GUARD?: string; LDAP_ALLOW_HOSTS?: string };
 
 /** how a park stopped, once the fn and its args are classified */
 export type ParkOp =
@@ -34,6 +35,7 @@ export type ParkOp =
 	| { kind: 'sql'; statement: ParkSql; selection: BackendSelection }
 	| { kind: 'sleep'; ms: number }
 	| { kind: 'image'; request: ParkImageRequest }
+	| { kind: 'ldap'; request: LdapWire; guarded: boolean; allow: string[] }
 	| { kind: 'write'; id: number; bytes: Uint8Array }
 	| { kind: 'read'; id: number; max: number }
 	| { kind: 'line'; id: number }
@@ -119,6 +121,12 @@ export const PARK_SLEEP_SCHEME = 'cfwpark+sleep://';
  * The target is base64 of the request JSON; the reply is `{bytes, width, height}` or `{error}`.
  */
 export const PARK_IMAGE_SCHEME = 'cfwpark+image://';
+
+/**
+ * The scheme a parked ext-ldap call arrives under; must match `cfw_ldap_wire()` in `src/site/php/ldap/fix.php`.
+ * The target is base64 of the call's JSON, and the reply is `{ok}` or `{err, msg}`.
+ */
+export const PARK_LDAP_SCHEME = 'cfwpark+ldap://';
 
 /** what is left of an invocation's waiting allowance, shared by every parked wait inside it */
 export type SleepBudget = { remainingMs: number };
@@ -278,6 +286,17 @@ export function classifyParkOp(
 				? { kind: 'image', request }
 				: { kind: 'refused', why: 'unreadable image request' };
 		}
+		if (target.startsWith(PARK_LDAP_SCHEME)) {
+			const request = parseParkLdap(target.slice(PARK_LDAP_SCHEME.length));
+			return request
+				? {
+						kind: 'ldap',
+						request,
+						guarded: outboundGuardEnabled(env),
+						allow: ldapAllowList(env?.LDAP_ALLOW_HOSTS)
+					}
+				: { kind: 'refused', why: 'unreadable ldap call' };
+		}
 		if (target.startsWith(PARK_SQL_SCHEME)) {
 			const statement = parseParkSql(target.slice(PARK_SQL_SCHEME.length));
 			if (!statement) return { kind: 'refused', why: 'unreadable sql descriptor' };
@@ -356,6 +375,8 @@ type Held = { socket: CoreSocket; eof: boolean };
 export class ParkSockets {
 	/** the held sockets by token resource id */
 	private held = new Map<number, Held>();
+	/** the LDAP links this interpreter holds, closed with the sockets */
+	readonly ldap = new ParkLdap();
 
 	constructor(private connect: ParkConnect = coreConnect) {}
 
@@ -417,8 +438,9 @@ export class ParkSockets {
 		}
 	}
 
-	/** closes every held socket and forgets them */
+	/** closes every held socket and LDAP session, and forgets them */
 	async closeAll(): Promise<void> {
+		await this.ldap.closeAll();
 		const all = [...this.held.values()];
 		this.held.clear();
 		for (const one of all) {
@@ -568,7 +590,7 @@ async function perform(
 		if (slept > 0) await sleep(slept);
 		budget.remainingMs -= slept;
 		const reply = { slept, requested: op.ms, remaining: budget.remainingMs };
-		return await collect(parkResumeBytes(new TextEncoder().encode(JSON.stringify(reply))));
+		return await collect(parkResumeJson(new TextEncoder().encode(JSON.stringify(reply))));
 	}
 	if (op.kind === 'open') {
 		const minted = (await collect(PARK_MINT)) as Record<string, unknown> | null;
@@ -580,13 +602,17 @@ async function perform(
 		return await collect(parkResumeToken(id));
 	}
 	if (op.kind === 'fetch') {
-		return await collect(parkResumeBytes(await performFetch(op.request, doFetch, op.guarded)));
+		return await collect(parkResumeJson(await performFetch(op.request, doFetch, op.guarded)));
 	}
 	if (op.kind === 'image') {
-		return await collect(parkResumeBytes(await performImage(op.request)));
+		return await collect(parkResumeJson(await performImage(op.request)));
+	}
+	if (op.kind === 'ldap') {
+		const reply = await sockets.ldap.handle(op.request, op.guarded, op.allow);
+		return await collect(parkResumeJson(new TextEncoder().encode(JSON.stringify(reply))));
 	}
 	if (op.kind === 'sql') {
-		return await collect(parkResumeBytes(await performSql(op.statement, op.selection)));
+		return await collect(parkResumeJson(await performSql(op.statement, op.selection)));
 	}
 	if (op.kind === 'passthrough') return await collect(PARK_RESUME_PASSTHROUGH);
 	if (op.kind === 'write') {
@@ -595,6 +621,12 @@ async function perform(
 	if (op.kind === 'refused') return null;
 	const got = op.kind === 'read' ? await sockets.read(op.id, op.max) : await sockets.line(op.id);
 	return await collect(got === null ? parkResumeValue(false) : parkResumeBytes(got));
+}
+
+/** resumes with a JSON reply as a literal, since base64 held a large body twice over */
+export function parkResumeJson(json: Uint8Array): string {
+	const text = new TextDecoder().decode(json).replace(/[\\']/g, '\\$&');
+	return `<?php $s = cfw_park_resume('${text}'); echo "\\x01", json_encode(["state" => $s]), "\\x01";`;
 }
 
 /**
@@ -740,6 +772,12 @@ export async function performImage(
 	} catch (e: unknown) {
 		return reply({ error: e instanceof Error ? e.message : String(e) });
 	}
+}
+
+/** decodes a `cfwpark+ldap://` call, or undefined when it has no string operation */
+export function parseParkLdap(packed: string): LdapWire | undefined {
+	const raw = unpackObject(packed) as { op?: unknown } | undefined;
+	return raw !== undefined && typeof raw.op === 'string' ? (raw as LdapWire) : undefined;
 }
 
 /** the JSON object a packed descriptor carries, or undefined when unreadable or not an object */

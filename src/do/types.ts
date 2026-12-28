@@ -107,6 +107,8 @@ export interface FillOutcome {
 		location?: string;
 		/** the `x-drupal-*` headers the client reads; see {@link passThroughHeaders} */
 		passHeaders?: Record<string, string>;
+		/** the cache tags the render carried */
+		tags?: string[];
 	};
 }
 

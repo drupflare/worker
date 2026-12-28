@@ -1,19 +1,25 @@
+import { BuildsmithError } from '@drupflare/buildsmith/core';
 import {
-	authHeaders,
+	clampInterval,
+	createForge,
+	DEFAULT_POLL_MINUTES,
+	duePolls,
+	type ForgeClient,
+	type ProviderContext
+} from '@drupflare/buildsmith/git';
+import {
 	type BuildState,
-	cloneUrl,
-	createHookRequest,
-	defaultBranchRequest,
+	forgeContext,
+	forgeOf,
 	hasApi,
 	parseRemote,
 	type ProviderId,
 	PROVIDERS,
 	type PullRequest,
-	pullsRequest,
 	type Remote,
+	remoteCloneUrl,
 	remoteId,
-	smartAuth,
-	statusRequest
+	smartAuth
 } from '../../ops/git/provider';
 import {
 	type Advertisement,
@@ -23,7 +29,7 @@ import {
 	requestRefs,
 	type SmartRemote
 } from '../../ops/git/smart';
-import { clampInterval, DEFAULT_POLL_MINUTES, duePolls, safeMount } from '../../ops/git/sync';
+import { safeMount } from '../../ops/git/sync';
 import type { SitePhpDurableObject } from '../../site-do';
 import { errorMessage } from '../../util/errors';
 import { jsonError } from '../../util/reply';
@@ -194,9 +200,12 @@ export async function handleGit(
 		}
 		let branch = draft.branch || ad.defaultBranch || '';
 		if (branch === '' && hasApi(provider)) {
-			const ref = defaultBranchRequest(draft);
-			const got = await site.gitGet(draft, ref.url);
-			branch = (got.ok ? ref.pick(got.body) : undefined) ?? 'main';
+			const call = forgeCall(site, draft);
+			const found =
+				call === undefined
+					? undefined
+					: await call.client.defaultBranch(call.ctx).catch(() => undefined);
+			branch = found ?? 'main';
 		}
 		if (branch === '') branch = 'main';
 
@@ -465,22 +474,14 @@ export async function handleGit(
 					.map((b) => b.toString(16).padStart(2, '0'))
 					.join('');
 				const deliverTo = `${deliverBase}/githook?remote=${encodeURIComponent(id)}`;
-				const post = createHookRequest(remote, deliverTo, secret);
-				if (post === undefined) {
+				const call = forgeCall(site, remote);
+				if (call === undefined) {
 					return jsonError('not supported here', 400);
 				}
-				const res = await fetch(post.url, {
-					method: 'POST',
-					headers: {
-						...authHeaders(remote, site.gitCredential(id)),
-						'content-type': 'application/json'
-					},
-					body: JSON.stringify(post.body)
-				});
-				if (!res.ok) {
-					return jsonError(`the provider answered ${res.status} creating the hook`, 400, {
-						deliverTo
-					});
+				try {
+					await call.client.createHook(deliverTo, secret, call.ctx);
+				} catch (e) {
+					return jsonError(scrubToken(site, errorMessage(e)), 400, { deliverTo });
 				}
 				site.writeSecret(`git_hooksecret_${id}`, secret);
 				return Response.json({ ok: true, deliverTo, message: 'webhook registered' });
@@ -536,6 +537,9 @@ export async function handleGit(
 /** the header a caller sends a provider token in, for one call, so it never rides a URL */
 export const GIT_TOKEN_HEADER = 'x-drupflare-git-token';
 
+/** the header a browser sends the token a new remote keeps, so it never rides a URL */
+export const GIT_STORE_TOKEN_HEADER = 'x-drupflare-git-stored-token';
+
 /** text with this call's token removed, so a stored or returned error cannot carry it */
 function scrubToken(site: SitePhpDurableObject, text: string): string {
 	const token = site.gitCallToken ?? '';
@@ -545,27 +549,20 @@ function scrubToken(site: SitePhpDurableObject, text: string): string {
 /** the git transport's view of a remote, which authenticates as Basic, unlike the API */
 export function gitSmart(host: GitHost, remote: Remote): SmartRemote {
 	const auth = smartAuth(remote, gitCredential(host, remote.id));
-	return { url: cloneUrl(remote), username: auth.username, token: auth.token };
+	return { url: remoteCloneUrl(remote), username: auth.username, token: auth.token };
 }
 
-/** one authenticated API GET, returning parsed JSON or a refusal */
-export async function gitGet(
+/** the forge calls for a remote under this call's credential; undefined for a plain git remote */
+function forgeCall(
 	host: GitHost,
-	remote: Remote,
-	url: string
-): Promise<{ ok: boolean; body: unknown; status: number }> {
-	const res = await fetch(url, {
-		headers: authHeaders(remote, gitCredential(host, remote.id))
-	});
-	let body: unknown;
-	try {
-		body = await res.json();
-	} catch {
-		body = undefined;
-	}
-	if (res.status === 429)
-		gitBackoff(host, remote.id, res.headers.get('retry-after') ?? undefined);
-	return { ok: res.ok, body, status: res.status };
+	remote: Remote
+): { client: ForgeClient; ctx: ProviderContext } | undefined {
+	const forge = forgeOf(remote);
+	if (forge === undefined) return undefined;
+	return {
+		client: createForge(forge),
+		ctx: forgeContext(remote, gitCredential(host, remote.id))
+	};
 }
 
 /** the ref advertisement, which is the poll and works against any remote that speaks git */
@@ -593,22 +590,19 @@ export async function gitWriteStatus(
 	description: string,
 	targetUrl: string
 ): Promise<boolean> {
-	const post = statusRequest(remote, sha, state, description, targetUrl);
-	if (!post) return false;
-	const res = await fetch(post.url, {
-		method: 'POST',
-		headers: {
-			...authHeaders(remote, gitCredential(host, remote.id)),
-			'content-type': 'application/json'
-		},
-		body: JSON.stringify(post.body)
-	});
-	return res.ok;
+	const call = forgeCall(host, remote);
+	if (call === undefined) return false;
+	const status = { state, description, targetUrl, context: 'drupflare', branch: remote.branch };
+	return call.client.reportStatus(sha, status, call.ctx).then(
+		() => true,
+		() => false
+	);
 }
 
 /** every open request, from the provider API where there is one, else from the refs */
 export async function gitPulls(host: GitHost, remote: Remote): Promise<PullRequest[]> {
-	if (!hasApi(remote.provider)) {
+	const call = forgeCall(host, remote);
+	if (call === undefined) {
 		const ad = await gitRefs(host, remote);
 		return requestRefs(ad).map((r) => ({
 			id: r.id,
@@ -621,8 +615,13 @@ export async function gitPulls(host: GitHost, remote: Remote): Promise<PullReque
 			draft: false
 		}));
 	}
-	const request = pullsRequest(remote);
-	const got = await gitGet(host, remote, request.url);
-	if (!got.ok) throw new Error(`the provider answered ${got.status}`);
-	return request.pick(got.body);
+	try {
+		return await call.client.pullRequests(call.ctx);
+	} catch (e) {
+		if (e instanceof BuildsmithError && e.detail?.status === 429) {
+			const wait = e.detail.retryAfterMs;
+			gitBackoff(host, remote.id, typeof wait === 'number' ? String(wait / 1000) : undefined);
+		}
+		throw e;
+	}
 }

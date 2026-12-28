@@ -21,6 +21,7 @@ import {
 import { clockFor, installClock, type PhpClock } from '../../runtime/virtual-clock';
 import type { PhpInstance, SitePhpDurableObject } from '../../site-do';
 import { ARGON2_FIX, installArgon2 } from '../../site/shims/argon2-fix';
+import { BCRYPT_FIX, installBcrypt } from '../../site/shims/bcrypt-fix';
 import { BROTLI_FIX, installBrotli } from '../../site/shims/brotli-fix';
 import { CURL_FIX } from '../../site/shims/curl-fix';
 import { EXTENSIONS_FIX } from '../../site/shims/extensions-fix';
@@ -38,7 +39,9 @@ import { errorMessage } from '../../util/errors';
 import { installTagBridge } from '../../wordpress/tags/bridge';
 import { HeapRestoreIncomplete, heapRestoreChunkBudget, heapSnapshotEnabled } from '../alarm';
 import {
-	acquireArena,
+	ARENA_WAIT_MS,
+	ArenaBusy,
+	acquireArenaWithin,
 	arenaBytesOf,
 	currentArenaBytes,
 	initialBytesOf,
@@ -49,11 +52,18 @@ import {
 import { installGrowthCap, noteGrowthRefusal, syncGrowthCap } from '../growth/cap';
 import { loadedWeightsOf, plannerOn } from '../growth/weights';
 import { forwardTo } from '../helpers';
-import { INTERPRETER_MEMORY, isolateResidency, shimGlobals, takeSpareMemory } from '../isolate';
+import {
+	INTERPRETER_MEMORY,
+	isolateResidency,
+	markPagedInterpreter,
+	shimGlobals,
+	takeSpareMemory
+} from '../isolate';
 import { keelTrace, keelTraceOn } from '../keel-trace';
 import { installMysqlBridge } from '../mysql-bridge';
 import { restorePagedBoot, type PagedBootImage } from '../paged-image-boot';
 import { installPgBridge } from '../pg-bridge';
+import { dropIfIdle } from '../recycle';
 import { assertSessionFree } from '../slice-lease';
 import type { PhpOutputEvent, SiteBinary } from '../types';
 import { rekeyHotRestore } from './heap-image';
@@ -65,6 +75,7 @@ import {
 	skippedPlan,
 	type BootImagePlan
 } from './image';
+import { markRestore, restoreKilled } from './restore-mark';
 import { treeBootFor } from './tree';
 
 /** the binary seam; site-do.ts imports it because wrangler aliases that exact specifier */
@@ -81,6 +92,10 @@ export type PhpSeam = {
 		resize: (requested: number) => number;
 		/** what the elastic glue reads from `Module`: the logical heap and its view hook */
 		moduleArgs: Record<string, unknown>;
+		/** the address below which the module reads memory directly, when it is not the module's own */
+		pin?: number;
+		/** bytes the session holds: the physical memory and its page pool */
+		held?: () => number;
 		/** set once the session's interpreter has booted; a second boot over it is refused */
 		bound?: boolean;
 		/** the cycle collector stays off for the whole boot, so no root is ever buffered */
@@ -160,6 +175,10 @@ export class PhpStatic extends PhpBase {
 					WebAssembly.instantiate(seam.module, imports)
 						.then((instance) => {
 							receiveInstance(instance, seam.module);
+							// the glue set the module's own pin, so a pinned layout overrides it after
+							const pin = seam.elastic?.pin;
+							if (pin !== undefined)
+								(instance.exports['cfw_pin'] as WebAssembly.Global).value = pin;
 							// the imported memory, or the one a binary that defines its own exports
 							const own = (instance.exports as { memory?: unknown }).memory;
 							const held =
@@ -229,10 +248,12 @@ export async function bootPhp(
 	const bootTree = treeBootFor((site.env as { CMS?: string } | undefined)?.CMS);
 	site.encounters = recordEncounter(site.encounters, 'cold');
 	site.coldsSinceFlush = (site.coldsSinceFlush ?? 0) + 1;
+	// a restored boot that was killed before its first run ended boots plain once
+	const skipRestore = opts.skipRestore === true || restoreKilled(site);
 	const pagedImage = seam.elastic?.image;
 	let plan: BootImagePlan = pagedImage
 		? { reason: pagedImage.reason }
-		: opts.skipRestore
+		: skipRestore
 			? skippedPlan(opts.skipReason)
 			: await planBootImage(site);
 	// the heap a drop left behind, if any, so this boot never holds a second one beside it
@@ -250,18 +271,23 @@ export async function bootPhp(
 	const grant =
 		wanted === undefined
 			? undefined
-			: acquireArena(wanted, site.ctx.id.toString(), {
-					initialBytes: initialBytesOf(site.env, wanted),
-					watermarkBytes: watermarkBytesOf(site.env, wanted),
-					route: () => site.growthRoute,
-					onCross: (mib, route) => {
-						if (route !== undefined) planner?.note(route, mib, true);
-					}
-				});
+			: await acquireArenaWithin(
+					wanted,
+					site.ctx.id.toString(),
+					{
+						initialBytes: initialBytesOf(site.env, wanted),
+						watermarkBytes: watermarkBytesOf(site.env, wanted),
+						route: () => site.growthRoute,
+						onCross: (mib, route) => {
+							if (route !== undefined) planner?.note(route, mib, true);
+						},
+						drop: () => dropIfIdle(site)
+					},
+					ARENA_WAIT_MS
+				);
 	const arena = grant && 'memory' in grant ? wanted : undefined;
 	const denied = grant !== undefined && 'denied' in grant;
-	if (denied && String(site.env?.KEEL_ONE_MEMORY ?? '') === '1')
-		throw new Error('the interpreter arena is held by another object');
+	if (denied && String(site.env?.KEEL_ONE_MEMORY ?? '') === '1') throw new ArenaBusy();
 	noteGrant(site, arena);
 	const spare =
 		seam.elastic || arena !== undefined
@@ -343,6 +369,7 @@ export async function bootPhp(
 	});
 	// what a drop hands to the next boot; see `keepSpareMemory()`
 	if (memory) binary.wasmMemory = memory;
+	const tCompiled = Date.now();
 
 	// the bridge the driver reaches through vrzno_env(); inherited from
 	// SiteDurableObject so exec/txn semantics are the verified ones
@@ -374,6 +401,7 @@ export async function bootPhp(
 	// RSA/ECDSA over node:crypto, which is synchronous in workerd, so an ordinary masked bridge
 	installSign(binary as unknown as Record<string, unknown>, withMask);
 	installArgon2(binary as unknown as Record<string, unknown>, withMask);
+	installBcrypt(binary as unknown as Record<string, unknown>, withMask);
 	// the whole ext-sodium API over noble and blakejs; no build has the extension
 	installSodium(binary as unknown as Record<string, unknown>, withMask);
 	// not probed here: the park probe runs PHP, which cannot execute yet at this point of the
@@ -424,9 +452,19 @@ export async function bootPhp(
 	// before any PHP runs: a handle minted before the pin cannot be pinned retroactively
 	site.pinHandles(binary);
 
+	const tTree = Date.now();
 	await bootTree(site, binary);
+	const mount = site.mountInfo;
+	keelTrace(site, 'boot-mounted', {
+		installMs: tTree - tCompiled,
+		treeMs: Date.now() - tTree,
+		fetchMs: mount?.fetchMs ?? null,
+		nodeMs: mount && 'nodeMs' in mount ? mount.nodeMs : null
+	});
+	const tMounted = Date.now();
 
 	site.php = { php, binary, out: site.out, mysql };
+	if (seam.elastic) markPagedInterpreter(site.php);
 	// after startup, so a cap below the boot's own needs cannot refuse the interpreter itself
 	if (!seam.elastic) {
 		installGrowthCap(binary, memory ?? instantiated, undefined, (info) =>
@@ -442,7 +480,7 @@ export async function bootPhp(
 	// the published boot image goes first: it is the same restore from another source, shared by
 	// every site whose context equals the bake's
 	site.bootImage = { used: false, reason: plan.reason };
-	if (bootImageBakeEnabled(site.env) && !opts.skipRestore)
+	if (bootImageBakeEnabled(site.env) && !skipRestore)
 		site.bootImageBaseline = site.heapBytes(binary)?.slice();
 	if (plan.index && plan.variant) {
 		const restored = await restoreBootImage(
@@ -475,7 +513,7 @@ export async function bootPhp(
 			site.bootImage = { ...refused, used: false, rebooted: true };
 			return fresh;
 		}
-	} else if (!opts.skipRestore) {
+	} else if (!skipRestore) {
 		site.bootImageTally = tallyBootImage(site.bootImageTally, {
 			used: false,
 			planned: false,
@@ -484,17 +522,19 @@ export async function bootPhp(
 	}
 
 	// the paged image restores where the native one does: after the mount, bridge and capabilities
-	if (pagedImage) {
+	if (pagedImage && !skipRestore) {
 		const paged = restorePagedBoot(site, pagedImage);
 		site.bootImage = { ...site.bootImage, used: paged.restored, reason: paged.reason };
 	}
 	// restore a stored heap matching this pack after the mount, bridge and capabilities
 	// (the heap holds vrzno handles by index into what they populate)
-	if (site.bootImage.used !== true && heapSnapshotEnabled(site.env) && !opts.skipRestore) {
+	let heapRestored = false;
+	if (site.bootImage.used !== true && heapSnapshotEnabled(site.env) && !skipRestore) {
 		try {
 			site.heapRestore = await site.tryRestoreHeap(binary, {
 				maxChunks: heapRestoreChunkBudget(site.env)
 			});
+			heapRestored = site.heapRestore?.restored === true;
 		} catch (e) {
 			// a refusal is a boot, not an outage: fall through to the normal path
 			site.heapRestoreCursor = undefined;
@@ -550,6 +590,9 @@ export async function bootPhp(
 	// pw_encode()/pw_decode() must precede the driver's client; the mb_* wrappers must
 	// precede Symfony's polyfill bootstrap (its function_exists() guards would win)
 	// first, because every fragment below asks extension_loaded() and the built-in is disabled
+	// the first PHP run on a restored image is the one a kill can leave a mark for
+	const restoredImage = site.bootImage.used === true || heapRestored;
+	if (restoredImage) await markRestore(site);
 	await site.run(`<?php ${EXTENSIONS_FIX}`);
 	await site.run(`<?php ${PHP_CODEC}`);
 	await site.run(`<?php ${MB_FIX}`);
@@ -568,6 +611,7 @@ export async function bootPhp(
 	// with the real extension
 	await site.run(`<?php ${OPENSSL_FIX}`);
 	await site.run(`<?php ${ARGON2_FIX}`);
+	await site.run(`<?php ${BCRYPT_FIX}`);
 	// the sodium_* functions, needed before a content-addressed store's first write
 	await site.run(`<?php ${SODIUM_FIX}`);
 	// XMLWriter must exist before a module class extends it (compile time, hence a class and
@@ -577,5 +621,7 @@ export async function bootPhp(
 	await site.run(`<?php ${STANDIN_FIX}`);
 	// the mysqli classes are class_alias()ed, so they follow the autoloader the stand-ins register
 	await site.run(`<?php ${MYSQLI_FIX}`);
+	keelTrace(site, 'boot-shimmed', { shimMs: Date.now() - tMounted });
+	site.restoreProbe = restoredImage;
 	return site.php;
 }

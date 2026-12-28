@@ -635,14 +635,12 @@ export const DEFAULT_MAIL_DEPS: MailDeps = {
 
 /**
  * What a Cloudflare rejection likely means (un-onboarded domain, or Workers Free), as a hint
- * since the Worker cannot read either; the free-plan sentence is omitted when `plan` is `paid`.
+ * since the Worker cannot read either.
  */
-export function cloudflareFailureHint(status: number, plan?: string): string {
-	const free = String(plan ?? 'free').toLowerCase() !== 'paid';
-	const freeNote = free
-		? ' On Workers Free there is no outbound Email Sending except to verified destination ' +
-			'addresses from your routing domains, so an arbitrary recipient needs MAIL_TRANSPORT=smtp.'
-		: '';
+export function cloudflareFailureHint(status: number): string {
+	const freeNote =
+		' On Workers Free there is no outbound Email Sending except to verified destination ' +
+		'addresses from your routing domains, so an arbitrary recipient needs MAIL_TRANSPORT=smtp.';
 	if (status === 401 || status === 403) {
 		return (
 			' Check, in this order: the sending domain is onboarded (SPF/DKIM), the recipient is a ' +
@@ -657,9 +655,8 @@ export function cloudflareFailureHint(status: number, plan?: string): string {
 			freeNote
 		);
 	}
-	if (status === 429) {
+	if (status === 429)
 		return ' The account is over its daily or monthly sending quota.' + freeNote;
-	}
 	return freeNote;
 }
 
@@ -668,7 +665,6 @@ export async function sendViaApi(
 	transport: Extract<MailTransport, { kind: 'api' }>,
 	message: MailMessage,
 	deps: MailDeps = DEFAULT_MAIL_DEPS,
-	plan?: string,
 	key?: string
 ): Promise<string> {
 	const res = await deps.fetch(cloudflareSendUrl(transport.accountId), {
@@ -684,7 +680,7 @@ export async function sendViaApi(
 		// 429 and 503 say the request was not taken up; a 502 or 504 can hide a send that went through
 		throw new MailSendError(
 			`Cloudflare Email Sending API ${res.status}: ${detail.slice(0, 200) || res.statusText}` +
-				cloudflareFailureHint(res.status, plan),
+				cloudflareFailureHint(res.status),
 			res.status === 429 || res.status === 503
 		);
 	}
@@ -695,7 +691,6 @@ export async function sendViaApi(
 export async function sendViaBinding(
 	transport: Extract<MailTransport, { kind: 'binding' }>,
 	message: MailMessage,
-	plan?: string,
 	key?: string
 ): Promise<string> {
 	const body = cloudflareSendBody(transport, message, key);
@@ -705,7 +700,7 @@ export async function sendViaBinding(
 	} catch (e: unknown) {
 		throw new Error(
 			`send_email binding refused the message: ${errorMessage(e).slice(0, 200)}` +
-				cloudflareFailureHint(0, plan)
+				cloudflareFailureHint(0)
 		);
 	}
 }
@@ -751,11 +746,10 @@ export function sendMail(
 	transport: MailTransport,
 	message: MailMessage,
 	deps: MailDeps = DEFAULT_MAIL_DEPS,
-	plan?: string,
 	key?: string
 ): Promise<string> {
-	if (transport.kind === 'binding') return sendViaBinding(transport, message, plan, key);
-	if (transport.kind === 'api') return sendViaApi(transport, message, deps, plan, key);
+	if (transport.kind === 'binding') return sendViaBinding(transport, message, key);
+	if (transport.kind === 'api') return sendViaApi(transport, message, deps, key);
 	return sendViaSmtp(transport, message, deps, key);
 }
 
@@ -789,7 +783,6 @@ export async function drainMailQueue(
 	options: {
 		limit?: number;
 		deps?: MailDeps;
-		plan?: string;
 		nowMs?: number;
 		/** where the outbox table lives; the queue's own handle by default */
 		outboxSql?: OutboxSql;
@@ -815,13 +808,7 @@ export async function drainMailQueue(
 				throw new PermanentError('unreadable payload');
 			}
 			try {
-				const detail = await sendMail(
-					transport,
-					message,
-					options.deps,
-					options.plan,
-					ctx.key
-				);
+				const detail = await sendMail(transport, message, options.deps, ctx.key);
 				return JSON.stringify({ ok: true, detail } satisfies MailResult);
 			} catch (e: unknown) {
 				const error = errorMessage(e).slice(0, 200);

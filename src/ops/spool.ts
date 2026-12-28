@@ -92,7 +92,13 @@ export const SPOOL_CMS_RULES: Readonly<Record<string, SpoolCmsRules>> = {
 			'/wp-activate.php',
 			'/wp-includes'
 		],
-		patterns: [/(^|\/)feed(\/|$)/, /(^|\/)admin-ajax\.php$/]
+		patterns: [
+			/(^|\/)feed(\/|$)/,
+			/(^|\/)admin-ajax\.php$/,
+			// a project keeps core in its own directory, such as `/wp/`
+			/\/(wp-admin|wp-includes)(\/|$)/,
+			/\/(wp-login|wp-cron|wp-comments-post|wp-trackback|wp-signup|wp-activate|xmlrpc)\.php$/
+		]
 	},
 	joomla: { prefixes: ['/administrator', '/api'], patterns: [] }
 };

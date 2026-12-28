@@ -30,7 +30,7 @@ export const MODULE_STATES: readonly SupportState[] = ['verified', 'untested', '
 
 /**
  * The contrib modules the shipping pack carries; the rest of `modules/contrib` is a QA fixture
- * (`PACK_CONTRIB=1` in `scripts/pack/drupal.ts`).
+ * (`PACK_CONTRIB=1` in the archived `archive/scripts/pack/drupal.ts`).
  * A `verified` row outside this list was established against a fixture build. The spec reads
  * `assets/drupal-pf/core.pf.json` and fails if this list and the artifact disagree.
  */

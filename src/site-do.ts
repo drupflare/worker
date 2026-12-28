@@ -37,7 +37,8 @@ import { bootPhp, type PhpStatic } from './do/boot/php';
 import { installCapabilities } from './do/capabilities';
 import type { ContinuationTotals } from './do/continuation';
 import { durabledbEnv } from './do/durabledb-switch';
-import { fetchRequest } from './do/fetch';
+import { noteIdentityWrite, settleFence } from './do/fence';
+import { fetchHeld } from './do/fetch';
 import {
 	chargeR2,
 	fileBuckets,
@@ -67,7 +68,6 @@ import {
 } from './do/fill-queue';
 import { fleetHealth, reportToFleet } from './do/fleet';
 import {
-	gitGet,
 	gitPoll,
 	gitPulls,
 	gitRefs,
@@ -111,7 +111,7 @@ import {
 	oidcProvider,
 	siteName
 } from './do/identity';
-import { bumpGeneration, pathsForTags, purgeForTags } from './do/invalidate';
+import { amendTagDelta, bumpGeneration, pathsForTags, purgeForTags } from './do/invalidate';
 import { INTERPRETER_IDENTITY, keepSpareMemory } from './do/isolate';
 import { keelEnv } from './do/keel-switch';
 import { keelTrace, keelTraceOn } from './do/keel-trace';
@@ -181,6 +181,8 @@ import {
 	pendingTags,
 	settlePendingIfOwed
 } from './do/pending-tags';
+import { noteUnloggedWrite } from './do/prerender-unlogged';
+import { heldHostSql } from './do/prerender/held';
 import {
 	ensureServeTables,
 	migrateChunks,
@@ -330,6 +332,7 @@ import { type Repository } from './ops/composer/repositories';
 import { type InvalidationResult } from './ops/core-version';
 import { type CrossingTally } from './ops/crossings';
 import { deploymentEnv, deploymentEnvPhp } from './ops/deployment-env';
+import type { IdentityChange } from './ops/edge/identity-writes';
 import { type RangeReport } from './ops/error-probe';
 import { type FleetRow } from './ops/fleet';
 import {
@@ -344,7 +347,6 @@ import { type HeapIntegrityStats } from './ops/heap-integrity';
 import { hostTape, recordSqlHandle, recordTransactions, type HostTape } from './ops/host-record';
 import { type DeriveTransport } from './ops/image/render-lane';
 import { type MailEnv } from './ops/mail';
-import { type AuthSpend } from './ops/meters/auth-budget';
 import { type DayMeters } from './ops/meters/day-meters';
 import { type Degradation } from './ops/meters/degrade';
 import { type LimitTally } from './ops/meters/platform-limits';
@@ -544,12 +546,6 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	/** the heap at the restore point, kept only by a bake rig so a capture can take the delta */
 	bootImageBaseline?: Uint8Array;
 	/**
-	 * Today's authenticated spend, or undefined when nothing has been charged in this lifetime.
-	 *
-	 * Re-read from `ctx.storage` on each charge; an eviction must not reset the day's budget.
-	 */
-	authSpend?: AuthSpend;
-	/**
 	 * Where a chunked restore has got to, or undefined when none is in flight.
 	 *
 	 * In memory only: the cursor indexes a live heap, and a persisted one could resume at chunk 7
@@ -715,6 +711,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	 * window.
 	 */
 	parkTotals?: { runs: number; trips: number; refused: number };
+	/** parked chains currently running; the interpreter is not handed over while one is */
+	parkDepth?: number;
 	/**
 	 * What a parked HTTP yield is performed with; global `fetch` unless a test stubs it (keeps the
 	 * real classifier and guard).
@@ -861,6 +859,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	serveRetry?: import('./do/elastic').ServeRetryTally;
 	/** a serve-path paged rerun is running in this isolate; a mark in storage with this unset belongs to a dead one */
 	rerunLive?: boolean;
+	/** the next PHP run after a restored boot clears its restore mark; see boot/restore-mark.ts */
+	restoreProbe?: boolean;
 	/** what the last `_run()` returned: 0 for a normal end or an exit, 1 or 2 for a fatal */
 	lastRet?: number;
 	/** consecutive failing batches, for the capped backoff; reset by any batch that progressed */
@@ -1032,7 +1032,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 			recorded,
 			() => this.writeTally,
 			charge,
-			markSchemaHook(() => this.sql, this.markState)
+			markSchemaHook(() => this.sql, this.markState),
+			(text) => heldHostSql(this.php?.binary, text)
 		);
 		// the KV half of the same meter: `setAlarm` alone is 360 rows/day on an idle site
 		this.storage = countingStorage(this.ctx.storage, () => this.writeTally, charge);
@@ -1317,13 +1318,6 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 		return gitSmart(this, remote);
 	}
 
-	async gitGet(
-		remote: Remote,
-		url: string
-	): Promise<{ ok: boolean; body: unknown; status: number }> {
-		return gitGet(this, remote, url);
-	}
-
 	gitStoredFiles(id: string): Map<string, string> {
 		return gitStoredFiles(this, id);
 	}
@@ -1477,19 +1471,9 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 		constraint?: string,
 		budget?: { left: number },
 		stability?: string,
-		ignoreCore?: boolean,
 		repositories?: Repository[]
 	): Promise<Record<string, unknown>[]> {
-		return installTree(
-			this,
-			registry,
-			name,
-			constraint,
-			budget,
-			stability,
-			ignoreCore,
-			repositories
-		);
+		return installTree(this, registry, name, constraint, budget, stability, repositories);
 	}
 
 	async installPackage(
@@ -1497,18 +1481,9 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 		name: string,
 		constraint?: string,
 		stability?: string,
-		ignoreCore?: boolean,
 		repositories?: Repository[]
 	): Promise<Record<string, unknown>> {
-		return installPackage(
-			this,
-			registry,
-			name,
-			constraint,
-			stability,
-			ignoreCore,
-			repositories
-		);
+		return installPackage(this, registry, name, constraint, stability, repositories);
 	}
 
 	shellCandidates() {
@@ -2076,6 +2051,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 			// not inside a rolled-back replay (it re-executes the buffer, so statements would be
 			// logged twice: 154 logged for 19 real)
 			if (!this.speculating) noteAuthoritativeWrite(this, sql, params);
+			if (!this.speculating) noteIdentityWrite(this, sql, params);
+			if (!this.speculating) noteUnloggedWrite(this, sql, params);
 			if (CACHETAG_WRITE.test(sql)) {
 				// every tag, not the first: a node save writes `node:3:revisions` before
 				// `node_list`
@@ -2095,6 +2072,8 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 						invalidatedTags: [...this.invalidatedTags],
 						scopedTo: []
 					});
+				} else {
+					amendTagDelta(this, written);
 				}
 				this.spoolVector().stamp(written, this.generation());
 			}
@@ -2369,13 +2348,20 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	}
 
 	override async alarm(info?: AlarmInvocationInfo): Promise<any> {
-		return alarmEntry(this, info);
+		const result = await alarmEntry(this, info);
+		// cron saves and ends sessions too; not awaited, so the next arm is not delayed by the publish
+		this.ctx.waitUntil(settleFence(this));
+		return result;
 	}
 
 	/** the attempt the next render belongs to; see `src/ops/attempt.ts` */
 	pendingAttempt?: string;
 	/** N4: the last lost attempt overran, so the next paged boot takes the full 104 MiB arena */
 	keelOverran?: boolean;
+	/** an alarm on this instance threw, so its retry is not evidence of a kill */
+	alarmThrew?: boolean;
+	/** the largest linear memory a prerender job's one-shot renders reached, for its log line */
+	renderPeakBytes?: number;
 
 	markAttempt(key: string): void {
 		return markAttempt(this, key);
@@ -2403,7 +2389,7 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 	}
 
 	override async fetch(request: Request): Promise<Response> {
-		return fetchRequest(this, request);
+		return fetchHeld(this, request);
 	}
 
 	appendDeferred(statements: readonly ForwardStatement[]): number {
@@ -2432,6 +2418,14 @@ export class SitePhpDurableObject extends SiteDurableObject implements SiteStore
 
 	/** the tags each of the last bumps named, oldest first; see `TAG_DELTA_KEPT` */
 	tagDeltas: [number, string[] | null][] = [];
+	/** a change to who a user is, not yet published to the fence; see {@link noteIdentityWrite} */
+	identityPending: IdentityChange[] = [];
+	/** the fence must be published before the next answer: a bump, an amend, or a new incarnation */
+	fenceDirty = true;
+	/** the identity this incarnation last committed, read once from `cfw_meta` */
+	identityNo?: number;
+	/** the identity when the current request began, which the object stamps on its response */
+	identityAtStart = 0;
 
 	/** the last requests' effect on linear memory */
 	demandLog: {

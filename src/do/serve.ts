@@ -4,6 +4,7 @@ import { carriesAuthorization, isAuthenticatedRequest } from '../ops/meters/auth
 import { decodeModuleHeaders } from '../ops/module/headers';
 import { KV_GRANT_HEADER, kvWriteBudget, pageKvEnabled } from '../ops/page/store';
 import { ReplicaRequiresPrimary } from '../ops/replica/policy';
+import { WRITE_GENERATION_HEADER } from '../ops/replica/routing';
 import { claimed, needsSetup } from '../ops/setup-page';
 import { servingFor, storesPath } from '../ops/store-rule';
 import { recordArrival } from '../ops/thermal';
@@ -11,9 +12,12 @@ import type { SitePhpDurableObject } from '../site-do';
 import { cmsOf, type Cms } from '../util/cms';
 import { firstRow } from '../util/sql';
 import { openFillWindow } from './fill';
+import { KILL_HEADER, KILL_PATH } from './fresh/first';
+import { notePlatformKill } from './heavy-routes';
 import { noteResident } from './isolate';
 import { agedServeAllowed, agedServeMaxMs } from './levers';
 import { CFW_HEADER_VERSION, SERVE_REQUESTS_FLUSH } from './limits';
+import { replayPrivatePage } from './private-page';
 import { retire } from './routes/retire';
 import { noteLaneTiming } from './stats';
 import type { PageRow } from './types';
@@ -158,6 +162,13 @@ export async function route(site: SitePhpDurableObject, request: Request): Promi
 	// what the front worker answered itself since its last hop; read where both lanes converge
 	site.encounters = foldAbsorbed(site.encounters, request.headers.get(ABSORBED_HEADER));
 
+	// the dead instance could not record its own kill
+	const told = url.pathname === KILL_PATH;
+	if (told || request.headers.has(KILL_HEADER)) {
+		await site.gate.run(async () => notePlatformKill(site));
+		if (told) return new Response(null, { status: 204 });
+	}
+
 	// alone in the gate, with none of the post-request work below, which would write into the
 	// storage it just emptied
 	if (url.pathname === '/__retire') {
@@ -193,6 +204,18 @@ export async function route(site: SitePhpDurableObject, request: Request): Promi
 		if (fast) return fast;
 	}
 
+	// a signed-in page this session already saw, answered from SQL without entering the gate
+	if (
+		url.pathname === '/__serve' &&
+		request.method === 'GET' &&
+		site.serveTablesReady === true &&
+		isAuthenticatedRequest(request, cmsOf(site.env) as Cms) &&
+		site.migratePartial() === undefined
+	) {
+		const replay = await replayPrivatePage(site, request, url);
+		if (replay) return replay;
+	}
+
 	// #region the herd, collapsed at the object (the front worker's map is per-isolate)
 	// before the gate, or the waiters each take a slot and queue behind the leader
 	const herdKey = site.herdKeyFor(request, url);
@@ -220,7 +243,15 @@ export async function route(site: SitePhpDurableObject, request: Request): Promi
 	const entered = site.gate.run(async () => {
 		const enteredAt = site.nowMs();
 		await site.hydrateForRequest(url);
-		const response = await site.handle(request, url);
+		let response: Response;
+		try {
+			response = await site.handle(request, url);
+		} catch (e) {
+			// the request is handed back or failed, so the next one must not send what it wrote
+			site.forwardBuffer = undefined;
+			site.forwardParent = undefined;
+			throw e;
+		}
 		if (url.pathname === '/__serve') site.lastVisitorAt = site.nowMs();
 		// a lane's writes ran speculatively and rolled back; this is the only place they land
 		// (before the seal: a lane seals nothing and a primary's buffer is empty)
@@ -241,11 +272,29 @@ export async function route(site: SitePhpDurableObject, request: Request): Promi
 		site.traceMemory('request-end');
 		noteResident(site.ctx.id.toString(), site.php);
 		site.retainInterpreter();
+		// the primary may have committed, so neither a success nor a retry on it is safe
+		if (forwarded?.action === 'unknown') {
+			return Response.json(
+				{ error: 'the write may or may not have been saved', detail: forwarded.reason },
+				{ status: 500, headers: { 'x-cfw-retry-safe': '0' } }
+			);
+		}
 		// the response claims the write succeeded and the primary kept none of it
 		if (forwarded !== undefined && forwarded.action !== 'commit') {
 			throw new ReplicaRequiresPrimary('forward', `${forwarded.action}: ${forwarded.reason}`);
 		}
-		return noteLaneTiming(site, response, ahead, arrivedAt, enteredAt);
+		const served = noteLaneTiming(site, response, ahead, arrivedAt, enteredAt);
+		// the generation the write sealed at, so the session's next reads wait for it (`writeFenceFrom`)
+		const writtenAt =
+			forwarded?.action === 'commit'
+				? forwarded.generation
+				: !site.isReplica() && request.method !== 'GET' && site.lanesProvisioned() > 0
+					? site.copyableGeneration()
+					: undefined;
+		if (writtenAt === undefined) return served;
+		const headers = new Headers(served.headers);
+		headers.set(WRITE_GENERATION_HEADER, String(writtenAt));
+		return new Response(served.body, { status: served.status, headers });
 	});
 	if (herdKey === undefined) return entered;
 	const key = herdKey;

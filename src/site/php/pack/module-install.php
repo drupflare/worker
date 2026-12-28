@@ -18,6 +18,8 @@ try {
 	// hook_modules_installed reaches update_storage_clear(), a plain function in update.module,
 	// and a bare boot has loaded no .module file at all
 	Drupal::moduleHandler()->loadAll();
+	// a profile uploaded after the list was cached reads as "the profile does not exist"
+	Drupal::service('extension.list.profile')->reset();
 } catch (Throwable $e) {
 	$fixed[] = 'includes-failed:' . substr($e->getMessage(), 0, 400);
 }
@@ -38,6 +40,17 @@ try {
 		} else {
 			$fixed[] = 'driver-undiscoverable:' . $driverModule;
 		}
+	} elseif (
+		$driverModule &&
+		$driverModule !== 'core' &&
+		!Drupal::moduleHandler()->moduleExists($driverModule)
+	) {
+		// install() returns early on a listed module, so a stale container needs a rebuild
+		Drupal::service('kernel')->invalidateContainer();
+		Drupal::service('kernel')->rebuildContainer();
+		$fixed[] = Drupal::moduleHandler()->moduleExists($driverModule)
+			? 'container-rebuilt:' . $driverModule
+			: 'driver-missing-after-rebuild:' . $driverModule;
 	}
 } catch (Throwable $e) {
 	$fixed[] = 'module-failed:' . substr($e->getMessage(), 0, 400);
@@ -56,7 +69,38 @@ try {
 } catch (Throwable $e) {
 	$fixed[] = 'drupflare-failed:' . substr($e->getMessage(), 0, 400);
 }
-if ($want) {
+// a claim that lost its slices to memory cannot run install(), which rebuilds the container and the router
+// in one invocation; the container job the claim marks dropped compiles both modules instead
+if ($want && !empty($lightModules)) {
+	try {
+		$extension = Drupal::configFactory()->getEditable('core.extension');
+		$installed = $extension->get('module') ?: [];
+		$extension
+			->set(
+				'module',
+				module_config_sort(array_merge(array_fill_keys(array_keys($want), 0), $installed)),
+			)
+			->save();
+		$registry = Drupal::service('update.update_hook_registry');
+		foreach (array_keys($want) as $module) {
+			$updates = $registry->getAvailableUpdates($module);
+			$registry->setInstalledVersion(
+				$module,
+				max($updates ? max($updates) : 0, Drupal::CORE_MINIMUM_SCHEMA_VERSION),
+			);
+		}
+		// cfw_do_sqlite has no hook_install; drupflare's own install hook makes these two calls
+		if (isset($want['drupflare'])) {
+			$drupflarePath = Drupal::service('extension.list.module')->getPath('drupflare');
+			require_once Drupal::root() . '/' . $drupflarePath . '/drupflare.install';
+			drupflare_install();
+		}
+		Drupal::service('router.builder')->setRebuildNeeded();
+		$fixed[] = 'light:' . implode(',', array_keys($want));
+	} catch (Throwable $e) {
+		$fixed[] = 'light-failed:' . substr($e->getMessage(), 0, 400);
+	}
+} elseif ($want) {
 	try {
 		Drupal::service('module_installer')->install(array_keys($want));
 		$out['packConsistencyInstalls'] = ($out['packConsistencyInstalls'] ?? 0) + 1;

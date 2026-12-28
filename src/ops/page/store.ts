@@ -2,13 +2,11 @@
  * The KV page tier: a cache that survives a colo, plus the previous generation.
  *
  * It lives in the Worker because `serveFromStorage()` is synchronous and KV reads are async.
- * With no binding every function is a no-op. Compiled plans share the namespace with no write
- * budget, so {@link planKvWritesEnabled} keeps them paid-only.
+ * With no binding every function is a no-op.
  * @module
  */
 import { leverInt } from '../../util/lever';
 import { moduleHeaderRecord } from '../module/headers';
-import { isPaid, type PlanEnv } from '../plan';
 
 /** the KV surface this tier uses; narrowed so a test can supply a plain object */
 export type PageKv = {
@@ -18,7 +16,7 @@ export type PageKv = {
 };
 
 /** the bindings and levers the KV page tier reads */
-export type PageStoreEnv = PlanEnv & {
+export type PageStoreEnv = {
 	/** optional: the tier is absent rather than broken when this is not bound */
 	PAGE_KV?: PageKv;
 	/** force the tier on ('1') or off ('0'), overriding the per-plan default */
@@ -38,6 +36,8 @@ export type StoredPage = {
 	headers?: Record<string, string>;
 	/** when written, in ms; absent reads as unbounded age to {@link readStalePage}, not zero */
 	storedAt?: number;
+	/** the cache tags the page carried; absent means it answers for its own generation only */
+	tags?: string[];
 };
 
 /** the default lifetime of a stored page, one day */
@@ -46,7 +46,7 @@ export const DEFAULT_PAGE_KV_TTL_SECONDS = 86_400;
 /** KV's own minimum; a smaller value is rejected by the API rather than clamped */
 export const KV_MIN_TTL_SECONDS = 60;
 
-/** whether the KV page tier is used; `PAGE_KV_ENABLED` decides, and no binding always means off */
+/** whether the KV page tier is used; `PAGE_KV_ENABLED=0` turns it off, and no binding always means off */
 export function pageKvEnabled(env?: PageStoreEnv): boolean {
 	if (!env?.PAGE_KV) return false;
 	const explicit = env?.PAGE_KV_ENABLED;
@@ -60,18 +60,11 @@ export function pageKvEnabled(env?: PageStoreEnv): boolean {
 export const KV_GRANT_HEADER = 'x-cfw-kv-grant';
 
 /**
- * Page writes to `PAGE_KV` one site may make in a UTC day.
- * Free KV allows 1,000 a day per account and `CONFIG_KV` shares it, so free stops at 800.
+ * Page writes to `PAGE_KV` one site may make in a UTC day; unlimited unless `KV_WRITES_PER_DAY`
+ * names a count. Free KV allows 1,000 a day per account, so a free account past that refuses.
  */
-export function kvWriteBudget(env?: PlanEnv & { KV_WRITES_PER_DAY?: unknown }): number {
-	const raw = env?.KV_WRITES_PER_DAY;
-	return leverInt(raw) ?? (isPaid(env) ? Number.POSITIVE_INFINITY : 800);
-}
-
-/** whether compiled plans may be written to KV (no write budget, so free needs an explicit `1`) */
-export function planKvWritesEnabled(env?: PageStoreEnv): boolean {
-	if (!pageKvEnabled(env)) return false;
-	return isPaid(env) || String(env?.PAGE_KV_ENABLED ?? '') === '1';
+export function kvWriteBudget(env?: { KV_WRITES_PER_DAY?: unknown }): number {
+	return leverInt(env?.KV_WRITES_PER_DAY) ?? Number.POSITIVE_INFINITY;
 }
 
 /** seconds a stored page lives, floored at KV's minimum so a bad value cannot fail writes */
@@ -101,8 +94,13 @@ export async function readPage(
 		if (typeof parsed.html !== 'string') return undefined;
 		// the boundary again: a KV document is data, and a hostile one must not replay `set-cookie`
 		const headers = moduleHeaderRecord(parsed.headers);
+		const tags =
+			Array.isArray(parsed.tags) && parsed.tags.every((t) => typeof t === 'string')
+				? parsed.tags
+				: undefined;
 		return {
 			...(Object.keys(headers).length > 0 ? { headers } : {}),
+			...(tags !== undefined ? { tags } : {}),
 			status: typeof parsed.status === 'number' ? parsed.status : 200,
 			contentType:
 				typeof parsed.contentType === 'string'
@@ -155,16 +153,24 @@ export function staleAllowed(path: string, extra?: string): boolean {
 }
 
 /**
- * A page from a previous generation plus how far back it was; the answer carries
- * `x-cfw-edge: STALE` (`x-cfw-cache: KV` alone also matches the object's `AGED` answer).
+ * A page from a previous generation plus how far back it was. `fenced` says no bump since then
+ * named one of its tags, so the page is current and not stale.
+ *
+ * The answer is `x-cfw-edge: STALE` unless it is fenced (`x-cfw-cache: KV` alone also matches the
+ * object's `AGED` answer). `holds` is the fence (`fenceHolds()`); without it nothing is fenced.
  */
 export async function readStalePage(
 	env: PageStoreEnv | undefined,
 	site: string,
 	generation: number,
 	path: string,
-	opts: { depth?: number; nowMs?: number; neverStale?: string } = {}
-): Promise<{ page: StoredPage; behind: number } | undefined> {
+	opts: {
+		depth?: number;
+		nowMs?: number;
+		neverStale?: string;
+		holds?: (from: number, tags: readonly string[]) => boolean;
+	} = {}
+): Promise<{ page: StoredPage; behind: number; fenced: boolean } | undefined> {
 	if (!pageKvEnabled(env) || !env?.PAGE_KV) return undefined;
 	if (!staleAllowed(path, opts.neverStale)) return undefined;
 	const depth = Math.max(1, Math.min(opts.depth ?? STALE_GENERATION_DEPTH, STALE_DEPTH_MAX));
@@ -178,7 +184,9 @@ export async function readStalePage(
 		if (typeof page.storedAt === 'number' && now - page.storedAt > STALE_MAX_AGE_MS) {
 			return undefined;
 		}
-		return { page, behind };
+		const fenced =
+			page.tags !== undefined && opts.holds !== undefined && opts.holds(previous, page.tags);
+		return { page, behind, fenced };
 	}
 	return undefined;
 }

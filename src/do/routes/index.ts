@@ -1,6 +1,8 @@
 import type { SitePhpDurableObject } from '../../site-do';
+import { prerenderSyncRoute } from '../prerender-copy';
 import { audit } from './audit';
 import { oidc, oidcsetup, ownercheck, recoverToken, rotatetoken } from './auth';
+import { cron } from './cron';
 import {
 	ai,
 	backend,
@@ -101,6 +103,7 @@ export const ROUTES: Record<string, Route> = {
 	'/__install-lock': installLock,
 	'/__wp-packages': wppackages,
 	'/__replica': replica,
+	'/__prerender-sync': (site, request) => prerenderSyncRoute(site, request),
 	'/__writemark': writemark,
 	'/__writechanges': writechanges,
 	'/__writes': writes,
@@ -110,6 +113,7 @@ export const ROUTES: Record<string, Route> = {
 	'/__files': files,
 	'/__enable': enable,
 	'/__rebuild': rebuild,
+	'/__cron': cron,
 	'/__ops': ops,
 	'/__firstrun': firstrun,
 	'/__capability': capability,

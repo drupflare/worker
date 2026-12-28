@@ -7,12 +7,37 @@
  *
  * @module
  */
+import { parseUnifiedDiff, stripPath } from '@drupflare/buildsmith/archive';
+import { satisfies } from '@drupflare/buildsmith/composer';
 import { parseTar, tarEntryTree, TarPathError } from '@drupflare/untarl';
 import { gunzipSync, unzipSync } from 'fflate';
 import { bytesToHex } from '../../util/hex';
 import { bytesToSource } from '../module/bytes';
-import { satisfies } from './constraint';
 import { SHIPPED_CORE_VERSION } from './shipped-lock';
+
+/**
+ * Splits a git-style patch into one piece per file, each with the package-relative path it changes.
+ * A piece whose path cannot be read keeps `path` undefined, so the caller leaves it for applyPatch to refuse.
+ * A several-file patch without `diff --git` headers comes back whole, since its first file is not the patch.
+ */
+export function splitByFile(text: string, depth: number): { path?: string; text: string }[] {
+	const parsed = parseUnifiedDiff(text);
+	if (parsed.ok && parsed.files.length > 1 && !/^diff --git /m.test(text)) return [{ text }];
+	return text
+		.split(/^(?=diff --git )/m)
+		.filter((piece) => piece !== '')
+		.map((piece) => {
+			const one = parseUnifiedDiff(piece);
+			const file = one.ok ? one.files[0] : undefined;
+			const side = file?.newPath ?? file?.oldPath ?? undefined;
+			if (file === undefined || side === undefined) return { text: piece };
+			try {
+				return { path: stripPath(side, file.bare ? 0 : depth), text: piece };
+			} catch {
+				return { text: piece };
+			}
+		});
+}
 
 /** where a package's metadata lives */
 export type Registry = 'composer' | 'npm';
@@ -94,14 +119,13 @@ export function devMetadataUrl(url: string): string {
 /** the composer name anachron's autoload declaration registers under */
 export const ANACHRON_PACKAGE_NAME = 'drupflare/anachron';
 
-/**
- * Whether an install bypasses core's version gate: an explicit `ignore_core` of 1 or 0 wins, and
- * otherwise the site decides by holding the anachron package.
- */
-export function ignoresCore(param: string | null, delivered: readonly string[]): boolean {
-	if (param === '1') return true;
-	if (param === '0') return false;
-	return delivered.includes(ANACHRON_PACKAGE_NAME);
+/** whether a release's `require.drupal/core` admits `core`; one naming none does */
+export function admitsCore(
+	entry: Record<string, unknown>,
+	core: string = SHIPPED_CORE_VERSION
+): boolean {
+	const need = (entry['require'] as Record<string, unknown> | undefined)?.['drupal/core'];
+	return typeof need !== 'string' || satisfies(core, need) !== 'no';
 }
 
 /** whether a constraint names a branch rather than a release */
@@ -369,24 +393,22 @@ export function declaredClasses(source: string): string[] {
  * Picks a version from a composer `p2` document: newest stable unless the constraint says
  * otherwise. Both registries list newest first, so the first match wins without sorting.
  *
- * A release whose `require.drupal/core` excludes `core` is skipped. `ignoreCore` is for a site that
- * bypasses core's version gate (anachron): a release that admits `core` still wins, and the newest
- * release the constraint admits is the fallback when none does.
+ * A release whose `require.drupal/core` admits `core` wins. The newest release the constraint
+ * admits is the fallback when none does, since anachron runs code written for another core.
  */
 export function pickVersion(
 	doc: unknown,
 	name: string,
 	constraint?: string,
 	core: string = SHIPPED_CORE_VERSION,
-	stability: string = 'stable',
-	ignoreCore = false
+	stability: string = 'stable'
 ): Record<string, unknown> | undefined {
 	// `dev-1.0.x#<commit>` is a branch held at the commit a lock recorded, which is how composer reads it
 	const pinned = /^(.*)#([0-9a-f]{7,40})$/i.exec(constraint ?? '');
 	const wanted = pinned ? (pinned[1] as string) : constraint;
 	const found =
 		pickFor(doc, name, wanted, core, stability, true) ??
-		(ignoreCore ? pickFor(doc, name, wanted, core, stability, false) : undefined);
+		pickFor(doc, name, wanted, core, stability, false);
 	if (!found || !pinned) return found;
 	const source = (found['source'] ?? {}) as Record<string, unknown>;
 	return { ...found, dist: undefined, source: { ...source, reference: pinned[2] } };
@@ -443,6 +465,7 @@ function pickFor(
 		return RANK.indexOf(found) >= RANK.indexOf(floor);
 	}
 
+	const admitted = (entry: Record<string, unknown>) => !enforceCore || admitsCore(entry, core);
 	// an exact version wins outright, which is how a pre-release is asked for by name
 	for (const b of branches) {
 		const exact = list.find(
@@ -451,22 +474,17 @@ function pickFor(
 		);
 		if (exact) return exact;
 	}
-	// a release requiring a Drupal core the site does not run is not installable
-	const admitsCore = (entry: Record<string, unknown>) => {
-		const need = (entry['require'] as Record<string, unknown> | undefined)?.['drupal/core'];
-		return !enforceCore || typeof need !== 'string' || satisfies(core, need) !== 'no';
-	};
 	// newest first, so the earliest admitted entry is composer's pick
 	for (const entry of list) {
 		const version = String(entry['version'] ?? '');
-		if (version !== '' && admitsCore(entry) && admits(version)) return entry;
+		if (version !== '' && admitted(entry) && admits(version)) return entry;
 	}
 	// a root whose minimum-stability is below stable (Open Y's is dev) still prefers a stable
 	// release, and takes the newest pre-release the range admits only when there is none
 	if (stability !== 'stable' && RANK.includes(stability)) {
 		for (const entry of list) {
 			const version = String(entry['version'] ?? '');
-			if (version === '' || version.startsWith('dev-') || !admitsCore(entry)) continue;
+			if (version === '' || version.startsWith('dev-') || !admitted(entry)) continue;
 			if (!stableAt(version, stability)) continue;
 			const judged = version.replace(/-(dev|alpha|beta|rc)[\d.]*$/i, '');
 			if (
@@ -483,7 +501,7 @@ function pickFor(
 				const alias = (extra?.['branch-alias'] as Record<string, string> | undefined)?.[
 					version
 				];
-				if (!version.startsWith('dev-') || !alias || !admitsCore(entry)) continue;
+				if (!version.startsWith('dev-') || !alias || !admitted(entry)) continue;
 				const top = alias.replace(/-dev$/i, '').replace(/x/gi, '9999999');
 				if (branches.some((b) => b.wanted !== '' && satisfies(top, b.wanted) === 'yes'))
 					return entry;
@@ -494,7 +512,7 @@ function pickFor(
 	if (wanted === '' && flag === undefined) {
 		for (const entry of list) {
 			const version = String(entry['version'] ?? '');
-			if (/-(alpha|beta|rc)/i.test(version) && admitsCore(entry)) return entry;
+			if (/-(alpha|beta|rc)/i.test(version) && admitted(entry)) return entry;
 		}
 	}
 	// no constraint and nothing stable: a dev-only package still installs
@@ -650,13 +668,30 @@ export function keepsData(path: string): boolean {
 /** the images and fonts a library ships, which the front worker serves from `/libraries` */
 export const ASSET_KEEP = /\.(png|jpe?g|gif|webp|avif|ico|svg|woff2?|ttf|otf)$/i;
 
+/** the `why` an unpack records for a path the mount drops by policy */
+export const WHY_NOT_MOUNTED = 'not part of a mountable tree';
+export const WHY_NOT_READABLE = 'extension is not executable or readable here';
+
+/**
+ * Why the mount never keeps a path, judged from its name alone; undefined when it may keep it.
+ * Images stay undecided here, since they ship as assets when the tree carries them.
+ */
+export function unmountedWhy(rel: string): string | undefined {
+	if (DROP.some((re) => re.test(rel))) return WHY_NOT_MOUNTED;
+	if (!ASSET_KEEP.test(rel) && !keepsData(rel) && !KEEP.some((re) => re.test(rel))) {
+		return WHY_NOT_READABLE;
+	}
+	return undefined;
+}
+
 /** paths that never belong in a mounted tree even when their extension passes */
 export const DROP = [
 	/(^|\/)tests?\//i,
 	/(^|\/)node_modules\//,
 	/(^|\/)vendor\//,
 	/(^|\/)\.github\//,
-	/(^|\/)\./,
+	// a built library reads its vite manifest from `.vite/`
+	/(^|\/)\.(?!vite\/)/,
 	/(^|\/)coverage\//i
 ] as const;
 
@@ -746,13 +781,13 @@ function collect(
 	for (const [rel, bytes] of entries) {
 		if (rel === '' || rel.endsWith('/')) continue;
 		if (DROP.some((re) => re.test(rel))) {
-			skipped.push({ path: rel, why: 'not part of a mountable tree' });
+			skipped.push({ path: rel, why: WHY_NOT_MOUNTED });
 			continue;
 		}
 		const asset = assets && ASSET_KEEP.test(rel);
 		const data = keepsData(rel);
 		if (!asset && !data && !KEEP.some((re) => re.test(rel))) {
-			skipped.push({ path: rel, why: 'extension is not executable or readable here' });
+			skipped.push({ path: rel, why: WHY_NOT_READABLE });
 			continue;
 		}
 		const stored = asset || data ? bytesToSource(bytes).length : bytes.length;

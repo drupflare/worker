@@ -28,11 +28,23 @@ export const MB_SANITIZE = `\n${phpWhen("!function_exists('cfw_mb_sanitize')", M
  */
 export const MB_ASCII = MB_ASCII_PHP;
 
+// the shipping mbstring has no mbregex, and voku/portable-utf8 calls this one as it loads
+const MB_REGEX_ENCODING = phpWhen(
+	"!function_exists('mb_regex_encoding')",
+	`function mb_regex_encoding($encoding = null)
+{
+	if ($encoding === null) {
+		return 'UTF-8';
+	}
+	return in_array(strtoupper($encoding), ['UTF-8', 'UTF8'], true);
+}`
+);
+
 /**
- * The wrappers; each is defined only if the real extension is absent.
+ * The wrappers; each is defined only if the real extension is absent, `mb_regex_encoding()` aside.
  */
 export const MB_FIX = hoistUses(
-	`\n${MB_SANITIZE}\n${MB_ASCII}\n${UNICODE_TABLES}\n${phpWhen(
+	`\n${MB_SANITIZE}\n${MB_ASCII}\n${UNICODE_TABLES}\n${MB_REGEX_ENCODING}\n${phpWhen(
 		"!extension_loaded('mbstring') && !function_exists('cfw_mb_installed')",
 		MB_FIX_PHP
 	)}\n`

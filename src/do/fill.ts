@@ -32,6 +32,7 @@ import {
 	learnedHeavy,
 	learnRefusal,
 	markedFlatRun,
+	platformKilled,
 	renderHeavyPaged
 } from './heavy-routes';
 import { pageTagList, passThroughHeaders, variesByRequest } from './helpers';
@@ -72,10 +73,12 @@ export function strikeFillHead(site: SitePhpDurableObject, error: string): numbe
 	if (attempts >= 3) {
 		site.sql.exec('DELETE FROM cfw_fill_queue WHERE path = ?', String(head.path));
 	} else {
+		// behind the rest of the queue, so the retry renders another page first
 		site.sql.exec(
-			'UPDATE cfw_fill_queue SET attempts = ?, last_error = ? WHERE path = ?',
+			'UPDATE cfw_fill_queue SET attempts = ?, last_error = ?, queued_at = ? WHERE path = ?',
 			attempts,
 			error.slice(0, 400),
+			site.nowMs(),
 			String(head.path)
 		);
 	}
@@ -148,9 +151,9 @@ export async function fillOne(
 	const oneShot = cms === 'wordpress' || cms === 'joomla';
 	const fragment = (): string =>
 		cms === 'joomla'
-			? joomlaRender(path, { ...request, origin })
+			? joomlaRender(path, { ...request, origin, roles: site.env.PRERENDER === '1' })
 			: oneShot
-				? wordpressRender(path, { ...request, origin })
+				? wordpressRender(path, { ...request, origin, roles: site.env.PRERENDER === '1' })
 				: renderPage(path, bins, destruct, { ...request, origin });
 	const heapBefore = site.heapNow();
 	const reusedBefore = site.heapsReused ?? 0;
@@ -167,9 +170,12 @@ export async function fillOne(
 	const killed = viaJob ? deadFlatRender(site) : undefined;
 	if (killed !== undefined) noteKilledRender(site, killed);
 	const ledger = viaJob ? routeLedger(site, path) : undefined;
+	// a site the platform has killed renders everything paged, alarm fills included
+	const paged = platformKilled(site);
 	const heavy =
-		targetPath !== undefined &&
-		(isHeavyRoute(site.env, request.method ?? 'GET', path) || learnedHeavy(site, path));
+		paged ||
+		learnedHeavy(site, path, request.method) ||
+		(targetPath !== undefined && isHeavyRoute(site.env, request.method ?? 'GET', path));
 	const direct = heavy || (viaJob && (ledger !== undefined || pagedWorkLive(site)));
 	if (killed !== undefined)
 		keelTrace(site, direct ? 'flat-death-routed' : 'flat-death-retried', { path: killed });
@@ -184,25 +190,36 @@ export async function fillOne(
 			if (viaJob) clearFlatRender(site);
 		}
 	} catch (e) {
-		// a targeted fill is a request, so its effects ledger started with it; an alarm fill's did not
-		if (!(e instanceof GrowthRefused) || targetPath === undefined) throw e;
+		// an alarm fill's ledger starts with its alarm (alarmBody resets it), so it may re-run paged too
+		if (!(e instanceof GrowthRefused)) {
+			if (oneShot) site.resetPhp();
+			throw e;
+		}
 		if (e.standIn) keelTrace(site, heavy ? 'heavy-stand-in' : 'ledger-stand-in', { path });
 		// a stand-in refusal is not one the flat run made, so it teaches nothing
-		if (!direct) learnRefusal(site, path, e);
+		if (!direct) learnRefusal(site, path, e, request.method);
 		if (viaJob && !direct) noteRouteRefused(site, path, e);
-		result = viaJob
-			? await renderViaJob(site, visit, fragment, e)
-			: heavy
-				? await renderHeavyPaged(site, path, render, undefined, fragment)
-				: await rerunPagedAfterRefusal(
-						site,
-						e,
-						elasticTrigger(site.env),
-						render,
-						path,
-						false,
-						fragment
-					);
+		// a killed site answers in this request, not behind the render job's 503 refresh page
+		result =
+			viaJob && !paged
+				? await renderViaJob(site, visit, fragment, e)
+				: heavy
+					? await renderHeavyPaged(
+							site,
+							path,
+							render,
+							paged ? render : undefined,
+							fragment
+						)
+					: await rerunPagedAfterRefusal(
+							site,
+							e,
+							elasticTrigger(site.env),
+							render,
+							path,
+							false,
+							fragment
+						);
 	}
 	if (viaJob) await retireRenderJob(site, visit);
 	if (oneShot) {
@@ -212,12 +229,7 @@ export async function fillOne(
 	// the render met a URL the fetch cache lacked; drain and render once more (idempotent requests
 	// only, a replayed POST changes the outcome)
 	const deferred = site.deferredInRender ?? 0;
-	if (
-		!oneShot &&
-		deferred > 0 &&
-		isIdempotent(request.method ?? 'GET') &&
-		httpDrainEnabled(site.env)
-	) {
+	if (deferred > 0 && isIdempotent(request.method ?? 'GET') && httpDrainEnabled(site.env)) {
 		try {
 			const drained = await site.drainHttpQueue(Math.min(deferred, 6));
 			const landed = (drained?.drained ?? []).some(
@@ -226,9 +238,12 @@ export async function fillOne(
 			if (landed) {
 				site.deferredInRender = 0;
 				site.countActivity('renders');
-				result = await site.runJson(
-					renderPage(path, bins, destruct, { ...request, origin })
-				);
+				try {
+					result = await render();
+				} finally {
+					// a oneShot interpreter serves one request, so the re-render boots its own
+					if (oneShot) site.resetPhp();
+				}
 				site.lastRedrive = {
 					path,
 					deferred,
@@ -354,7 +369,7 @@ export async function fillOne(
 		judge(false) === undefined &&
 		storableStatus;
 	// aggregates applied at store time, so the saving lands in the row (needs `ASSET_AGGREGATES=1`
-	// and `bun run assets:drupal:agg`)
+	// and `bun run build:local -- --cms=drupal`)
 	if (!cacheable && typeof result.html === 'string' && site.env?.ASSET_AGGREGATES === '1') {
 		site.lastAggregation = {
 			path,
@@ -470,7 +485,8 @@ export async function fillOne(
 						setCookie,
 						location: result.location == null ? undefined : String(result.location),
 						// only on the uncacheable branch, where every ajax response lands
-						passHeaders: passThroughHeaders(result.passHeaders)
+						passHeaders: passThroughHeaders(result.passHeaders),
+						tags: pageTags
 					}
 				})
 	};

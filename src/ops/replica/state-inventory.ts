@@ -59,6 +59,8 @@ const LOCAL_TABLES: ReadonlySet<string> = new Set([
 	'cfw_shell_verified',
 	// a compiled render plan: derived from two renders of a page this object can render again
 	'cfw_plan',
+	// a session's kept page; only the primary writes it, and it is never copied to a lane
+	'cfw_private_page',
 	'cfw_meta',
 	'cfw_health',
 	// the primary's replication log; losing it costs a restore, and a replica never writes one
@@ -146,6 +148,7 @@ const AUTHORITATIVE_TABLES: ReadonlySet<string> = new Set([
 	'cfw_updb_unit',
 	// the uploaded module store is the only copy of those bytes (`cfw_module_file` is derived)
 	'cfw_module_blob',
+	'cfw_source_part',
 	'cfw_module_rev',
 	// delivered libraries' autoload maps; settings.php needs them at boot or a class fatals
 	'cfw_package_autoload',

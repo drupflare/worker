@@ -376,11 +376,10 @@ row(
 );
 row(
 	'insert-select-odku',
-	'refused',
-	'INSERT ... SELECT ... ON DUPLICATE KEY UPDATE that is not a no-op over a SELECT without a table',
-	'INSERT INTO t (k) SELECT k FROM u ON DUPLICATE KEY UPDATE k = 2',
-	'error 1235 (refused: insert-select-odku)',
-	'SQLite needs WHERE true to disambiguate the clause, and the affected-row count has no probe'
+	'translated',
+	'INSERT ... SELECT ... ON DUPLICATE KEY UPDATE whose update can change a row',
+	'INSERT INTO t (k, v) SELECT k, v FROM u ON DUPLICATE KEY UPDATE v = VALUES(v)',
+	'INSERT INTO t (k, v) SELECT * FROM (SELECT k, v FROM u) WHERE true ON CONFLICT (k) DO UPDATE SET v = excluded.v WHERE v IS NOT excluded.v COLLATE BINARY; the SELECT also runs once before the write to count affected rows'
 );
 row(
 	'insert-select-odku-noop',
@@ -546,8 +545,8 @@ row(
 	'semantics-changed',
 	'SOUNDEX(x) with one argument',
 	"SELECT a FROM t WHERE b = SOUNDEX('abc')",
-	"SELECT a FROM t WHERE b = NULLIF(NULL, ('abc')); a call with any other argument count is refused (function-form)",
-	'SQLite has no phonetic code and none is written, so a phonetic lookup matches nothing where MySQL matches similar terms. The answer is NULL, not a code, so a stored value cannot be wrong; a column that is NOT NULL refuses the insert instead'
+	"SELECT a FROM t WHERE b = (a recursive subquery that walks 'abc'); a call with any other argument count is refused (function-form)",
+	'SQLite has no phonetic code, so MySQL soundex is written out in SQL; letters outside A to Z are skipped where MySQL treats them as vowels'
 );
 row(
 	'fn-window',
@@ -624,6 +623,13 @@ row(
 	'SELECT SUBSTRING(a FROM 2) FROM t',
 	'error 1235 (refused: function-form)',
 	'the SQLite form takes different arguments and the rewrite is not written'
+);
+row(
+	'fn-group-concat',
+	'translated',
+	'GROUP_CONCAT(DISTINCT x) becomes group_concat(DISTINCT x); both default to a comma separator',
+	'SELECT GROUP_CONCAT(DISTINCT a) FROM t',
+	'SELECT group_concat(DISTINCT a) FROM t'
 );
 row(
 	'function-unknown',
@@ -727,11 +733,10 @@ row(
 );
 row(
 	'index-hint',
-	'refused',
-	'USE INDEX, FORCE INDEX and IGNORE INDEX',
+	'translated',
+	'index hints are dropped; they change the plan, not the rows, and an unknown index name is not an error',
 	'SELECT a FROM t USE INDEX (k)',
-	'error 1235 (refused: index-hint)',
-	'SQLite names indexes differently (table__name) and a hint on the wrong name is an error there'
+	'SELECT a FROM t'
 );
 row(
 	'select-into',
@@ -842,18 +847,18 @@ row(
 row(
 	'index-prefix',
 	'expensive',
-	'a prefixed key on a varchar column, KEY meta_key (meta_key(191))',
+	'a prefixed key, KEY meta_key (meta_key(191)), on a varchar or text column',
 	'CREATE TABLE t (m varchar(255), KEY m (m(191)))',
-	'CREATE INDEX `t__m` ON `t` (`m`)',
-	'SQLite has no prefix index, so the whole column is indexed and every index entry is up to (length - prefix) bytes larger'
+	'CREATE INDEX `t__m` ON `t` (substr(`m`,1,191) COLLATE NOCASE)',
+	'the index is an expression over the first n characters under the column collation, so it conflicts exactly where MySQL does; every write evaluates substr() for each prefix key, and the index is smaller than a whole-column one'
 );
 row(
 	'index-prefix-unsafe',
 	'refused',
-	'a prefix on a text or blob column, or on a unique key shorter than the column',
-	'CREATE TABLE t (m longtext, KEY m (m(100)))',
+	'a prefix on a PRIMARY KEY column that is a text or blob, or shorter than the column',
+	'CREATE TABLE t (m varchar(50), PRIMARY KEY (m(10)))',
 	'error 1235 (refused: index-prefix-unsafe)',
-	'indexing the whole column differs: a text index holds megabytes, and a unique prefix is stricter than a unique column'
+	'a PRIMARY KEY is a table key and SQLite keys only whole columns, so a prefix there cannot be exact'
 );
 row(
 	'ddl-column-definition',
@@ -866,10 +871,18 @@ row(
 row(
 	'ddl-type-unsupported',
 	'refused',
-	'ENUM, SET, GEOMETRY and the other types with no SQLite form',
-	"CREATE TABLE t (a enum('x','y'))",
+	'SET, GEOMETRY and the other types with no SQLite form',
+	"CREATE TABLE t (a set('x','y'))",
 	'error 1235 (refused: ddl-type-unsupported)',
-	'a CHECK constraint would reject what MySQL rejects but would not order or index by the enum position'
+	'SQLite has no set of members, and none is emulated'
+);
+row(
+	'ddl-enum',
+	'semantics-changed',
+	'an ENUM column',
+	"CREATE TABLE t (a enum('x','y'))",
+	"CREATE TABLE t (a TEXT COLLATE NOCASE CHECK (a IN ('x', 'y')))",
+	'a value outside the list is an error where MySQL outside strict mode stores an empty string, ORDER BY sorts by name where MySQL sorts by position in the list, and a number is not read as a position'
 );
 row(
 	'ddl-column-attribute',
@@ -951,9 +964,23 @@ row(
 	'DROP TABLE IF EXISTS `t`, and the row in cfw_mysql_schema is deleted'
 );
 row(
+	'create-index',
+	'translated',
+	'CREATE [UNIQUE] INDEX, and ALTER TABLE ... ADD [UNIQUE] INDEX or KEY on an existing table',
+	'CREATE UNIQUE INDEX u ON t (a)',
+	'CREATE UNIQUE INDEX `t__u` ON `t` (`a`), and the key is added to the stored definition so SHOW INDEX and SHOW CREATE TABLE report it'
+);
+row(
+	'alter-change',
+	'translated',
+	'ALTER TABLE ... CHANGE [COLUMN] old new definition',
+	"ALTER TABLE t CHANGE a a varchar(20) NOT NULL DEFAULT 'x'",
+	'the table is rebuilt under the new definition with its rows copied across, and the stored MySQL text is replaced'
+);
+row(
 	'alter-table',
 	'refused',
-	'ALTER TABLE, RENAME TABLE and CREATE INDEX',
+	'ALTER TABLE other than ADD INDEX or KEY, CHANGE, RENAME TABLE and ALTER DATABASE',
 	'ALTER TABLE t ADD COLUMN b int',
 	'error 1235 (refused: alter-table)',
 	'SQLite alters fewer forms and the stored MySQL definition has to change in step; added when a plugin corpus needs it'

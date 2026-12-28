@@ -25,6 +25,8 @@ export interface ColumnDef {
 	collation: string | undefined;
 	charset: string | undefined;
 	comment: string;
+	/** the members of an ENUM, which the column checks its value against */
+	values?: string[];
 }
 
 /** one key column; `prefix` is the length of a prefixed key such as `meta_key(191)` */
@@ -49,6 +51,8 @@ export interface TableSchema {
 	collation: string;
 	engine: string;
 	comment: string;
+	/** the CREATE TABLE text as MySQL was given it, which a later CREATE INDEX extends */
+	source: string;
 }
 
 /** the default collation MySQL 8 gives each character set */
@@ -63,7 +67,7 @@ const DEFAULT_COLLATIONS: Record<string, string> = {
 
 const INT_TYPES = new Set(['tinyint', 'smallint', 'mediumint', 'int', 'integer', 'bigint']);
 const TEXT_TYPES = new Set(['tinytext', 'text', 'mediumtext', 'longtext']);
-const CHAR_TYPES = new Set(['char', 'varchar']);
+const CHAR_TYPES = new Set(['char', 'varchar', 'enum']);
 const BLOB_TYPES = new Set(['tinyblob', 'blob', 'mediumblob', 'longblob', 'binary', 'varbinary']);
 const TIME_TYPES = new Set(['date', 'datetime', 'timestamp', 'time', 'year']);
 const FLOAT_TYPES = new Set(['float', 'double', 'real']);
@@ -175,9 +179,10 @@ function parseColumn(items: Token[], tableCharset: string, tableCollation: strin
 		}
 		i = close + 1;
 	}
-	if (base === 'enum' || base === 'set') {
-		throw new Refusal('ddl-type-unsupported', `column ${name} is ${base}`);
-	}
+	if (base === 'set') throw new Refusal('ddl-type-unsupported', `column ${name} is ${base}`);
+	const values = base === 'enum' ? [...args] : undefined;
+	if (values !== undefined)
+		args.splice(0, args.length, ...values.map((v) => `'${v.replaceAll("'", "''")}'`));
 	let unsigned = false;
 	let collation: string | undefined;
 	let charset: string | undefined;
@@ -237,7 +242,20 @@ function parseColumn(items: Token[], tableCharset: string, tableCollation: strin
 				i++;
 				def = { kind: 'number', text: v.text + n.text };
 			} else if (isWord(v, 'NULL')) def = { kind: 'null' };
-			else if (isWord(v, 'CURRENT_TIMESTAMP') || isWord(v, 'NOW')) {
+			else if (v.text === '(' && matchingParen(items, i - 1) === i + 1) {
+				// a parenthesised literal, which MySQL 8 requires for a default on a TEXT column
+				const inner = items[i] as Token;
+				if (inner.type === 'string')
+					def = { kind: 'string', value: decodeStringToken(inner.text) };
+				else if (inner.type === 'number') def = { kind: 'number', text: inner.text };
+				else if (isWord(inner, 'NULL')) def = { kind: 'null' };
+				else
+					throw new Refusal(
+						'ddl-default-expression',
+						`column ${name} default (${inner.text})`
+					);
+				i += 2;
+			} else if (isWord(v, 'CURRENT_TIMESTAMP') || isWord(v, 'NOW')) {
 				def = { kind: 'current_timestamp' };
 				if (items[i]?.text === '(') i = matchingParen(items, i) + 1;
 			} else throw new Refusal('ddl-default-expression', `column ${name} default ${v.text}`);
@@ -283,7 +301,8 @@ function parseColumn(items: Token[], tableCharset: string, tableCollation: strin
 			autoIncrement,
 			collation: effective,
 			charset: effectiveCharset,
-			comment
+			comment,
+			...(values === undefined ? {} : { values })
 		},
 		inlinePrimary,
 		inlineUnique
@@ -390,6 +409,8 @@ export function parseCreateTable(sql: string): { schema: TableSchema; ifNotExist
 
 	const columns: ColumnDef[] = [];
 	const indexes: IndexDef[] = [];
+	// MySQL names an unnamed key after its first column and suffixes `_2` and up on a clash
+	const unnamed = (column: string): string => unnamedKey(indexes, column);
 	for (const item of body) {
 		const head = item[0] as Token;
 		const word = head.type === 'identifier' ? head.text.toUpperCase() : '';
@@ -402,12 +423,14 @@ export function parseCreateTable(sql: string): { schema: TableSchema; ifNotExist
 			if (isWord(item[n], 'KEY') || isWord(item[n], 'INDEX')) n++;
 			const open = item.findIndex((x) => x.text === '(');
 			const [parts] = parseKeyParts(item, open);
-			const name = open > n ? identName(item[n] as Token) : (parts[0] as KeyPart).name;
+			const name =
+				open > n ? identName(item[n] as Token) : unnamed((parts[0] as KeyPart).name);
 			indexes.push({ name, kind: 'unique', parts });
 		} else if (word === 'KEY' || word === 'INDEX') {
 			const open = item.findIndex((x) => x.text === '(');
 			const [parts] = parseKeyParts(item, open);
-			const name = open > 1 ? identName(item[1] as Token) : (parts[0] as KeyPart).name;
+			const name =
+				open > 1 ? identName(item[1] as Token) : unnamed((parts[0] as KeyPart).name);
 			indexes.push({ name, kind: 'key', parts });
 		} else if (word === 'FULLTEXT' || word === 'SPATIAL') {
 			throw new Refusal('ddl-fulltext-key', word);
@@ -428,7 +451,7 @@ export function parseCreateTable(sql: string): { schema: TableSchema; ifNotExist
 			}
 			if (parsed.inlineUnique) {
 				indexes.push({
-					name: parsed.column.name,
+					name: unnamed(parsed.column.name),
 					kind: 'unique',
 					parts: [{ name: parsed.column.name }]
 				});
@@ -467,10 +490,84 @@ export function parseCreateTable(sql: string): { schema: TableSchema; ifNotExist
 			charset,
 			collation: tableCollation,
 			engine,
-			comment
+			comment,
+			source: sql.trim().replace(/;\s*$/, '')
 		},
 		ifNotExists
 	};
+}
+
+/** the name MySQL gives an unnamed key: its column, with _2 and up on a clash */
+export function unnamedKey(indexes: readonly IndexDef[], column: string): string {
+	const taken = new Set(indexes.map((x) => x.name.toLowerCase()));
+	let name = column;
+	for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${column}_${n}`;
+	return name;
+}
+
+/** a key named by CREATE INDEX or ALTER TABLE ... ADD INDEX; name is undefined when unnamed */
+export interface IndexStatement {
+	table: string;
+	kind: 'unique' | 'key';
+	name: string | undefined;
+	parts: KeyPart[];
+}
+
+/**
+ * Parses CREATE [UNIQUE] INDEX and ALTER TABLE ... ADD [UNIQUE] {INDEX|KEY} [name] (cols).
+ *
+ * Undefined for any other form, which the caller refuses. FULLTEXT and SPATIAL throw a `Refusal`
+ * whichever statement names them.
+ */
+export function parseIndexStatement(sql: string): IndexStatement | undefined {
+	const t = significant(tokenize(sql));
+	let i: number;
+	let table: string;
+	let unique: boolean;
+	let name: string | undefined;
+	if (isWord(t[0], 'CREATE')) {
+		i = 1;
+		unique = isWord(t[i], 'UNIQUE');
+		if (unique) i++;
+		if (isWord(t[i], 'FULLTEXT') || isWord(t[i], 'SPATIAL'))
+			throw new Refusal('ddl-fulltext-key', (t[i] as Token).text);
+		if (!isWord(t[i], 'INDEX') || t[i + 1] === undefined) return undefined;
+		name = identName(t[i + 1] as Token);
+		if (!isWord(t[i + 2], 'ON') || t[i + 3] === undefined) return undefined;
+		table = identName(t[i + 3] as Token);
+		i += 4;
+	} else if (isWord(t[0], 'ALTER') && isWord(t[1], 'TABLE') && t[2] !== undefined) {
+		table = identName(t[2]);
+		if (!isWord(t[3], 'ADD')) return undefined;
+		i = 4;
+		if (isWord(t[i], 'FULLTEXT') || isWord(t[i], 'SPATIAL'))
+			throw new Refusal('ddl-fulltext-key', (t[i] as Token).text);
+		unique = isWord(t[i], 'UNIQUE');
+		if (unique) i++;
+		if (isWord(t[i], 'INDEX') || isWord(t[i], 'KEY')) i++;
+		else if (!unique) return undefined;
+		if (t[i]?.type === 'identifier' || t[i]?.type === 'quoted_identifier') {
+			name = identName(t[i] as Token);
+			i++;
+		}
+	} else return undefined;
+	if (t[i]?.text !== '(') return undefined;
+	const [parts, close] = parseKeyParts(t, i);
+	const end = t[close]?.text === ';' ? close + 1 : close;
+	if (end !== t.length || parts.length === 0) return undefined;
+	return { table, kind: unique ? 'unique' : 'key', name, parts };
+}
+
+/** the stored CREATE TABLE text with one key added as its last clause */
+export function appendKeyToDdl(source: string, index: IndexDef): string {
+	const t = significant(tokenize(source));
+	const open = t.findIndex((x) => x.text === '(');
+	const at = (t[matchingParen(t, open)] as Token).offset;
+	const cols = index.parts.map(
+		(p) => quoteName(p.name) + (p.prefix === undefined ? '' : `(${p.prefix})`)
+	);
+	const clause = `${index.kind === 'unique' ? 'UNIQUE ' : ''}KEY ${quoteName(index.name)} (${cols.join(', ')})`;
+	return `${source.slice(0, at).trimEnd()}, ${clause}${source.slice(at)}`;
 }
 
 /** the SQLite collation clause for a MySQL collation, empty when SQLite's default is right */
@@ -503,6 +600,13 @@ function sqliteDefault(column: ColumnDef): string {
 	return ` DEFAULT '${text.replaceAll("'", "''")}'`;
 }
 
+/** an ENUM as a text column that takes only its members; NULL passes as it does in MySQL */
+export function sqliteEnumCheck(column: ColumnDef): string {
+	if (column.values === undefined) return '';
+	const members = column.values.map((v) => `'${v.replaceAll("'", "''")}'`).join(', ');
+	return ` CHECK (${quoteName(column.name)} IN (${members}))`;
+}
+
 /** the SQLite index name for a MySQL key: unique per database, where MySQL's is per table */
 export function sqliteIndexName(table: string, index: string): string {
 	return `${table}__${index}`;
@@ -531,12 +635,13 @@ export function sqliteCreateStatements(schema: TableSchema, ifNotExists: boolean
 			if (column.notNull) line += ' NOT NULL';
 			line += sqliteDefault(column);
 		}
+		line += sqliteEnumCheck(column);
 		lines.push(line);
 	}
 	if (primary !== undefined && !inlinePk) {
 		for (const part of primary.parts) {
 			const c = byName.get(part.name.toLowerCase()) as ColumnDef;
-			if (part.prefix !== undefined && isPrefixUnsafe(c, part, true)) {
+			if (isPrefixUnsafe(c, part)) {
 				throw new Refusal('index-prefix-unsafe', `${schema.name}.${part.name}`);
 			}
 		}
@@ -545,28 +650,76 @@ export function sqliteCreateStatements(schema: TableSchema, ifNotExists: boolean
 	const out = [`CREATE TABLE ${guard}${quoteName(schema.name)} (${lines.join(', ')})`];
 	for (const index of schema.indexes) {
 		if (index.kind === 'primary') continue;
-		for (const part of index.parts) {
-			const c = byName.get(part.name.toLowerCase()) as ColumnDef;
-			if (part.prefix !== undefined && isPrefixUnsafe(c, part, index.kind === 'unique')) {
-				throw new Refusal('index-prefix-unsafe', `${schema.name}.${index.name}`);
-			}
-		}
-		const unique = index.kind === 'unique' ? 'UNIQUE ' : '';
-		const cols = index.parts.map((p) => quoteName(p.name)).join(', ');
-		out.push(
-			`CREATE ${unique}INDEX ${guard}${quoteName(sqliteIndexName(schema.name, index.name))} ON ${quoteName(schema.name)} (${cols})`
-		);
+		out.push(sqliteIndexSql(schema.name, index, schema.columns, guard));
 	}
 	return out;
 }
 
-/** a prefix that is shorter than the column, on a text or blob column or on a unique key */
-function isPrefixUnsafe(column: ColumnDef, part: KeyPart, unique: boolean): boolean {
+/** the table and old column name of `ALTER TABLE t CHANGE [COLUMN] old new definition`; undefined for any other ALTER */
+export function changeHead(sql: string): { table: string; from: string } | undefined {
+	const t = significant(tokenize(sql));
+	if (!isWord(t[0], 'ALTER') || !isWord(t[1], 'TABLE') || !isWord(t[3], 'CHANGE'))
+		return undefined;
+	const named = isWord(t[4], 'COLUMN') ? t[5] : t[4];
+	const next = isWord(t[4], 'COLUMN') ? t[6] : t[5];
+	if (t[2] === undefined || named === undefined || next === undefined) return undefined;
+	return { table: identName(t[2]), from: identName(named) };
+}
+
+/** the table after `ALTER TABLE t CHANGE`: the column keeps its place, takes the new name and definition, and keys follow the rename */
+export function changeColumnSchema(schema: TableSchema, sql: string): TableSchema {
+	const t = significant(tokenize(sql));
+	let i = 4;
+	if (isWord(t[i], 'COLUMN')) i++;
+	const from = identName(t[i] as Token);
+	const parsed = parseColumn(t.slice(i + 1), schema.charset, schema.collation);
+	if (parsed.inlinePrimary || parsed.inlineUnique)
+		throw new Refusal('alter-table', `CHANGE ${from} adds a key`);
+	const at = schema.columns.findIndex((c) => c.name.toLowerCase() === from.toLowerCase());
+	if (at < 0) throw new Refusal('alter-table', `CHANGE names no column ${from}`, 1054, '42S22');
+	const renamed = (n: string) =>
+		n.toLowerCase() === from.toLowerCase() ? parsed.column.name : n;
+	return {
+		...schema,
+		columns: schema.columns.map((c, n) => (n === at ? parsed.column : c)),
+		indexes: schema.indexes.map((x) => ({
+			...x,
+			parts: x.parts.map((p) => ({ ...p, name: renamed(p.name) }))
+		}))
+	};
+}
+
+/** one key part as SQLite indexes it: the column, or its first n characters under the column's collation */
+export function keyPartSql(columns: readonly ColumnDef[], part: KeyPart): string {
+	const column = columns.find(
+		(c) => c.name.toLowerCase() === part.name.toLowerCase()
+	) as ColumnDef;
+	if (part.prefix === undefined) return quoteName(column.name);
+	return `substr(${quoteName(column.name)},1,${part.prefix})${sqliteCollation(column.collation)}`;
+}
+
+/** the SQLite CREATE INDEX for one MySQL key of a table */
+export function sqliteIndexSql(
+	table: string,
+	index: IndexDef,
+	columns: readonly ColumnDef[],
+	guard = ''
+): string {
+	const unique = index.kind === 'unique' ? 'UNIQUE ' : '';
+	// a prefix decides conflicts only on a unique key; elsewhere the plain column serves equality
+	const cols = index.parts
+		.map((p) => keyPartSql(columns, unique ? p : { name: p.name }))
+		.join(', ');
+	return `CREATE ${unique}INDEX ${guard}${quoteName(sqliteIndexName(table, index.name))} ON ${quoteName(table)} (${cols})`;
+}
+
+/** a PRIMARY KEY prefix SQLite cannot key: any on a text or blob column, or one shorter than the column */
+export function isPrefixUnsafe(column: ColumnDef, part: KeyPart): boolean {
 	if (part.prefix === undefined) return false;
 	if (TEXT_TYPES.has(column.base) || BLOB_TYPES.has(column.base)) return true;
 	const m = /\((\d+)\)/.exec(column.type);
 	const length = m === null ? Infinity : Number(m[1]);
-	return unique && part.prefix < length;
+	return part.prefix < length;
 }
 
 /** whether a key part is a prefix shorter than its column (the index is wider than MySQL's) */

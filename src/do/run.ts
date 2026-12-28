@@ -1,7 +1,8 @@
 import { EXIT_ERROR, EXIT_REPLY_DISARM, endedInExit, parseJsonReply } from '../ops/json-reply';
 import { inRequest, trackRequest } from '../ops/run-scope';
 import { errorMessage } from '../util/errors';
-import { GrowthRefused, isExitOne } from './growth/cap';
+import { clearRestoreMark } from './boot/restore-mark';
+import { GrowthRefused, capInForce, isExitOne } from './growth/cap';
 import { recordGrowthRefusal } from './growth/log';
 import { effectBase } from './growth/retry';
 import type { RunHost } from './host';
@@ -13,7 +14,7 @@ import { freshViews, type ViewedBinary } from './views';
 
 /** the end of the young-interpreter hold on background PHP, or undefined when there is none */
 export function backgroundHold(host: RunHost): number | undefined {
-	if (!host.php?.binary) return undefined;
+	// kept after a drop: a commit boots then drops the interpreter, and a fill now would boot it cold
 	return backgroundPhpHold(host.phpBootedAt, host.nowMs(), fillSettleMs(host.env));
 }
 
@@ -47,6 +48,9 @@ async function runInRequest(
 	after?: (out: string) => void
 ): Promise<string> {
 	const inst = await host.ensurePhp();
+	// the first run after a restored boot owns its mark; see boot/restore-mark.ts
+	const probe = host.restoreProbe === true;
+	host.restoreProbe = false;
 	if (inst.mysql !== undefined) trackRequest(inst.mysql);
 	freshViews(inst.binary as unknown as ViewedBinary);
 	// the effects ledger starts once the request's interpreter is up, so boot crossings are not its
@@ -58,13 +62,16 @@ async function runInRequest(
 	inst.mysql?.beginRun();
 	const refusalsBefore = host.growthRefusals ?? 0;
 	const rowsBefore = host.rowsSinceFlush ?? 0;
-	const refused = (e: unknown) => (host.growthRefusals ?? 0) > refusalsBefore && isExitOne(e);
+	const counted = () => (host.growthRefusals ?? 0) > refusalsBefore;
+	// a failed malloc is a refusal too; a native grow failure reaches no governor to count it
+	const refused = (e: unknown) =>
+		isExitOne(e) &&
+		(counted() ||
+			(e as { noMemory?: boolean }).noMemory === true ||
+			(inst.php.flush(), host.out.join('').endsWith('Out of memory\n')));
 	// a run with a checkpoint hook is always a slice: the hook has to commit with the run
 	const sliced =
-		(after !== undefined ||
-			(host.growthCap !== undefined &&
-				(host.growthExempt ?? 0) === 0 &&
-				sliceRollbackEnabled(host.env))) &&
+		(after !== undefined || (capInForce(host) && sliceRollbackEnabled(host.env))) &&
 		canRunSlice(inst, host.storage);
 	const slice = { rolledBack: false };
 	const forwardBefore = host.forwardBuffer?.length ? [...host.forwardBuffer] : undefined;
@@ -110,16 +117,19 @@ async function runInRequest(
 			// writes a pool lane owes its primary are part of what the rollback undid
 			if (sliced) host.forwardBuffer = forwardBefore;
 			host.governedRuns = (host.governedRuns ?? 0) + 1;
-			const refusal = host.lastGrowthRefusal;
+			const refusal = counted() ? host.lastGrowthRefusal : undefined;
 			if (refusal) host.lastGoverned = { at: host.nowMs(), ...refusal };
 			host.dropInterpreter();
 			// after the rollback, so the row is not part of what was undone
+			let logRow: number | undefined;
 			try {
-				recordGrowthRefusal(host, refusal, slice.rolledBack);
+				logRow = recordGrowthRefusal(host, refusal, slice.rolledBack);
 			} catch (logError) {
 				host.noteError('growth-log', logError);
 			}
-			throw new GrowthRefused(refusal, e, slice.rolledBack);
+			const thrown = new GrowthRefused(refusal, e, slice.rolledBack);
+			thrown.logRow = logRow;
+			throw thrown;
 		} else if ((e as Error)?.name === 'ExitStatus') {
 			// the runtime itself ended, so every later call into it throws at once; the exit still
 			// reaches the caller, and the next run boots a replacement
@@ -133,6 +143,7 @@ async function runInRequest(
 		throw e;
 	} finally {
 		memo?.clear();
+		if (probe) clearRestoreMark(host);
 	}
 	return host.out.join('');
 }

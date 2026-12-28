@@ -1,3 +1,4 @@
+import { readWebhookEvents, verifyWebhook } from '@drupflare/buildsmith/git';
 import { fetchOffloaded, getFile, statFile } from '../../db/file-store';
 import {
 	amplification,
@@ -9,12 +10,13 @@ import {
 import { ENABLE_MODULE, ENABLE_VERIFY } from '../../drupal/php/enable';
 import { FILES_PROBE } from '../../drupal/php/files';
 import { BOOT_KERNEL } from '../../drupal/php/site';
-import { ignoresCore, type Registry } from '../../ops/composer/package-install';
+import { type Registry } from '../../ops/composer/package-install';
 import { parseRepositories } from '../../ops/composer/repositories';
 import { SHIPPED_CORE_VERSION } from '../../ops/composer/shipped-lock';
-import { hasApi, readHookEvent, verifyHook } from '../../ops/git/provider';
+import { hasApi } from '../../ops/git/provider';
 import { derivativeUri } from '../../ops/image/render-lane';
 import { sourceBytes } from '../../ops/module/bytes';
+import { fullSource } from '../../ops/module/parts';
 import { maySafelyRepair } from '../../ops/repair';
 import { bearerToken, ownerTokenIsSet, ownerTokenMatches } from '../../ops/site/secrets';
 import type { SitePhpDurableObject } from '../../site-do';
@@ -23,7 +25,8 @@ import { isModuleName, phpSingle, phpSingleList } from '../../util/php';
 import { jsonError } from '../../util/reply';
 import { firstRow } from '../../util/sql';
 import { continuationEnabled } from '../continuation';
-import { GIT_TOKEN_HEADER } from '../git/handler';
+import { GIT_STORE_TOKEN_HEADER, GIT_TOKEN_HEADER } from '../git/handler';
+import { gitRecordDelivery } from '../git/remotes';
 import { GROWTH_REFUSED_HEADER } from '../growth/cap';
 import { heavyRoutesOn } from '../heavy-routes';
 import { installLockPost, installLockRollback } from '../install-lock';
@@ -63,6 +66,9 @@ export async function git(
 	}
 	// the token in this header serves this one call; the finally clears it before anything else runs
 	site.gitCallToken = request.headers.get(GIT_TOKEN_HEADER)?.trim() || undefined;
+	// a token to keep arrives in a header, because request logs record the query
+	const stored = request.headers.get(GIT_STORE_TOKEN_HEADER)?.trim();
+	if (stored) url.searchParams.set('token', stored);
 	try {
 		return await site.handleGit(url, site.canonicalOrigin(url.origin));
 	} finally {
@@ -141,7 +147,8 @@ export async function githook(
 	}
 	const body = await request.text();
 	const secret = site.readSecret(`git_hooksecret_${remote.id}`) ?? '';
-	const verdict = await verifyHook(remote.provider, request.headers, body, secret);
+	const kind = remote.provider === 'generic' ? 'github' : remote.provider;
+	const verdict = await verifyWebhook(kind, request.headers, body, secret, { now: site.nowMs() });
 	if (!verdict.ok) {
 		return jsonError(verdict.reason ?? 'refused', 401, { proof: verdict.proof });
 	}
@@ -151,31 +158,32 @@ export async function githook(
 	} catch {
 		return jsonError('body is not JSON', 400);
 	}
-	const event = readHookEvent(remote.provider, request.headers, payload);
-	site.metaSet(`git_proof_${remote.id}`, verdict.proof);
-	if (event.kind !== 'push' || event.branch !== remote.branch || event.deleted) {
-		return Response.json({
-			ok: true,
-			proof: verdict.proof,
-			event,
-			synced: false
-		});
+	const delivery = DELIVERY_HEADERS.map((name) => request.headers.get(name)).find(
+		(value): value is string => value !== null
+	);
+	if (delivery !== undefined && !gitRecordDelivery(site, remote.id, delivery)) {
+		return Response.json({ ok: true, duplicate: true, synced: false });
 	}
-	site.metaSet(`git_head_${remote.id}`, event.after ?? '');
+	const events = readWebhookEvents(kind, request.headers, payload);
+	site.metaSet(`git_proof_${remote.id}`, verdict.proof);
+	// the last push to the branch in one delivery is the head it leaves
+	const pushes = events.flatMap((e) =>
+		e.kind === 'push' && e.branch === remote.branch && !e.deleted ? [e] : []
+	);
+	const push = pushes.at(-1);
+	if (push === undefined || push.after === null) {
+		return Response.json({ ok: true, proof: verdict.proof, events, synced: false });
+	}
+	site.metaSet(`git_head_${remote.id}`, push.after);
 	site.metaSet(`git_checked_${remote.id}`, String(site.nowMs()));
 	// a preview holds the site at a request head; a push to the branch must not replace what is
 	// under review
-	if (event.after === null || site.metaGet(`git_previewof_${remote.id}`)) {
-		return Response.json({
-			ok: true,
-			proof: verdict.proof,
-			event,
-			synced: false
-		});
+	if (site.metaGet(`git_previewof_${remote.id}`)) {
+		return Response.json({ ok: true, proof: verdict.proof, events, synced: false });
 	}
 	let synced: Record<string, unknown>;
 	try {
-		synced = await site.gitSync(remote, event.after, { apply: true });
+		synced = await site.gitSync(remote, push.after, { apply: true });
 	} catch (e) {
 		site.metaSet(`git_lasterror_${remote.id}`, errorMessage(e).slice(0, 300));
 		synced = { ok: false, error: errorMessage(e) };
@@ -184,15 +192,18 @@ export async function githook(
 		await site
 			.gitWriteStatus(
 				remote,
-				event.after,
+				push.after,
 				synced['applied'] === true ? 'success' : 'failed',
 				String(synced['error'] ?? 'installed on drupflare'),
 				site.canonicalOrigin(url.origin)
 			)
 			.catch(() => false);
 	}
-	return Response.json({ ok: true, proof: verdict.proof, event, synced });
+	return Response.json({ ok: true, proof: verdict.proof, events, synced });
 }
+
+/** the headers a provider sets to one delivery's id, which a redelivery repeats */
+const DELIVERY_HEADERS = ['x-github-delivery', 'x-gitea-delivery', 'webhook-id'];
 
 // #endregion
 
@@ -222,9 +233,8 @@ export async function installable(
  * skips it only when every conflict names one of those packages in `requires`, so a caller that
  * showed the owner one conflict does not also waive another it did not show. A package in `accept`
  * that is not among the current conflicts answers 400, so an old preflight cannot accept more than
- * it showed. `?ignore_core=1` lets version resolution take a release that declares an older core;
- * a site holding the anachron package does so unless `?ignore_core=0` says otherwise. Neither skips the archive
- * digest check, which sits in `installPackage()`. Installing does not enable; both
+ * it showed. Neither skips the archive digest check, which sits in `installPackage()`. Installing
+ * does not enable; both
  * routes are owner-gated because they write code the site did not ship with.
  */
 export async function install(
@@ -243,12 +253,6 @@ export async function install(
 	// the requesting project's minimum-stability, which composer applies to every package
 	const stability = ['dev', 'alpha', 'beta', 'rc'].find(
 		(s) => s === url.searchParams.get('stability')
-	);
-	// a site that bypasses core's version gate (anachron) takes a release that declares an older
-	// core when none admits this one
-	const ignoreCore = ignoresCore(
-		url.searchParams.get('ignore_core'),
-		site.packageAutoloads().flatMap((p) => (p.name ? [p.name] : []))
 	);
 	// the project's own composer repositories, as `type|url`
 	const repositories = parseRepositories(url.searchParams.getAll('repository'));
@@ -309,21 +313,13 @@ export async function install(
 			constraint,
 			undefined,
 			stability,
-			ignoreCore,
 			repositories
 		);
 		site.php = undefined;
 		const ok = installed.every((one) => one['ok'] === true);
 		return Response.json({ ok, name, installed }, { status: ok ? 200 : 502 });
 	}
-	const out = await site.installPackage(
-		registry,
-		name,
-		constraint,
-		stability,
-		ignoreCore,
-		repositories
-	);
+	const out = await site.installPackage(registry, name, constraint, stability, repositories);
 	// the interpreter mounts new files at boot
 	site.php = undefined;
 	return Response.json(out, { status: out.ok === false ? 502 : 200 });
@@ -351,7 +347,7 @@ export async function moduleasset(
 		)
 	);
 	if (row === undefined) return new Response('not found\n', { status: 404 });
-	return new Response(sourceBytes(String(row.source)), {
+	return new Response(sourceBytes(fullSource(site.sql, String(row.source))), {
 		status: 200,
 		headers: { 'cache-control': 'private, no-store' }
 	});
@@ -472,7 +468,7 @@ export async function enable(
 	const wantVerify = url.searchParams.get('verify') === '1';
 	// checked before any PHP runs: these values go into a script
 	const name = (url.searchParams.get('module') ?? '').trim();
-	const withModules = (url.searchParams.get('with') ?? '').split(',').filter((m) => m !== '');
+	let withModules = (url.searchParams.get('with') ?? '').split(',').filter((m) => m !== '');
 	const stopAt = url.searchParams.get('stop') ?? '';
 	if (!wantVerify && name !== '' && !isModuleName(name)) {
 		return jsonError('invalid module name: a machine name is a-z, 0-9 and _, 50 at most', 400);
@@ -565,11 +561,12 @@ export async function enable(
 	}
 	const dry = url.searchParams.get('dry') === '1';
 	// modules installed in the same call, for two whose config each depends on the other
-	const preamble =
+	const enablePreamble = (list: string[]) =>
 		`<?php $GLOBALS['__cfw_enable_module'] = ${phpSingle(name)};` +
-		` $GLOBALS['__cfw_enable_with'] = ${phpSingleList(withModules)};` +
+		` $GLOBALS['__cfw_enable_with'] = ${phpSingleList(list)};` +
 		` $GLOBALS['__cfw_enable_dry'] = ${dry ? 'true' : 'false'};` +
 		` $GLOBALS['__cfw_enable_stop'] = ${phpSingle(stopAt)};`;
+	let preamble = enablePreamble(withModules);
 	site.writeTally = emptyTally();
 	// the wasm heap from the host; `memory_get_peak_usage()` returns 0 in this build
 	const heapBefore = site.php ? (site.heapBytes(site.php.binary)?.length ?? 0) : 0;
@@ -598,7 +595,11 @@ export async function enable(
 		);
 		const plan = Array.isArray(planned?.plan) ? (planned.plan as string[]) : [];
 		if (!plan.every(isModuleName)) return jsonError('the plan named an invalid module', 400);
-		steps = plan.length > 0 ? plan : [name];
+		// the whole plan is one install(): Drupal groups the list itself, and a step per module paid
+		// a kernel boot and a container rebuild for each dependency
+		steps = [name];
+		withModules = plan.filter((m) => m !== name);
+		preamble = enablePreamble(withModules);
 	}
 	// with continuations on, every enable is stepped: a step the planner thought would fit may not
 	const stepIt =

@@ -40,12 +40,14 @@ import { errorMessage } from '../../util/errors';
 import { phpRender } from '../../util/php';
 import { wordpressConfigValues } from '../../wordpress/boot';
 import { DRIVER_DIGEST as WORDPRESS_DRIVER_DIGEST } from '../../wordpress/driver-digest';
+import { WORDPRESS_LAYOUT } from '../../wordpress/generated/layout';
 import {
 	WORDPRESS_IMAGE_FACTS,
 	WORDPRESS_IMAGE_VARIANT,
 	wordpressRekeyPhp,
 	wordpressTreeDigest
 } from '../../wordpress/image';
+import { isProject } from '../../wordpress/layout';
 import { INTERPRETER_IDENTITY } from '../isolate';
 import type { Payload, SiteBinary } from '../types';
 
@@ -199,6 +201,8 @@ export async function planBootImage(site: SitePhpDurableObject): Promise<BootIma
 			return skippedPlan(
 				'wordpress restores on every request and does not pay (deployed 2026-12-18)'
 			);
+		if (isProject(WORDPRESS_LAYOUT))
+			return skippedPlan('a project layout has no boot image: the bake loads a stock tree');
 		const context = await wordpressBootContext(site);
 		if (context === undefined) return { reason: 'not migrated yet' };
 		const index = await loadBootImageIndex(assets, WORDPRESS_IMAGE_VARIANT);

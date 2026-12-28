@@ -1,3 +1,4 @@
+import { pageTagsOf } from '../../ops/edge/plan';
 import { carriesAuthorization } from '../../ops/meters/auth-budget';
 import { moduleHeadersOf } from '../../ops/module/headers';
 import { KV_GRANT_HEADER, pageKvEnabled, writePage } from '../../ops/page/store';
@@ -68,6 +69,7 @@ export function storeEdge(
 			const status = res.status;
 			const contentType = res.headers.get('content-type') ?? 'text/html; charset=utf-8';
 			const headers = moduleHeadersOf(res.headers);
+			const tags = pageTagsOf(res.headers.get('x-cfw-page-tags'));
 			const generationForKv = doGeneration;
 			defer(
 				copy
@@ -77,7 +79,8 @@ export function storeEdge(
 							status,
 							contentType,
 							html,
-							...(Object.keys(headers).length > 0 ? { headers } : {})
+							...(Object.keys(headers).length > 0 ? { headers } : {}),
+							...(tags !== undefined ? { tags } : {})
 						})
 					)
 					.catch(() => undefined)

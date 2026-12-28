@@ -14,6 +14,9 @@ import { binaryToBytes } from '../../util/base64';
 /** what a binary file's stored string starts with; control characters no delivered text opens with */
 export const BINARY_MARK = '\u0001cfw-base64\u0001';
 
+/** what a large file's stored string starts with; defined here so parts.ts can import it without a cycle */
+export const PART_MARK = '\u0001cfw-parts\u0001';
+
 /** how a blob's `source` was written by the client */
 export type BlobEncoding = 'utf8' | 'base64';
 
@@ -77,15 +80,29 @@ export function blobBytes(source: unknown, encoding: unknown): Uint8Array | unde
 }
 
 /**
- * The SQL that answers a stored string's byte length without loading it, bound to
- * {@link BINARY_MARK} twice: a binary row is its base64 length turned back into bytes.
+ * The SQL that answers a stored string's byte length without loading it. A part marker carries its
+ * length after the mark; a binary row is its base64 length turned back into bytes.
  */
 export const STORED_BYTES_SQL = `CASE WHEN substr(source, 1, ?) = ?
+  THEN CAST(substr(source, ? + 1, instr(substr(source, ? + 1), ':') - 1) AS INTEGER)
+  WHEN substr(source, 1, ?) = ?
   THEN ((length(source) - ?) * 3) / 4 - (substr(source, -1) = '=') - (substr(source, -2, 1) = '=')
   ELSE length(CAST(source AS BLOB)) END`;
 
-/** the three bindings {@link STORED_BYTES_SQL} takes, in order */
-export const STORED_BYTES_BINDINGS: readonly [number, string, number] = [
+/** the seven bindings {@link STORED_BYTES_SQL} takes, in order */
+export const STORED_BYTES_BINDINGS: readonly [
+	number,
+	string,
+	number,
+	number,
+	number,
+	string,
+	number
+] = [
+	PART_MARK.length,
+	PART_MARK,
+	PART_MARK.length,
+	PART_MARK.length,
 	BINARY_MARK.length,
 	BINARY_MARK,
 	BINARY_MARK.length

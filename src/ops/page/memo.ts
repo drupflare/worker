@@ -25,7 +25,29 @@ export type MemoPage = {
 	contentType: string;
 	/** every `x-cfw-*` header the stored response carried, and the module policy headers */
 	headers: [string, string][];
+	/** the generation the page was rendered at; absent only for a page that predates the fence */
+	generation?: number;
+	/** the cache tags it carried; absent means it answers for `generation` alone */
+	tags?: string[];
 };
+
+/**
+ * Whether a held page answers for `generation`: it was stored at that generation, or it was
+ * stored earlier and no bump since named one of its tags. `holds` is the fence (`fenceHolds()`).
+ */
+export function memoAnswers(
+	page: MemoPage,
+	generation: number,
+	holds: (from: number, tags: readonly string[]) => boolean
+): boolean {
+	if (page.generation === generation) return true;
+	return (
+		page.generation !== undefined &&
+		page.generation < generation &&
+		page.tags !== undefined &&
+		holds(page.generation, page.tags)
+	);
+}
 
 /**
  * What a hit hands back: the page plus response headers assembled once at store time (the hit

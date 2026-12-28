@@ -6,7 +6,6 @@ import {
 	parseFailureLedger,
 	resolveMailTransport
 } from '../../ops/mail';
-import { isPaid } from '../../ops/plan';
 import { errorMessage } from '../../util/errors';
 import { MAIL_FAILURES_KEY } from '../keys';
 import { httpDrainEnabled, httpDrainLimit } from '../levers';
@@ -52,7 +51,6 @@ export async function drainsPhase({ site }: AlarmContext): Promise<void> {
 				site.mailSocketOpen = plan.transport.kind === 'smtp';
 				const drained = await drainMailQueue(site.sql, plan.transport, {
 					limit: mailDrainLimit(site.env ?? {}),
-					plan: isPaid(site.env) ? 'paid' : 'free',
 					nowMs: site.nowMs(),
 					flush: () => site.storage.sync()
 				});

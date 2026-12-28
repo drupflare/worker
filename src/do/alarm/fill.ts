@@ -1,6 +1,7 @@
 import { cmsOf } from '../../util/cms';
 import { errorMessage } from '../../util/errors';
 import { HeapRestoreIncomplete } from '../alarm';
+import { underGrowthCap } from '../growth/cap';
 import { visitorHoldUntil, visitorQuietMs } from '../levers';
 import type { Payload } from '../types';
 import type { AlarmContext } from './context';
@@ -84,7 +85,10 @@ async function fillBatch(ctx: AlarmContext): Promise<void> {
 		}
 		let outcome: Payload | undefined;
 		try {
-			outcome = await site.gate.run(() => site.fillOne(), 'alarm');
+			outcome = await site.gate.run(
+				() => underGrowthCap(site, () => site.fillOne()),
+				'alarm'
+			);
 		} catch (e) {
 			// a throw skips fillOne()'s own strikes and would leave the queue row at +1 ms forever
 			outcome = { error: errorMessage(e), threw: true };

@@ -1,5 +1,6 @@
 <?php
 
+use Joomla\CMS\Access\Access;
 use Joomla\CMS\Factory;
 
 // __CFW_HOST_HELPERS__
@@ -251,6 +252,20 @@ $cfwOut['contentType'] = $cfwType;
 $cfwOut['location'] = $cfwLocation;
 $cfwOut['cacheControl'] = $cfwPass['cache-control'] ?? null;
 $cfwOut['vary'] = $cfwPass['vary'] ?? '';
+// the roles a compiled plan is keyed by; reported only when PRERENDER is on, so default serving is unchanged
+if (!empty($cfwReq['roles'])) {
+	$cfwUser = Factory::getUser();
+	$cfwRoles = [];
+	if (!$cfwUser->guest) {
+		foreach (array_keys($cfwUser->groups) as $cfwGroup) {
+			$cfwRoles[] = Access::getGroupTitle($cfwGroup);
+		}
+		sort($cfwRoles);
+	}
+	$cfwOut['roles'] = $cfwRoles;
+}
+// whose page this is; the prerender object keeps a plan only when it matches the session
+$cfwOut['uid'] = (int) Factory::getUser()->id;
 $cfwOut['passHeaders'] = $cfwPass;
 $cfwOut['setCookie'] = array_values(array_unique($cfwCookies));
 $cfwReply();

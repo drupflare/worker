@@ -1,5 +1,8 @@
 import { Refusal } from './classes';
 import {
+	appendKeyToDdl,
+	changeColumnSchema,
+	changeHead,
 	describeRows,
 	fullColumnRows,
 	identName,
@@ -7,11 +10,16 @@ import {
 	isIntegerType,
 	isNumericType,
 	isShortPrefix,
+	keyPartSql,
 	parseCreateTable,
+	parseIndexStatement,
 	quoteName,
 	showCreateTable,
 	sqliteCreateStatements,
+	sqliteIndexSql,
+	unnamedKey,
 	type ColumnDef,
+	type IndexDef,
 	type KeyPart,
 	type TableSchema
 } from './ddl';
@@ -39,6 +47,7 @@ export interface Effect {
 	collation?: string;
 	resetFoundRows?: boolean;
 	catalogSet?: TableSchema;
+	catalogReplace?: TableSchema;
 	catalogDrop?: string[];
 }
 
@@ -64,7 +73,7 @@ export type Plan =
 			steps: Step[];
 			insertId: InsertIdMode;
 			rows: number;
-			odku?: { probe: Step };
+			odku?: { probe: Step; perRow?: boolean };
 	  }
 	| { kind: 'ddl'; steps: Step[]; effect: Effect }
 	| {
@@ -280,6 +289,9 @@ const PASS_THROUGH_FUNCTIONS = new Set([
 	'REPLACE'
 ]);
 
+/** the soundex digit of the first letter of `r`, A to Z */
+const SOUNDEX_CODE = "substr('01230120022455012623010202', unicode(r) - 64, 1)";
+
 const LOCK_FUNCTIONS = new Set([
 	'GET_LOCK',
 	'RELEASE_LOCK',
@@ -313,6 +325,8 @@ const SYSTEM_VARIABLES: Record<string, (s: MysqlState) => string | number> = {
 	character_set_connection: (s) => s.charset,
 	character_set_results: (s) => s.charset,
 	collation_connection: (s) => s.collation,
+	// the default a table created here takes, since the driver keeps no collation per database
+	collation_database: (s) => s.collation,
 	time_zone: () => 'UTC',
 	autocommit: () => 1,
 	lower_case_table_names: () => 0
@@ -697,7 +711,8 @@ class Rewriter {
 			(up === 'USE' || up === 'FORCE' || up === 'IGNORE') &&
 			['INDEX', 'KEY'].includes(upper(this.tokens[after]))
 		) {
-			throw new Refusal('index-hint', `${up} ${upper(this.tokens[after])}`);
+			this.note('index-hint');
+			return this.indexHintEnd(after, to);
 		}
 		if (up === 'INTO' && ['OUTFILE', 'DUMPFILE'].includes(upper(this.tokens[after]))) {
 			throw new Refusal('select-into', upper(this.tokens[after]));
@@ -717,6 +732,20 @@ class Rewriter {
 		}
 		out.push(t.text);
 		return i + 1;
+	}
+
+	/** the index after a USE, FORCE or IGNORE INDEX hint; the hint is dropped */
+	private indexHintEnd(indexWord: number, to: number): number {
+		let j = this.next(indexWord + 1, to);
+		if (upper(this.tokens[j]) === 'FOR') {
+			j = this.next(j + 1, to);
+			if (upper(this.tokens[j]) !== 'JOIN') j = this.next(j + 1, to);
+			j = this.next(j + 1, to);
+		}
+		if (this.text(j) !== '(')
+			throw new Refusal('syntax-error', `near '${this.text(j)}'`, 1064, '42000');
+		for (let k = j + 1; k < to; k++) if (this.text(k) === ')') return k + 1;
+		throw new Refusal('syntax-error', 'near the index hint', 1064, '42000');
 	}
 
 	private limit(out: Part[], i: number, to: number): number {
@@ -992,8 +1021,13 @@ class Rewriter {
 			case 'SOUNDEX': {
 				if (args.length !== 1) throw new Refusal('function-form', 'SOUNDEX arguments');
 				this.note('fn-soundex');
-				// no phonetic code in SQLite; the argument stays so bound parameters keep their order
-				out.push('NULLIF(NULL, (', ...trimmed(arg(0)), '))');
+				// no cfw_ names here: that prefix routes a statement to the native engine
+				// SQLite has no phonetic code, so MySQL's is walked one letter at a time
+				out.push(
+					'(WITH RECURSIVE mysql_sx(r, o, l) AS (SELECT upper(',
+					...trimmed(arg(0)),
+					`), '', '' UNION ALL SELECT substr(r, 2), CASE WHEN substr(r, 1, 1) NOT BETWEEN 'A' AND 'Z' THEN o WHEN o = '' THEN substr(r, 1, 1) WHEN ${SOUNDEX_CODE} NOT IN ('0', l) THEN o || ${SOUNDEX_CODE} ELSE o END, CASE WHEN substr(r, 1, 1) NOT BETWEEN 'A' AND 'Z' THEN l WHEN o = '' OR ${SOUNDEX_CODE} <> '0' THEN ${SOUNDEX_CODE} ELSE l END FROM mysql_sx WHERE r <> '') SELECT CASE WHEN o = '' THEN '' ELSE substr(o || '000', 1, max(length(o), 4)) END FROM mysql_sx WHERE r = '')`
+				);
 				return close + 1;
 			}
 			case 'CHAR_LENGTH':
@@ -1007,6 +1041,25 @@ class Rewriter {
 				if (args.length !== 1) throw new Refusal('function-form', 'LENGTH arguments');
 				this.note('fn-length');
 				out.push('length(CAST((', ...trimmed(arg(0)), ') AS BLOB))');
+				return close + 1;
+			}
+			case 'GROUP_CONCAT': {
+				if (args.length !== 1) throw new Refusal('function-form', 'GROUP_CONCAT arguments');
+				const [a, b] = args[0] as [number, number];
+				const first = this.next(a, b);
+				const distinct = upper(this.tokens[first]) === 'DISTINCT';
+				const from = distinct ? this.next(first + 1, b) : a;
+				for (let k = from; k < b; k++) {
+					if (['ORDER', 'SEPARATOR'].includes(upper(this.tokens[k]))) {
+						throw new Refusal('function-form', 'GROUP_CONCAT ORDER BY or SEPARATOR');
+					}
+				}
+				this.note('fn-group-concat');
+				out.push(
+					distinct ? 'group_concat(DISTINCT ' : 'group_concat(',
+					...this.emitRange(from, b),
+					')'
+				);
 				return close + 1;
 			}
 			case 'VALUES': {
@@ -1223,7 +1276,8 @@ function implicitDefault(column: ColumnDef): Part {
 	if (isNumericType(column.base)) return '0';
 	const zero = ZERO_DATES[column.base];
 	if (zero !== undefined) return { value: zero };
-	return { value: '' };
+	// MySQL's implicit default for an ENUM is its first member
+	return { value: column.values?.[0] ?? '' };
 }
 
 /** the schema of a table named by a token, or undefined when the catalog does not know it */
@@ -1359,7 +1413,11 @@ class StatementTranslator {
 				plan = this.drop();
 				break;
 			case 'ALTER':
-				throw new Refusal('alter-table', this.sql.slice(0, 40));
+				plan =
+					changeHead(this.sql) === undefined
+						? this.addIndex(this.sql.slice(0, 40))
+						: this.changeColumn();
+				break;
 			case 'TRUNCATE':
 				plan = this.truncate();
 				break;
@@ -1914,7 +1972,7 @@ class StatementTranslator {
 				throw new Refusal('routines-triggers-views', this.word(1));
 			}
 			if (['INDEX', 'UNIQUE', 'FULLTEXT', 'SPATIAL'].includes(this.word(1))) {
-				throw new Refusal('alter-table', 'CREATE INDEX');
+				return this.addIndex('CREATE INDEX');
 			}
 			throw new Refusal('statement-unknown', this.sql.slice(0, 30), 1064, '42000');
 		}
@@ -1954,6 +2012,89 @@ class StatementTranslator {
 			)
 		];
 		return { kind: 'ddl', steps, effect: { catalogSet: schema } };
+	}
+
+	/** ALTER TABLE ... CHANGE: SQLite cannot alter a column in place, so the table is rebuilt and its rows copied */
+	private changeColumn(): Plan {
+		const head = changeHead(this.sql) as { table: string };
+		const schema = schemaOf(this.state, head.table);
+		if (schema === undefined) return tableNotFound(this.state, head.table);
+		const next = changeColumnSchema(schema, this.sql);
+		this.note('alter-change');
+		const scratch = `__cfw_change_${schema.name.toLowerCase()}`;
+		const source = showCreateTable(next);
+		const replaced = { ...next, source };
+		const create = sqliteCreateStatements(
+			{ ...next, name: scratch, indexes: next.indexes.filter((x) => x.kind === 'primary') },
+			false
+		)[0] as string;
+		const names = (cols: readonly ColumnDef[]) => cols.map((c) => quoteName(c.name)).join(', ');
+		const steps: Step[] = [
+			{ sql: create, params: [] },
+			{
+				sql: `INSERT INTO ${quoteName(scratch)} (${names(next.columns)}) SELECT ${names(schema.columns)} FROM ${quoteName(schema.name)}`,
+				params: []
+			},
+			{ sql: `DROP TABLE ${quoteName(schema.name)}`, params: [] },
+			{
+				sql: `ALTER TABLE ${quoteName(scratch)} RENAME TO ${quoteName(schema.name)}`,
+				params: []
+			},
+			...sqliteCreateStatements(next, false)
+				.slice(1)
+				.map((sql) => ({ sql, params: [] })),
+			finish(
+				[
+					'UPDATE cfw_mysql_schema SET ddl = ',
+					{ value: source },
+					' WHERE name = ',
+					{ value: schema.name.toLowerCase() }
+				],
+				this.state
+			)
+		];
+		return { kind: 'ddl', steps, effect: { catalogReplace: replaced } };
+	}
+
+	/** one key on an existing table, from CREATE INDEX or ALTER TABLE ... ADD INDEX */
+	private addIndex(refusedDetail: string): Plan {
+		const stmt = parseIndexStatement(this.sql);
+		if (stmt === undefined) throw new Refusal('alter-table', refusedDetail);
+		const schema = schemaOf(this.state, stmt.table);
+		if (schema === undefined) return tableNotFound(this.state, stmt.table);
+		const name = stmt.name ?? unnamedKey(schema.indexes, (stmt.parts[0] as KeyPart).name);
+		this.note('create-index');
+		if (schema.indexes.some((x) => x.name.toLowerCase() === name.toLowerCase())) {
+			return errorPlan(1061, '42000', `Duplicate key name '${name}'`);
+		}
+		const columns = new Map(schema.columns.map((c) => [c.name.toLowerCase(), c]));
+		for (const part of stmt.parts) {
+			const column = columns.get(part.name.toLowerCase());
+			if (column === undefined) {
+				throw new Refusal(
+					'ddl-key-column',
+					`Key column '${part.name}' doesn't exist in table`,
+					1072
+				);
+			}
+			if (isShortPrefix(column, part)) this.note('index-prefix');
+		}
+		const index: IndexDef = { name, kind: stmt.kind, parts: stmt.parts };
+		const source = appendKeyToDdl(schema.source, index);
+		const steps: Step[] = [
+			{ sql: sqliteIndexSql(schema.name, index, schema.columns), params: [] },
+			finish(
+				[
+					'UPDATE cfw_mysql_schema SET ddl = ',
+					{ value: source },
+					' WHERE name = ',
+					{ value: schema.name.toLowerCase() }
+				],
+				this.state
+			)
+		];
+		const indexes = [...schema.indexes, index];
+		return { kind: 'ddl', steps, effect: { catalogReplace: { ...schema, indexes, source } } };
 	}
 
 	private drop(): Plan {
@@ -2043,7 +2184,7 @@ class StatementTranslator {
 			this.note('insert-select');
 			const onAt = this.find(n, ['ON']);
 			const odku = onAt >= 0 && this.word(onAt + 1) === 'DUPLICATE';
-			if (odku) this.insertSelectOdku(name, schema, columns, n, onAt);
+			const noop = odku && this.insertSelectOdkuIsNoop(name, schema, columns, n, onAt);
 			const out: Part[] = [head];
 			if (columns !== undefined) out.push(` (${columns.map(quoteName).join(', ')})`);
 			out.push(' ');
@@ -2053,13 +2194,24 @@ class StatementTranslator {
 				this.sig[n] as number,
 				odku ? (this.sig[onAt] as number) : this.tokens.length
 			);
-			if (odku) selectOut.push(' ON CONFLICT DO NOTHING');
+			if (noop) selectOut.push(' ON CONFLICT DO NOTHING');
 			const autoCol = schema?.columns.find((c) => c.autoIncrement);
 			const listed = columns ?? schema?.columns.map((c) => c.name) ?? [];
 			let insertId: InsertIdMode = 'none';
 			if (autoCol !== undefined) {
 				const given = listed.some((c) => c.toLowerCase() === autoCol.name.toLowerCase());
 				insertId = given ? 'explicit' : 'generated';
+			}
+			if (odku && !noop) {
+				return this.insertSelectUpsert(
+					schema as TableSchema,
+					listed,
+					head,
+					selectOut,
+					n,
+					onAt,
+					insertId
+				);
 			}
 			return {
 				kind: 'write',
@@ -2155,7 +2307,7 @@ class StatementTranslator {
 						only.type === 'number'
 							? /^0+(\.0*)?$/.test(only.text)
 							: only.type === 'string' &&
-								/^\s*0+(\.0*)?\s*$/.test(decodeStringToken(only.text));
+								/^\s*(0+(\.0*)?)?\s*$/.test(decodeStringToken(only.text));
 					if (zero) {
 						this.note('insert-auto-zero');
 						zeroIds++;
@@ -2211,24 +2363,21 @@ class StatementTranslator {
 		);
 	}
 
-	/** checks that an INSERT ... SELECT ... ON DUPLICATE KEY UPDATE can only ever be a no-op on conflict */
-	private insertSelectOdku(
+	/** whether an INSERT ... SELECT ... ON DUPLICATE KEY UPDATE can only ever be a no-op on conflict */
+	private insertSelectOdkuIsNoop(
 		name: string,
 		schema: TableSchema | undefined,
 		columns: string[] | undefined,
 		n: number,
 		onAt: number
-	): void {
+	): boolean {
 		const r = this.r;
-		const refuse = (): never => {
-			throw new Refusal('insert-select-odku', name);
-		};
 		if (this.word(onAt + 2) !== 'KEY' || this.word(onAt + 3) !== 'UPDATE') {
 			throw new Refusal('syntax-error', 'ON DUPLICATE', 1064, '42000');
 		}
-		if (schema === undefined) return refuse();
+		if (schema === undefined) throw new Refusal('odku-no-schema', name);
 		const from = this.find(n + 1, ['FROM'], onAt);
-		if (from >= 0 && this.word(from + 1) !== 'DUAL') refuse();
+		if (from >= 0 && this.word(from + 1) !== 'DUAL') return false;
 		const have = new Set(
 			(columns ?? schema.columns.map((c) => c.name)).map((c) => c.toLowerCase())
 		);
@@ -2254,14 +2403,167 @@ class StatementTranslator {
 				rhs[1]?.text === '(' &&
 				rhs[3]?.text === ')' &&
 				identName(rhs[2] as Token).toLowerCase() === col;
-			if (!same) refuse();
+			if (!same) return false;
 			assigned.push(col);
 		}
 		for (const x of candidates) {
 			const cols = x.parts.map((p) => p.name.toLowerCase());
-			if (!assigned.every((c) => cols.includes(c))) refuse();
+			if (!assigned.every((c) => cols.includes(c))) return false;
 		}
 		this.note('insert-select-odku-noop');
+		return true;
+	}
+
+	/**
+	 * The general INSERT ... SELECT upsert. The select is wrapped because SQLite reads a bare
+	 * `ON` after a FROM as a join, and the probe answers one row per source row.
+	 */
+	private insertSelectUpsert(
+		schema: TableSchema,
+		columns: string[],
+		head: string,
+		select: Part[],
+		n: number,
+		onAt: number,
+		insertId: InsertIdMode
+	): Plan {
+		this.note('insert-select-odku');
+		const cols = columns.map(quoteName).join(', ');
+		const out: Part[] = [`${head} (${cols}) SELECT * FROM (`, ...select, ') WHERE true'];
+		const refs = this.selectRefs(schema, columns, n, onAt);
+		const candidates = this.onConflict(schema, columns, out, onAt + 4, refs);
+		const plan = {
+			kind: 'write' as const,
+			steps: [finish(out, this.state)],
+			insertId,
+			rows: 0
+		};
+		const target = candidates[0];
+		if (candidates.length !== 1 || target === undefined) return plan;
+		const pk = schema.columns.find((c) => c.autoIncrement);
+		const keys = target.parts.map((p) => keyPartSql(schema.columns, p)).join(', ');
+		const source = target.parts.map((p) => {
+			const col = `mysql_src.${quoteName(p.name)}`;
+			return p.prefix === undefined ? col : `substr(${col},1,${p.prefix})`;
+		});
+		const probe = finish(
+			[
+				`WITH mysql_src (${cols}) AS (`,
+				...select,
+				`) SELECT (SELECT ${pk === undefined ? '1' : quoteName(pk.name)} FROM ${quoteName(schema.name)} WHERE (${keys}) = (${source.join(', ')})) FROM mysql_src`
+			],
+			this.state
+		);
+		return { ...plan, odku: { probe, perRow: true } };
+	}
+
+	/**
+	 * An upsert assignment may name the source row (`u.email`), which SQLite's DO UPDATE cannot
+	 * see. Where the SELECT reads that column, it is the inserted value, so `excluded` answers.
+	 */
+	private selectRefs(
+		schema: TableSchema,
+		columns: string[],
+		n: number,
+		onAt: number
+	): ((a: number, b: number) => string | undefined) | undefined {
+		const from = this.word(n) === 'SELECT' ? this.find(n + 1, ['FROM'], onAt) : -1;
+		if (from < 0) return undefined;
+		const r = this.r;
+		const significant = (a: number, b: number) =>
+			this.tokens.slice(a, b).filter((t) => t.type !== 'whitespace' && t.type !== 'comment');
+		const name = (t: Token) => identName(t).toLowerCase();
+		const [start, end] = [this.sig[from + 1] as number, this.sig[onAt] as number];
+		const tail = significant(start, end);
+		if (tail[0] === undefined) return undefined;
+		let k = 1;
+		if (upper(tail[k]) === 'AS') k++;
+		const next = tail[k];
+		const clause = ['WHERE', 'ORDER', 'GROUP', 'LIMIT', 'HAVING', 'JOIN', 'LEFT', 'INNER'];
+		const alias =
+			next?.type === 'identifier' && !clause.includes(upper(next) ?? '')
+				? name(next)
+				: name(tail[0]);
+		// an unqualified select item belongs to the alias only when there is one table
+		const single = r.ranges(start, end).length === 1 && !tail.some((t) => upper(t) === 'JOIN');
+		const items = r.ranges(this.sig[n + 1] as number, this.sig[from] as number).map((x) => {
+			const t = significant(...x);
+			const qualified = t[1]?.text === '.';
+			const rest = t.length - (qualified ? 3 : 1);
+			const plain = rest < 2 || (rest === 2 && upper(t[t.length - 2]) === 'AS');
+			const col = t[qualified ? 2 : 0];
+			if (!plain || col === undefined) return undefined;
+			return { table: qualified ? name(t[0] as Token) : undefined, col: name(col) };
+		});
+		return (a, b) => {
+			const t = significant(a, b);
+			if (t.length !== 3 || t[1]?.text !== '.') return undefined;
+			const table = name(t[0] as Token);
+			const col = name(t[2] as Token);
+			if (table !== alias || table === schema.name.toLowerCase()) return undefined;
+			const i = items.findIndex(
+				(x) => x?.col === col && (x.table === alias || (x.table === undefined && single))
+			);
+			return i < 0 ? undefined : `excluded.${quoteName(columns[i] as string)}`;
+		};
+	}
+
+	/** appends one ON CONFLICT clause per key the insert can hit, and returns those keys */
+	private onConflict(
+		schema: TableSchema,
+		columns: string[],
+		out: Part[],
+		at: number,
+		sourceRef?: (a: number, b: number) => string | undefined
+	): TableSchema['indexes'] {
+		const r = this.r;
+		const have = new Set(columns.map((c) => c.toLowerCase()));
+		const candidates = schema.indexes.filter(
+			(x) =>
+				(x.kind === 'primary' || x.kind === 'unique') &&
+				x.parts.every((p) => have.has(p.name.toLowerCase()))
+		);
+		r.valuesMode = 'excluded';
+		const assigns = r.ranges(this.sig[at] as number, this.tokens.length);
+		const sets: { col: string; expr: Part[] }[] = [];
+		for (const [a, b] of assigns) {
+			const eq = this.eqIndex(a, b);
+			if (eq < 0) throw new Refusal('syntax-error', 'ON DUPLICATE KEY UPDATE', 1064, '42000');
+			const colTokens = this.tokens
+				.slice(a, eq)
+				.filter((t) => t.type !== 'whitespace' && t.type !== 'comment');
+			const col = identName(colTokens[colTokens.length - 1] as Token);
+			const inserted = sourceRef?.(eq + 1, b);
+			const expr = inserted === undefined ? r.emitRange(eq + 1, b) : [inserted];
+			while (typeof expr[0] === 'string' && /^\s*$/.test(expr[0])) expr.shift();
+			while (
+				typeof expr[expr.length - 1] === 'string' &&
+				/^\s*$/.test(expr[expr.length - 1] as string)
+			)
+				expr.pop();
+			sets.push({ col, expr });
+		}
+		r.valuesMode = undefined;
+		const guard: Part[] = [];
+		sets.forEach((s, n) => {
+			if (n > 0) guard.push(' OR ');
+			guard.push(
+				`${quoteName(schema.name)}.${quoteName(s.col)} IS NOT (`,
+				...s.expr,
+				') COLLATE BINARY'
+			);
+		});
+		for (const target of candidates) {
+			out.push(
+				` ON CONFLICT (${target.parts.map((p) => keyPartSql(schema.columns, p)).join(', ')}) DO UPDATE SET `
+			);
+			sets.forEach((s, n) => {
+				if (n > 0) out.push(', ');
+				out.push(`${quoteName(s.col)} = `, ...s.expr);
+			});
+			out.push(' WHERE ', ...guard);
+		}
+		return candidates;
 	}
 
 	private odku(
@@ -2277,80 +2579,24 @@ class StatementTranslator {
 		if (schema === undefined || columns === undefined) {
 			throw new Refusal('odku-no-schema', name);
 		}
-		const r = this.r;
 		this.note('insert-odku');
-		const have = new Set(columns.map((c) => c.toLowerCase()));
-		const candidates = schema.indexes.filter(
-			(x) =>
-				(x.kind === 'primary' || x.kind === 'unique') &&
-				x.parts.every((p) => have.has(p.name.toLowerCase()))
+		const candidates = this.onConflict(schema, columns, out, at);
+		const plan = { kind: 'write' as const, steps: [finish(out, this.state)], insertId, rows };
+		const target = candidates[0];
+		if (candidates.length !== 1 || target === undefined) return plan;
+		const pk = schema.columns.find((c) => c.autoIncrement);
+		const idx = target.parts.map((p) =>
+			columns.findIndex((c) => c.toLowerCase() === p.name.toLowerCase())
 		);
-		r.valuesMode = 'excluded';
-		const end = this.tokens.length;
-		const startIndex = this.sig[at] as number;
-		const assigns = r.ranges(startIndex, end);
-		const sets: { col: string; expr: Part[] }[] = [];
-		for (const [a, b] of assigns) {
-			const eq = this.eqIndex(a, b);
-			if (eq < 0) throw new Refusal('syntax-error', 'ON DUPLICATE KEY UPDATE', 1064, '42000');
-			const colTokens = this.tokens
-				.slice(a, eq)
-				.filter((t) => t.type !== 'whitespace' && t.type !== 'comment');
-			const col = identName(colTokens[colTokens.length - 1] as Token);
-			const expr = r.emitRange(eq + 1, b);
-			while (typeof expr[0] === 'string' && /^\s*$/.test(expr[0])) expr.shift();
-			while (
-				typeof expr[expr.length - 1] === 'string' &&
-				/^\s*$/.test(expr[expr.length - 1] as string)
-			)
-				expr.pop();
-			sets.push({ col, expr });
-		}
-		r.valuesMode = undefined;
-		if (candidates.length === 0) {
-			return { kind: 'write', steps: [finish(out, this.state)], insertId, rows };
-		}
-		const guard: Part[] = [];
-		sets.forEach((s, n) => {
-			if (n > 0) guard.push(' OR ');
-			guard.push(
-				`${quoteName(schema.name)}.${quoteName(s.col)} IS NOT (`,
-				...s.expr,
-				') COLLATE BINARY'
-			);
+		const probeParts: Part[] = [
+			`SELECT ${pk === undefined ? '1' : quoteName(pk.name)} FROM ${quoteName(schema.name)} WHERE (${target.parts.map((p) => keyPartSql(schema.columns, p)).join(', ')}) IN (SELECT ${target.parts.map((p, i) => (p.prefix === undefined ? `column${i + 1}` : `substr(column${i + 1},1,${p.prefix})`)).join(', ')} FROM (VALUES `
+		];
+		tupleCells.forEach((cells, ti) => {
+			if (ti > 0) probeParts.push(', ');
+			probeParts.push('(', ...joinCells(idx.map((c) => cells[c] as Part[])), ')');
 		});
-		for (const target of candidates) {
-			out.push(
-				` ON CONFLICT (${target.parts.map((p) => quoteName(p.name)).join(', ')}) DO UPDATE SET `
-			);
-			sets.forEach((s, n) => {
-				if (n > 0) out.push(', ');
-				out.push(`${quoteName(s.col)} = `, ...s.expr);
-			});
-			out.push(' WHERE ', ...guard);
-		}
-		const main = finish(out, this.state);
-		const target = candidates[0] as (typeof candidates)[number];
-		let probe: Step | undefined;
-		if (candidates.length === 1) {
-			const pk = schema.columns.find((c) => c.autoIncrement);
-			const idx = target.parts.map((p) =>
-				columns.findIndex((c) => c.toLowerCase() === p.name.toLowerCase())
-			);
-			const probeParts: Part[] = [
-				`SELECT ${pk === undefined ? '1' : quoteName(pk.name)} FROM ${quoteName(schema.name)} WHERE (${target.parts.map((p) => quoteName(p.name)).join(', ')}) IN (SELECT ${target.parts.map((_, i) => `column${i + 1}`).join(', ')} FROM (VALUES `
-			];
-			tupleCells.forEach((cells, ti) => {
-				if (ti > 0) probeParts.push(', ');
-				probeParts.push('(', ...joinCells(idx.map((c) => cells[c] as Part[])), ')');
-			});
-			probeParts.push('))');
-			probe = finish(probeParts, this.state);
-		}
-		if (probe === undefined) {
-			return { kind: 'write', steps: [main], insertId, rows };
-		}
-		return { kind: 'write', steps: [main], insertId, rows, odku: { probe } };
+		probeParts.push('))');
+		return { ...plan, odku: { probe: finish(probeParts, this.state) } };
 	}
 
 	/** the index of the top-level = between a and b, or -1 */

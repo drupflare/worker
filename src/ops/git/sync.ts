@@ -4,6 +4,7 @@
  * holding three modules) is a decision about paths, not storage.
  * @module
  */
+import { detectConflicts as detectPathConflicts, type Conflict } from '@drupflare/buildsmith/git';
 import { DROP, KEEP, keepsData, RECORD_CAP } from '../composer/package-install';
 import { bytesToSource } from '../module/bytes';
 import type { WorkingFile } from './smart';
@@ -312,14 +313,6 @@ export function planSync(
 
 // #region conflicts
 
-/** a path a pull would take from another package */
-export interface Conflict {
-	path: string;
-	/** the package that already owns it */
-	owner: string;
-	claimant: string;
-}
-
 /**
  * The owner `drangler preview` gives the code it carried from another host (`migrated/<dir>`).
  * Carried code is what a remote is brought in to keep current, so a pull may take it over.
@@ -330,65 +323,23 @@ const CARRIED_OWNER = 'migrated/';
  * Paths a pull would take from somebody else (a fork and its upstream both providing `mymodule`;
  * letting the later pull win yields a tree neither repository describes).
  *
- * Rows carried from another host are not somebody else's: the first pull that provides one of those
- * paths becomes its owner, and the carried rows the repository does not provide stay as they are.
+ * Rows carried from another host are not somebody else's: their owner is dropped before the check,
+ * so the first pull that provides one of those paths becomes its owner.
  */
 export function detectConflicts(
 	incoming: readonly SelectedFile[],
 	owners: ReadonlyMap<string, string>,
 	claimant: string
 ): Conflict[] {
-	const out: Conflict[] = [];
-	for (const file of incoming) {
-		const owner = owners.get(file.path);
-		if (owner !== undefined && owner !== claimant && !owner.startsWith(CARRIED_OWNER)) {
-			out.push({ path: file.path, owner, claimant });
-		}
-	}
-	return out;
+	const held = new Map([...owners].filter(([, owner]) => !owner.startsWith(CARRIED_OWNER)));
+	return detectPathConflicts(
+		incoming.map((file) => file.path),
+		held,
+		claimant
+	);
 }
 
 // #endregion
 
-// #region polling cadence
-
-/** the smallest interval offered (below it, polls alone saturate a fleet's DO request meter) */
-export const MIN_POLL_MINUTES = 5;
-/** the interval a remote polls at unless told otherwise */
-export const DEFAULT_POLL_MINUTES = 60;
-
-/** clamps a poll interval to the minimum; 0 means polling is off */
-export function clampInterval(minutes: number): number {
-	if (!Number.isFinite(minutes) || minutes <= 0) return 0;
-	return Math.max(MIN_POLL_MINUTES, Math.floor(minutes));
-}
-
-/** one remote's polling schedule */
-export interface PollState {
-	id: string;
-	intervalMinutes: number;
-	lastCheckedMs: number;
-	/** set by a 429; nothing polls again before it */
-	backoffUntilMs: number;
-}
-
-/** which remotes are due, oldest first, so one slow remote cannot starve the others */
-export function duePolls(states: readonly PollState[], nowMs: number, limit = 3): string[] {
-	return states
-		.filter((s) => s.intervalMinutes > 0)
-		.filter((s) => nowMs >= s.backoffUntilMs)
-		.filter((s) => nowMs - s.lastCheckedMs >= s.intervalMinutes * 60_000)
-		.sort((a, b) => a.lastCheckedMs - b.lastCheckedMs)
-		.slice(0, limit)
-		.map((s) => s.id);
-}
-
-/** doubles on each refusal and honours `Retry-After` when the provider sends one */
-export function backoffMs(attempt: number, retryAfterSeconds?: number | null): number {
-	if (retryAfterSeconds !== undefined && retryAfterSeconds !== null && retryAfterSeconds > 0) {
-		return Math.min(retryAfterSeconds * 1000, 3_600_000);
-	}
-	return Math.min(60_000 * 2 ** Math.max(0, attempt - 1), 3_600_000);
-}
-
-// #endregion
+/** the poll schedule of one remote, which the alarm reads through the site */
+export type { PollState } from '@drupflare/buildsmith/git';

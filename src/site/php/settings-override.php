@@ -80,6 +80,9 @@ $settings['drupflare.argon2'] = __CFW_ARGON2__;
 // its body is remounted from the pack on every boot
 $settings['drupflare']['memory_cache_bins'] = __CFW_MEMORY_BINS__;
 $settings['drupflare']['memory_cache_max_items'] = __CFW_MEMORY_ITEMS__;
+// compiled Twig lands on a filesystem that is remounted every boot; this keeps a copy in the
+// database, so a template the pack does not carry is compiled once rather than once per boot
+$settings['php_storage']['twig']['class'] = 'Drupal\\drupflare\\PhpStorage\\CfwTwigStorage';
 // libraries delivered after the pack, registered the way composer would have; see autoloadPhp()
 // __CFW_PACKAGE_AUTOLOAD__
 // DRUPAL_ENV_* and DRUPAL_CONFIG from the deployment; see src/ops/deployment-env.ts

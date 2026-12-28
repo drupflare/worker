@@ -1,5 +1,5 @@
+import { satisfies } from '@drupflare/buildsmith/composer';
 import { refusalFor, scoreModule, vectorFor } from './capability-contract';
-import { satisfies } from './composer/constraint';
 
 /** one catalog entry: a pre-packed module and what it needs */
 export type CatalogEntry = {

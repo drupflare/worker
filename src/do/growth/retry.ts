@@ -29,8 +29,8 @@ export const GROWTH_RETRY_BODY_MAX_BYTES = MIB;
  */
 export const GROWTH_RETRY_ALLOWANCE_DEFAULT_BYTES = 8 * MIB;
 
-/** the cap a repeat never passes: the 108 MiB cliff minus the 4 MiB margin the cap already carries */
-export const GROWTH_RETRY_CEILING_DEFAULT_BYTES = 104 * MIB;
+/** the cap a repeat never passes: the 80 MiB default cap plus the 8 MiB allowance */
+export const GROWTH_RETRY_CEILING_DEFAULT_BYTES = 88 * MIB;
 
 function bytes(value: unknown, fallback: number): number {
 	const n = Number(value);

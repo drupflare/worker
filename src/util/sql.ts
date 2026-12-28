@@ -7,7 +7,7 @@ export function firstRow<T = Record<string, unknown>>(cursor: { toArray(): T[] }
 export function columnText(data: unknown): string {
 	return typeof data === 'string'
 		? data
-		: data instanceof Uint8Array
+		: data instanceof Uint8Array || data instanceof ArrayBuffer
 			? new TextDecoder().decode(data)
 			: '';
 }

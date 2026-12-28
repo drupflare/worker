@@ -49,6 +49,47 @@ function cfw_close_session(): string
 	}
 	return 'nothing to close';
 }
+/** writes $_SESSION the way the "php" serialize handler does, through the Drupal save handler */
+function cfw_write_session(): void
+{
+	$data = '';
+	foreach ($_SESSION ?? [] as $key => $value) {
+		// Symfony drops an empty bag before it encodes, so a shown message does not come back
+		if ($value !== []) {
+			$data .= $key . '|' . serialize($value);
+		}
+	}
+	Drupal::service('session_handler.write_safe')->write(session_id(), $data);
+}
+
+/**
+ * On the paged interpreter PHP can drop the session status to none during a request while Symfony
+ * still holds the session open; the save then writes nothing, so the host writes it.
+ */
+function cfw_watch_session(): void
+{
+	$GLOBALS['__cfw_session_dropped'] = false;
+	$dispatcher = Drupal::service('event_dispatcher');
+	if (($GLOBALS['__cfw_session_watched'] ?? null) === $dispatcher) {
+		return;
+	}
+	$GLOBALS['__cfw_session_watched'] = $dispatcher;
+	$dispatcher->addListener(
+		'kernel.response',
+		static function (): void {
+			if (
+				Drupal::service('session')->isStarted() &&
+				session_status() !== PHP_SESSION_ACTIVE &&
+				session_id() !== ''
+			) {
+				$GLOBALS['__cfw_session_dropped'] = true;
+				cfw_write_session();
+			}
+		},
+		-1024,
+	);
+}
+
 /**
  * Runs one request through the booted kernel and returns the response.
  *

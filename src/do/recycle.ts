@@ -14,7 +14,8 @@ import type { Row } from './types';
 export function heapNow(host: RecycleHost): number {
 	const binary = host.php?.binary;
 	if (!binary) return 0;
-	return host.heapBytes(binary)?.byteLength ?? 0;
+	// a paged heap's views span the logical size; the bytes held are the arena and the page pool
+	return host.seamOverride?.elastic?.held?.() ?? host.heapBytes(binary)?.byteLength ?? 0;
 }
 
 /**
@@ -54,6 +55,22 @@ export function dropInterpreter(host: RecycleHost): void {
 	host.php.mysql?.endRun?.();
 	releaseGrowthCap(memoryOf(host.php.binary));
 	host.php = undefined;
+}
+
+/**
+ * Gives the interpreter up to another object in the isolate, unless a request, an alarm, a parked
+ * run or a slice is using it.
+ */
+export function dropIfIdle(
+	host: Parameters<typeof leaseHeld>[0] & {
+		inflight?: number;
+		alarmDepth?: number;
+		parkDepth?: number;
+		dropInterpreter(): void;
+	}
+): void {
+	if (host.inflight || host.alarmDepth || host.parkDepth || leaseHeld(host)) return;
+	host.dropInterpreter();
 }
 
 /**

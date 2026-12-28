@@ -4,6 +4,7 @@ import { firstRow } from '../util/sql';
 import type { RetentionHost } from './host';
 import {
 	isolateResidency,
+	isPagedInterpreter,
 	keepSpareMemory,
 	retainInterpreterEnabled,
 	spareMemoryBytes
@@ -57,7 +58,13 @@ export function forgetRetained(id: string, php: PhpInstance): void {
 /** keeps this object's interpreter in module scope, stamped with the commit it has seen */
 export function retainInterpreter(host: RetentionHost): void {
 	const id = host.ctx.id.toString();
-	if (!host.php?.binary || !host.phpOwner || !retainInterpreterEnabled(host.env)) {
+	// a paged session's memory has no owner once the session ends
+	if (
+		!host.php?.binary ||
+		!host.phpOwner ||
+		!retainInterpreterEnabled(host.env) ||
+		isPagedInterpreter(host.php)
+	) {
 		retainedInterpreters.delete(id);
 		return;
 	}

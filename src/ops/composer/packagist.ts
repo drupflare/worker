@@ -9,8 +9,8 @@
  *
  * @module
  */
+import { satisfies, type Satisfaction } from '@drupflare/buildsmith/composer';
 import { errorMessage } from '../../util/errors';
-import { satisfies, type Satisfaction } from './constraint';
 import { asksForBranch, devMetadataUrl, pickVersion } from './package-install';
 import { SHIPPED_PROVIDES } from './shipped-lock';
 
@@ -133,9 +133,9 @@ export const STANDIN_PLATFORM: PlatformVersions = {
 	'ext-exif': PLATFORM_PHP_VERSION,
 	'ext-fileinfo': PLATFORM_PHP_VERSION,
 	'ext-xmlwriter': PLATFORM_PHP_VERSION,
-	// the whole ext-sodium API, held by the conformance gate; `extension_loaded('sodium')` is true
+	// the whole ext-sodium API; `extension_loaded('sodium')` is true
 	'ext-sodium': PLATFORM_PHP_VERSION,
-	// the mysqli surface over the MySQL bridge, held by the manifest gate in scripts/gen/mysqli
+	// the mysqli surface over the MySQL bridge
 	'ext-mysqli': PLATFORM_PHP_VERSION
 };
 
@@ -289,7 +289,12 @@ export function checkRequirements(
 			detail: `cannot decide whether ${dep} ${have} satisfies ${constraint}`
 		});
 	}
-	return { conflicts, satisfied };
+	// a core constraint never refuses: anachron runs code written for another core
+	const core = conflicts.filter((c) => c.requires.startsWith('drupal/core'));
+	return {
+		conflicts: conflicts.filter((c) => !core.includes(c)),
+		satisfied: [...satisfied, ...core.map((c) => `${c.detail}; anachron covers it`)]
+	};
 }
 
 /**

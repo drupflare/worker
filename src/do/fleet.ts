@@ -8,7 +8,6 @@ import {
 	reportSite,
 	shouldReport
 } from '../ops/fleet';
-import { isPaid } from '../ops/plan';
 import { isQuarantined, parseState } from '../ops/repair';
 import { FIRST_RUN_KEY } from '../ops/setup-page';
 import type { SitePhpDurableObject } from '../site-do';
@@ -31,11 +30,12 @@ export async function reportToFleet(site: SitePhpDurableObject): Promise<void> {
 			site: site.ctx.id.name ?? 'site',
 			packGeneration: String(site.packGeneration() ?? ''),
 			coreVersion: SHIPPED_CORE_VERSION,
+			// one behaviour now, so every Worker reports the value that behaviour had; the D1 column is NOT NULL
+			plan: 'paid',
 			workerVersion: String(
 				(site.env as { CF_VERSION_METADATA?: { id?: string } })?.CF_VERSION_METADATA?.id ??
 					'unknown'
 			),
-			plan: isPaid(site.env) ? 'paid' : 'free',
 			lastSeenMs: site.nowMs(),
 			// time-to-patch: the pack generation is fixed at provisioning, so it alone cannot tell
 			// a patched old site from an unpatched one

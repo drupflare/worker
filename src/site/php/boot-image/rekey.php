@@ -11,6 +11,7 @@ use Drupal\Core\Entity\EntityFieldManager;
 use Drupal\Core\Entity\EntityLastInstalledSchemaRepository;
 use Drupal\Core\Entity\EntityTypeBundleInfo;
 use Drupal\Core\Entity\EntityTypeManager;
+use Drupal\Core\Extension\ExtensionDiscovery;
 use Drupal\Core\Menu\LocalActionManager;
 use Drupal\Core\Menu\LocalTaskManager;
 use Drupal\Core\Path\PathMatcher;
@@ -106,6 +107,11 @@ $step('extensions', function () {
 			}
 		}
 	}
+});
+
+// the restored file scan predates any upload since the bake; clear it so the next read rescans
+$step('discovery scan', function () {
+	(new ReflectionProperty(ExtensionDiscovery::class, 'files'))->setValue(null, []);
 });
 
 // an image keyed without the config rows also holds the config objects and entities the bake read,

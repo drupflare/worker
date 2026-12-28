@@ -6,6 +6,7 @@ $out = ['ok' => false];
 try {
 	// __CFW_CLAIM_BOOT__
 	// __CFW_SCHEMA_REPAIR__
+	$lightModules = __CFW_LIGHT_MODULES__;
 	// __CFW_PACK_CONSISTENCY__
 	$out['ok'] = true;
 } catch (Throwable $e) {

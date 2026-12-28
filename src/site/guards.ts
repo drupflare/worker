@@ -5,8 +5,11 @@ import {
 	DEFAULT_MAX_UPLOAD_BYTES,
 	RESTORE_PART_MAX_BYTES
 } from '../ops/body-limit';
+import { isNavigation, warmingResponse } from '../ops/warm/page';
 import type { Cms } from '../util/cms';
 import { renderTemplate } from '../util/template';
+import { WORDPRESS_LAYOUT } from '../wordpress/generated/layout';
+import { coreUrl, type WordpressLayout } from '../wordpress/layout';
 import { GUARDS_OBJECT_RESET_HTML, GUARDS_OBJECT_RESET_UNSAVED_HTML } from './generated/assets';
 
 /** one deny pattern and why the path can never be a route */
@@ -47,25 +50,37 @@ const NEVER_BY_CMS: Record<Cms, CmsGuards> = {
 		],
 		php: []
 	},
-	wordpress: {
+	wordpress: wordpressGuards(WORDPRESS_LAYOUT),
+	joomla: { deny: [], php: [/^\/(?:administrator\/|api\/)?index\.php$/i] }
+};
+
+/** the WordPress rules; core's scripts sit under {@link coreUrl} of the layout */
+export function wordpressGuards(layout: WordpressLayout): CmsGuards {
+	const core = coreUrl(layout).replaceAll('.', '\\.');
+	return {
 		deny: [
 			{ re: /(?:^|\/)wp-config/i, why: 'holds the database credentials and salts' },
 			{ re: /(?:^|\/)xmlrpc\.php/i, why: 'pingback and brute force amplifier; not served' },
-			{ re: /^\/(?:readme\.html|license\.txt)$/i, why: 'prints the WordPress version' },
+			{
+				re: new RegExp(`^${core}/(?:readme\\.html|license\\.txt)$`, 'i'),
+				why: 'prints the WordPress version'
+			},
 			{ re: /(?:^|\/)\.(?:htaccess|htpasswd|user\.ini)$/i, why: 'web server configuration' },
 			{
-				re: /^\/wp-admin\/(?:install|setup-config|upgrade)\.php$/i,
+				re: new RegExp(`^${core}/wp-admin/(?:install|setup-config|upgrade)\\.php$`, 'i'),
 				why: 'installation and schema upgrade are host-driven'
 			}
 		],
 		php: [
-			/^\/(?:index|wp-login|wp-cron|wp-comments-post)\.php$/i,
+			new RegExp(
+				`^(?:/index|${core}/(?:index|wp-login|wp-cron|wp-comments-post))\\.php$`,
+				'i'
+			),
 			// one level only, so wp-admin/includes/*.php stays refused
-			/^\/wp-admin\/[\w-]+\.php$/i
+			new RegExp(`^${core}/wp-admin/[\\w-]+\\.php$`, 'i')
 		]
-	},
-	joomla: { deny: [], php: [/^\/(?:administrator\/|api\/)?index\.php$/i] }
-};
+	};
+}
 
 const PHP_URL = /\.php$/i;
 
@@ -112,7 +127,7 @@ export function resetRecovery(
 const WRITING_GETS: readonly RegExp[] = [
 	/^\/admin\/reports\/status\/run-cron\/?$/,
 	/^\/cron\/[^/]+\/?$/,
-	/^\/wp-cron\.php$/i
+	new RegExp(`^${coreUrl(WORDPRESS_LAYOUT).replaceAll('.', '\\.')}/wp-cron\\.php$`, 'i')
 ];
 
 /** whether a GET to `pathname` writes, so the front worker must not retry it on its own */
@@ -120,8 +135,21 @@ export function writesOnGet(pathname: string): boolean {
 	return WRITING_GETS.some((route) => route.test(pathname));
 }
 
-/** a short page with a retry hint, in place of the platform's 1101 */
-export function objectResetPage(method: string, writes = false, kind?: string): Response {
+/**
+ * A short page with a retry hint, in place of the platform's 1101. A navigation gets the loading page
+ * instead, except a GET that runs cron: its refresh would run the cron again.
+ */
+export function objectResetPage(request: Request, writes = false, kind?: string): Response {
+	const kindHeader: Record<string, string> =
+		kind === undefined ? {} : { 'x-cfw-reset-kind': kind };
+	if (!writes && isNavigation(request))
+		return warmingResponse({
+			stage: 'warming',
+			retryAfterSeconds: 2,
+			request,
+			headers: { 'x-cfw-object-reset': '1', ...kindHeader }
+		});
+	const method = request.method;
 	const saved =
 		(method === 'GET' || method === 'HEAD') && !writes
 			? ''
@@ -134,7 +162,7 @@ export function objectResetPage(method: string, writes = false, kind?: string): 
 			'cache-control': 'no-store',
 			'x-cfw-object-reset': '1',
 			// which platform limit the thrown error names, so a record can say what reset the object
-			...(kind === undefined ? {} : { 'x-cfw-reset-kind': kind })
+			...kindHeader
 		}
 	});
 }

@@ -11,6 +11,7 @@ import {
 } from '../db/sql/pg/pg-state';
 import { requestOwner, trackRequest } from '../ops/run-scope';
 import type { SitePhpDurableObject } from '../site-do';
+import { noteIdentityWrite } from './fence';
 import { bindingOf } from './mysql-bridge';
 import type { SiteBinary } from './types';
 
@@ -88,6 +89,7 @@ export function installPgBridge(
 		locks: advisoryLocks()
 	});
 	const run: SqlRun = (sql, ...params) => {
+		noteIdentityWrite(site, sql, params);
 		const cursor = site.sql.exec(sql, ...params);
 		return {
 			columnNames: cursor.columnNames,

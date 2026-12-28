@@ -1,7 +1,9 @@
 import { type LazyFS, mkdirp } from '@drupflare/cartridge/fs';
 import { withMask } from '@drupflare/cartridge/mask';
+import { ensureAnachron } from '../ops/anachron-runtime';
 import { defaultCache } from '../ops/cache/api';
 import {
+	admitsCore,
 	asksForBranch,
 	ASSET_KEEP,
 	type AutoloadDeclaration,
@@ -41,6 +43,7 @@ import {
 	STORED_BYTES_BINDINGS,
 	STORED_BYTES_SQL
 } from '../ops/module/bytes';
+import { fullSource } from '../ops/module/parts';
 import { type OracleResult, resolveInstallable } from '../ops/oracle';
 import { enabledExtensions } from '../ops/reconcile';
 import { emptyReport, receiptOf, type ReturnTypeReport } from '../ops/return-types';
@@ -134,7 +137,6 @@ export async function installTree(
 	constraint?: string,
 	budget = { left: INSTALL_BATCH },
 	stability?: string,
-	ignoreCore = false,
 	repositories: readonly Repository[] = []
 ): Promise<Record<string, unknown>[]> {
 	const installed = new Set(
@@ -178,9 +180,7 @@ export async function installTree(
 			continue;
 		}
 		installed.add(pkg);
-		const out = await site.installPackage(registry, pkg, wanted, stability, ignoreCore, [
-			...repositories
-		]);
+		const out = await site.installPackage(registry, pkg, wanted, stability, [...repositories]);
 		if (
 			out['ok'] !== true &&
 			pkg !== name &&
@@ -291,7 +291,6 @@ export async function installPackage(
 	name: string,
 	constraint?: string,
 	stability?: string,
-	ignoreCore = false,
 	repositories: readonly Repository[] = []
 ): Promise<Record<string, unknown>> {
 	site.ensureServeTables();
@@ -330,25 +329,11 @@ export async function installPackage(
 		if (!meta.ok) {
 			return { ok: false, name, error: `metadata ${meta.status} for ${name}` };
 		}
-		let entry = pickVersion(
-			await meta.json(),
-			name,
-			constraint,
-			undefined,
-			stability,
-			ignoreCore
-		);
+		let entry = pickVersion(await meta.json(), name, constraint, undefined, stability);
 		if (!entry && registry !== 'npm' && (asksForBranch(constraint) || stability === 'dev')) {
 			const branches = await fetch(devMetadataUrl(url));
 			if (branches.ok)
-				entry = pickVersion(
-					await branches.json(),
-					name,
-					constraint,
-					undefined,
-					stability,
-					ignoreCore
-				);
+				entry = pickVersion(await branches.json(), name, constraint, undefined, stability);
 		}
 		if (!entry) {
 			return {
@@ -359,6 +344,7 @@ export async function installPackage(
 					: `${name} publishes no version this can read`
 			};
 		}
+		if (!admitsCore(entry)) await ensureAnachron(site);
 		// a drupal.org submodule: its parent's archive carries the files, so only its requirements
 		// are walked
 		if (isMetapackage(entry)) {
@@ -474,7 +460,7 @@ export function mountInstalledModules(site: SitePhpDurableObject, binary: SiteBi
 					node.cfwRow
 				)
 			);
-			const bytes = sourceBytes(String(row?.source ?? ''));
+			const bytes = sourceBytes(fullSource(owner.current.sql, String(row?.source ?? '')));
 			// a refused file reads as empty, so PHP includes nothing from it
 			node.contents = verify(node.cfwRow, bytes, owner.current) ? bytes : new Uint8Array(0);
 			node.usedBytes = node.contents.length;

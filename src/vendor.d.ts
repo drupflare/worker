@@ -8,21 +8,20 @@ declare module '*.wasm' {
 }
 
 /**
- * A zstd frame from `scripts/pack/wasm/zstd.ts` (8.3 and experiment arms only); wrangler's `Data`
- * rule gives an `ArrayBuffer`.
- */
-declare module '*.zst' {
-	const bytes: ArrayBuffer;
-	export default bytes;
-}
-
-/**
  * The root `composer.lock` as text (wrangler's `Text` rule), which `src/ops/composer/shipped-lock.ts` parses
  * so the lock is the one place the shipped versions are written.
  */
 declare module '*.lock' {
 	const text: string;
 	export default text;
+}
+
+/**
+ * A zstd frame, wrangler's `Data` rule; `tests/node/clean-checkout.spec.ts` requires the declaration.
+ */
+declare module '*.zst' {
+	const bytes: ArrayBuffer;
+	export default bytes;
 }
 
 /**
@@ -52,16 +51,15 @@ declare module '*/package.json' {
 	export const schema: { version: number; accepts: number };
 }
 
+/** anachron's compiled rewriter, imported by path for a list its index leaves out */
+declare module '*/anachron/dist/syntax-rewriter.js' {
+	export const D7_ARRAY_CALLS: string[];
+}
+
 /** the interpreter pin, of which `src/do/isolate.ts` reads only the file shas */
 declare module '*/interp.lock.json' {
 	const lock: { files: { path: string; sha256: string }[] };
 	export default lock;
-}
-
-/** the layout the paged interpreter's build writes beside its module; a clean clone has none */
-declare module '*/php8.5.elastic-call.json' {
-	const layout: Record<string, unknown>;
-	export default layout;
 }
 
 /** the layout the unified interpreter's build writes beside its module; a clean clone has none */

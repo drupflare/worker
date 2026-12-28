@@ -13,10 +13,9 @@ export interface SiteWorkerEnv extends SiteEnv {
 	PAGE_KV_ENABLED?: string;
 	PAGE_KV_TTL?: string | number;
 	/**
-	 * The runtime-configurable settings namespace, holding the plan override.
+	 * The runtime-configurable settings namespace.
 	 *
-	 * Optional: unbound leaves the deployed `PLAN` var in force, so a KV outage cannot take a paid
-	 * site to free.
+	 * Optional: unbound leaves the deployed vars in force, so a KV outage cannot change them.
 	 */
 	CONFIG_KV?: PlanKv;
 	/** the cross-site inventory; optional, a single site does not need one */
@@ -73,15 +72,11 @@ export interface FrontContext extends FrontEntry {
 	forgetStub(): void;
 }
 
-/** What the authenticated allowance decided for a request. */
+/** What the request's authentication decided, read before any object hop. */
 export interface AuthState {
 	authenticated: boolean;
-	mode: 'render' | 'stale' | 'read-only';
-	reason: string;
 	/** authenticated and rendered per user, so no shared tier may answer or store it */
 	personalised: boolean;
-	/** whether the allowance is enforced on this plan, read once on first use */
-	enforcedOf(): boolean;
 }
 
 /** The compiled plan tier's verdict for a request. */

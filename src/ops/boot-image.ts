@@ -1,3 +1,4 @@
+import { bootImageContext, pageHash } from '@drupflare/buildsmith/bake';
 import { createHash } from 'node:crypto';
 import {
 	type HandleRecord,
@@ -8,6 +9,8 @@ import {
 } from '../db/heap-store';
 import { errorMessage } from '../util/errors';
 import { parseImageIndex } from './extent';
+
+export { bootImageContext, pageHash };
 
 /** the asset directory holding `index.json` and the numbered chunk files */
 export const BOOT_IMAGE_DIR = 'bootimage';
@@ -64,16 +67,6 @@ export type BootImageContextParts = {
 	settings: string;
 };
 
-/** the context key: any part that differs sends the site to the plain boot */
-export function bootImageContext(parts: BootImageContextParts): string {
-	return [
-		`generation=${parts.generation}`,
-		`driver=${parts.driver}`,
-		`config=${parts.config}`,
-		`settings=${parts.settings}`
-	].join('|');
-}
-
 /**
  * sha256 over the `config` rows in name order.
  *
@@ -110,16 +103,6 @@ export function settingsDigest(value: unknown): string {
 		.update(JSON.stringify(canonical(value)) ?? 'null')
 		.digest('hex')
 		.slice(0, 32);
-}
-
-/** a 32-bit hash over the little-endian words of one page; the bake and the restore share it */
-export function pageHash(page: Uint8Array): number {
-	// a view cut from a larger buffer can start off a word boundary
-	const aligned = page.byteOffset % 4 === 0 ? page : page.slice();
-	const words = new Int32Array(aligned.buffer, aligned.byteOffset, aligned.byteLength >> 2);
-	let hash = 0;
-	for (let i = 0; i < words.length; i++) hash = (Math.imul(hash, 31) + words[i]!) | 0;
-	return hash;
 }
 
 /** a refusal; `bytesWritten` says whether the live heap was already touched */

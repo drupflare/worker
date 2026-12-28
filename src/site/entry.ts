@@ -1,6 +1,7 @@
+import { edgePlanFenceDrops } from '../ops/edge/plan';
 import { IMAGE_ROUTE_PREFIX } from '../ops/image/runtime';
 import { storeKeyFor } from '../ops/store-rule';
-import { LOGIN_PATH } from '../ui/admin';
+import { legacyTarget, LOGIN_PATH } from '../ui/admin';
 import { cmsOf, type Cms } from '../util/cms';
 import {
 	moduleAssetPath,
@@ -74,10 +75,41 @@ export function pageRewrite(f: FrontEntry): Response | undefined {
 	return undefined;
 }
 
+/**
+ * Adds this isolate's plan fence drops to a `/serve-stats` reply. The object cannot see them: the
+ * plan tier runs in the front isolate, so the drop counts are merged here on the way out.
+ */
+export async function withEdgeFenceDrops(res: Response): Promise<Response> {
+	const body = await res.text();
+	let stats: unknown;
+	try {
+		stats = JSON.parse(body);
+	} catch {
+		return new Response(body, { status: res.status, headers: res.headers });
+	}
+	if (typeof stats !== 'object' || stats === null) {
+		return new Response(body, { status: res.status, headers: res.headers });
+	}
+	const headers = new Headers(res.headers);
+	headers.delete('content-length');
+	return new Response(JSON.stringify({ ...stats, edgePlanFenceDrops: edgePlanFenceDrops() }), {
+		status: res.status,
+		headers
+	});
+}
+
 /** Gates an owner or diagnostic route behind its credential; a public route passes through. */
 export async function ownerRoute(f: FrontEntry): Promise<Response | undefined> {
 	let { request } = f;
 	const { url, env } = f;
+	// a retired page sends the browser to its CMS screen, which asks for its own sign-in
+	const moved = legacyTarget(url.pathname, cmsOf(env));
+	if (moved !== undefined) {
+		return new Response(null, {
+			status: 302,
+			headers: { location: moved, 'cache-control': 'no-store' }
+		});
+	}
 	// the admin surface is not a diagnostic, so `PW_DIAGNOSTICS` is not a way into it
 	const surface = SURFACE_ROUTES.has(url.pathname);
 	let ownerToken: string | undefined;
@@ -112,6 +144,13 @@ export async function ownerRoute(f: FrontEntry): Promise<Response | undefined> {
 			f.request = request;
 		} else {
 			return new Response('not found\n', { status: 404 });
+		}
+	} else if (OWNER_ROUTES.has(url.pathname) && url.pathname !== '/retire') {
+		// diagnostics opens the route, but some handlers still read the signed-in owner's header
+		ownerToken = await ownerCredential(request, env, url);
+		if (ownerToken !== undefined) {
+			f.ownerToken = ownerToken;
+			f.request = withOwnerHeader(request, ownerToken);
 		}
 	}
 	return undefined;

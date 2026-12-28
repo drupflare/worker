@@ -3,7 +3,7 @@
  *
  * Cloudflare removed the compressed bundle limit on 2026-09-04 (64 MiB uncompressed on both plans),
  * so the brotli frame is gone, and with it `new WebAssembly.Module` and any request-time codegen.
- * The module is the unified build (`scripts/build/unified.ts`): the tuned interpreter with its hot
+ * The module is the unified build Buildsmith restores: the tuned interpreter with its hot
  * functions cloned behind a mode test. Unpaged it runs the clones' plain path. The same file backs
  * the paged arm in `elastic-binary.ts`, so the bundle holds one copy. The glue keeps the tuned heap
  * growth step (0.05) that the tuned build set.

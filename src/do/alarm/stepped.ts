@@ -10,7 +10,25 @@ import {
 	startRebuild
 } from '../rebuild';
 import { updbActive } from '../reconcile';
+import { advanceRenderJob, renderJobAlarmDue } from '../render-job';
 import type { AlarmContext, AlarmEnd } from './context';
+
+/** a render job a request cut keeps going with no request; it resumes the checkpoint and starts nothing */
+export function renderJobPhase({ site }: AlarmContext): Promise<AlarmEnd> | undefined {
+	if (!renderJobAlarmDue(site)) return undefined;
+	return renderJobFiring(site);
+}
+
+async function renderJobFiring(site: SitePhpDurableObject): Promise<AlarmEnd> {
+	const answer = await advanceRenderJob(site);
+	const outcome = { renderJob: answer };
+	site.lastAlarmOutcome = outcome;
+	site.alarmFirings = (site.alarmFirings ?? 0) + 1;
+	site.alarmRearms = (site.alarmRearms ?? 0) + 1;
+	const delay = answer.state === 'more' ? 1 : answer.state === 'busy' ? 500 : 1_000;
+	await site.setAlarmAt(site.nowMs() + delay);
+	return { outcome };
+}
 
 /**
  * A database update in progress owns the chain (a fill from a half-updated schema would cache

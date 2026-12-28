@@ -20,6 +20,7 @@ import {
 	replicaName
 } from '../../ops/replica/routing';
 import { ensureHashSalt } from '../../ops/site/secrets';
+import { cmsOf } from '../../util/cms';
 import { firstRow } from '../../util/sql';
 import type { PoolHost, SiteStore } from '../host';
 import {
@@ -79,7 +80,7 @@ export async function autoScaleStep(host: PoolHost): Promise<Payload | undefined
 	const rows: RowBudget = {
 		today: host.dailyRows(now),
 		replicatedToday: replicatedRowsSince(host, now - (now % 86_400_000)),
-		limit: dailyLimit('rows-written', host.env),
+		limit: dailyLimit('rows-written'),
 		dayFraction: (now % 86_400_000) / 86_400_000
 	};
 	const lane =
@@ -128,14 +129,16 @@ export async function autoScaleStep(host: PoolHost): Promise<Payload | undefined
  * not stored, so an abandoned copy leaves nothing to clean up.
  *
  * @param budget - rows to copy before handing control back; per invocation, not a total
+ * @param into - the namespace of a copy that is not a pool lane (a container lane); such a copy is never marked serving
  */
 export async function provisionLane(
 	host: PoolHost,
 	lane: number,
 	cursor: ProvisionCursor | undefined,
-	budget = 4_000
+	budget = 4_000,
+	into?: DurableObjectNamespace
 ): Promise<ProvisionOutcome> {
-	const ns = host.env?.SITE;
+	const ns = into ?? host.env?.SITE;
 	const site = host.ctx.id.name;
 	if (refusesPoolOwner(host) || site === undefined) {
 		return { ok: false, reason: 'a lane is provisioned from the primary', done: false };
@@ -144,7 +147,8 @@ export async function provisionLane(
 	if (!Number.isInteger(lane) || lane < 1) {
 		return { ok: false, reason: 'a lane number starts at 1', done: false };
 	}
-	const gap = host.mandatoryGap();
+	// the mandatory values are Drupal's; a copy that never serves clients needs none of them on another CMS
+	const gap = into !== undefined && cmsOf(host.env) !== 'drupal' ? [] : host.mandatoryGap();
 	if (gap.length > 0) {
 		// refused once here rather than on every chunk
 		return { ok: false, reason: `the primary is missing ${gap.join(', ')}`, done: false };
@@ -162,6 +166,7 @@ export async function provisionLane(
 			done: false
 		};
 	}
+	const committed = host.commitSeq();
 
 	const tables = planRestore(host.tableNames())
 		.filter((t) => t.copy)
@@ -180,6 +185,17 @@ export async function provisionLane(
 
 	const PAGE = 400;
 	while (at.index < tables.length && copied < budget) {
+		// the alarm copies outside the gate, so a save can land at any hop to the lane
+		if (host.commitSeq() !== committed || host.copyableGeneration() !== generation) {
+			return {
+				ok: false,
+				torn: true,
+				reason: `the primary committed during the copy: began at ${generation}`,
+				done: false,
+				cursor: at,
+				copied
+			};
+		}
 		const table = tables[at.index]!;
 		const page = host.snapshotRows(table, at.offset, PAGE);
 		const last = at.index === tables.length - 1 && page.rows.length < PAGE;
@@ -226,13 +242,13 @@ export async function provisionLane(
 				? { generation, index: at.index + 1, offset: 0 }
 				: { generation, index: at.index, offset: at.offset + page.rows.length };
 		if (last) {
-			host.noteLaneServing(lane);
+			if (into === undefined) host.noteLaneServing(lane);
 			return { ok: true, reason: '', done: true, copied, stage: outcome.stage };
 		}
 	}
 
 	const done = at.index >= tables.length;
-	if (done) host.noteLaneServing(lane);
+	if (done && into === undefined) host.noteLaneServing(lane);
 	return { ok: true, reason: '', done, cursor: at, copied };
 }
 

@@ -20,6 +20,7 @@ import {
 	splitForward
 } from '../../ops/replica/write-forwarding';
 import type { SitePhpDurableObject } from '../../site-do';
+import { errorMessage } from '../../util/errors';
 import { refusesPrimaryRoutes, roleName } from '../replica/role';
 
 /**
@@ -124,10 +125,16 @@ export async function replica(
 		}
 		// named bindings arrive too (`merge()` binds by name on its `UPDATE` branch), and `?? []`
 		// does not cover an object
-		const bound = commit.map((s) => positionalBindings(s.sql, s.params));
-		site.storage.transactionSync(() => {
-			for (const s of bound) site.sql.exec(s.sql, ...s.params);
-		});
+		let bound: ReturnType<typeof positionalBindings>[];
+		try {
+			bound = commit.map((s) => positionalBindings(s.sql, s.params));
+			site.storage.transactionSync(() => {
+				for (const s of bound) site.sql.exec(s.sql, ...s.params);
+			});
+		} catch (e) {
+			// rolled back whole, so it is safe for the lane to hand the request back
+			return Response.json({ action: 'refuse', reason: errorMessage(e) }, { status: 422 });
+		}
 		for (const s of bound) {
 			site.bufferForReplication(s.sql, s.params as SqlBindings);
 		}

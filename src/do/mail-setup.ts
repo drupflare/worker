@@ -6,7 +6,6 @@ import {
 	senderFor,
 	sendMail
 } from '../ops/mail';
-import { isPaid } from '../ops/plan';
 import type { SitePhpDurableObject } from '../site-do';
 import { errorMessage } from '../util/errors';
 import { SITE_SMTP_KEY } from './keys';
@@ -40,12 +39,7 @@ export async function sendMailTest(site: SitePhpDurableObject, to: string): Prom
 		headers: {}
 	};
 	try {
-		const id = await sendMail(
-			plan.transport,
-			message,
-			undefined,
-			isPaid(site.env) ? 'paid' : 'free'
-		);
+		const id = await sendMail(plan.transport, message);
 		return { ok: true, transport: plan.transport.kind, from, to: recipient, id };
 	} catch (e) {
 		// name the transport on failure too (the first thing an operator asks)

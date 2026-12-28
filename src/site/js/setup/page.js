@@ -9,7 +9,8 @@ async function claimSite(body, onProgress) {
 			body: encoded
 		});
 		const data = await res.json();
-		const holding = data.error === 'rebuilding' || data.error === 'busy';
+		const holding =
+			data.error === 'rebuilding' || data.error === 'busy' || data.error === 'migrating';
 		if (res.status === 503 && holding && waits++ < 90) {
 			await new Promise((resolve) => setTimeout(resolve, 2000));
 			continue;

@@ -1,7 +1,16 @@
-import { type Credential, type Remote } from '../../ops/git/provider';
-import { backoffMs, clampInterval, DEFAULT_POLL_MINUTES, type PollState } from '../../ops/git/sync';
+import {
+	backoffMs,
+	clampInterval,
+	DEFAULT_POLL_MINUTES,
+	type PollState
+} from '@drupflare/buildsmith/git';
 
+import { type Credential, type Remote } from '../../ops/git/provider';
+import { fullSource } from '../../ops/module/parts';
 import type { GitHost, SiteStore } from '../host';
+
+// ponytail: the last 32 delivery ids; a replay older than that window is acted on again
+const DELIVERY_WINDOW = 32;
 
 /** every configured remote; the list is one meta row so an add is one write */
 export function gitRemotes(host: SiteStore): Remote[] {
@@ -55,7 +64,7 @@ export function gitStoredFiles(host: SiteStore, id: string): Map<string, string>
 			source: string;
 		}>('SELECT path, source FROM cfw_module_file WHERE package = ?', id)
 		.toArray();
-	return new Map(rows.map((r) => [String(r.path), String(r.source)]));
+	return new Map(rows.map((r) => [String(r.path), fullSource(host.sql, String(r.source))]));
 }
 
 /** who owns each installed path, which is what turns an overwrite into a refusal */
@@ -80,4 +89,13 @@ export function gitPollStates(host: SiteStore, remotes: readonly Remote[]): Poll
 		lastCheckedMs: Number(host.metaGet(`git_checked_${r.id}`, '0') ?? 0),
 		backoffUntilMs: Number(host.metaGet(`git_backoff_${r.id}`, '0') ?? 0)
 	}));
+}
+
+/** records a verified delivery id; false when this remote has already acted on it */
+export function gitRecordDelivery(host: SiteStore, id: string, delivery: string): boolean {
+	const key = `git_deliveries_${id}`;
+	const seen = JSON.parse(host.metaGet(key) || '[]') as string[];
+	if (seen.includes(delivery)) return false;
+	host.metaSet(key, JSON.stringify([...seen, delivery].slice(-DELIVERY_WINDOW)));
+	return true;
 }

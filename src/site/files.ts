@@ -5,6 +5,7 @@ import { parseTransformPath, runImageTransform } from '../ops/image/runtime';
 import { resolveSite, siteStubOptions } from '../ops/site/id';
 import { cmsOf, type Cms } from '../util/cms';
 import { errorMessage } from '../util/errors';
+import { WORDPRESS_LAYOUT } from '../wordpress/generated/layout';
 import type { SiteWorkerEnv } from './types';
 
 // image derivatives are produced in the front worker, not the object: the decoder is a second wasm
@@ -13,7 +14,11 @@ const PUBLIC_FILES: Record<Cms, { root: string; reserved?: string; prefix?: stri
 	// `styles/` stays Drupal's, because its image style controller owns that prefix
 	drupal: { root: '/sites/default/files/', reserved: 'styles/' },
 	// the uri keeps the path WordPress writes to, `public://wp-content/uploads/`
-	wordpress: { root: '/wp-content/uploads/', prefix: 'wp-content/uploads/' },
+	// a project's content URL differs; the store key stays `wp-content/uploads/`
+	wordpress: {
+		root: `/${WORDPRESS_LAYOUT.content}/uploads/`,
+		prefix: 'wp-content/uploads/'
+	},
 	// the Joomla tree keeps its uploads under images/, so the uri is public://images/<path>
 	joomla: { root: '/images/', prefix: 'images/' }
 };

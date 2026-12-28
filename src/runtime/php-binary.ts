@@ -1,10 +1,6 @@
-import PHPFactory from '../../vendor/static-free-v1/php8.3-worker.mjs';
-import wasmModule from '../../vendor/static-free-v1/php8.3-worker.mjs.wasm';
-
 /**
- * The one place the PHP binary is chosen: a wrangler `alias` swaps the interpreter by pointing at
- * a sibling of this file. Aliasing the `.wasm` import directly fails, because wrangler resolves
- * `alias` before the `CompiledWasm` loader rule matches. Default `static-free-v1` is the binary
- * the recorded per-query, bridge and boot figures were taken on.
+ * The binary seam other code imports. `wrangler.jsonc` aliases this specifier to
+ * `php-binary-raw.ts`, so the shipping bundle takes the unified interpreter from there; an
+ * unaliased import gets the same one.
  */
-export { PHPFactory, wasmModule };
+export { PHPFactory, wasmModule } from './php-binary-raw';

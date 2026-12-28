@@ -120,9 +120,7 @@ export function majorMinor(version: string): string {
 /**
  * Reads a lock body and refuses what the route cannot answer for.
  *
- * `packages-dev` is ignored unless the body sets `dev: true`. The core is compared at major and
- * minor: a patch release changes no contract a contrib package is built against, and a template
- * lock rarely matches the pack's patch.
+ * `packages-dev` is ignored unless the body sets `dev: true`.
  */
 export function readLock(body: unknown, shipped: ShippedPack): LockRead {
 	if (body === null || typeof body !== 'object' || Array.isArray(body)) {
@@ -181,23 +179,8 @@ export function readLock(body: unknown, shipped: ShippedPack): LockRead {
 			extra: { packages: packages.length, cap: LOCK_PACKAGE_CAP }
 		};
 	}
-	const core = packages.find((p) => p.name === 'drupal/core')?.version;
-	if (core === undefined) {
-		return {
-			ok: false,
-			status: 422,
-			error: 'the lock names no drupal/core, so its core cannot be compared with the site',
-			extra: { siteCore: shipped.core }
-		};
-	}
-	if (majorMinor(core) !== majorMinor(shipped.core)) {
-		return {
-			ok: false,
-			status: 422,
-			error: `the lock is built for drupal/core ${core} and the site runs ${shipped.core}`,
-			extra: { lockCore: core, siteCore: shipped.core }
-		};
-	}
+	// any core installs: code written for another core runs through anachron
+	const core = packages.find((p) => p.name === 'drupal/core')?.version ?? '';
 	const profile = lock['profile'];
 	if (
 		profile !== undefined &&

@@ -92,7 +92,7 @@ export function packCachedEnv<E>(env: E): E {
 	const known = files;
 	const fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
 		const url = input instanceof Request ? input.url : String(input);
-		if (!/\/core\.pf\.(?:bin|json)$/.test(new URL(url).pathname)) {
+		if (!/\/(?:core\.pf\.(?:bin|json)|driver\.json)$/.test(new URL(url).pathname)) {
 			assetRequests.other += 1;
 			return assets.fetch(input, init);
 		}

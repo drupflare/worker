@@ -10,6 +10,16 @@ export interface SiteEnv extends BaseSiteEnv {
 	CF_VERSION_METADATA?: { id: string; tag?: string; timestamp?: string };
 	/** the lanes an upload's image styles are rendered on; see `src/ops/image/render-lane.ts` */
 	RENDER_LANES?: DurableObjectNamespace;
+	/** the helper lanes a container compile runs on; see `src/do/container-lane.ts` */
+	CONTAINER_LANES?: DurableObjectNamespace;
+	/** the per-site identity and generation fence an expiry renewal asks; see `src/do/fence.ts` */
+	FENCE?: DurableObjectNamespace;
+	/** `1` compiles the container on a helper lane, with the primary's own compile as the fallback */
+	CONTAINER_LANE?: string;
+	/** the helper lanes a background crawl renders on; see `src/do/prerender-lane.ts` */
+	PRERENDER_LANES?: DurableObjectNamespace;
+	/** `1` renders the pages a signed-in visitor opens next on a helper lane; off unless set */
+	PRERENDER?: string;
 	/** `0` stops rendering styles on upload while the binding stays */
 	EAGER_DERIVATIVES?: string;
 	HEAP_SNAPSHOT?: string;
@@ -46,6 +56,8 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_ONE_MEMORY?: string;
 	/** `1` holds a failed paged claim until the owner abandons it */
 	KEEL_NO_FLAT_RETRY?: string;
+	/** how long a held request waits for a rebuild job before its 503; tests set 0 */
+	REBUILD_HOLD_MS?: string;
 	/** `1` reduces the paged lane's initial poll budget */
 	KEEL_PAGED_BUDGET?: string;
 	/** `stream` cuts a paged guest into the epoch page store one page at a time; unset keeps the old cut */
@@ -76,6 +88,8 @@ export interface SiteEnv extends BaseSiteEnv {
 	KEEL_RERUN_COOLDOWN_MS?: string | number;
 	/** MiB the shared arena grows to before a paged boot, which sets the frame count; default 80 */
 	KEEL_PAGED_ARENA_MIB?: string | number;
+	/** MiB of the paged address space used directly, only what lies above it is translated; unset is off */
+	KEEL_PIN_MIB?: string | number;
 	/** `1` turns on every part of the paged path a stock site needs and `0` forces them off; see `keel-switch.ts` */
 	KEEL?: string;
 	/** MiB of evictions one paged attempt may write before it is stopped; default 128 */
@@ -137,6 +151,8 @@ export interface SiteEnv extends BaseSiteEnv {
 	STEP_MODULE_COST_MS?: string | number;
 	/** PHP time in ms one invocation may spend on steps before it answers 202; default 20000 */
 	STEP_BUDGET_MS?: string | number;
+	/** the invocation CPU limit in ms; scales the polls one chain of slices may run, never one slice; default 30000, the platform default */
+	CPU_LIMIT_MS?: string | number;
 	/** the least ms one step is charged against the budget, so an invocation runs one; default 20000 */
 	STEP_FLOOR_MS?: string | number;
 	/**
@@ -183,6 +199,21 @@ export interface SiteEnv extends BaseSiteEnv {
 	SHELL_ASSEMBLY?: string;
 	/** the front worker's compiled-plan tier; on unless `0` */
 	EDGE_PLAN?: string;
+	/** page writes to `PAGE_KV` per UTC day; unset means unlimited */
+	KV_WRITES_PER_DAY?: string | number;
+	/** the baseline Content-Security-Policy mode; see `cspMode()` */
+	CSP_MODE?: string;
+	/** `0` turns spool off; see `spoolEnabled()` */
+	SPOOL?: string;
+	SPOOL_IMAGES?: string;
+	SPOOL_VIDEO?: string;
+	SPOOL_EMBEDS?: string;
+	/** path prefixes spool keeps out of its tier */
+	SPOOL_EXCLUDE?: string;
+	/** replaying a session's own page from SQL with no PHP; on unless `0` */
+	PRIVATE_REPLAY?: string;
+	/** streaming the last page chrome while a slow signed-in render runs; on unless `0` */
+	PROGRESSIVE?: string;
 	/** `off` where the platform forbids `caches.default` (a WfP user Worker); on otherwise */
 	CACHE_API?: string;
 	/**
@@ -205,7 +236,7 @@ export interface SiteEnv extends BaseSiteEnv {
 	FILE_EVICT_AFTER_MS?: string;
 	/**
 	 * Replaces a stored page's asset tags with the build's aggregates; off unless `1`.
-	 * Needs `bun run assets:drupal:agg` (writes `assets/agg/`, 6.57 MB for 808 libraries).
+	 * Needs `bun run build:local -- --cms=drupal` (writes `assets/agg/`, 6.57 MB for 808 libraries).
 	 */
 	ASSET_AGGREGATES?: string;
 	/**
@@ -305,7 +336,7 @@ export interface SiteEnv extends BaseSiteEnv {
 	VIRTUAL_CLOCK_KAPPA_MS?: string;
 	/** how long a LOCK TABLES held across a park lasts before the next statement ends it; 60000 when unset */
 	MYSQL_LOCK_LEASE_MS?: string;
-	/** argon2id password hashing; off unless `1`, because it rehashes every login */
+	/** argon2id hashing for new and changed passwords, computed on the host; off unless `1` */
 	ARGON2?: string;
 	DRUPAL_CRON?: string;
 	/** WordPress's cron drive; on unless `0` */
@@ -343,6 +374,8 @@ export interface SiteEnv extends BaseSiteEnv {
 	 * PHP names the URL, so any module chooses the destination; `0` is for the e2e rig.
 	 */
 	OUTBOUND_GUARD?: string;
+	/** comma list of `host` or `host:port` LDAP may reach although the guard refuses the address */
+	LDAP_ALLOW_HOSTS?: string;
 	/** logs every Drupal statement through console.log, which survives an object reset */
 	PW_SQL_TRACE?: string;
 	/** first statement number to log, so a 256 KB tail budget covers the end of a long run */

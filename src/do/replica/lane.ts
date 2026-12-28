@@ -21,6 +21,7 @@ import {
 } from '../../ops/replica/write-forwarding';
 import { ORIGIN_KEY, pinnable } from '../../ops/site/origin';
 import { assertSalt, HASH_SALT_KEY } from '../../ops/site/secrets';
+import { errorMessage } from '../../util/errors';
 import type { LaneHost } from '../host';
 import {
 	COMMIT_SEQ_KEY,
@@ -221,8 +222,10 @@ export function collectForward(
 /**
  * Sends this invocation's collected writes to the primary, once.
  *
- * A conflict is retried once after re-reading the generation (usually another lane committed in
- * between); a second conflict is a contended row, and retrying again would spin.
+ * A conflict is not retried. The statements were computed from a read the primary has moved past,
+ * so re-sending them at the new generation would commit a lost update; the conflict answer hands
+ * the request back to the primary, which runs it on current state. `unknown` means the batch may
+ * have landed, so the request must not be run again.
  */
 export async function flushForward(host: LaneHost): Promise<ForwardOutcome | undefined> {
 	const batch = host.forwardBuffer;
@@ -255,16 +258,22 @@ export async function flushForward(host: LaneHost): Promise<ForwardOutcome | und
 				headers: { 'content-type': 'application/json' }
 			})
 		);
-		return (await res.json()) as Answer;
+		// busy is answered before the batch is read
+		if (res.headers.get('x-cfw-busy') !== null) {
+			return { action: 'refuse', reason: 'the primary is busy' };
+		}
+		const answer = (await res.json()) as Answer;
+		if (typeof answer.action !== 'string')
+			throw new Error(`the primary answered ${res.status}`);
+		return answer;
 	};
 
-	const first = await send(parent);
-	// the retry re-sends the same statements, rowids included; safe because every writer mints
-	// from its own residue class (`idPartition()`), so no concurrent commit took one of these ids
-	const answer =
-		first.action === 'conflict' && Number.isFinite(first.primaryGeneration)
-			? await send(first.primaryGeneration!)
-			: first;
+	let answer: Answer;
+	try {
+		answer = await send(parent);
+	} catch (e) {
+		return { action: 'unknown', reason: errorMessage(e) };
+	}
 	if (answer.action === 'commit') markLaneHigh(host, batch);
 	return answer;
 }
@@ -443,9 +452,15 @@ export async function catchUpOnce(
 			};
 		}
 		for (const record of batch.records) {
-			const outcome = applyRecord(host.logStore(), record, {
-				localSchema: host.packGeneration()
-			});
+			let outcome: { action: string; reason: string; applied: number };
+			try {
+				outcome = applyRecord(host.logStore(), record, {
+					localSchema: host.packGeneration()
+				});
+			} catch (e) {
+				// the copy disagrees with the log, and a retry of the same record cannot succeed
+				outcome = { action: 'refuse', reason: errorMessage(e), applied };
+			}
 			if (outcome.action === 'refuse') {
 				// a refusal ends the batch but does not undo the records ahead of it, which still
 				// owe the loop's normal bookkeeping

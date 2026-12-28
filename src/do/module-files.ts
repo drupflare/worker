@@ -1,4 +1,5 @@
 import { portFibers } from '../ops/composer/package-install';
+import { legacyRewrite } from '../ops/legacy-rewrite';
 import {
 	digestBytes,
 	digestSource,
@@ -11,6 +12,7 @@ import {
 	recordMatches,
 	writePackageRecords
 } from '../ops/module/integrity';
+import { fullSource, parseMarker, PART_MARK, releaseParts, splitSource } from '../ops/module/parts';
 import { proxyStub } from '../ops/proxy-stub';
 import {
 	addReturnTypes,
@@ -69,8 +71,10 @@ export function changeModuleFiles(
 	for (const path of change.remove ?? []) records.delete(path);
 	// a path another package owned changes hands, so the old owner's record goes with it
 	const taken = new Map<string, string[]>();
+	const freed: string[] = [];
 	for (const file of put) {
 		records.set(file.path, digestSource(file.source));
+		freed.push(...partKeys(site, 'path = ?', file.path));
 		const prior = firstRow(
 			site.sql.exec<{ package: string }>(
 				'SELECT package FROM cfw_module_file WHERE path = ?',
@@ -81,6 +85,10 @@ export function changeModuleFiles(
 			const owner = String(prior.package);
 			taken.set(owner, [...(taken.get(owner) ?? []), file.path]);
 		}
+	}
+	if (change.clear) freed.push(...partKeys(site, 'package = ?', pkg));
+	for (const path of change.remove ?? []) {
+		freed.push(...partKeys(site, 'path = ? AND package = ?', path, pkg));
 	}
 	let written = writePackageRecords(store, pkg, records);
 	for (const [owner, paths] of taken) {
@@ -104,15 +112,31 @@ export function changeModuleFiles(
 			file.path,
 			pkg,
 			file.version,
-			file.source,
+			splitSource(site.sql, file.source),
 			change.installedAt
 		);
 	}
+	// after the writes, so a part a new row names is kept
+	releaseParts(site.sql, freed);
 	return written;
 }
 
+/** the part keys of the marker rows a statement about to delete or replace would drop */
+function partKeys(site: SitePhpDurableObject, where: string, ...bindings: unknown[]): string[] {
+	return site.sql
+		.exec<{ source: string }>(
+			`SELECT source FROM cfw_module_file WHERE ${where} AND substr(source, 1, ?) = ?`,
+			...bindings,
+			PART_MARK.length,
+			PART_MARK
+		)
+		.toArray()
+		.flatMap((row) => parseMarker(String(row.source))?.key ?? []);
+}
+
 /**
- * The files as they will be stored: the Fiber port, the generated-proxy stub and the return types.
+ * The files as they will be stored: the Fiber port, the generated-proxy stub, anachron's legacy
+ * rewrite and the return types.
  *
  * A plan compares these with the stored rows, so a file the pipeline changes reads unchanged on a
  * second identical delivery. `stored` is what the caller already holds for the package, so the
@@ -125,10 +149,12 @@ export function executedFiles<T extends ModuleSource>(
 	files: readonly T[],
 	report: ReturnTypeReport
 ): T[] {
-	const prepared = files.map((file) => ({
-		...file,
-		source: proxyStub(file.path, portFibers(file.path, file.source))
-	}));
+	const prepared = legacyRewrite(
+		files.map((file) => ({
+			...file,
+			source: proxyStub(file.path, portFibers(file.path, file.source))
+		}))
+	);
 	if (returnTypesOff(env)) return prepared;
 	return addReturnTypes(prepared, report, () =>
 		[...stored].map(([path, source]) => ({ path, source }))
@@ -143,7 +169,10 @@ function storedSources(site: SitePhpDurableObject, pkg: string): ModuleSource[] 
 			pkg
 		)
 		.toArray()
-		.map((row) => ({ path: String(row.path), source: String(row.source) }));
+		.map((row) => ({
+			path: String(row.path),
+			source: fullSource(site.sql, String(row.source))
+		}));
 }
 
 /** moves a package's rows and records to another name, as a git branch switch does */
@@ -218,7 +247,7 @@ export function prepareIntegrity(
 					row.path
 				)
 			);
-			const digest = digestSource(String(held?.source ?? ''));
+			const digest = digestSource(fullSource(site.sql, String(held?.source ?? '')));
 			records.set(row.path, digest);
 			const group = added.get(row.package) ?? new Map<string, string>();
 			group.set(row.path, digest);

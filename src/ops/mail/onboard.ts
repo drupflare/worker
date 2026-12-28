@@ -394,7 +394,7 @@ export function onboardState(input: {
 	if (input.hasToken === false) {
 		return {
 			stage: 'no-token',
-			waitingOn: 'connect a Cloudflare account on the Deploy page',
+			waitingOn: 'connect a Cloudflare account on the Mail screen',
 			settled: false
 		};
 	}

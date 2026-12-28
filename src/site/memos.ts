@@ -1,6 +1,5 @@
 import { ABSORBED_REPORT_MAX } from '../ops/cold/encounter';
 import { KV_READ_TIMEOUT_MS, kvReadFallbacks, TIMED_OUT, within } from '../ops/deployment-site';
-import { type AuthSpend, utcDayKey } from '../ops/meters/auth-budget';
 import {
 	believedLanes,
 	formatLanesPointer,
@@ -8,7 +7,6 @@ import {
 	parseLanesPointer,
 	rememberLanes
 } from '../ops/replica/routing';
-import { cacheKey } from './edge/cache';
 
 /**
  * Page requests this isolate answered per site (plan, memo, `caches.default` and KV hits never
@@ -118,64 +116,3 @@ export async function writeLanes(
 		// the pointer is an optimisation; routing still works off the header
 	}
 }
-
-// #region the authenticated allowance, memoised so degrading costs no DO request
-// the object reports the spend on a hop already happening; once spent, auth degrades at the edge
-
-/** isolate-local, keyed by site and UTC day, so a re-read costs nothing */
-const authMemo = new Map<string, AuthSpend>();
-
-const authKey = (origin: string, site: string, day: string) =>
-	cacheKey(origin, ['authbudget', site, day]);
-
-/** how long a spend record may sit at the edge; only has to outlive the UTC day it names */
-const AUTH_SPEND_TTL_S = 3600;
-
-/** reads today's authenticated spend from the memo, then the edge; undefined if unknown */
-export async function readAuthSpend(
-	cache: Cache,
-	origin: string,
-	site: string,
-	now: number
-): Promise<AuthSpend | undefined> {
-	const day = utcDayKey(now);
-	const memo = authMemo.get(`${site}#${day}`);
-	if (memo !== undefined) return memo;
-	try {
-		const hit = await cache.match(authKey(origin, site, day));
-		if (!hit) return undefined;
-		const parsed = JSON.parse(await hit.text()) as AuthSpend;
-		// a record naming another day is not this day's budget
-		if (!parsed || parsed.day !== day || !Number.isFinite(parsed.renders)) return undefined;
-		authMemo.set(`${site}#${day}`, parsed);
-		return parsed;
-	} catch {
-		// unreadable means not known yet, which renders rather than refusing
-		return undefined;
-	}
-}
-
-/** records the object's reported spend in the isolate memo and at the edge */
-export async function writeAuthSpend(
-	cache: Cache,
-	origin: string,
-	site: string,
-	spend: AuthSpend
-): Promise<void> {
-	if (authMemo.size > 64) authMemo.clear();
-	authMemo.set(`${site}#${spend.day}`, spend);
-	try {
-		await cache.put(
-			authKey(origin, site, spend.day),
-			new Response(JSON.stringify(spend), {
-				headers: {
-					'content-type': 'application/json',
-					'cache-control': `public, max-age=${AUTH_SPEND_TTL_S}`
-				}
-			})
-		);
-	} catch {
-		// no record just means the next request re-learns it from the object
-	}
-}
-// #endregion

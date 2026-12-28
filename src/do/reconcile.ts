@@ -278,9 +278,9 @@ export function sweepBeat(site: SitePhpDurableObject, { force = false } = {}): b
 			sql: site.sql,
 			meters: {
 				rowsToday: site.dailyRows(nowMs),
-				rowsLimit: dailyLimit('rows-written', site.env),
+				rowsLimit: dailyLimit('rows-written'),
 				doToday: site.dailyDoRequests(nowMs),
-				doLimit: dailyLimit('do-requests', site.env)
+				doLimit: dailyLimit('do-requests')
 			},
 			hits: site.pageHits,
 			isUnstorable: (p) => site.isUnstorable(p),

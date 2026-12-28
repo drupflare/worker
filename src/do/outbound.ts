@@ -177,7 +177,10 @@ export function queueHttp(
  * file write in a parked run; `fetch` needs no endpoint (the SSRF guard bounds the destination).
  */
 export async function parkState(site: SitePhpDurableObject): Promise<ParkInstall> {
-	if (site.parkInstall) return site.parkInstall;
+	// traps live in one interpreter and a boot clears the record, so it is stale only while none
+	// is live (a one-shot CMS drops its own after every request); a failed probe is run again
+	if (site.php && site.parkInstall && site.parkInstall.state !== 'failed')
+		return site.parkInstall;
 	const hasRedis = !('refusal' in resolveTcpEndpoint(site.env, 'redis'));
 	const wanted: ParkClassName[] =
 		parkEnabled(site.env) &&
@@ -211,6 +214,8 @@ export async function runJsonMaybeParked(
 	const park = await site.parkState();
 	if (park.state !== 'installed') return site.runJson(code);
 
+	// a parked chain keeps its stack in interpreter memory across the awaits
+	site.parkDepth = (site.parkDepth ?? 0) + 1;
 	const driven = await drivePark(
 		{ runText: (c: string) => site.run(c) },
 		site.parkSocketTable(),
@@ -218,7 +223,7 @@ export async function runJsonMaybeParked(
 		code,
 		site.parkFetchDep ?? fetch,
 		(site.sleepBudget ??= { remainingMs: sleepBudgetMs(site.env, 'request') })
-	);
+	).finally(() => (site.parkDepth! -= 1));
 	site.lastPark = {
 		state: driven.state,
 		trips: driven.trips.length,

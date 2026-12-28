@@ -1,8 +1,9 @@
+import { linkCrawl } from './do/prerender-lane';
 import { KvReadRefused, kvRefusalResponse } from './ops/deployment-site';
 import { edgeRules } from './ops/edge/rules';
 import { chunkStack, isLengthError } from './ops/error-probe';
 import { ensureFleetTable, listSites, warmTargets, type FleetRow } from './ops/fleet';
-import { cspMode, resolvePlan, resolveSettings, withPlan, withSettings } from './ops/plan';
+import { cspMode, resolveSettings, withSettings } from './ops/plan';
 import { resolveSite } from './ops/site/id';
 import { aliasRewrite } from './ops/site/origin';
 import { SitePhpDurableObject } from './site-do';
@@ -12,7 +13,7 @@ import { decorateReply } from './site/decorate';
 import { canonicalOriginOf } from './site/deployment';
 import { readEdgeTiers, readKvTier } from './site/edge/read';
 import { storeEdge } from './site/edge/store';
-import { fileRoute, ownerRoute, pageRewrite } from './site/entry';
+import { fileRoute, ownerRoute, pageRewrite, withEdgeFenceDrops } from './site/entry';
 import { runFillWindow } from './site/fill-window';
 import { isNeverDrupal } from './site/guards';
 import { buildHop, sendHop } from './site/hop';
@@ -20,6 +21,7 @@ import { learnFromReply } from './site/learn';
 import { noteAbsorbed } from './site/memos';
 import { claimPhases, healthRoute } from './site/object-routes';
 import { compilePlan, readPlanTier } from './site/plan-tier';
+import { aheadOf, chromeFor, keepChrome } from './site/progressive';
 import { recoverRoute } from './site/recover';
 import { isReservedPath } from './site/routes';
 import { denyProbe, refuseOversized } from './site/screen';
@@ -31,6 +33,9 @@ import { cmsOf, type Cms } from './util/cms';
 import { answerConditional, withValidator } from './wordpress/conditional';
 import { withoutTrackingCookies } from './wordpress/cookies';
 
+export { ContainerLane } from './do/container-lane';
+export { FenceObject } from './do/fence';
+export { PrerenderLane } from './do/prerender-lane';
 export { RenderLane } from './ops/image/render-lane';
 export { moduleAssetPath, publicFileUri } from './site/files';
 export { runFillWindow } from './site/fill-window';
@@ -76,15 +81,10 @@ export default {
 			throw e;
 		}
 		const { site: resolvedSite, from: resolvedFrom } = resolution;
-		// issued together (a warm `CONFIG_KV.get()` is 4-6 ms; ten in series 54.5 ms, together 15)
-		const [plan, settings] = await Promise.all([
-			// resolved once and overlaid, so the many `isPaid(env)` call sites cannot disagree
-			resolvePlan(env, env.CONFIG_KV, Date.now(), resolvedSite),
-			// behind an allow-list: KV is operator-writable, and a blanket merge would let it set
-			// `PW_DIAGNOSTICS` and reach `/sql` and `/restore`
-			resolveSettings(env.CONFIG_KV, Date.now(), resolvedSite)
-		]);
-		env = withSettings(withPlan(env, plan), settings);
+		// behind an allow-list: KV is operator-writable, and a blanket merge would let it set
+		// `PW_DIAGNOSTICS` and reach `/sql` and `/restore`
+		const settings = await resolveSettings(env.CONFIG_KV, Date.now(), resolvedSite);
+		env = withSettings(env, settings);
 		// captured first: the page rewrite inside `frontFetch` moves the path into `?path=`
 		const visited = url.pathname;
 		const edge = edgeRules(env, isReservedPath, cspMode(env));
@@ -259,8 +259,7 @@ async function frontFetch(
 	// counted once here so a later tier is counted too; the hop subtracts its own request back out
 	if (f.serving) noteAbsorbed(f.site);
 
-	const auth = await decideAllowance(f, neverDrupal);
-	if (auth instanceof Response) return auth;
+	const auth = decideAllowance(f, neverDrupal);
 	const plan = await readPlanTier(f, auth);
 	if (plan instanceof Response) return plan;
 	const edge = await readEdgeTiers(f, auth);
@@ -272,10 +271,25 @@ async function frontFetch(
 	const preparing = await claimPhases(f);
 	if (preparing !== undefined) return preparing;
 
-	const hop = await sendHop(f, await buildHop(f, auth));
-	if (hop instanceof Response) return hop;
-	const learned = await learnFromReply(f, auth, edge, hop.res);
-	const planTier = compilePlan(f, auth, plan, hop.res, learned);
-	const stored = storeEdge(f, auth, hop.res, learned);
-	return decorateReply(f, { auth, hop, learned, stored, planTier });
+	const outbound = await buildHop(f, auth);
+	const asked = async (): Promise<Response> => {
+		const hop = await sendHop(f, outbound);
+		if (hop instanceof Response) return hop;
+		const learned = await learnFromReply(f, edge, hop.res);
+		const planTier = compilePlan(f, auth, plan, hop.res, learned);
+		if (planTier === 'sampling') {
+			linkCrawl(f, plan.cookie, hop.res, learned.generation);
+		}
+		const stored = storeEdge(f, auth, hop.res, learned);
+		return decorateReply(f, { auth, hop, learned, stored, planTier });
+	};
+	if (f.url.pathname === '/serve-stats') return withEdgeFenceDrops(await asked());
+	if (!auth.authenticated || f.url.pathname !== '/serve') return asked();
+	const chrome = chromeFor(f.request, f.path, env);
+	const reply =
+		chrome === undefined
+			? await asked()
+			: await aheadOf(asked(), chrome, (w) => f.defer(w), f.path);
+	keepChrome(f, reply);
+	return reply;
 }

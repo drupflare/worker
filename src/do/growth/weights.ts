@@ -39,9 +39,16 @@ export interface WeightSql {
 }
 
 interface WeightRow {
+	/** the class's peak in MiB; on the kill row, how many kill episodes there have been */
 	peakMib: number;
 	escalated: boolean;
+	/** when the row was written, read only for the kill row */
+	updated?: number;
 }
+
+/** how long a first platform kill keeps a site on the paged interpreter; each later one doubles it */
+export const KILL_PAGED_MS = 600_000;
+const KILL_PAGED_MAX_MS = 86_400_000;
 
 /**
  * The per-class weight table, held in the object's SQLite and read once into memory.
@@ -65,7 +72,7 @@ export class WeightTable {
 		);
 		const stranded: [string, number][] = [];
 		for (const r of this.sql
-			.exec('SELECT class, peak_mib, escalated FROM cfw_weight')
+			.exec('SELECT class, peak_mib, escalated, updated FROM cfw_weight')
 			.toArray()) {
 			const name = String(r['class']);
 			if (name.startsWith(RUN_PREFIX)) {
@@ -74,7 +81,8 @@ export class WeightTable {
 			}
 			this.rows.set(name, {
 				peakMib: Number(r['peak_mib']),
-				escalated: Number(r['escalated']) === 1
+				escalated: Number(r['escalated']) === 1,
+				updated: Number(r['updated'] ?? 0)
 			});
 		}
 		this.loaded = true;
@@ -133,6 +141,30 @@ export class WeightTable {
 		this.rows.set(route, next);
 		this.writes += 1;
 		return true;
+	}
+
+	/** whether a kill filed under `name` still keeps the site paged at `nowMs` */
+	killed(name: string, nowMs: number): boolean {
+		const row = this.rows.get(name);
+		if (!row?.escalated) return false;
+		const doublings = Math.max(0, row.peakMib - 1);
+		return (
+			nowMs - (row.updated ?? 0) < Math.min(KILL_PAGED_MS * 2 ** doublings, KILL_PAGED_MAX_MS)
+		);
+	}
+
+	/** counts a platform kill; one reported while already paged is the same episode */
+	noteKill(name: string, nowMs: number): void {
+		if (this.killed(name, nowMs)) return;
+		const kills = (this.rows.get(name)?.peakMib ?? 0) + 1;
+		this.sql.exec(
+			'INSERT OR REPLACE INTO cfw_weight(class, peak_mib, escalated, updated) VALUES (?, ?, 1, ?)',
+			name,
+			kills,
+			nowMs
+		);
+		this.rows.set(name, { peakMib: kills, escalated: true, updated: nowMs });
+		this.writes += 1;
 	}
 
 	/** the arena in bytes the next boot of a class gets */

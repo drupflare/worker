@@ -30,7 +30,7 @@ export function mirrorBucket(host: FileOffloadHost): MirrorBucket | undefined {
 /**
  * The sites whose R2 prefix this site may read or copy from: the comma-separated names under
  * `file_clone:<this site>` in `CONFIG_KV`. Only the platform writes that key (a tenant's own
- * writes land on `plan:` and `settings:` keys), so a restore body cannot name a prefix into it.
+ * writes land on the `settings:` key), so a restore body cannot name a prefix into it.
  * Empty when there is no grant or no KV, and a failed read grants nothing.
  */
 export async function trustedFileSources(host: FileOffloadHost): Promise<ReadonlySet<string>> {

@@ -1,5 +1,6 @@
 <?php
 
+use Drupal\Component\Utility\Crypt;
 use Drupal\Core\Cache\Cache;
 use Drupal\Core\Site\Settings;
 use Drupal\drupflare\Hook\OwnerTier;
@@ -57,6 +58,7 @@ try {
 
 	// __CFW_SCHEMA_REPAIR__
 
+	$lightModules = !empty($opt['lightModules']);
 	// __CFW_PACK_CONSISTENCY__
 
 	// uid 1 through the entity API so the password hasher and the presave hooks run
@@ -92,6 +94,13 @@ try {
 		if (class_exists(OwnerTier::class)) {
 			$out['owner'] = OwnerTier::establish($admin);
 		}
+	}
+
+	// the packed database carries the bake's cron key, and the chunks holding it are public; a
+	// migrated site brings its own, which its external cron already calls
+	if (empty($opt['migrated'])) {
+		Drupal::state()->set('system.cron_key', Crypt::randomBytesBase64(55));
+		$out['applied'][] = 'state.cron_key';
 	}
 
 	// THE CLOCK IN THE PACK IS THE ONE FROM THE BAKE, and the status report reads it. install_time

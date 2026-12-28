@@ -296,3 +296,29 @@ export function shouldFailover(res: {
 	if (res.headers.get('x-cfw-requires-primary') === null) return false;
 	return res.headers.get('x-cfw-retry-safe') === '1';
 }
+
+/** the response header a write reports the generation it sealed at, on */
+export const WRITE_GENERATION_HEADER = 'x-cfw-write-generation';
+
+/** the cookie that carries that generation to the session's next reads */
+export const WRITE_GENERATION_COOKIE = 'cfw_wgen';
+
+/** the generation a session's last write sealed at, from a cookie header; undefined when absent or unreadable */
+export function writeFenceFrom(cookie: string | null | undefined): number | undefined {
+	const m = new RegExp(`(?:^|;\\s*)${WRITE_GENERATION_COOKIE}=(\\d+)(?:;|$)`).exec(cookie ?? '');
+	const n = Number(m?.[1]);
+	return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
+
+/** the Set-Cookie value that hands a write's generation to the session's reads */
+export function writeGenerationCookie(generation: number): string {
+	return `${WRITE_GENERATION_COOKIE}=${Math.floor(generation)}; Path=/; Max-Age=600; SameSite=Lax; HttpOnly`;
+}
+
+/** whether a lane refused a read because it had not applied the generation the read required */
+export function refusedStale(res: {
+	status: number;
+	headers: { get(name: string): string | null };
+}): boolean {
+	return res.status === 503 && res.headers.get('x-cfw-cache') === 'STALE';
+}

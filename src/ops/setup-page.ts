@@ -25,7 +25,10 @@ const CLAIMED_BY_FIRSTRUN = new Set(['drupal', 'wordpress', 'joomla']);
 export function claimed(site: {
 	env?: unknown;
 	metaGet(key: string): string | null | undefined;
+	isReplica?(): boolean;
 }): boolean {
+	// the claim is made on the primary and `cfw_meta` is lane-local, so a lane never sees the stamp
+	if (site.isReplica?.() === true) return true;
 	return (
 		!CLAIMED_BY_FIRSTRUN.has(cmsOf(site.env)) || (site.metaGet(FIRST_RUN_KEY) ?? null) !== null
 	);

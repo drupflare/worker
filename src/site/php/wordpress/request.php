@@ -15,6 +15,11 @@ if (defined('ABSPATH') && (!$cfwImaged || !empty($GLOBALS['__cfw_wp_served']))) 
 }
 $GLOBALS['__cfw_wp_served'] = $cfwImaged;
 
+// mounted when a delivered package runs through anachron; its functions must exist before WordPress
+if (is_file('/wordpress/cfw-anachron-polyfills.php') && !function_exists('legacy_count')) {
+	require '/wordpress/cfw-anachron-polyfills.php';
+}
+
 if (!class_exists('CfwWpStop', false)) {
 	final class CfwWpStop extends Exception {}
 }
@@ -52,7 +57,10 @@ if ($cfwPhase === 'boot-only') {
 	return;
 }
 $GLOBALS['cfwPhase'] = $cfwPhase;
-$cfwRoot = '/wordpress';
+// the directory served, and core's URL prefix under it ('' unless a project keeps core in its own)
+$cfwRoot = __CFW_WEB_ROOT__;
+$cfwCoreUrl = __CFW_CORE_URL__;
+$cfwCore = $cfwRoot . $cfwCoreUrl;
 $cfwOrigin = (string) $cfwReq['origin'];
 $cfwPath = (string) $cfwReq['path'];
 $cfwMethod = strtoupper((string) ($cfwReq['method'] ?: 'GET'));
@@ -66,15 +74,18 @@ $cfwPort = (int) (parse_url($cfwOrigin, PHP_URL_PORT) ?: ($cfwHttps ? 443 : 80))
 // what a web server's rewrite does: a script WordPress ships answers for itself, anything else is
 // the front controller
 $cfwScript = '/index.php';
+$cfwInCore = str_starts_with($cfwUri, $cfwCoreUrl . '/')
+	? substr($cfwUri, strlen($cfwCoreUrl))
+	: '';
 if (
-	preg_match('#^/(wp-login|wp-cron|wp-comments-post)\.php$#', $cfwUri) ||
-	preg_match('#^/wp-admin/[\w-]+\.php$#', $cfwUri)
+	preg_match('#^/(wp-login|wp-cron|wp-comments-post)\.php$#', $cfwInCore) ||
+	preg_match('#^/wp-admin/[\w-]+\.php$#', $cfwInCore)
 ) {
-	if (is_file($cfwRoot . $cfwUri)) {
+	if (is_file($cfwCore . $cfwInCore)) {
 		$cfwScript = $cfwUri;
 	}
-} elseif ($cfwUri === '/wp-admin/' || $cfwUri === '/wp-admin') {
-	$cfwScript = '/wp-admin/index.php';
+} elseif ($cfwInCore === '/wp-admin/' || $cfwInCore === '/wp-admin') {
+	$cfwScript = $cfwCoreUrl . '/wp-admin/index.php';
 }
 
 $_SERVER['HTTP_HOST'] = $cfwPort === 80 || $cfwPort === 443 ? $cfwHost : $cfwHost . ':' . $cfwPort;
@@ -168,7 +179,7 @@ if ($GLOBALS['__cfw_uploads'] !== []) {
 		return isset($GLOBALS['__cfw_uploads'][$path]) || is_uploaded_file($path);
 	}
 
-	$cfwUploadsFile = $cfwRoot . '/wp-admin/includes/file.php';
+	$cfwUploadsFile = $cfwCore . '/wp-admin/includes/file.php';
 	$cfwSource = (string) file_get_contents($cfwUploadsFile);
 	if (substr_count($cfwSource, 'is_uploaded_file(') === 1) {
 		file_put_contents(
@@ -180,8 +191,8 @@ if ($GLOBALS['__cfw_uploads'] !== []) {
 // a plugin's own settings page (options-general.php?page=...) is drawn by admin.php, which ends with
 // exit once the footer is out. That one exit becomes a stop, in this interpreter's copy and only on
 // a request that names a page.
-if (str_starts_with($cfwScript, '/wp-admin/') && isset($_GET['page'])) {
-	$cfwAdminFile = $cfwRoot . '/wp-admin/admin.php';
+if (str_starts_with($cfwScript, $cfwCoreUrl . '/wp-admin/') && isset($_GET['page'])) {
+	$cfwAdminFile = $cfwCore . '/wp-admin/admin.php';
 	$cfwAdminSource = (string) file_get_contents($cfwAdminFile);
 	$cfwFooter = "require_once ABSPATH . 'wp-admin/admin-footer.php';\n\n\t";
 	$cfwNext = "\n} elseif ( isset( \$_GET['import'] ) ) {";
@@ -360,7 +371,7 @@ chdir($cfwRoot);
 try {
 	if ($cfwBake) {
 		$cfwSplit = cfw_wp_settings_split(
-			(string) file_get_contents($cfwRoot . '/wp-settings.php'),
+			(string) file_get_contents($cfwCore . '/wp-settings.php'),
 		);
 		if ($cfwSplit === null) {
 			throw new RuntimeException('wp-settings.php has no image marker');
@@ -383,27 +394,27 @@ try {
 				'stop-includes' => "\nwp_plugin_directory_constants();",
 				'stop-init' => "\n\$GLOBALS['wp']->init();",
 			];
-			$cfwSettings = (string) file_get_contents($cfwRoot . '/wp-settings.php');
+			$cfwSettings = (string) file_get_contents($cfwCore . '/wp-settings.php');
 			$cfwAt = strpos($cfwSettings, $cfwStops[$cfwPhase] ?? "\nnever");
 			if ($cfwAt === false) {
 				throw new CfwWpStop('no-anchor');
 			}
 			file_put_contents(
-				$cfwRoot . '/wp-settings.php',
+				$cfwCore . '/wp-settings.php',
 				substr($cfwSettings, 0, $cfwAt + 1) .
 					"throw new CfwWpStop('stop');\n" .
 					substr($cfwSettings, $cfwAt + 1),
 			);
 		}
-		require $cfwRoot . '/wp-load.php';
+		require $cfwCore . '/wp-load.php';
 		throw new CfwWpStop('load');
 	}
-	if ($cfwScript === '/wp-cron.php') {
+	if ($cfwScript === $cfwCoreUrl . '/wp-cron.php') {
 		// cron ends with die() in three places and a die leaves nothing to read, so each is a stop;
 		// the lock and the event loop stay WordPress's own
 		$cfwCron = (string) file_get_contents($cfwRoot . $cfwScript);
 		$cfwCron = str_replace('die();', "throw new CfwWpStop('cron');", $cfwCron);
-		$cfwCron = str_replace('__DIR__', var_export($cfwRoot, true), $cfwCron);
+		$cfwCron = str_replace('__DIR__', var_export($cfwCore, true), $cfwCron);
 		// the script loads WordPress only while ABSPATH is undefined, and a restored heap defines it
 		// before the tail of wp-settings.php has run; pluggable.php loads in that tail
 		$cfwCron = str_replace(
@@ -494,6 +505,12 @@ if ($cfwTags['untaggable'] !== null || $cfwTags['tags'] === []) {
 $cfwOut['untaggable'] = $cfwTags['untaggable'];
 $cfwOut['tagReasons'] = $cfwTags['reasons'] ?? [];
 $cfwOut['tagReaders'] = $cfwTags['readers'] ?? [];
+// the roles a compiled plan is keyed by; reported only when PRERENDER is on, so default serving is unchanged
+if (!empty($cfwReq['roles']) && function_exists('wp_get_current_user')) {
+	$cfwRoles = wp_get_current_user()->roles;
+	sort($cfwRoles);
+	$cfwOut['roles'] = $cfwRoles;
+}
 $cfwOut['passHeaders'] = $cfwPass;
 $cfwOut['setCookie'] = array_values(array_unique($cfwCookies));
 $cfwOut['cacheTags'] = $cfwTags['untaggable'] === null ? $cfwTags['tags'] : [];

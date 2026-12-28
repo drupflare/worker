@@ -47,6 +47,9 @@ if (!isset($GLOBALS['__pw_kernel'])) {
 	Settings::initialize('/drupal', $sitePath, $autoloader);
 	$kernel->boot();
 	Drupal::service('stream_wrapper_manager')->register();
+	// preHandle() loads the module files and a fragment never calls it; without them a procedural
+	// hook reads as a missing class
+	Drupal::moduleHandler()->loadAll();
 	$GLOBALS['__pw_kernel'] = $kernel;
 	$out['bootedKernel'] = 1;
 }

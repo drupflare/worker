@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { cmsOf } from '../../util/cms';
 import {
 	CORE_PACK_DIGEST,
 	CORE_PACK_LENGTH,
@@ -7,7 +6,6 @@ import {
 	WORDPRESS_PACK_LENGTH
 } from '../generated/core-pack';
 import { digestBytes } from '../module/integrity';
-import { isPaid } from '../plan';
 
 const CHUNK_BYTES = 65_536;
 const DEFAULT_CACHE_CHUNKS = 8;
@@ -216,18 +214,10 @@ async function stagePack(
 }
 
 /**
- * Whether the pack is served from storage. `COLD_PACK` decides when it is set. When it is not, the
- * pack is staged except for WordPress on the free plan: every WordPress request mounts afresh, so
- * the staged pack adds 147 to 281 row reads to each one (189 to 354 on a search page) and the free
- * read bound falls from about 26,500 renders a day to about 14,100, for 6.6 MiB that does not bind.
+ * Whether the pack is served from storage. Staged unless `COLD_PACK=0`.
  */
-export function coldPackEnabled(env: {
-	COLD_PACK?: string;
-	CMS?: unknown;
-	PLAN?: string;
-}): boolean {
-	if (env.COLD_PACK !== undefined) return env.COLD_PACK !== '0';
-	return !(cmsOf(env) === 'wordpress' && !isPaid(env));
+export function coldPackEnabled(env: { COLD_PACK?: string }): boolean {
+	return env.COLD_PACK !== '0';
 }
 
 /**

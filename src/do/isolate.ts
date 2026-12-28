@@ -34,6 +34,18 @@ export function markFixedMemory(memory: WebAssembly.Memory): void {
 	fixedMemories.add(memory);
 }
 
+const pagedInterpreters = new WeakSet<object>();
+
+/** marks an interpreter booted on a paged seam, which is never retained past its session */
+export function markPagedInterpreter(interpreter: object): void {
+	pagedInterpreters.add(interpreter);
+}
+
+/** whether an interpreter was booted on a paged seam */
+export function isPagedInterpreter(interpreter: object | undefined): boolean {
+	return interpreter !== undefined && pagedInterpreters.has(interpreter);
+}
+
 /** remembers a dropped interpreter's memory for the next boot; nothing may run in it afterwards */
 export function keepSpareMemory(php: object | undefined): void {
 	const memory = (php as { binary?: { wasmMemory?: unknown } } | undefined)?.binary?.wasmMemory;

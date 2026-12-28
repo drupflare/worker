@@ -1,12 +1,10 @@
 import type { SiteEnv } from '../env';
-import { resolvePlanNumber } from '../ops/meters/plan-profile';
-import { planFlag } from '../ops/plan';
 import { cmsOf } from '../util/cms';
 import { leverInt } from '../util/lever';
 
-/** how many pages one alarm firing may fill before re-arming; 8 on paid, 5 on free, capped at 50 */
+/** how many pages one alarm firing may fill before re-arming; 8 unless `FILL_BATCH_SIZE` says otherwise, capped at 50 */
 export function fillBatchSize(env?: SiteEnv): number {
-	return Math.max(1, resolvePlanNumber(env?.FILL_BATCH_SIZE, 'fillBatchSize', 50, env));
+	return Math.max(1, Math.min(leverInt(env?.FILL_BATCH_SIZE) ?? 8, 50));
 }
 
 /** asset directory holding manifest.json plus the numbered migration chunks */
@@ -29,10 +27,10 @@ export function httpDrainEnabled(env?: SiteEnv): boolean {
  * How many queued requests one alarm firing may fetch.
  *
  * Small: each fetch is one of the 50 subrequests an invocation gets and a fill in the same firing
- * has spent several. Capped at 25 by `drainHttpQueue()`; paid gets 15 (its ceiling is 1,000).
+ * has spent several. Capped at 25 by `drainHttpQueue()`; 15 unless `HTTP_DRAIN_LIMIT` says otherwise.
  */
 export function httpDrainLimit(env?: SiteEnv): number {
-	return Math.max(1, resolvePlanNumber(env?.HTTP_DRAIN_LIMIT, 'httpDrainLimit', 25, env));
+	return Math.max(1, Math.min(leverInt(env?.HTTP_DRAIN_LIMIT) ?? 15, 25));
 }
 
 /**
@@ -155,7 +153,7 @@ export function visitorHoldUntil(
  * because a put carries the whole file through memory.
  */
 export function mirrorLimit(env?: SiteEnv): number {
-	return Math.max(1, resolvePlanNumber(env?.MIRROR_LIMIT, 'mirrorLimit', 25, env));
+	return Math.max(1, Math.min(leverInt(env?.MIRROR_LIMIT) ?? 10, 25));
 }
 
 /**
@@ -184,13 +182,11 @@ export function fileEvictAfterMs(env?: SiteEnv): number {
 /**
  * Whether `/migrate` seeds the serving table from `prefill.json` when nothing says otherwise.
  *
- * On for free, off for paid. A prefilled path is a HIT on its first request, which changes the
- * cold contract. Most specific wins: `?prefill=1|0` on the request, a `PREFILL` env override, then
- * the plan.
+ * On unless `PREFILL=0`. A prefilled path is a HIT on its first request, which changes the cold
+ * contract. `?prefill=1|0` on the request still wins over this.
  */
 export function prefillDefault(env?: SiteEnv): boolean {
-	// paid can afford to render, and an operator asking for the cold contract should get it
-	return planFlag(undefined, env?.PREFILL, false, env);
+	return String(env?.PREFILL ?? '') !== '0';
 }
 
 /**

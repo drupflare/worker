@@ -115,10 +115,13 @@ export function countingSql<T extends SqlLike>(
 	sql: T,
 	getTally: () => WriteTally | undefined,
 	onWrite?: (rows: number, table: string) => void,
-	schema?: SchemaHook
+	schema?: SchemaHook,
+	skip?: (text: string) => boolean
 ): T {
 	const wrapped: SqlLike = {
 		exec(text: string, ...bindings: unknown[]) {
+			// a statement the caller drops answers as an empty cursor and writes nothing
+			if (skip?.(text)) return skippedCursor() as ReturnType<T['exec']>;
 			const change = schema ? schemaChange(text) : undefined;
 			if (schema && change) schema.before(change);
 			let cursor: ReturnType<T['exec']>;
@@ -151,6 +154,22 @@ export function countingSql<T extends SqlLike>(
 			return typeof value === 'function' ? value.bind(target) : value;
 		}
 	});
+}
+
+/** the cursor a dropped statement answers: no rows, nothing written */
+function skippedCursor() {
+	const rows: unknown[] = [];
+	return {
+		rowsRead: 0,
+		rowsWritten: 0,
+		columnNames: [] as string[],
+		toArray: () => rows,
+		one: () => {
+			throw new Error('expected exactly one row, got 0');
+		},
+		raw: () => rows.values(),
+		[Symbol.iterator]: () => rows.values()
+	};
 }
 
 /** folds a KV-API write in; it has no statement text, so it carries a pseudo-table instead */

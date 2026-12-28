@@ -14,6 +14,7 @@ import { splitStatements } from '../db/sql/lexer';
 import { createDatabaseState, createState, type MysqlState } from '../db/sql/translate';
 import { requestOwner, trackRequest } from '../ops/run-scope';
 import type { SitePhpDurableObject } from '../site-do';
+import { noteIdentityWrite } from './fence';
 import type { SiteBinary } from './types';
 
 /**
@@ -94,6 +95,7 @@ export function installMysqlBridge(site: SitePhpDurableObject, binary: SiteBinar
 			refusedBinding = (e as Error).message;
 			throw e;
 		}
+		noteIdentityWrite(site, sql, bound);
 		const cursor = site.sql.exec(sql, ...bound);
 		return {
 			columnNames: cursor.columnNames,

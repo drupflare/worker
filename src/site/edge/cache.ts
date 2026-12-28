@@ -25,6 +25,12 @@ const genMemo = new Map<string, number>();
 const cacheKeyUrl = (origin: string, parts: string[]) =>
 	`${origin}/__cfw/${parts.map(encodeURIComponent).join('/')}`;
 
+/** whether the request asks for a fresh answer (a hard refresh sends `Cache-Control: no-cache`) */
+export const bypassesEdge = (request: Request): boolean =>
+	(request.headers.get('cache-control') ?? '')
+		.split(',')
+		.some((directive) => directive.trim().toLowerCase() === 'no-cache');
+
 /** the edge-cache key for `parts` under `origin`, as a GET `Request` */
 export const cacheKey = (origin: string, parts: string[]) =>
 	new Request(cacheKeyUrl(origin, parts), { method: 'GET' });
@@ -38,6 +44,10 @@ const genKey = (origin: string, site: string, bucket: number) =>
  */
 export const pageKeyUrl = (origin: string, site: string, generation: number, path: string) =>
 	cacheKeyUrl(origin, ['page', String(generation), site, path]);
+
+/** the isolate memo key for a path; the entry carries its generation for the fence */
+export const pageMemoKey = (origin: string, site: string, path: string) =>
+	cacheKeyUrl(origin, ['memo', site, path]);
 
 const pageKey = (origin: string, site: string, generation: number, path: string) =>
 	new Request(pageKeyUrl(origin, site, generation, path), { method: 'GET' });
@@ -133,7 +143,8 @@ export function putPage(
 		'x-cfw-do-cache': doCache,
 		'x-cfw-generation': String(generation)
 	});
-	for (const h of ['x-cfw-render-ms', 'x-cfw-rendered-at']) {
+	// the tags travel with the copy so a later generation can be fenced against them
+	for (const h of ['x-cfw-render-ms', 'x-cfw-rendered-at', 'x-cfw-page-tags']) {
 		const v = res.headers.get(h);
 		if (v !== null) headers.set(h, v);
 	}

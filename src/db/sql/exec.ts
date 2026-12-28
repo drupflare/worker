@@ -248,8 +248,14 @@ function apply(plan: Plan, run: SqlRun, state: MysqlState, options: ExecOptions)
 		}
 		case 'write': {
 			let existing: unknown[] = [];
+			let sourceRows = plan.rows;
 			if (plan.odku !== undefined) {
 				existing = runStep(run, plan.odku.probe, meters).map((r) => r[0]);
+				// a per-row probe answers once for each source row, null where the row is new
+				if (plan.odku.perRow === true) {
+					sourceRows = existing.length;
+					existing = existing.filter((id) => id !== null);
+				}
 			}
 			for (const step of plan.steps) runStep(run, step, meters);
 			const meta = runStep(
@@ -260,7 +266,7 @@ function apply(plan: Plan, run: SqlRun, state: MysqlState, options: ExecOptions)
 			const lastId = Number(meta[0]?.[0] ?? 0);
 			const changes = Number(meta[0]?.[1] ?? 0);
 			if (plan.odku !== undefined) {
-				const inserted = Math.max(plan.rows - existing.length, 0);
+				const inserted = Math.max(sourceRows - existing.length, 0);
 				const updated = Math.max(changes - inserted, 0);
 				let insertId = 0;
 				if (plan.insertId !== 'none') {
@@ -293,6 +299,9 @@ function apply(plan: Plan, run: SqlRun, state: MysqlState, options: ExecOptions)
 				const key = e.catalogSet.name.toLowerCase();
 				// a table that already existed only got here through IF NOT EXISTS and keeps its definition
 				if (!db.catalog.has(key)) db.catalog.set(key, e.catalogSet);
+			}
+			if (e.catalogReplace !== undefined) {
+				db.catalog.set(e.catalogReplace.name.toLowerCase(), e.catalogReplace);
 			}
 			for (const name of e.catalogDrop ?? []) db.catalog.delete(name);
 			db.epoch++;

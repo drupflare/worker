@@ -119,6 +119,7 @@ try {
 	} catch (Throwable $e) {
 	}
 
+	cfw_watch_session();
 	$response = cfw_serve($path, __CFW_SERVE_ARGS__);
 	$out['destructed'] = $GLOBALS['__pw_destructed'] ?? null;
 	// sendContent() RATHER THAN getContent(), and the difference is whether forms work at all.
@@ -149,6 +150,10 @@ try {
 		}
 	} else {
 		$body = (string) $response->getContent();
+	}
+	// after the send, because BigPipe consumes messages and saves while it sends
+	if (!empty($GLOBALS['__cfw_session_dropped'])) {
+		cfw_write_session();
 	}
 	$out['status'] = $response->getStatusCode();
 	$out['html'] = $body;

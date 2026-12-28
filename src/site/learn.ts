@@ -1,20 +1,17 @@
 import { isCacheTier } from '../ops/cache/tiers';
 import { parseTagDeltas, rememberEdgeGeneration, rememberTagDeltas } from '../ops/edge/plan';
-import { parseAuthSpend } from '../ops/meters/auth-budget';
 import { LANES_EPOCH_HEADER, LANES_HEADER, rememberLanes } from '../ops/replica/routing';
 import { asGeneration, writeGeneration } from './edge/cache';
-import { writeAuthSpend, writeLanes } from './memos';
-import type { AuthState, EdgeRead, FrontContext, Learned } from './types';
+import { writeLanes } from './memos';
+import type { EdgeRead, FrontContext, Learned } from './types';
 
-/** Reads what the object's answer teaches this isolate: cache tier, generation, spend and lanes. */
+/** Reads what the object's answer teaches this isolate: cache tier, generation and lanes. */
 export async function learnFromReply(
 	f: FrontContext,
-	auth: AuthState,
 	edge: EdgeRead,
 	res: Response
 ): Promise<Learned> {
 	const { url, site, cache, origin, bucket, defer } = f;
-	const { personalised, enforcedOf } = auth;
 	const { generation } = edge;
 	// don't wake the refill here: an install leaves the object near its memory cap and a
 	// `setAlarm()` inside that event resets it and rolls the install back (0/6 landed, 6/6 without)
@@ -34,12 +31,6 @@ export async function learnFromReply(
 	const doCache =
 		rawTier === null ? 'n/a' : isCacheTier(rawTier) ? rawTier : `unknown:${rawTier}`;
 	const doGeneration = asGeneration(res.headers.get('x-cfw-generation'));
-
-	// the isolate memo is set synchronously; only another isolate waits on the cache copy (defer)
-	if (personalised && enforcedOf()) {
-		const reported = parseAuthSpend(res.headers);
-		if (reported) defer(writeAuthSpend(cache, origin, site, reported));
-	}
 
 	// forward only (a lane trails by up to `DEFAULT_REPLICA_LAG_MS`; `!==` empties the edge tier)
 	// and only within the bucket, so a restore is picked up at the next boundary

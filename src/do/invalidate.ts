@@ -6,6 +6,8 @@ import type { SitePhpDurableObject } from '../site-do';
 import { firstRow } from '../util/sql';
 import { prefillOnSave, prefillOnSaveLimit, saveDebounceMs } from './levers';
 import { FILL_QUEUE_MAX } from './limits';
+import { noteUnlogged } from './prerender-unlogged';
+import { dropPrivatePages } from './private-page';
 import { purgeShellsFor } from './shell';
 import type { Row } from './types';
 
@@ -105,10 +107,12 @@ export function purgeScopedPaths(
 	rowsPerPage: number = ROWS_PER_TAGGED_PAGE
 ) {
 	site.ensureServeTables();
-	let purgedPages = 0;
-	for (const path of paths) {
-		site.sql.exec('DELETE FROM cfw_page WHERE path = ?', path);
-		purgedPages++;
+	const purgedPages = paths.length;
+	if (purgedPages > 0) {
+		site.sql.exec(
+			'DELETE FROM cfw_page WHERE path IN (SELECT value FROM json_each(?))',
+			JSON.stringify(paths)
+		);
 	}
 	// prewarm the family, not just the URLs: the page cache is keyed on the URL but what is cold is
 	// the interpreter, so one representative per family covers the rest
@@ -123,15 +127,15 @@ export function purgeScopedPaths(
 	);
 	let requeued = 0;
 	if (prefillOnSave(site.env)) {
-		for (const path of paths.slice(0, decision.requeue)) {
-			if (site.isUnstorable(path)) continue;
+		const queue = paths.slice(0, decision.requeue).filter((path) => !site.isUnstorable(path));
+		if (queue.length > 0) {
 			site.sql.exec(
-				'INSERT INTO cfw_fill_queue (path, queued_at) VALUES (?, ?) ON CONFLICT(path) DO NOTHING',
-				path,
-				site.nowMs()
+				'INSERT INTO cfw_fill_queue (path, queued_at) SELECT value, ? FROM json_each(?) WHERE true ON CONFLICT(path) DO NOTHING',
+				site.nowMs(),
+				JSON.stringify(queue)
 			);
-			requeued++;
 		}
+		requeued = queue.length;
 		// a family representative is queued even when lazy: one path buys the boot for the family
 		for (const path of families) {
 			if (site.queueDepth() >= FILL_QUEUE_MAX) break;
@@ -157,6 +161,17 @@ export function purgeScopedPaths(
 
 /** how many recent bumps' tags the object keeps for the front worker's plan fences */
 export const TAG_DELTA_KEPT = 8;
+
+/** adds a later write's tags to its generation's recorded delta, for the front worker's fence */
+export function amendTagDelta(site: SitePhpDurableObject, tags: readonly string[]): void {
+	const last = site.tagDeltas[site.tagDeltas.length - 1];
+	if (last === undefined || last[0] !== site.generation() || last[1] === null) return;
+	const held = last[1];
+	for (const tag of tags) {
+		if (!held.includes(tag)) held.push(tag);
+	}
+	site.fenceDirty = true;
+}
 
 /**
  * Marks cached pages superseded: every page when `scopedTo` is undefined, otherwise the named ones.
@@ -219,6 +234,8 @@ export function bumpGeneration(
 	// superseded, not deleted (an empty `cfw_page` 503s every visitor); staleness derives from the
 	// tag checksum, so only unchecksummed rows are marked, and only on `cachetags`
 	const now = site.nowMs();
+	// anything but a content save can change what the replication log never sees
+	if (reason !== 'cachetags') noteUnlogged(site, reason);
 	const derivable = reason === 'cachetags';
 	let purgedPages: number;
 	if (scopedTo === undefined) {
@@ -249,6 +266,8 @@ export function bumpGeneration(
 	// plans likewise wait for the whole tag set: `stalePlans()` flags at the write and
 	// `settlePlans()` judges at the end; other reasons take the wholesale delete
 	const purgedPlans = reason === 'cachetags' ? 0 : site.purgePlansFor();
+	// kept signed-in pages check their own tags; a change that names none takes them all
+	if (reason !== 'cachetags') dropPrivatePages(site);
 	// content moved, so a path that could not be shelled may be now
 	site.shellSeedFailed.clear();
 	site.metaSet('generation', next);
@@ -259,6 +278,7 @@ export function bumpGeneration(
 		scopedTo !== undefined && invalidatedTags !== undefined ? invalidatedTags : null
 	]);
 	if (site.tagDeltas.length > TAG_DELTA_KEPT) site.tagDeltas.shift();
+	site.fenceDirty = true;
 	site.metaSet('last_bump', `${next}:${reason}:${site.nowMs()}`);
 	site.bumps = (site.bumps ?? 0) + 1;
 	// a bump that names no pages changes everything a device may hold

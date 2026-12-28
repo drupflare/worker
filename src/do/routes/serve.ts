@@ -5,24 +5,18 @@ import { forwardedHeaders } from '../../ops/forwarded-headers';
 import { heapIntegrityReport } from '../../ops/heap-integrity';
 import { hibernationEligible } from '../../ops/hibernation';
 import {
-	authAllowance,
-	type AuthSpend,
-	authSpendHeaders,
 	hasSessionCookie,
 	isAuthenticatedRequest,
 	ROLES_HEADER,
-	secondsUntilUtcReset,
-	spendForToday
+	secondsUntilUtcReset
 } from '../../ops/meters/auth-budget';
 import { readOnlyResponse } from '../../ops/meters/degrade';
-import { planProfile } from '../../ops/meters/plan-profile';
 import { integrityReport } from '../../ops/module/integrity';
-import { isPaid } from '../../ops/plan';
 import { ReplicaRequiresPrimary } from '../../ops/replica/policy';
 import { claimed, FIRST_RUN_KEY, needsSetup, setupResponse } from '../../ops/setup-page';
 import { bearerToken, ownerTokenMatches } from '../../ops/site/secrets';
 import { storesPath } from '../../ops/store-rule';
-import { warmingResponse } from '../../ops/warm/page';
+import { isNavigation, warmingResponse } from '../../ops/warm/page';
 import type { SitePhpDurableObject } from '../../site-do';
 import { DIAG_EXEC_COUNTERS_PHP } from '../../site/generated/assets';
 import { type Cms, cmsOf } from '../../util/cms';
@@ -32,19 +26,31 @@ import { firstRow } from '../../util/sql';
 import { noteUnclassifiedCookies } from '../../wordpress/cookies';
 import { FRESH_FIRST_RETRY_HEADER } from '../fresh/first';
 import { runFreshFirst } from '../fresh/first-run';
+import { GrowthRefused } from '../growth/cap';
+import { isHeavyRoute, learnedHeavy } from '../heavy-routes';
+import { holdBudgetMs, holdWhile } from '../hold';
 import { incarnation, isolateResidency, retainInterpreterEnabled } from '../isolate';
 import { alarmDelayMs, alarmShape, fillSettleMs, shellAssemblyEnabled } from '../levers';
 import { CFW_HEADER_VERSION, FILL_QUEUE_MAX, SERVE_REQUESTS_FLUSH } from '../limits';
 import {
+	changesPages,
+	dropPrivatePages,
+	isRenderAhead,
+	renderAhead,
+	sessionState,
+	storePrivatePage
+} from '../private-page';
+import {
 	armRebuildAlarm,
 	containerOwed,
+	holdRender,
 	REBUILD_JOB,
 	rebuildCompilesOnly,
 	rebuildJob,
 	renderHeld,
 	startRebuild
 } from '../rebuild';
-import { renderJobCut, RenderPending, renderPendingResponse } from '../render-job';
+import { renderJobCut, renderJobOpen, RenderPending, renderPendingResponse } from '../render-job';
 import { handsBackSession } from '../replica/role';
 import { sliceWallMs } from '../slice-budget';
 import { awaitLeaseFree, busyResponse, leaseHeld } from '../slice-lease';
@@ -62,6 +68,32 @@ const WORDPRESS_PHASES = new Set([
 ]);
 
 /**
+ * Cache-table rows a render wrote, above which it counts as the cold first render of its route.
+ *
+ * Measured 2026-12-25 on one site: a route's first render wrote 19-141 rows to the cache tables
+ * (tally 25-389), and every render after it wrote 1-2 (tally 3-6). Twelve sits between the two.
+ */
+const COLD_RENDER_CACHE_ROWS = 12;
+
+/** a shell render the growth cap refused is no shell; the inline render answers, paged if it must */
+const capRefusedAsNoShell = (e: unknown): undefined => {
+	if (e instanceof GrowthRefused) return undefined;
+	throw e;
+};
+
+/** when a non-navigation request that waits on a render job stops waiting */
+const waitUntil = new WeakMap<Request, number>();
+
+/** rows written to the cache tables (and the overflow tally, which can hide one) so far */
+function cacheRowsWritten(site: SitePhpDurableObject): number {
+	let rows = 0;
+	for (const [table, n] of Object.entries(site.rowsByTable ?? {})) {
+		if (table.startsWith('cache') || table === '?other') rows += n;
+	}
+	return rows;
+}
+
+/**
  * The serving path; `x-cfw-cache` says which of three outcomes answered.
  *
  * `HIT` answers from SQL without PHP, `RENDER` rendered in this invocation, `MISS` returned a
@@ -77,7 +109,8 @@ export async function serve(
 	const path = url.searchParams.get('path') ?? '/';
 	const t0 = Date.now();
 	// a slice holds the interpreter for at most its wall budget; a visitor waits for it, then renders
-	if (!(await awaitLeaseFree(site, sliceWallMs(site.env)))) return busyResponse();
+	const bound = sliceWallMs(site.env) + (isNavigation(request) ? 0 : holdBudgetMs(site.env));
+	if (!(await awaitLeaseFree(site, bound))) return busyResponse(request);
 
 	// a lane refuses until it is `SERVING`, so the router needs no readiness cache
 	if (site.isPoolLane() && site.replicaStage() !== 'SERVING') {
@@ -214,12 +247,14 @@ export async function serve(
 			startRebuild(site, 'container').ok)
 	) {
 		await site.setAlarmAt(site.nowMs() + 1, true);
-		return warmingResponse({
-			stage: 'rebuilding',
-			retryAfterSeconds: 2,
-			request,
-			headers: { 'x-cfw-rebuild': 'running' }
-		});
+		await holdRender(site, request);
+		if (renderHeld(site))
+			return warmingResponse({
+				stage: 'rebuilding',
+				retryAfterSeconds: 2,
+				request,
+				headers: { 'x-cfw-rebuild': 'running' }
+			});
 	}
 	if (containerOwed(site)) await armRebuildAlarm(site);
 
@@ -264,58 +299,55 @@ export async function serve(
 	if (!degraded.render) {
 		return readOnlyResponse(secondsUntilUtcReset(Date.now()), degraded);
 	}
-	// `bootInline: false` defers an anonymous `GET` to the chain, which is a dead end for these two
 	const submission = request.method !== 'GET' && request.method !== 'HEAD';
 	// a path the chain proved it cannot store (Drupal marks `/user/password` `private, no-store`)
 	// never converges on an idle object, so lift the refusal for paths observed unstorable
 	const unfillable = submission || authenticated || !stores || site.isUnstorable(path);
-	const mayBoot = planProfile(site.env).bootInline || unfillable;
-	const coldBoot = !site.php && mayBoot;
+	const coldBoot = !site.php;
 	let inline = '0';
 	if (budgetMs <= 0 || url.searchParams.get('inline') === '0') {
 		// an explicit lever is honoured even here; it is how a test forces a `MISS`
 		inline = 'off';
-	} else if (!site.php && !mayBoot) {
-		inline = 'cold';
 	} else if (estimateMs > budgetMs && !unfillable) {
 		// diverting to the chain is the same dead end the boot gate just declined
 		inline = 'over-budget';
 	} else {
-		// charge the authenticated allowance here only (a render is the one thing that costs), on
-		// the cookie, not `x-cfw-auth` (a client composes that header)
-		if (authenticated) {
-			// the memo first: this object is the key's only writer, so it cannot be behind the
-			// stored value
-			const stored = site.authSpend ?? (await site.storage.get<AuthSpend>('authSpend'));
-			// `spendForToday()` discards another UTC day's record, which makes the budget daily
-			const today = spendForToday(stored);
-			today.renders += 1;
-			await site.storage.put('authSpend', today);
-			site.authSpend = today;
-		}
 		// try the stored shell before a render, never for a submission or with the lever off; a
 		// fragment render (4-5 ms) beats the page (20-21 ms) even on a cold object
 		if (
 			authenticated &&
 			hasSessionCookie(request.headers.get('cookie')) &&
 			!submission &&
-			shellAssemblyEnabled(site.env)
+			shellAssemblyEnabled(site.env) &&
+			// the shell render is flat and runs in one storage transaction the platform resets after 30 s
+			!path.startsWith('/admin/reports/') &&
+			!isHeavyRoute(site.env, request.method, path) &&
+			!learnedHeavy(site, path, request.method)
 		) {
 			const cookieHeader = request.headers.get('cookie') ?? '';
 			const shellOrigin = site.canonicalOrigin(url.origin);
-			let assembled = await site.assembleFor(path, cookieHeader, shellOrigin);
+			let assembled = await site
+				.assembleFor(path, cookieHeader, shellOrigin)
+				.catch(capRefusedAsNoShell);
 			// nothing stored for this path, so seed one from this visitor (`assembleFor()` still
 			// gates serving on each uid's byte-equality proof)
 			if (
 				assembled === undefined &&
+				// a healthy site is not seeded: the harvest is a cold render after every write
 				!site.degradation().cron &&
 				!site.shellSeedFailed.has(path) &&
 				site.shellRows(path) === 0
 			) {
-				assembled = await site.seedShellFrom(path, cookieHeader, shellOrigin);
+				let seedRefused = false;
+				assembled = await site
+					.seedShellFrom(path, cookieHeader, shellOrigin)
+					.catch((e: unknown) => {
+						seedRefused = e instanceof GrowthRefused;
+						return capRefusedAsNoShell(e);
+					});
 				// a page whose theme placeholders nothing can never be a shell; retrying would
-				// harvest per request
-				if (assembled === undefined) site.shellSeedFailed.add(path);
+				// harvest per request. A harvest the cap refused says nothing about the page.
+				if (assembled === undefined && !seedRefused) site.shellSeedFailed.add(path);
 			}
 			if (assembled) {
 				return new Response(assembled.html, {
@@ -335,11 +367,6 @@ export async function serve(
 						// the plan tier for the session
 						...(assembled.roles && assembled.roles.length > 0
 							? { [ROLES_HEADER]: assembled.roles.join(',') }
-							: {}),
-						// the shell tier runs a real fragment render, so it spends the allowance
-						// too
-						...(site.authSpend
-							? authSpendHeaders(site.authSpend, authAllowance(site.env))
 							: {}),
 						'x-cfw-v': CFW_HEADER_VERSION
 					})
@@ -392,7 +419,8 @@ export async function serve(
 		// `holdsSession()` chases one catch-up (closes the 20-62 s window)
 		if (handsBackSession(site, cookie) && (await site.sessionReach(cookie)) === 'absent') {
 			return site.replicaHandoff(
-				new ReplicaRequiresPrimary('session', 'the session has not reached this lane')
+				new ReplicaRequiresPrimary('session', 'the session has not reached this lane'),
+				true
 			);
 		}
 		// a repeat of an attempt that already started may have landed, so it is refused
@@ -405,20 +433,42 @@ export async function serve(
 			});
 		}
 		site.pendingAttempt = attempt;
+		const own = authenticated && cms === 'drupal' && !site.isReplica();
+		// a form may change what no tag names: the writer's pages go, other sessions keep theirs
+		if (own && submission && changesPages(path)) {
+			dropPrivatePages(site, (await sessionState(site, cookie))?.sid);
+		}
+		const session =
+			own && request.method === 'GET' ? await sessionState(site, cookie) : undefined;
 		// the registry may reset the object before the run, and a lock may hold a POST render
 		let outcome: Awaited<ReturnType<typeof runFreshFirst>>;
+		let renderCacheRows: number | undefined;
 		try {
 			outcome = await runFreshFirst(site, {
 				method: request.method,
 				path,
 				retryHeader: request.headers.get(FRESH_FIRST_RETRY_HEADER),
-				render: () =>
-					site
-						.fillOne(path, undefined, undefined, inbound)
-						.finally(() => (site.pendingAttempt = undefined))
+				cookie,
+				render: () => {
+					const before = cacheRowsWritten(site);
+					return site.fillOne(path, undefined, undefined, inbound).finally(() => {
+						site.pendingAttempt = undefined;
+						renderCacheRows = cacheRowsWritten(site) - before;
+					});
+				}
 			});
 		} catch (e) {
-			if (e instanceof RenderPending) return renderPendingResponse(request.method, accept);
+			if (e instanceof RenderPending) {
+				// a non-navigation waits while a render job runs, then renders again, until the budget ends
+				if (!isNavigation(request)) {
+					const until = waitUntil.get(request) ?? Date.now() + holdBudgetMs(site.env);
+					waitUntil.set(request, until);
+					const left = until - Date.now();
+					if (left > 0 && (await holdWhile(() => renderJobOpen(site), left)))
+						return serve(site, request, url);
+				}
+				return renderPendingResponse(request.method, accept);
+			}
 			throw e;
 		}
 		// a lane without the session hands back rather than serving anonymous (the row arrives by
@@ -443,11 +493,13 @@ export async function serve(
 				'x-cfw-generation': String(site.generation()),
 				'x-cfw-method': String(request.method),
 				'x-cfw-serve-ms': String(Date.now() - t0),
-				// report the allowance here, not only on `outcome.filled` (`fillOne()` never stores
-				// a cookie'd render, so the spending kind never reached it)
-				...(site.authSpend
-					? authSpendHeaders(site.authSpend, authAllowance(site.env))
-					: {}),
+				// the edge plan drops a cold render; unset means this response rendered nothing
+				...(renderCacheRows === undefined
+					? {}
+					: {
+							'x-cfw-render-cold':
+								renderCacheRows >= COLD_RENDER_CACHE_ROWS ? '1' : '0'
+						}),
 				// what the edge plan is keyed on; a client presents a cookie and is told its role
 				// set
 				...(outcome.roles && outcome.roles.length > 0
@@ -455,6 +507,22 @@ export async function serve(
 					: {}),
 				'x-cfw-v': CFW_HEADER_VERSION
 			});
+			await storePrivatePage(
+				site,
+				{ cookie, path },
+				session,
+				{ ...outcome.page, roles: outcome.roles },
+				isRenderAhead(request)
+			);
+			// a form's redirect is followed at once, so its target renders while the reply travels
+			const followed = outcome.page.location;
+			if (own && submission && followed && accept.includes('text/html')) {
+				renderAhead(site, request, followed);
+			}
+			// what a front-worker plan is fenced by; without it any write anywhere drops the plan
+			if ((outcome.page.tags?.length ?? 0) > 0) {
+				headers.set('x-cfw-page-tags', JSON.stringify(outcome.page.tags));
+			}
 			// appended, never set: a login can emit more than one, and `set` would drop the session
 			for (const line of outcome.page.setCookie) {
 				headers.append('set-cookie', line);
@@ -481,11 +549,6 @@ export async function serve(
 			);
 			if (fresh) {
 				return site.pageResponse(fresh, 'RENDER', Date.now() - t0, {
-					// what the visitor spent and what is left, so the front Worker degrades without
-					// a second trip
-					...(site.authSpend
-						? authSpendHeaders(site.authSpend, authAllowance(site.env))
-						: {}),
 					'x-cfw-lane': 'php-gate',
 					'x-cfw-inline-budget-ms': String(budgetMs),
 					'x-cfw-inline-estimate-ms': String(estimateMs),
@@ -554,9 +617,6 @@ export async function serve(
 			'x-cfw-inline': inline,
 			'x-cfw-inline-budget-ms': String(budgetMs),
 			'x-cfw-inline-estimate-ms': String(estimateMs),
-			// renamed at header version 2: `x-cfw-plan` already carries the edge plan's tier on the
-			// front worker
-			'x-cfw-account-plan': isPaid(site.env) ? 'paid' : 'free',
 			// the pool is advertised from the shed path too, since a shedding primary is when the
 			// router most needs to know one exists
 			...shedLanes

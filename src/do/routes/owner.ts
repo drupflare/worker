@@ -182,6 +182,15 @@ export async function exportRoute(
 	}
 
 	const { sql, ...meta } = dumpDatabase(site.sql, options);
+	// the recovery page's download; an unreplayable dump falls through to the 409 below
+	if (url.searchParams.get('format') === 'sql' && meta.replayable) {
+		return new Response(sql, {
+			headers: {
+				'content-type': 'application/sql; charset=utf-8',
+				'content-disposition': 'attachment; filename="site.sql"'
+			}
+		});
+	}
 	// 409 when the dump cannot be replayed, since an unreplayable restore point reads as a backup
 	// (`?all=1` emits the whole `cache_container` row: 960,544 chars against a 100,000 ceiling)
 	const status = meta.replayable ? 200 : 409;

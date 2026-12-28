@@ -5,9 +5,7 @@ import {
 	type AdvisoryVerdict,
 	readAdvisories
 } from '../ops/advisories';
-import { DAILY_DO_QUOTA, DAILY_ROWS_QUOTA } from '../ops/meters/auth-budget';
 import { projectImageTransforms } from '../ops/meters/thresholds';
-import { isFree } from '../ops/plan';
 import { parseState, recordOutcome, serialiseState } from '../ops/repair';
 import {
 	type Finding,
@@ -80,17 +78,12 @@ export function observe(
 		obs.migrateChunks = Number(migrate.chunks ?? 0);
 	}
 	if (updb && typeof updb.phase === 'string') obs.updbPhase = updb.phase;
-	// the daily quotas are hard caps on free only (paid is billed, not capped)
-	if (isFree(site.env)) {
-		obs.rowsWrittenLimit = DAILY_ROWS_QUOTA;
-		obs.doRequestsLimit = DAILY_DO_QUOTA;
-	}
 
 	// projected from configuration; null (unmigrated) is not zero, so the projection is omitted
 	const styles = site.countOrNull('config', "name LIKE 'image.style.%'");
 	const images = site.countOrNull('file_managed', "filemime LIKE 'image/%'");
 	if (styles !== null && images !== null) {
-		const projection = projectImageTransforms({ images, styles }, site.env);
+		const projection = projectImageTransforms({ images, styles });
 		obs.imageTransforms = projection.uniques;
 		if (projection.limit !== null) obs.imageTransformsLimit = projection.limit;
 	}

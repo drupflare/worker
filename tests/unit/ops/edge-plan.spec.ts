@@ -2,18 +2,23 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
 	believedCsrf,
 	believedGeneration,
+	believedSessionTokens,
 	cookieFingerprint,
 	EDGE_PLAN_ENTRIES,
+	edgePlanFenceDrops,
 	edgePlanKey,
 	edgePlanKvKey,
 	edgePlanRefused,
 	edgePlanStats,
+	forgetIfRotated,
 	forgetWitness,
 	GENERATION_TRUST_MS,
 	hasEdgePlan,
+	identityHeader,
 	isRedirectStatus,
 	lookupEdgePlan,
 	noteEdgeRender,
+	parseRenewalReply,
 	PLAN_COMPILE_ATTEMPTS,
 	PLAN_TTL_MS,
 	planEligibility,
@@ -23,6 +28,8 @@ import {
 	redirectPlanBody,
 	rememberCsrf,
 	rememberEdgeGeneration,
+	rememberSessionTokens,
+	rememberTagDeltas,
 	resetEdgePlans,
 	ROLE_TRUST_MS,
 	rotatesSession,
@@ -34,7 +41,13 @@ import {
 	writeEdgePlan,
 	type EdgePlanEnv
 } from '../../../src/ops/edge/plan';
-import { compilePlan, type RenderPlan } from '../../../src/ops/render-plan';
+import {
+	compilePlan,
+	randomBuildToken,
+	unservableSlots,
+	volatileSamples,
+	type RenderPlan
+} from '../../../src/ops/render-plan';
 
 /**
  * The front worker's compiled-plan tier.
@@ -56,9 +69,12 @@ const COOKIE_B = `${SESSION_NAME}=bravo-session-value`;
 /** a page with no per-request value at all, which is 48.4% of authenticated routes */
 const staticPage = (n = 1) => `<html><body>${'x'.repeat(200)}<p>page ${n}</p></body></html>`;
 
-/** a page whose only variation is something no recogniser names, so the compile must refuse */
+/**
+ * a page whose only variation is something no recogniser names, so the compile must refuse; markup
+ * rather than a count, since a count is a volatile region and a private key serves those
+ */
 const opaquePage = (n: number) =>
-	`<html><body>${'x'.repeat(200)}<span>unread: ${n}</span>${'y'.repeat(200)}</body></html>`;
+	`<html><body>${'x'.repeat(200)}<span>unread: ${'<b>'.repeat(n)}</span>${'y'.repeat(200)}</body></html>`;
 
 function accepted(overrides: Partial<Parameters<typeof planEligibility>[0]> = {}) {
 	return planEligibility({
@@ -82,7 +98,6 @@ function fakeKv() {
 		map,
 		reads: () => reads,
 		env: {
-			PLAN: 'paid',
 			PAGE_KV: {
 				async get(key: string) {
 					reads++;
@@ -177,7 +192,9 @@ describe('eligibility', () => {
 		['a logout that clears it', [`${SESSION_NAME}=deleted; Max-Age=0`], true],
 		['a cookie the request never held', ['Drupal.visitor.name=alice'], true],
 		['a malformed line', ['garbage'], true],
-		['no cookie at all', [], false]
+		['no cookie at all', [], false],
+		['a settings clock', ['wp-settings-time-1=1798417000; path=/'], false],
+		['expiring a cookie the request never held', ['wp-settings-1=deleted; Max-Age=0'], false]
 	])('treats %s as a rotation: %s', (_label, lines, rotated) => {
 		expect(rotatesSession(COOKIE_A, lines as string[])).toBe(rotated);
 	});
@@ -190,6 +207,11 @@ describe('the generation fence', () => {
 		expect(believedGeneration(SITE, 1_000)).toBeUndefined();
 		rememberEdgeGeneration(SITE, 12, 1_000);
 		expect(believedGeneration(SITE, 1_000)).toBe(12);
+	});
+
+	it('trusts a generation learned 30 s ago, so an idle editor still gets its plan', () => {
+		rememberEdgeGeneration(SITE, 12, 1_000);
+		expect(believedGeneration(SITE, 1_000 + 30_000)).toBe(12);
 	});
 
 	it('stops trusting a generation it has not re-learned, which is what bounds staleness', () => {
@@ -215,11 +237,90 @@ describe('compiling from renders', () => {
 		expect(Object.keys((plan as RenderPlan).slots)).toHaveLength(0);
 	});
 
+	it('compiles from two renders when the first was warm', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		expect(
+			noteEdgeRender(
+				key,
+				PATH,
+				staticPage(1),
+				Date.now(),
+				COOKIE_A,
+				false,
+				{},
+				undefined,
+				false
+			)
+		).toBeUndefined();
+		const plan = noteEdgeRender(
+			key,
+			PATH,
+			staticPage(1),
+			Date.now(),
+			COOKIE_B,
+			false,
+			{},
+			undefined,
+			false
+		);
+		expect(plan).not.toBeUndefined();
+		expect(runEdgePlan(plan as RenderPlan)).toBe(staticPage(1));
+	});
+
+	it('discards a cold render and compiles from the warm renders after it', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		const now = Date.now();
+		// the first render of a route, cold: it differs from every render after it
+		expect(
+			noteEdgeRender(key, PATH, staticPage(0), now, COOKIE_A, false, {}, undefined, true)
+		).toBeUndefined();
+		expect(
+			noteEdgeRender(key, PATH, staticPage(1), now, COOKIE_A, false, {}, undefined, false)
+		).toBeUndefined();
+		const plan = noteEdgeRender(
+			key,
+			PATH,
+			staticPage(1),
+			now,
+			COOKIE_B,
+			false,
+			{},
+			undefined,
+			false
+		);
+		expect(plan).not.toBeUndefined();
+		expect(runEdgePlan(plan as RenderPlan)).toBe(staticPage(1));
+	});
+
+	it('never compiles a warm pair from one session', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		const now = Date.now();
+		expect(
+			noteEdgeRender(key, PATH, staticPage(1), now, COOKIE_A, false, {}, undefined, false)
+		).toBeUndefined();
+		expect(
+			noteEdgeRender(key, PATH, staticPage(1), now, COOKIE_A, false, {}, undefined, false)
+		).toBeUndefined();
+		expect(edgePlanStats().plans).toBe(0);
+	});
+
 	/** one compile's worth of renders, the last from a second session so the pair is eligible */
 	const feedOneCompile = (key: string, page: (i: number) => string, from: number): void => {
 		for (let i = 0; i < SAMPLES_PER_COMPILE; i++) {
 			const who = i === SAMPLES_PER_COMPILE - 1 ? COOKIE_B : COOKIE_A;
-			expect(noteEdgeRender(key, PATH, page(from + i), Date.now(), who)).toBeUndefined();
+			expect(
+				noteEdgeRender(
+					key,
+					PATH,
+					page(from + i),
+					Date.now(),
+					who,
+					false,
+					{},
+					undefined,
+					false
+				)
+			).toBeUndefined();
 		}
 	};
 
@@ -358,7 +459,17 @@ describe('the private fallback', () => {
 	it('keeps every refusal the shared key applies', () => {
 		// an unnamed varying region is the one the two-witness rule was NOT what caught
 		for (let i = 0; i < SAMPLES_PER_COMPILE; i++) {
-			noteEdgeRender(mine, PATH, opaquePage(i), Date.now(), COOKIE_A, true);
+			noteEdgeRender(
+				mine,
+				PATH,
+				opaquePage(i),
+				Date.now(),
+				COOKIE_A,
+				true,
+				{},
+				undefined,
+				false
+			);
 		}
 		expect(lookupEdgePlan(mine, Date.now(), COOKIE_A)).toBeUndefined();
 		expect(edgePlanStats().plans).toBe(0);
@@ -465,6 +576,15 @@ describe('the proof expires and is renewed against a live render', () => {
 		expect(noteEdgeRender(key, PATH, staticPage(1), at + 1, COOKIE_A)).toBeUndefined();
 		expect(lookupEdgePlan(key, at + PLAN_TTL_MS)).toBeUndefined();
 	});
+
+	it("does not carry one session's agreement into a window another session proved", () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		compiled(key);
+		const later = at + PLAN_TTL_MS;
+		noteEdgeRender(key, PATH, staticPage(1), later, COOKIE_B);
+		expect(lookupEdgePlan(key, later + 1, COOKIE_B)).not.toBeUndefined();
+		expect(lookupEdgePlan(key, later + 1, COOKIE_A)).toBeUndefined();
+	});
 });
 
 describe('the cold-isolate tier', () => {
@@ -521,7 +641,6 @@ describe('the cold-isolate tier', () => {
 		await writeEdgePlan(env, SITE, 5, COOKIE_A, PATH, plan);
 		expect(await readEdgePlan(env, SITE, 5, COOKIE_B, PATH)).toBeUndefined();
 		expect(await readEdgePlan(env, SITE, 6, COOKIE_A, PATH)).toBeUndefined();
-		expect(await readEdgePlan({ PLAN: 'paid' }, SITE, 5, COOKIE_A, PATH)).toBeUndefined();
 	});
 
 	it('re-proves a record on the way in, because a stored plan is input', async () => {
@@ -546,14 +665,6 @@ describe('the cold-isolate tier', () => {
 
 		map.set(key, 'not json at all');
 		expect(await readEdgePlan(env, SITE, 5, COOKIE_A, PATH)).toBeUndefined();
-	});
-
-	it('is off without the binding and on free, the same test `pageKvEnabled` already makes', async () => {
-		const { env } = fakeKv();
-		const free = { ...env, PLAN: 'free' } as EdgePlanEnv;
-		const plan = compilePlan(staticPage(), staticPage(), PATH);
-		expect(await writeEdgePlan(free, SITE, 5, COOKIE_A, PATH, plan)).toBe(false);
-		expect(await readEdgePlan(free, SITE, 5, COOKIE_A, PATH)).toBeUndefined();
 	});
 });
 
@@ -616,7 +727,7 @@ describe('a redirect as a plan', () => {
 		const key = privatePlanKey(edgePlanKey(SITE, ROLES, '/user'), COOKIE_A);
 		const body = redirectPlanBody(302, '/user/1');
 		for (let i = 0; i < SAMPLES_PER_COMPILE; i++) {
-			noteEdgeRender(key, '/user', body, Date.now(), COOKIE_A, true);
+			noteEdgeRender(key, '/user', body, Date.now(), COOKIE_A, true, {}, undefined, false);
 		}
 		const plan = lookupEdgePlan(key, Date.now(), COOKIE_A);
 		expect(plan).not.toBeUndefined();
@@ -775,5 +886,354 @@ describe('module-set headers on a plan', () => {
 			expect(back).not.toBeUndefined();
 			expect(back).not.toHaveProperty('headers');
 		}
+	});
+});
+
+/**
+ * The session-constant tokens are substituted per visitor, from that visitor's own renders only.
+ *
+ * A token is believed once the same session has shown the same value twice, and a value that changes
+ * between two renders of one session is never believed. The map is keyed by the raw cookie, so the
+ * shared role-set plan can never be filled with another session's value.
+ */
+describe("the session's own tokens", () => {
+	beforeEach(() => resetEdgePlans());
+
+	const CTX = 'form:edit-x';
+	const CTX_CRON = 'run-cron:/admin/modules';
+	const COOKIE_C = `${SESSION_NAME}=charlie-session-value`;
+	// constant lines between the two tokens: the splitter aligns on them, as it does on a real page
+	const page = (form: string, cron: string) =>
+		`<html>\n<body>\n${'x'.repeat(200)}\n<input data-drupal-selector="edit-x-form-token" type="hidden" ` +
+		`name="form_token" value="${form}"/>\n${'y'.repeat(200)}\n<a href="/admin/reports/status/run-cron` +
+		`?destination=/admin/modules&amp;token=${cron}">run</a>\n${'z'.repeat(200)}\n</body>\n</html>`;
+
+	it('believes a token only once its own session has shown it twice', () => {
+		const a = { [CTX]: randomBuildToken() };
+		rememberSessionTokens(COOKIE_A, a, 1_000);
+		expect(believedSessionTokens(COOKIE_A, 1_000)).toEqual({});
+		rememberSessionTokens(COOKIE_A, a, 2_000);
+		expect(believedSessionTokens(COOKIE_A, 2_000)).toEqual(a);
+	});
+
+	it('never believes a token that changed between two renders of one session', () => {
+		rememberSessionTokens(COOKIE_A, { [CTX]: randomBuildToken() }, 1_000);
+		const changed = { [CTX]: randomBuildToken() };
+		rememberSessionTokens(COOKIE_A, changed, 1_500);
+		rememberSessionTokens(COOKIE_A, changed, 2_000);
+		expect(believedSessionTokens(COOKIE_A, 2_000)).toEqual({});
+	});
+
+	it('never hands one session the tokens another session was shown', () => {
+		const a = { [CTX]: randomBuildToken(), [CTX_CRON]: randomBuildToken() };
+		const b = { [CTX]: randomBuildToken(), [CTX_CRON]: randomBuildToken() };
+		for (const at of [1_000, 1_100]) {
+			rememberSessionTokens(COOKIE_A, a, at);
+			rememberSessionTokens(COOKIE_B, b, at);
+		}
+		expect(believedSessionTokens(COOKIE_A, 1_100)).toEqual(a);
+		expect(believedSessionTokens(COOKIE_B, 1_100)).toEqual(b);
+	});
+
+	it('serves a shared plan only with the requesting session own values', () => {
+		const a = { [CTX]: randomBuildToken(), [CTX_CRON]: randomBuildToken() };
+		const b = { [CTX]: randomBuildToken(), [CTX_CRON]: randomBuildToken() };
+		const plan = compilePlan(page(a[CTX]!, a[CTX_CRON]!), page(b[CTX]!, b[CTX_CRON]!), PATH);
+		expect(unservableSlots(plan)).toEqual([]);
+		for (const at of [1_000, 1_100]) {
+			rememberSessionTokens(COOKIE_A, a, at);
+			rememberSessionTokens(COOKIE_B, b, at);
+		}
+		const served = runEdgePlan(plan, { session: believedSessionTokens(COOKIE_A, 1_100) });
+		expect(served).toBe(page(a[CTX]!, a[CTX_CRON]!));
+		expect(served).not.toContain(b[CTX]);
+	});
+
+	it('refuses a third session that has never been rendered', () => {
+		const a = { [CTX]: randomBuildToken(), [CTX_CRON]: randomBuildToken() };
+		const plan = compilePlan(
+			page(a[CTX]!, a[CTX_CRON]!),
+			page(randomBuildToken(), randomBuildToken()),
+			PATH
+		);
+		for (const at of [1_000, 1_100]) rememberSessionTokens(COOKIE_A, a, at);
+		expect(believedSessionTokens(COOKIE_C, 1_100)).toEqual({});
+		expect(
+			runEdgePlan(plan, { session: believedSessionTokens(COOKIE_C, 1_100) })
+		).toBeUndefined();
+	});
+
+	it('forgets a session on a write, on a rotated cookie, and once the trust window passes', () => {
+		const a = { [CTX]: randomBuildToken() };
+		const rotated = `${SESSION_NAME}=rotated-value; path=/`;
+		rememberSessionTokens(COOKIE_A, a, 1_000);
+		rememberSessionTokens(COOKIE_A, a, 1_100);
+		rememberSessionTokens(COOKIE_B, a, 1_000);
+		rememberSessionTokens(COOKIE_B, a, 1_100);
+
+		forgetIfRotated(COOKIE_B, [`${SESSION_NAME}=bravo-session-value; path=/`]);
+		expect(believedSessionTokens(COOKIE_B, 1_100)).toEqual(a);
+
+		forgetIfRotated(COOKIE_B, [rotated]);
+		expect(believedSessionTokens(COOKIE_B, 1_100)).toEqual({});
+
+		forgetWitness(COOKIE_A);
+		expect(believedSessionTokens(COOKIE_A, 1_100)).toEqual({});
+
+		rememberSessionTokens(COOKIE_A, a, 5_000);
+		rememberSessionTokens(COOKIE_A, a, 5_100);
+		expect(believedSessionTokens(COOKIE_A, 5_100 + ROLE_TRUST_MS)).toEqual({});
+	});
+});
+
+describe('the fence drop counter', () => {
+	beforeEach(() => resetEdgePlans());
+
+	const at = 2_000_000;
+	const fence = { site: SITE, gen: 7, tags: ['node_list'] };
+	const compiled = (key: string) => {
+		noteEdgeRender(key, PATH, staticPage(0), at, COOKIE_A, false, {}, fence);
+		noteEdgeRender(key, PATH, staticPage(1), at, COOKIE_A, false, {}, fence);
+		return noteEdgeRender(key, PATH, staticPage(1), at, COOKIE_B, false, {}, fence);
+	};
+
+	it('counts a plan a tag change drops, by request path', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		expect(compiled(key)).not.toBeUndefined();
+		rememberTagDeltas(SITE, [[8, ['node_list']]]);
+		expect(lookupEdgePlan(key, at + 1, COOKIE_A, 8)).toBeUndefined();
+		expect(edgePlanFenceDrops()).toEqual({ [PATH]: 1 });
+	});
+
+	it('does not count a generation it holds no delta for, which is the generation rule', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		compiled(key);
+		expect(lookupEdgePlan(key, at + 1, COOKIE_A, 8)).toBeUndefined();
+		expect(edgePlanFenceDrops()).toEqual({});
+	});
+
+	it('counts a site-wide flush', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		compiled(key);
+		rememberTagDeltas(SITE, [[8, null]]);
+		expect(lookupEdgePlan(key, at + 1, COOKIE_A, 8)).toBeUndefined();
+		expect(edgePlanFenceDrops()).toEqual({ [PATH]: 1 });
+	});
+
+	it('counts a private plan against the path it was compiled for', () => {
+		const key = privatePlanKey(edgePlanKey(SITE, ROLES, PATH), COOKIE_A);
+		storeEdgePlan(key, compilePlan(staticPage(0), staticPage(1), PATH), at, true, fence);
+		rememberTagDeltas(SITE, [[8, ['node_list']]]);
+		expect(lookupEdgePlan(key, at + 1, undefined, 8)).toBeUndefined();
+		expect(edgePlanFenceDrops()).toEqual({ [PATH]: 1 });
+	});
+});
+
+describe('a plan and the identity it was proven at', () => {
+	beforeEach(() => resetEdgePlans());
+
+	const at = 3_000_000;
+	const later = at + PLAN_TTL_MS;
+	const fence = { site: SITE, gen: 7, tags: ['node_list'], identity: 3 };
+	const compiled = (key: string) => {
+		noteEdgeRender(key, PATH, staticPage(0), at, COOKIE_A, false, {}, fence);
+		noteEdgeRender(key, PATH, staticPage(1), at, COOKIE_A, false, {}, fence);
+		return noteEdgeRender(key, PATH, staticPage(1), at, COOKIE_B, false, {}, fence);
+	};
+
+	it('a re-proof at a newer identity ends the other session agreement inside the new window', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		compiled(key);
+		noteEdgeRender(
+			key,
+			PATH,
+			staticPage(1),
+			later,
+			COOKIE_B,
+			false,
+			{},
+			{
+				...fence,
+				identity: 4
+			}
+		);
+		expect(lookupEdgePlan(key, later + 1, COOKIE_A)).toBeUndefined();
+		expect(lookupEdgePlan(key, later + 1, COOKIE_B)).not.toBeUndefined();
+	});
+
+	it('a render at an older identity proves nothing and does not move the plan back', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		compiled(key);
+		noteEdgeRender(
+			key,
+			PATH,
+			staticPage(1),
+			later,
+			COOKIE_B,
+			false,
+			{},
+			{
+				...fence,
+				identity: 4
+			}
+		);
+		noteEdgeRender(key, PATH, staticPage(1), later + 1, COOKIE_A, false, {}, fence);
+		expect(lookupEdgePlan(key, later + 1, COOKIE_A)).toBeUndefined();
+		expect(lookupEdgePlan(key, later + 1, COOKIE_B)).not.toBeUndefined();
+	});
+
+	it('samples taken under two identities never compile into one plan', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		noteEdgeRender(
+			key,
+			PATH,
+			staticPage(1),
+			at,
+			COOKIE_A,
+			false,
+			{},
+			{
+				...fence,
+				identity: 1
+			}
+		);
+		noteEdgeRender(
+			key,
+			PATH,
+			staticPage(1),
+			at,
+			COOKIE_A,
+			false,
+			{},
+			{
+				...fence,
+				identity: 1
+			}
+		);
+		noteEdgeRender(
+			key,
+			PATH,
+			staticPage(1),
+			at,
+			COOKIE_B,
+			false,
+			{},
+			{
+				...fence,
+				identity: 2
+			}
+		);
+		expect(hasEdgePlan(key, at)).toBe(false);
+	});
+
+	it('reads the identity header only as a whole number', () => {
+		expect(identityHeader('12')).toBe(12);
+		expect(identityHeader(null)).toBeUndefined();
+		expect(identityHeader('x')).toBeUndefined();
+		expect(identityHeader('-1')).toBeUndefined();
+	});
+
+	it('reads only the reply fields, so a secret sent with them is never copied', () => {
+		const parsed = parseRenewalReply({
+			identity: 3,
+			generation: 7,
+			deltas: [],
+			private_key: 'site-secret',
+			hash_salt: 'salt'
+		});
+		expect(parsed).toEqual({ identity: 3, generation: 7, deltas: [] });
+		expect(JSON.stringify(parsed)).not.toMatch(/private_key|hash_salt|site-secret|salt/);
+	});
+
+	it('answers undefined for a reply it cannot read, so the caller renders live', () => {
+		expect(parseRenewalReply(null)).toBeUndefined();
+		expect(parseRenewalReply({ identity: 'x', generation: 7 })).toBeUndefined();
+		expect(parseRenewalReply({ identity: 3 })).toBeUndefined();
+	});
+});
+
+describe('the new slot rules reach a private key only', () => {
+	beforeEach(() => resetEdgePlans());
+
+	const now = Date.now();
+	const linked = (t: string) =>
+		`<html><body><a href="/admin/flush/css-js?token=${t}">Flush</a><p>static</p></body></html>`;
+	const status = (n: number) => `<html><body><p>Last run ${n} minutes ago</p></body></html>`;
+	const greeting = (name: string) => `<html><body><p>Hello ${name}</p></body></html>`;
+	const token = (c: string) => c.repeat(43);
+
+	it('a link token compiles on a private key and is refused on a shared one', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		const pkey = privatePlanKey(key, COOKIE_A);
+		noteEdgeRender(key, PATH, linked(token('a')), now, COOKIE_A, false, {}, undefined, false);
+		noteEdgeRender(key, PATH, linked(token('b')), now, COOKIE_B, false, {}, undefined, false);
+		noteEdgeRender(key, PATH, linked(token('c')), now, COOKIE_A, false, {}, undefined, false);
+		expect(hasEdgePlan(key, now)).toBe(false);
+
+		noteEdgeRender(pkey, PATH, linked(token('a')), now, COOKIE_A, true, {}, undefined, false);
+		noteEdgeRender(pkey, PATH, linked(token('b')), now, COOKIE_A, true, {}, undefined, false);
+		expect(hasEdgePlan(pkey, now)).toBe(true);
+	});
+
+	it('a shared key still compiles a page with no new slot', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		noteEdgeRender(key, PATH, staticPage(1), now, COOKIE_A, false, {}, undefined, false);
+		const plan = noteEdgeRender(
+			key,
+			PATH,
+			staticPage(1),
+			now,
+			COOKIE_B,
+			false,
+			{},
+			undefined,
+			false
+		);
+		expect(plan).not.toBeUndefined();
+	});
+
+	it('a changing count compiles on a private key and is refused on a shared one', () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		const pkey = privatePlanKey(key, COOKIE_A);
+		noteEdgeRender(key, PATH, status(2), now, COOKIE_A, false, {}, undefined, false);
+		noteEdgeRender(key, PATH, status(5), now, COOKIE_B, false, {}, undefined, false);
+		noteEdgeRender(key, PATH, status(7), now, COOKIE_A, false, {}, undefined, false);
+		expect(hasEdgePlan(key, now)).toBe(false);
+
+		noteEdgeRender(pkey, PATH, status(2), now, COOKIE_A, true, {}, undefined, false);
+		noteEdgeRender(pkey, PATH, status(5), now, COOKIE_A, true, {}, undefined, false);
+		expect(hasEdgePlan(pkey, now)).toBe(true);
+	});
+
+	it("one user's short name is refused on a shared key, whatever its shape", () => {
+		const key = edgePlanKey(SITE, ROLES, PATH);
+		noteEdgeRender(key, PATH, greeting('alice'), now, COOKIE_A, false, {}, undefined, false);
+		noteEdgeRender(key, PATH, greeting('carol'), now, COOKIE_B, false, {}, undefined, false);
+		noteEdgeRender(key, PATH, greeting('alice'), now, COOKIE_A, false, {}, undefined, false);
+		expect(hasEdgePlan(key, now)).toBe(false);
+	});
+});
+
+describe('volatile text on a private plan', () => {
+	beforeEach(() => resetEdgePlans());
+
+	const filler = '<div>a constant line of markup</div>\n'.repeat(20);
+	const page = (minutes: number) =>
+		`<html><body>\n<p>Last run <em>${minutes}</em> minutes ago</p>\n${filler}</body></html>`;
+	const served = (key: string, now: number) => {
+		const plan = lookupEdgePlan(key, now, COOKIE_A);
+		return plan && runEdgePlan(plan, { volatile: volatileSamples(plan) });
+	};
+
+	it('serves the latest render, and a re-proof refreshes it', () => {
+		const key = privatePlanKey(edgePlanKey(SITE, ROLES, PATH), COOKIE_A);
+		const at = 1_000_000;
+		for (const minutes of [2, 3, 4]) {
+			noteEdgeRender(key, PATH, page(minutes), at, COOKIE_A, true);
+		}
+		expect(served(key, at)).toBe(page(4));
+		const later = at + PLAN_TTL_MS;
+		noteEdgeRender(key, PATH, page(9), later, COOKIE_A, true);
+		expect(served(key, later)).toBe(page(9));
 	});
 });

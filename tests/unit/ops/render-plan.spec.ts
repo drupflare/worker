@@ -4,13 +4,16 @@ import {
 	fillSlots,
 	generatorAgrees,
 	htmlId,
+	ownedOnlySlots,
 	planExplainsBoth,
 	planRoundTrips,
 	randomBuildToken,
 	runPlan,
 	sessionCsrf,
+	sessionTokensOf,
 	unknownContext,
-	unservableSlots
+	unservableSlots,
+	volatileValuesOf
 } from '../../../src/ops/render-plan';
 import { cacheTagsIn } from '../../../src/site-do';
 
@@ -418,5 +421,249 @@ describe('a page carrying two dynamic values compiles to two regions, not one', 
 		const named = compilePlan(form(randomBuildToken()), form(randomBuildToken()), '/f');
 		expect(unservableSlots(named)).toEqual([]);
 		expect(unknownContext(named)).toEqual({});
+	});
+});
+
+describe('a form build id and a later form token on one line', () => {
+	// Drupal prints both on one physical line; the splitter cuts only at newlines, so they used to
+	// share one region and the build id was refused with the token
+	const line = (token: string, formToken: string) =>
+		`<input autocomplete="off" data-drupal-selector="form-${htmlId('form-' + token).slice(5)}" type="hidden" name="form_build_id" value="form-${token}"/>  <input type="hidden" name="form_token" value="${formToken}"/>`;
+	const page = (token: string, formToken: string) =>
+		`<html>\n<body>\n<p>same head line</p>\n${line(token, formToken)}\n<p>same tail line</p>\n</body>\n</html>`;
+
+	it('names the build id even when the token after it differs between sessions', () => {
+		const a = page(randomBuildToken(), randomBuildToken());
+		const b = page(randomBuildToken(), randomBuildToken());
+		const plan = compilePlan(a, b, '/admin/content');
+
+		const kinds = Object.values(plan.slots).map((s) => s.kind);
+		expect(kinds.filter((k) => k === 'build_id')).toHaveLength(2);
+		expect(kinds.filter((k) => k === 'unknown')).toHaveLength(1);
+		expect(planExplainsBoth(plan, a, b)).toBe(true);
+	});
+});
+
+/**
+ * The three tokens that are constant for one session and differ between sessions: a form's
+ * `form_token`, the run-cron link's `token`, and the `theme_token` in ajaxPageState.
+ *
+ * MEASURED 2026-12-26 on the census pages: each of these was the only unknown region on an admin
+ * route (content, modules, people, siteinfo), so the signed-in admin pages could not compile at all.
+ * They are substituted from the requesting session's own render, keyed by the context the markup
+ * names them in, never one value for every form.
+ */
+describe('session-constant tokens: form_token, the run-cron link, theme_token', () => {
+	const FORM = 'edit-views-form-content-page-1';
+	const CTX = {
+		form: `form:${FORM}`,
+		cron: 'run-cron:/admin/modules',
+		theme: 'theme:claro'
+	};
+	type Tokens = { form: string; cron: string; theme: string };
+	const tokens = (): Tokens => ({
+		form: randomBuildToken(),
+		cron: randomBuildToken(),
+		theme: randomBuildToken()
+	});
+	const filler = (c: string) =>
+		Array.from({ length: 6 }, (_, i) => `<div>${c.repeat(40)}${i}</div>`).join('\n');
+	const page = (t: Tokens) =>
+		`<html>\n<body>\n${filler('x')}\n` +
+		`<input data-drupal-selector="${FORM}-form-token" type="hidden" name="form_token" value="${t.form}"/>  ` +
+		`<input data-drupal-selector="${FORM}" type="hidden" name="form_id" value="views_form_content_page_1"/>\n` +
+		`${filler('z')}\n` +
+		`<a href="/admin/reports/status/run-cron?destination=/admin/modules&amp;token=${t.cron}">check manually</a>\n` +
+		`${filler('y')}\n` +
+		`<script>{"theme":"claro","theme_token":"${t.theme}"}</script>\n</body>\n</html>`;
+	const A = tokens();
+	const B = tokens();
+
+	it('names each token as a session slot and survives every proof', () => {
+		const plan = compilePlan(page(A), page(B), '/admin/modules');
+		const contexts = Object.values(plan.slots).map((s) =>
+			s.kind === 'session' ? s.ctx : s.kind
+		);
+		expect(contexts.sort()).toEqual([CTX.cron, CTX.form, CTX.theme].sort());
+		expect(unservableSlots(plan)).toEqual([]);
+		expect(planExplainsBoth(plan, page(A), page(B))).toBe(true);
+		expect(generatorAgrees(plan)).toBe(true);
+	});
+
+	it('reads each token out of a render, keyed by the context it sits in', () => {
+		expect(sessionTokensOf(page(A))).toEqual({
+			[CTX.form]: A.form,
+			[CTX.cron]: A.cron,
+			[CTX.theme]: A.theme
+		});
+		expect(sessionTokensOf('<html><body>no session here</body></html>')).toEqual({});
+	});
+
+	it('fills every slot from one session and refuses when a context is missing', () => {
+		const plan = compilePlan(page(A), page(B), '/admin/modules');
+		const values = fillSlots(plan, { session: sessionTokensOf(page(B)) });
+		expect(values).not.toBeUndefined();
+		expect(runPlan(plan, values as Record<string, string>)).toBe(page(B));
+
+		const partial = { ...sessionTokensOf(page(B)) };
+		delete partial[CTX.cron];
+		expect(fillSlots(plan, { session: partial })).toBeUndefined();
+		expect(fillSlots(plan)).toBeUndefined();
+	});
+
+	it('stays a constant when both renders are the same session', () => {
+		expect(compilePlan(page(A), page(A), '/admin/modules').slots).toEqual({});
+	});
+
+	it('names two tokens that share one line, as the modules page prints them', () => {
+		// the run-cron link and the updates link sit on one physical line, so the splitter must cut
+		// between them rather than bracket both as one region
+		const shared = (t: { cron: string; check: string }) =>
+			`<html>\n${filler('x')}\n<p><a href="/admin/reports/status/run-cron?destination=/admin/modules&amp;token=${t.cron}">` +
+			`Run cron</a> or <a href="/admin/reports/updates/check?destination=/admin/modules&amp;token=${t.check}">` +
+			`check manually</a>.</p>\n${filler('y')}\n</html>`;
+		const a = { cron: randomBuildToken(), check: randomBuildToken() };
+		const b = { cron: randomBuildToken(), check: randomBuildToken() };
+		const plan = compilePlan(shared(a), shared(b), '/admin/modules');
+		const contexts = Object.values(plan.slots).map((s) =>
+			s.kind === 'session' ? s.ctx : s.kind
+		);
+		expect(contexts.sort()).toEqual(['run-cron:/admin/modules', 'updates:/admin/modules']);
+		expect(unservableSlots(plan)).toEqual([]);
+		expect(planExplainsBoth(plan, shared(a), shared(b))).toBe(true);
+		expect(generatorAgrees(plan)).toBe(true);
+	});
+
+	it('leaves a token with no recognised context opaque', () => {
+		const other = (t: string) =>
+			`<html>${'x'.repeat(300)}<input name="form_token" value="${t}"/>`;
+		expect(unservableSlots(compilePlan(other(A.form), other(B.form), '/')).length).toBe(1);
+	});
+});
+
+describe('session tokens in a link query, a WordPress nonce and a Joomla form token', () => {
+	const tok = (c: string) => c.repeat(43);
+	const link = (t: string) =>
+		`<html><body><a href="/admin/flush/css-js?token=${t}">Flush</a><p>static</p></body></html>`;
+
+	it('a token in a link query is a session slot named by its path', () => {
+		const plan = compilePlan(link(tok('a')), link(tok('b')), '/admin/flush');
+		expect(Object.values(plan.slots)).toEqual([
+			{ kind: 'session', ctx: 'query:/admin/flush/css-js', head: 0 }
+		]);
+		expect(ownedOnlySlots(plan)).toEqual(['slot0']);
+		expect(unservableSlots(plan)).toEqual([]);
+		expect(generatorAgrees(plan)).toBe(true);
+		expect(fillSlots(plan)).toBeUndefined();
+		expect(fillSlots(plan, { session: { 'query:/admin/flush/css-js': tok('c') } })).toEqual({
+			slot0: tok('c')
+		});
+		expect(
+			fillSlots(plan, { session: { 'query:/admin/flush/css-js': 'c'.repeat(42) } })
+		).toBeUndefined();
+	});
+
+	it('a form token is still a shared slot, so the owned-only list leaves it out', () => {
+		const form = (t: string) =>
+			`<input data-drupal-selector="edit-x-form-token" type="hidden" name="form_token" value="${t}"/>`;
+		const plan = compilePlan(form(tok('a')), form(tok('b')), '/x');
+		expect(Object.values(plan.slots)).toEqual([
+			{ kind: 'session', ctx: 'form:edit-x', head: 0 }
+		]);
+		expect(ownedOnlySlots(plan)).toEqual([]);
+	});
+
+	it('an unrecognised token in a form value stays an unnamed slot', () => {
+		const field = (t: string) => `<input type="text" name="q" value="${t}">`;
+		const plan = compilePlan(field(tok('a')), field(tok('b')), '/search');
+		expect(unservableSlots(plan)).toHaveLength(1);
+		expect(ownedOnlySlots(plan)).toEqual([]);
+	});
+
+	it('a WordPress link nonce is ten hex characters, named by its path', () => {
+		const nonce = (n: string) =>
+			`<a href="/wp-admin/post.php?action=trash&amp;_wpnonce=${n}">Trash</a>`;
+		const plan = compilePlan(nonce('0123456789'), nonce('abcdef0123'), '/wp-admin/post.php');
+		const ctx = 'wpnonce:/wp-admin/post.php';
+		expect(Object.values(plan.slots)).toEqual([
+			{ kind: 'session', ctx, head: 0, width: 10, hex: true }
+		]);
+		expect(generatorAgrees(plan)).toBe(true);
+		expect(fillSlots(plan, { session: { [ctx]: 'fedcba9876' } })).toEqual({
+			slot0: 'fedcba9876'
+		});
+		expect(fillSlots(plan, { session: { [ctx]: 'ZZZZZZZZZZ' } })).toBeUndefined();
+	});
+
+	it('a WordPress form nonce shares one name, so two different nonces on a page refuse', () => {
+		const forms = (a: string, b: string) =>
+			[
+				`<form><input type="hidden" name="_wpnonce" value="${a}"></form>`,
+				'<hr>',
+				`<form><input type="hidden" name="_wpnonce" value="${b}"></form>`
+			].join('\n');
+		expect(
+			generatorAgrees(
+				compilePlan(
+					forms('0123456789', '9876543210'),
+					forms('1111111111', '2222222222'),
+					'/'
+				)
+			)
+		).toBe(false);
+		expect(
+			generatorAgrees(
+				compilePlan(
+					forms('0123456789', '0123456789'),
+					forms('1111111111', '1111111111'),
+					'/'
+				)
+			)
+		).toBe(true);
+	});
+
+	it('a Joomla form token is the name of a hidden field, 32 hex characters', () => {
+		const field = (n: string) => `<input type="hidden" name="${n}" value="1" />`;
+		const plan = compilePlan(field('a'.repeat(32)), field('b'.repeat(32)), '/administrator');
+		expect(Object.values(plan.slots)).toEqual([
+			{ kind: 'session', ctx: 'joomla:', head: 0, width: 32, hex: true }
+		]);
+		expect(generatorAgrees(plan)).toBe(true);
+		expect(fillSlots(plan, { session: { 'joomla:': 'f'.repeat(32) } })).toEqual({
+			slot0: 'f'.repeat(32)
+		});
+		expect(fillSlots(plan, { session: { 'joomla:': 'g'.repeat(32) } })).toBeUndefined();
+	});
+});
+
+describe('volatile regions: prose and counts that change between two renders of one session', () => {
+	const status = (n: number) => `<p>Last run ${n} minutes ago</p>`;
+
+	it('compiles to a volatile slot that only the latest render can fill', () => {
+		const plan = compilePlan(status(2), status(5), '/admin/reports/status');
+		expect(Object.values(plan.slots)).toEqual([{ kind: 'volatile', bytes: 1 }]);
+		expect(unservableSlots(plan)).toEqual([]);
+		expect(ownedOnlySlots(plan)).toEqual(['slot0']);
+		expect(generatorAgrees(plan)).toBe(true);
+		expect(fillSlots(plan)).toBeUndefined();
+		expect(fillSlots(plan, { volatile: { slot0: '17' } })).toEqual({ slot0: '17' });
+		expect(runPlan(plan, { slot0: '17' })).toBe(status(17));
+		expect(volatileValuesOf(plan, status(17))).toEqual({ slot0: '17' });
+		expect(volatileValuesOf(plan, '<p>Something else</p>')).toBeUndefined();
+	});
+
+	it('refuses a changing value in a form value or a status message', () => {
+		const field = (n: number) => `<input type="text" value="${n} minutes">`;
+		const message = (n: number) =>
+			`<div class="messages messages--status">Saved ${n} items</div>`;
+		expect(unservableSlots(compilePlan(field(2), field(5), '/'))).toHaveLength(1);
+		expect(unservableSlots(compilePlan(message(2), message(5), '/'))).toHaveLength(1);
+	});
+
+	it('a page more than a tenth volatile refuses whole', () => {
+		const big = (n: number) => `<p>${String(n).repeat(30)} ago</p>`;
+		const plan = compilePlan(big(1), big(2), '/');
+		expect(unservableSlots(plan)).toHaveLength(1);
+		expect(ownedOnlySlots(plan)).toEqual([]);
 	});
 });

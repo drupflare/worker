@@ -86,6 +86,39 @@ describe('a scoped purge removes the dependent pages and nothing else', () => {
 	);
 
 	it(
+		'deletes a scoped set in one statement, not one per page, and keeps the same queue',
+		async () => {
+			const stub = freshSite();
+			const out = await inObject(stub, (raw) => {
+				const site = raw as unknown as Site;
+				for (const n of [1, 2, 3, 4, 5]) store(site, `/node/${n}`, ['node_list']);
+				store(site, '/about', ['config:system.site']);
+				const real = site.sql;
+				const statements: string[] = [];
+				const spy = {
+					exec: (query: string, ...args: unknown[]) => {
+						statements.push(query);
+						return real.exec(query, ...args);
+					}
+				} as unknown as typeof real;
+				(site as unknown as { sql: typeof real }).sql = spy;
+				try {
+					site.purgeForTags(['node_list'], 'cachetags', { bump: false });
+				} finally {
+					(site as unknown as { sql: typeof real }).sql = real;
+				}
+				return { statements, remaining: paths(site), queued: queued(site) };
+			});
+			const deletes = out.statements.filter((q) => q.startsWith('DELETE FROM cfw_page'));
+			expect(deletes).toHaveLength(1);
+			expect(out.remaining).toEqual(['/about']);
+			expect(out.queued).toEqual(expect.arrayContaining(['/node/1', '/node/2', '/node/3']));
+			expect(out.queued).toEqual(expect.arrayContaining(['/node/4', '/node/5']));
+		},
+		TIMEOUT
+	);
+
+	it(
 		'answers null and purges wholesale when any stored page has no recorded tags',
 		async () => {
 			const stub = freshSite();

@@ -1,4 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import {
+	edgePlanKey,
+	lookupEdgePlan,
+	rememberTagDeltas,
+	resetEdgePlans,
+	storeEdgePlan
+} from '../../../src/ops/edge/plan';
+import { compilePlan } from '../../../src/ops/render-plan';
+import type { SitePhpDurableObject } from '../../../src/site-do';
 import { freshSite, inObject, markProvisioned, type ServeDo } from '../../helpers/serve-do';
 
 /**
@@ -12,6 +21,13 @@ import { freshSite, inObject, markProvisioned, type ServeDo } from '../../helper
  */
 
 const TIMEOUT = 900_000;
+
+const NODE_PAGE = `<html><body>${'x'.repeat(200)}<p>node 3</p></body></html>`;
+
+/** the deltas the object reports to the front worker; not on the ServeDo subset */
+function tagDeltasOf(site: ServeDo): [number, string[] | null][] {
+	return (site as unknown as Pick<SitePhpDurableObject, 'tagDeltas'>).tagDeltas;
+}
 
 /**
  * The shape `Connection::merge('cachetags')` emits, with the tag BOUND rather than inlined.
@@ -88,6 +104,41 @@ describe('every tag an invocation invalidates is collected', () => {
 				return site.flushTagPurge();
 			});
 			expect(out).toEqual(['node_list']);
+		},
+		TIMEOUT
+	);
+
+	it(
+		'names a tag written after the bump in the delta the front worker fences on',
+		async () => {
+			const out = await inObject(freshSite(), (site) => {
+				markProvisioned(site);
+				site.ensureServeTables();
+				site.sql.exec(
+					'CREATE TABLE IF NOT EXISTS cachetags (tag TEXT PRIMARY KEY, invalidations INTEGER)'
+				);
+				invalidate(site, 'node:3:revisions');
+				const bumped = site.generation();
+				invalidate(site, 'node_list');
+				return {
+					bumped,
+					after: site.generation(),
+					deltas: tagDeltasOf(site)
+				};
+			});
+
+			// the bump happened at the first write, so its delta is copied then; the second write
+			// must still reach it or a plan fenced by `node_list` survives the bump
+			const SITE = 'tags.test';
+			const KEY = edgePlanKey(SITE, 'authenticated', '/node/3');
+			resetEdgePlans();
+			storeEdgePlan(KEY, compilePlan(NODE_PAGE, NODE_PAGE, '/node/3'), Date.now(), false, {
+				site: SITE,
+				gen: out.bumped - 1,
+				tags: ['node_list']
+			});
+			rememberTagDeltas(SITE, out.deltas);
+			expect(lookupEdgePlan(KEY, Date.now(), undefined, out.after)).toBeUndefined();
 		},
 		TIMEOUT
 	);

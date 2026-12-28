@@ -2,11 +2,14 @@ import {
 	believedCsrf,
 	believedGeneration,
 	believedRoles,
+	believedSessionTokens,
 	edgePlanEnabled,
 	edgePlanKey,
 	edgePlanRefused,
+	forgetIfRotated,
 	forgetWitness,
 	hasEdgePlan,
+	identityHeader,
 	isRedirectStatus,
 	lookupEdgePlan,
 	noteEdgeRender,
@@ -18,6 +21,7 @@ import {
 	redirectPlanBody,
 	rememberCsrf,
 	rememberRoles,
+	rememberSessionTokens,
 	runEdgePlan,
 	shouldCheckKv,
 	storeEdgePlan,
@@ -25,34 +29,66 @@ import {
 	writeEdgePlan,
 	type PlanTier
 } from '../ops/edge/plan';
-import { AUTH_MODE_HEADER, ROLES_HEADER } from '../ops/meters/auth-budget';
+import { AUTH_MODE_HEADER, planWitness, ROLES_HEADER } from '../ops/meters/auth-budget';
 import { moduleHeadersOf } from '../ops/module/headers';
-import { sessionCsrf } from '../ops/render-plan';
+import { sessionCsrf, sessionTokensOf, volatileSamples } from '../ops/render-plan';
 import { servingFor } from '../ops/store-rule';
-import { cmsOf } from '../util/cms';
+import { cmsOf, type Cms } from '../util/cms';
+import { forgetKept, readKeptPlan } from './kept-plan';
 import type { AuthState, FrontContext, Learned, PlanRead } from './types';
 
 /** Answers an authenticated page from a compiled plan with no object hop, or says why not. */
 export async function readPlanTier(f: FrontContext, auth: AuthState): Promise<Response | PlanRead> {
 	const { request, env, t0, site, path, serving, defer } = f;
-	const { personalised, mode: authMode } = auth;
+	const { personalised } = auth;
 	// #region compiled plans, answered from THIS isolate with no object hop
 	// the only tier that answers an authenticated page with no hop (keyed on role set, not cookie)
-	const planCookie = request.headers.get('cookie') ?? '';
+	// without analytics and consent cookies, which change between views and would miss every time
+	const cms = cmsOf(env) as Cms;
+	const planCookie = planWitness(request.headers.get('cookie'), cms);
 	// the role set the object last reported for this cookie; unknown skips the tier and the hop
 	// teaches it
 	const planRoles = planCookie === '' ? undefined : believedRoles(planCookie, t0);
 	// a write queues a Drupal message a plan compiled without one would drop, so spend the
 	// session's agreement (it costs one render)
-	if (request.method !== 'GET' && request.method !== 'HEAD') forgetWitness(planCookie);
+	if (request.method !== 'GET' && request.method !== 'HEAD') {
+		forgetWitness(planCookie);
+		forgetKept(site, planCookie, cms);
+	}
 	const planWanted =
 		serving &&
 		personalised &&
 		request.method === 'GET' &&
 		edgePlanEnabled(env) &&
-		servingFor(cmsOf(env)).compiledPlans;
+		(servingFor(cmsOf(env)).compiledPlans || env.PRERENDER === '1');
+	// WordPress and Joomla take plans from the keeper only, which sees their sign-outs within seconds
+	const ownPlans = planWanted && servingFor(cms).compiledPlans;
 	let planTier: PlanTier = planWanted ? 'miss' : 'skip:not-wanted';
-	if (planWanted) {
+	// only the prerender object feeds the keeper, so without it the hop would be for nothing
+	if (planWanted && env.PRERENDER === '1') {
+		const kept = await readKeptPlan(env, site, path, planCookie, cms);
+		if (kept !== undefined) {
+			const jump = readRedirectPlan(kept.html);
+			const head: Record<string, string> =
+				jump === undefined
+					? { 'content-type': 'text/html; charset=UTF-8' }
+					: { location: jump.location };
+			return new Response(jump === undefined ? kept.html : null, {
+				status: jump?.status ?? 200,
+				headers: {
+					...kept.headers,
+					...head,
+					'cache-control': 'private, no-store',
+					'x-cfw-cache': 'PLAN',
+					'x-cfw-plan': kept.from,
+					'x-cfw-generation': String(kept.generation),
+					[AUTH_MODE_HEADER]: 'render',
+					'x-worker-ms': String(Date.now() - t0)
+				}
+			});
+		}
+	}
+	if (ownPlans) {
 		const planGeneration = believedGeneration(site, t0);
 		if (planGeneration === undefined) {
 			// this isolate has not learned a generation recently enough to fence a plan against;
@@ -99,7 +135,13 @@ export async function readPlanTier(f: FrontContext, auth: AuthState): Promise<Re
 				}
 			}
 			const html =
-				held === undefined ? undefined : runEdgePlan(held, believedCsrf(planCookie, t0));
+				held === undefined
+					? undefined
+					: runEdgePlan(held, {
+							volatile: volatileSamples(held),
+							csrf: believedCsrf(planCookie, t0),
+							session: believedSessionTokens(planCookie, t0)
+						});
 			const jump = html === undefined ? undefined : readRedirectPlan(html);
 			// per-user: no shared cache between here and the browser may store it
 			const planReply = (body: string | null, status: number, head: Record<string, string>) =>
@@ -112,7 +154,7 @@ export async function readPlanTier(f: FrontContext, auth: AuthState): Promise<Re
 						'x-cfw-cache': 'PLAN',
 						'x-cfw-plan': from,
 						'x-cfw-generation': String(planGeneration),
-						[AUTH_MODE_HEADER]: authMode,
+						[AUTH_MODE_HEADER]: 'render',
 						'x-worker-ms': String(Date.now() - t0)
 					}
 				});
@@ -146,6 +188,7 @@ export function compilePlan(
 	const { cookie: planCookie, wanted: planWanted } = plan;
 	const { doCache, generation: doGeneration } = learned;
 	let planTier = plan.tier;
+	forgetIfRotated(planCookie, res.headers.getSetCookie());
 	// #region compiling a plan out of the render that just happened
 	// the compile runs behind `waitUntil` so the request does not wait on its CPU
 	const eligible = planEligibility({
@@ -165,14 +208,23 @@ export function compilePlan(
 		rememberRoles(planCookie, reportedRoles, Date.now());
 	}
 	if (planWanted && !eligible.ok) planTier = eligible.reason as PlanTier;
-	if (planWanted && eligible.ok && doGeneration !== undefined && reportedRoles !== '') {
+	if (
+		planWanted &&
+		eligible.ok &&
+		!servingFor(cmsOf(env)).compiledPlans &&
+		reportedRoles !== ''
+	) {
+		// nothing compiles here; `sampling` is what queues the page for the prerender object
+		planTier = 'sampling';
+	} else if (planWanted && eligible.ok && doGeneration !== undefined && reportedRoles !== '') {
 		// keyed on what the object reported (the beliefs above may be a window behind)
 		const key = edgePlanKey(site, reportedRoles, path);
 		// the tags the render carried fence the plan; without them it serves only at this generation
 		const fence = {
 			site,
 			gen: doGeneration,
-			tags: pageTagsOf(res.headers.get('x-cfw-page-tags'))
+			tags: pageTagsOf(res.headers.get('x-cfw-page-tags')),
+			identity: identityHeader(res.headers.get('x-cfw-identity'))
 		};
 		// cloned now, read later: the body below is returned to the caller and a clone taken after
 		// that has been consumed is empty
@@ -181,6 +233,9 @@ export function compilePlan(
 		const rolesForPlan = reportedRoles;
 		const witness = planCookie;
 		const moduleHeaders = moduleHeadersOf(res.headers);
+		// the object's own report; without it the sampling window keeps its positional rule
+		const coldHeader = res.headers.get('x-cfw-render-cold');
+		const coldRender = coldHeader === null ? undefined : coldHeader !== '0';
 		planTier = 'sampling';
 		// a redirect has no body; its whole content is the status and the target, expressed as a
 		// body so the compiler's proofs run on it unchanged
@@ -194,6 +249,7 @@ export function compilePlan(
 				.then((html) => {
 					// the csrf slot value cannot be generated here; keep the session's own
 					rememberCsrf(witness, sessionCsrf(html), Date.now());
+					rememberSessionTokens(witness, sessionTokensOf(html), Date.now());
 					// the cookie is the witness (two sessions must agree before a plan is stored)
 					const compiled = noteEdgeRender(
 						key,
@@ -203,7 +259,8 @@ export function compilePlan(
 						witness,
 						false,
 						moduleHeaders,
-						fence
+						fence,
+						coldRender
 					);
 					if (compiled === undefined) {
 						// a lone session gets a private plan (skipped once a shared one serves)
@@ -216,7 +273,8 @@ export function compilePlan(
 								witness,
 								true,
 								moduleHeaders,
-								fence
+								fence,
+								coldRender
 							);
 						}
 						return undefined;

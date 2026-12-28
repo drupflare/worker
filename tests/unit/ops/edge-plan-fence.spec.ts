@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+	believedGeneration,
 	edgePlanKey,
 	lookupEdgePlan,
+	rememberEdgeGeneration,
 	rememberTagDeltas,
 	resetEdgePlans,
 	storeEdgePlan
@@ -44,6 +46,20 @@ describe('plan fence by cache tags', () => {
 		});
 		rememberTagDeltas(SITE, [[6, null]]);
 		expect(lookupEdgePlan(KEY, Date.now(), undefined, 6)).toBeUndefined();
+	});
+
+	it('still drops a plan on a tagged bump learned inside the trust window', () => {
+		const t0 = Date.now();
+		rememberEdgeGeneration(SITE, 5, t0);
+		storeEdgePlan(KEY, compilePlan(page, page, PATH), t0, false, {
+			site: SITE,
+			gen: 5,
+			tags: ['node:1']
+		});
+		rememberEdgeGeneration(SITE, 6, t0 + 5_000);
+		rememberTagDeltas(SITE, [[6, ['node:1']]]);
+		const now = t0 + 30_000;
+		expect(lookupEdgePlan(KEY, now, undefined, believedGeneration(SITE, now))).toBeUndefined();
 	});
 
 	it('falls back to the generation rule when the plan has no recorded tags', () => {

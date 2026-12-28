@@ -17,11 +17,14 @@
     leaves it serving, and any other bump (or one the isolate cannot account for) drops it.
  * 4. The structural refusals mirror `putPage()`: GET, 200, HTML, a real render, and no changed
  *    session cookie.
+ * 5. Session-constant tokens (`form_token`, the run-cron and updates links, `theme_token`) are
+ *    filled only from the requesting cookie's own render, shown twice unchanged ({@link believedSessionTokens}).
  *
  * Private fallback: a site with one editor never gets two sessions, so two renders of the same
  * session compile a plan under {@link privatePlanKey}, served to that session only. Every other
  * refusal still runs. It is never mirrored to KV and is compiled only while the shared key has no
- * serving plan.
+ * serving plan. Only a private plan may hold a volatile region or a query, nonce or Joomla token
+ * slot ({@link ownedOnlySlots}); a shared compile carrying one is refused.
  *
  * Not covered: staleness up to {@link GENERATION_TRUST_MS} for a bump made elsewhere, and a message
  * Drupal queued for the visitor's next page (a plan compiled from renders without it would omit it;
@@ -33,21 +36,28 @@
  * @module
  */
 
+import { WITNESS_CLOCK } from '../meters/auth-budget';
 import { moduleHeaderRecord } from '../module/headers';
-import { pageKvEnabled, planKvWritesEnabled, type PageKv, type PageStoreEnv } from '../page/store';
+import { pageKvEnabled, type PageKv, type PageStoreEnv } from '../page/store';
 import {
 	compilePlan,
 	fillSlots,
 	generatorAgrees,
+	ownedOnlySlots,
 	planExplainsBoth,
 	runPlan,
 	sessionCsrf,
+	sessionTokensOf,
 	unservableSlots,
-	type RenderPlan
+	volatileSamples,
+	volatileValuesOf,
+	type RenderPlan,
+	type SlotValues
 } from '../render-plan';
 
+// a minute of staleness is the owner's allowance; a bump this isolate learns is fenced at once
 /** how long an isolate serves plans against a generation it learned, in ms */
-export const GENERATION_TRUST_MS = 10_000;
+export const GENERATION_TRUST_MS = 60_000;
 
 /**
  * How long a compiled plan serves before one live render has to agree with it again, in ms.
@@ -69,13 +79,13 @@ export function edgePlanEnabled(env?: { EDGE_PLAN?: string }): boolean {
 }
 
 /**
- * Renders kept for one key before a compile is attempted.
+ * Warm renders kept for one key before a compile is attempted.
  *
- * Three, because a route's first render warms Drupal's asset library cache and misaligns the
- * regions behind the stylesheet list (8 of 124 routes servable, against 123 from renders 3 and 4).
- * Sample 0 is discarded.
+ * A route's first render is cold: it warms Drupal's asset library cache and its stylesheet list
+ * differs from every later render (136 links against 125 on the same route, measured 2026-12-25).
+ * A cold render is never kept; see the `cold` argument of {@link noteEdgeRender}.
  */
-export const SAMPLES_PER_COMPILE = 3;
+export const SAMPLES_PER_COMPILE = 2;
 
 /**
  * Compiles the proofs may refuse for one key before it stops trying.
@@ -112,8 +122,10 @@ type Entry = {
 	witnesses: string[];
 	/** the module-set headers each sample carried, positionally */
 	sampleHeaders: Record<string, string>[];
-	/** sessions whose own live render has agreed with the stored plan */
-	agreed: Set<string>;
+	/** sessions whose live render agreed with the stored plan, each at the identity it rendered at */
+	agreed: Map<string, number | undefined>;
+	/** the identity the latest proof of the plan was taken at; an agreement at any other one does not serve */
+	provenIdentity?: number;
 	bytes: number;
 	/** compiles the proofs have refused for this key; see {@link PLAN_COMPILE_ATTEMPTS} */
 	refusals?: number;
@@ -129,12 +141,14 @@ type Entry = {
 	site?: string;
 	gen?: number;
 	tags?: string[];
-	/** the generation and tags the held samples were rendered under; a change restarts sampling */
+	/** the generation, tags and identity the held samples rendered under; a change restarts sampling */
 	sampleKey?: string;
+	/** whether this sampling window has seen its first render; see {@link noteEdgeRender} */
+	primed?: boolean;
 };
 
 /** the cache tags a plan is fenced by: what its render carried, and the generation it was rendered at */
-export type PlanFence = { site: string; gen: number; tags?: string[] };
+export type PlanFence = { site: string; gen: number; tags?: string[]; identity?: number };
 
 const store = new Map<string, Entry>();
 let heldBytes = 0;
@@ -154,6 +168,12 @@ const roleSeen = new Map<string, { roles: string; at: number }>();
 /** the CSRF token this isolate last saw in a render for a session, and when */
 const csrfSeen = new Map<string, { token: string; at: number }>();
 
+/** one session-constant token as that session was shown it; see {@link rememberSessionTokens} */
+type SessionToken = { value: string; confirmed: boolean; churned: boolean };
+
+/** the session-constant tokens each session was last shown, by context, and when */
+const sessionSeen = new Map<string, { at: number; tokens: Map<string, SessionToken> }>();
+
 /** drops everything this isolate holds; tests use it, and so does an explicit refresh */
 export function resetEdgePlans(): void {
 	store.clear();
@@ -161,6 +181,8 @@ export function resetEdgePlans(): void {
 	tagDeltas.clear();
 	roleSeen.clear();
 	csrfSeen.clear();
+	sessionSeen.clear();
+	fenceDrops.clear();
 	heldBytes = 0;
 }
 
@@ -254,19 +276,81 @@ export function pageTagsOf(header: string | null): string[] | undefined {
 	}
 }
 
+/** what a fence found between two generations; see {@link fenceCause} */
+export type FenceCause = 'holds' | 'tag' | 'flush' | 'unknown';
+
 /**
- * Whether every bump after `from` up to and including `to` is known and none of them named one of
- * `tags`. A bump with no recorded delta fails, so an unknown generation drops the plan.
+ * Why a plan fenced by `tags` does or does not survive the bumps after `from` up to `to`.
+ *
+ * `tag` names a bump that touched one of the tags and `flush` a site-wide one; both are changes the
+ * page itself was rendered under. `unknown` is a generation this isolate holds no delta for, which is
+ * the generation rule rather than a change, so it is not counted as a fence drop.
  */
-function fenceHolds(site: string, from: number, to: number, tags: readonly string[]): boolean {
+export function fenceCause(
+	site: string,
+	from: number,
+	to: number,
+	tags: readonly string[]
+): FenceCause {
 	const held = tagDeltas.get(site);
-	if (!held || to - from > DELTA_GENERATIONS) return false;
+	if (to === from) return 'holds';
+	if (!held || to - from > DELTA_GENERATIONS) return 'unknown';
 	for (let gen = from + 1; gen <= to; gen++) {
 		const bumped = held.get(gen);
-		if (bumped === undefined || bumped === null) return false;
-		if (bumped.some((t) => tags.includes(t))) return false;
+		if (bumped === undefined) return 'unknown';
+		if (bumped === null) return 'flush';
+		if (bumped.some((t) => tags.includes(t))) return 'tag';
 	}
-	return true;
+	return 'holds';
+}
+
+/** whether {@link fenceCause} finds the plan's tags untouched between two generations */
+export function fenceHolds(
+	site: string,
+	from: number,
+	to: number,
+	tags: readonly string[]
+): boolean {
+	return fenceCause(site, from, to, tags) === 'holds';
+}
+
+/** the fence verdict for a held entry at a generation; an entry without a fence never holds */
+function entryFenceCause(entry: Entry, to: number): FenceCause {
+	if (entry.site === undefined || entry.tags === undefined || entry.gen === undefined) {
+		return 'unknown';
+	}
+	if (to < entry.gen) return 'unknown';
+	return fenceCause(entry.site, entry.gen, to, entry.tags);
+}
+
+/** plans a tag fence dropped since this isolate started, per request path; see {@link edgePlanFenceDrops} */
+const fenceDrops = new Map<string, number>();
+
+/** how many paths the fence-drop counter names before it clears (a clear is cheaper than an LRU) */
+const FENCE_DROP_PATHS = 256;
+
+/** counts a `tag` or `flush` drop against the request path in a key, which may carry a private suffix */
+function countFenceDrop(key: string): void {
+	const shared = key.indexOf(' @') === -1 ? key : key.slice(0, key.indexOf(' @'));
+	const path = shared.slice(shared.lastIndexOf(' ') + 1);
+	if (fenceDrops.size >= FENCE_DROP_PATHS && !fenceDrops.has(path)) fenceDrops.clear();
+	fenceDrops.set(path, (fenceDrops.get(path) ?? 0) + 1);
+}
+
+/**
+ * The fence drops this isolate has counted, keyed by request path.
+ *
+ * Only tag-change and site-wide-flush drops count. A generation with no recorded delta is the
+ * generation rule, not a change, and is left out.
+ */
+export function edgePlanFenceDrops(): Record<string, number> {
+	return Object.fromEntries(fenceDrops);
+}
+
+/** drops a plan a fence refused, counting it when a tag change or flush caused the refusal */
+function fenceDropped(key: string, entry: Entry, cause: FenceCause): void {
+	if (cause === 'tag' || cause === 'flush') countFenceDrop(key);
+	dropPlan(entry);
 }
 
 /** drops a held plan, and lets the key consult KV again for the generation that replaces it */
@@ -276,7 +360,32 @@ function dropPlan(entry: Entry): void {
 	entry.bytes = 0;
 	entry.provenUntil = 0;
 	entry.agreed.clear();
+	entry.provenIdentity = undefined;
 	entry.kvChecked = false;
+}
+
+/** whether a session agreed with the plan at the identity the plan is proven at */
+function agreedNow(entry: Entry, witness: string): boolean {
+	return entry.agreed.has(witness) && entry.agreed.get(witness) === entry.provenIdentity;
+}
+
+/**
+ * Records a render's agreement with the plan at the render's identity, and moves the plan to it.
+ *
+ * A newer identity ends every agreement recorded at an older one. A render at an older identity, or one
+ * with no identity while the plan has one, proves nothing and changes nothing.
+ *
+ * @returns whether the render proved the plan
+ */
+function proveAt(entry: Entry, witness: string, identity: number | undefined): boolean {
+	if (identity !== entry.provenIdentity) {
+		if (identity === undefined) return false;
+		if (entry.provenIdentity !== undefined && identity < entry.provenIdentity) return false;
+		entry.provenIdentity = identity;
+		entry.agreed.clear();
+	}
+	if (witness !== '') entry.agreed.set(witness, identity);
+	return true;
 }
 
 /**
@@ -341,6 +450,50 @@ export function believedCsrf(cookie: string, nowMs: number): string | undefined 
 	const seen = csrfSeen.get(cookie);
 	if (!seen) return undefined;
 	return nowMs - seen.at < ROLE_TRUST_MS ? seen.token : undefined;
+}
+
+/**
+ * Records the session-constant tokens one of a session's own renders carried, by context.
+ *
+ * A token is believed only once a second render of the same session shows the same value. A value
+ * that differs between two renders of one session is never believed while the entry lasts: a plan
+ * filled with it would be wrong for the next page that session loads.
+ */
+export function rememberSessionTokens(
+	cookie: string,
+	found: Record<string, string>,
+	nowMs: number
+): void {
+	if (cookie === '') return;
+	if (sessionSeen.size > 256) sessionSeen.clear();
+	const held = sessionSeen.get(cookie);
+	const live =
+		held && nowMs - held.at < ROLE_TRUST_MS
+			? held
+			: { at: nowMs, tokens: new Map<string, SessionToken>() };
+	for (const [ctx, value] of Object.entries(found)) {
+		const prior = live.tokens.get(ctx);
+		if (prior === undefined) live.tokens.set(ctx, { value, confirmed: false, churned: false });
+		else if (prior.value !== value)
+			live.tokens.set(ctx, { value, confirmed: false, churned: true });
+		else if (!prior.churned) prior.confirmed = true;
+	}
+	live.at = nowMs;
+	sessionSeen.set(cookie, live);
+}
+
+/**
+ * The session-constant tokens this session has shown twice and not changed, by context.
+ *
+ * A context absent here makes any plan that needs it refuse, so a visitor whose own renders have not
+ * yet shown every token gets the object's page instead of a value from someone else.
+ */
+export function believedSessionTokens(cookie: string, nowMs: number): Record<string, string> {
+	const out: Record<string, string> = {};
+	const held = sessionSeen.get(cookie);
+	if (!held || nowMs - held.at >= ROLE_TRUST_MS) return out;
+	for (const [ctx, token] of held.tokens) if (token.confirmed) out[ctx] = token.value;
+	return out;
 }
 
 /**
@@ -412,7 +565,7 @@ function entryFor(key: string, owned = false): Entry {
 			samples: [],
 			witnesses: [],
 			sampleHeaders: [],
-			agreed: new Set(),
+			agreed: new Map(),
 			bytes: 0,
 			owned
 		};
@@ -440,21 +593,16 @@ export function lookupEdgePlan(
 	// a bump the plan's tags are disjoint from keeps it serving; the generation moves to the bump
 	// it was checked through, so the next check starts there
 	if (generation !== undefined && entry.gen !== generation) {
-		const holds =
-			entry.site !== undefined &&
-			entry.tags !== undefined &&
-			entry.gen !== undefined &&
-			entry.gen < generation &&
-			fenceHolds(entry.site, entry.gen, generation, entry.tags);
-		if (!holds) {
-			dropPlan(entry);
+		const cause = entryFenceCause(entry, generation);
+		if (cause !== 'holds') {
+			fenceDropped(key, entry, cause);
 			return undefined;
 		}
 		entry.gen = generation;
 	}
 	// per-session proof, unconditional: the two-session agreement cannot see a third user whose
 	// shared region differs (an unread count, a per-user block that is not a placeholder)
-	if (witness !== undefined && !entry.agreed.has(witness)) return undefined;
+	if (witness !== undefined && !agreedNow(entry, witness)) return undefined;
 	return entry.plan;
 }
 
@@ -486,6 +634,7 @@ export function edgePlanRefused(key: string, nowMs: number = Date.now()): boolea
  */
 export function forgetWitness(cookie: string): void {
 	if (cookie === '') return;
+	sessionSeen.delete(cookie);
 	for (const [key, entry] of store) {
 		if (entry.owned && key.endsWith(` @${cookie}`)) {
 			heldBytes -= entry.bytes;
@@ -494,6 +643,47 @@ export function forgetWitness(cookie: string): void {
 		}
 		entry.agreed.delete(cookie);
 	}
+}
+
+/** drops a session's proofs when its response rotates the cookie, since the session they describe has ended */
+export function forgetIfRotated(cookie: string, setCookie: readonly string[]): void {
+	if (rotatesSession(cookie, setCookie)) forgetWitness(cookie);
+}
+
+/**
+ * The object's answer to a plan's expiry check. Only these fields are taken from it.
+ *
+ * `session` is `valid` for a session the site still accepts, `ended` for one it has closed and
+ * `blocked` for an account that may not browse. A reply that does not parse means the check could not
+ * be made, and the caller renders live as it does today.
+ */
+export type RenewalReply = {
+	identity: number;
+	generation: number;
+	deltas: [number, string[] | null][];
+};
+
+/**
+ * Reads a renewal reply field by field, so a secret the object sent alongside is never copied here.
+ *
+ * A reply without a recognised session, a role string and a safe-integer generation is undefined.
+ */
+export function parseRenewalReply(raw: unknown): RenewalReply | undefined {
+	if (typeof raw !== 'object' || raw === null) return undefined;
+	const { identity, generation, deltas } = raw as Record<string, unknown>;
+	if (!Number.isSafeInteger(identity) || !Number.isSafeInteger(generation)) return undefined;
+	return {
+		identity: identity as number,
+		generation: generation as number,
+		deltas: parseTagDeltas(JSON.stringify(deltas ?? []))
+	};
+}
+
+/** the `x-cfw-identity` header as a number, or undefined when the object did not send one */
+export function identityHeader(header: string | null): number | undefined {
+	if (header === null || !/^\d+$/.test(header)) return undefined;
+	const n = Number(header);
+	return Number.isSafeInteger(n) ? n : undefined;
 }
 
 /** whether the cold-isolate tier is worth consulting for this key; true at most once per key */
@@ -519,6 +709,7 @@ export function storeEdgePlan(
 	entry.witnesses = [];
 	entry.sampleHeaders = [];
 	entry.agreed.clear();
+	entry.provenIdentity = fence?.identity;
 	entry.site = fence?.site;
 	entry.gen = fence?.gen;
 	entry.tags = fence?.tags;
@@ -549,7 +740,11 @@ function sameHeaders(a: Record<string, string>, b: Record<string, string>): bool
 
 function stillAgrees(plan: RenderPlan, html: string): boolean {
 	// the token is from the render being checked (the session's own)
-	const values = fillSlots(plan, { csrf: sessionCsrf(html) });
+	const values = fillSlots(plan, {
+		csrf: sessionCsrf(html),
+		session: sessionTokensOf(html),
+		volatile: volatileSamples(plan)
+	});
 	if (values === undefined) return false;
 	const generated = runPlan(plan, values);
 	if (generated === html) return true;
@@ -581,6 +776,10 @@ function stillAgrees(plan: RenderPlan, html: string): boolean {
  * discarded, so a compile never mixes renders the fence cannot tell apart. Without one the plan
  * is checked against no generation, so only a lookup that passes none will serve it.
  *
+ * `cold` marks the render that warmed its route. It is dropped unseen, so a compile is only ever
+ * made of warm renders. Without it the first render of a sampling window is dropped, which is the
+ * conservative rule: a cold render taken for a warm one would only be refused by the proof.
+ *
  * @returns the plan when this render completed a compile, so the caller can mirror it to KV;
  *   undefined for a re-proof (KV already holds it) and for a private plan (never mirrored)
  */
@@ -592,18 +791,26 @@ export function noteEdgeRender(
 	witness = '',
 	owned = false,
 	headers: Record<string, string> = {},
-	fence?: PlanFence
+	fence?: PlanFence,
+	cold?: boolean
 ): RenderPlan | undefined {
 	const entry = entryFor(key, owned);
 	if (entry.plan) {
 		// an agreed session costs nothing inside the proof window (one re-diff a minute); one that
 		// has not agreed is worth a diff, since `lookupEdgePlan()` will not serve it until it does
-		const owed = witness !== '' && !entry.agreed.has(witness);
+		const owed = witness !== '' && !agreedNow(entry, witness);
 		if (!owed && nowMs < (entry.provenUntil ?? 0)) return undefined;
 		if (stillAgrees(entry.plan, html) && sameHeaders(entry.plan.headers ?? {}, headers)) {
 			// the session's own render now agrees, which `lookupEdgePlan()` requires
-			if (witness !== '') entry.agreed.add(witness);
-			if (nowMs >= (entry.provenUntil ?? 0)) entry.provenUntil = nowMs + PLAN_TTL_MS;
+			const expired = nowMs >= (entry.provenUntil ?? 0);
+			// with no identity nothing shows the other sessions are still valid, so each proves again
+			if (expired && fence?.identity === undefined && entry.provenIdentity === undefined) {
+				entry.agreed.clear();
+			}
+			const proved = proveAt(entry, witness, fence?.identity);
+			if (proved && expired) entry.provenUntil = nowMs + PLAN_TTL_MS;
+			// the volatile regions serve this render's text from here, not the compile's
+			if (proved) Object.assign(entry.plan.sampleB, volatileValuesOf(entry.plan, html));
 			return undefined;
 		}
 		// a disagreement drops the plan for everyone (the shared region is not shared)
@@ -612,39 +819,51 @@ export function noteEdgeRender(
 		entry.bytes = 0;
 		entry.provenUntil = 0;
 		entry.agreed.clear();
+		entry.provenIdentity = undefined;
 	}
 	if ((entry.refusals ?? 0) >= PLAN_COMPILE_ATTEMPTS) {
 		if (nowMs - (entry.refusedAt ?? 0) < PLAN_TTL_MS) return undefined;
 		entry.refusals = 0;
 	}
-	const sampleKey = JSON.stringify([fence?.gen ?? null, fence?.tags ?? null]);
+	// identity is part of the key: samples from two identities must not compile together
+	const sampleKey = JSON.stringify([
+		fence?.gen ?? null,
+		fence?.tags ?? null,
+		fence?.identity ?? null
+	]);
 	if (entry.sampleKey !== sampleKey) {
 		entry.samples = [];
 		entry.witnesses = [];
 		entry.sampleHeaders = [];
 		entry.sampleKey = sampleKey;
+		entry.primed = false;
 	}
+	const first = entry.primed !== true;
+	entry.primed = true;
+	if (cold ?? first) return undefined;
 	entry.samples.push(html);
 	entry.witnesses.push(witness);
 	entry.sampleHeaders.push(headers);
-	if (entry.samples.length < SAMPLES_PER_COMPILE) return undefined;
+	const n = entry.samples.length;
+	if (n < SAMPLES_PER_COMPILE) return undefined;
 
-	// sample 0 is the asset-library warm-up and is discarded; see SAMPLES_PER_COMPILE
-	const a = entry.samples[SAMPLES_PER_COMPILE - 2] as string;
-	const b = entry.samples[SAMPLES_PER_COMPILE - 1] as string;
-	const wa = entry.witnesses[SAMPLES_PER_COMPILE - 2] ?? '';
-	const wb = entry.witnesses[SAMPLES_PER_COMPILE - 1] ?? '';
-	const ha = entry.sampleHeaders[SAMPLES_PER_COMPILE - 2] ?? {};
-	const hb = entry.sampleHeaders[SAMPLES_PER_COMPILE - 1] ?? {};
+	const a = entry.samples[n - 2] as string;
+	const b = entry.samples[n - 1] as string;
+	const wa = entry.witnesses[n - 2] ?? '';
+	const wb = entry.witnesses[n - 1] ?? '';
+	const ha = entry.sampleHeaders[n - 2] ?? {};
+	const hb = entry.sampleHeaders[n - 1] ?? {};
 	entry.samples = [];
 	entry.witnesses = [];
 	entry.sampleHeaders = [];
+	entry.primed = false;
 	// two different sessions are required (one session's per-user region, such as the toolbar
 	// name, would be a constant served to the whole role set); keep the samples and wait
 	if (wa === '' || wb === '' || (wa === wb && !owned)) {
 		entry.samples = [a, b];
 		entry.witnesses = [wa, wb];
 		entry.sampleHeaders = [ha, hb];
+		entry.primed = true;
 		return undefined;
 	}
 	const plan = compilePlan(a, b, path);
@@ -652,6 +871,7 @@ export function noteEdgeRender(
 	if (
 		!sameHeaders(ha, hb) ||
 		unservableSlots(plan).length > 0 ||
+		(!owned && ownedOnlySlots(plan).length > 0) ||
 		!planExplainsBoth(plan, a, b) ||
 		!generatorAgrees(plan)
 	) {
@@ -660,16 +880,16 @@ export function noteEdgeRender(
 		return undefined;
 	}
 	storeEdgePlan(key, plan, nowMs, owned, fence);
-	// both sessions that produced it have agreed with it by construction
-	entry.agreed.add(wa);
-	entry.agreed.add(wb);
+	// both sessions produced it, and so agreed with it, at the identity the samples share
+	entry.agreed.set(wa, fence?.identity);
+	entry.agreed.set(wb, fence?.identity);
 	// a private plan is never mirrored
 	return owned ? undefined : plan;
 }
 
 /** this request's page, or undefined when the plan holds a slot it cannot fill */
-export function runEdgePlan(plan: RenderPlan, csrf?: string): string | undefined {
-	const values = fillSlots(plan, { csrf });
+export function runEdgePlan(plan: RenderPlan, supplied: SlotValues = {}): string | undefined {
+	const values = fillSlots(plan, supplied);
 	if (values === undefined) return undefined;
 	return runPlan(plan, values);
 }
@@ -701,6 +921,8 @@ export function rotatesSession(cookie: string, setCookie: readonly string[]): bo
 		const eq = pair.indexOf('=');
 		if (eq <= 0) return true;
 		const name = pair.slice(0, eq).trim();
+		// WordPress resends its settings clock, and expires an empty setting nobody holds
+		if (WITNESS_CLOCK.test(name) || (!jar.has(name) && /;\s*max-age=0\b/i.test(line))) continue;
 		if (jar.get(name) !== pair.slice(eq + 1).trim()) return true;
 	}
 	return false;
@@ -841,7 +1063,9 @@ export async function readEdgePlan(
 		const parsed = JSON.parse(raw) as RenderPlan;
 		if (!Array.isArray(parsed?.ops) || typeof parsed?.slots !== 'object') return undefined;
 		// the proofs are re-applied on the way in: a record this isolate did not compile is input
-		if (unservableSlots(parsed).length > 0 || !generatorAgrees(parsed)) return undefined;
+		if (unservableSlots(parsed).length > 0 || ownedOnlySlots(parsed).length > 0)
+			return undefined;
+		if (!generatorAgrees(parsed)) return undefined;
 		// the headers are replayed to a visitor, so they cross the same boundary a stored page's do
 		const headers = moduleHeaderRecord(parsed.headers);
 		if (Object.keys(headers).length > 0) parsed.headers = headers;
@@ -866,7 +1090,7 @@ export async function writeEdgePlan(
 	path: string,
 	plan: RenderPlan
 ): Promise<boolean> {
-	if (!planKvWritesEnabled(env) || !env?.PAGE_KV) return false;
+	if (!pageKvEnabled(env) || !env?.PAGE_KV) return false;
 	try {
 		await env.PAGE_KV.put(
 			edgePlanKvKey(site, generation, await cookieFingerprint(roles), path),

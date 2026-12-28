@@ -433,3 +433,40 @@ repos:
       outbound http: the stock pack enables no module that makes an outbound call, so the parked path has nothing to drive
       update: the stock pack has no installed release to update from, so there is no update to run
       module workflow: the stock pack enables no module, so there is no module workflow to score
+  - id: stock-standard
+    repo: pack
+    sha: pack
+    shape: pack
+    core: '11'
+    install: pack
+    site_db: []
+    assessment: runs
+    needs: []
+    rows: [baked claim]
+    notes:
+      install: >-
+        the standard profile database from scripts/drupal/install-site-db.php, baked with assets:drupal:container and
+        chunked into the shipping prefix assets/drupal-sql, which the lane restores after the run (assets/.assetsignore
+        un-ignores only that prefix, so a chunk directory with another name is not served and the claim never unpacks)
+    not_verifiable:
+      outbound http: the standard profile enables no module that makes an outbound call, so the parked path has nothing to drive
+      update: the standard profile database has no installed release to update from, so there is no update to run
+      module workflow: the standard profile database enables no module beyond its profile set, so there is no module workflow to score
+  - id: stock-minimal
+    repo: pack
+    sha: pack
+    shape: pack
+    core: '11'
+    install: pack
+    site_db: ['--profile=minimal', '--recipes=', '--extra-modules=drupflare']
+    assessment: runs
+    needs: []
+    rows: [baked claim]
+    notes:
+      install: >-
+        the minimal profile database from scripts/drupal/install-site-db.php, baked and chunked into assets/drupal-sql
+        the same way as stock-standard
+    not_verifiable:
+      outbound http: the minimal profile enables no module that makes an outbound call, so the parked path has nothing to drive
+      update: the minimal profile database has no installed release to update from, so there is no update to run
+      module workflow: the minimal profile database adds no module to its profile set and drupflare, so there is no module workflow to score

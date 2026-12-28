@@ -41,7 +41,6 @@ ignore:
   - '**/*.spec.ts'
   - 'wrangler.jsonc'
   - 'dist/**/*'
-  - 'src/probes/**/*'
   - 'experiments/**/*'
   - 'scripts/**/*'
   - 'build/**/*'

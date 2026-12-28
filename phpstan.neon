@@ -17,18 +17,18 @@ parameters:
             - src/site/php/migrate-db.php
     treatPhpDocTypesAsCertain: false
     bootstrapFiles:
-        - drupal-src/autoload.php
+        - .composer-vendor/autoload.php
     scanFiles:
         - stubs/runtime.php
-        - drupal-src/core/includes/common.inc
-        - drupal-src/core/includes/install.core.inc
-        - drupal-src/core/includes/install.inc
-        - drupal-src/core/includes/update.inc
+        - .composer-vendor/drupal/core/includes/common.inc
+        - .composer-vendor/drupal/core/includes/install.core.inc
+        - .composer-vendor/drupal/core/includes/install.inc
+        - .composer-vendor/drupal/core/includes/update.inc
     scanDirectories:
-        - drupal-src/core/modules/user/src
-        - drupal-src/core/modules/node/src
-        - drupal-src/core/modules/file/src
-        - drupal-src/core/modules/path_alias/src
-        - drupal-src/core/modules/sqlite/src
+        - .composer-vendor/drupal/core/modules/user/src
+        - .composer-vendor/drupal/core/modules/node/src
+        - .composer-vendor/drupal/core/modules/file/src
+        - .composer-vendor/drupal/core/modules/path_alias/src
+        - .composer-vendor/drupal/core/modules/sqlite/src
         - ../drupflare/src
         - ../rom/src/Driver

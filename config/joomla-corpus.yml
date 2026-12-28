@@ -26,12 +26,15 @@ repos:
     install: git
     assessment: pending
     licence: GPL-2.0
-  - id: legacy-joomla-cms-5.4.112
+  - id: legacy-joomla-cms-5.4.12
     repo: https://github.com/joomla/joomla-cms
-    sha: b36481307b388ac506363f9e2773ef804831c18c
+    sha: 84191b0d68f40f895282f28196a17236aa598c8b
     shape: distribution
-    joomla: '5.4.112'
+    joomla: '5.4.12'
     install: git
+    tree: package
+    package_url: https://github.com/joomla/joomla-cms/releases/download/5.4.12/Joomla_5.4.12-Stable-Full_Package.tar.gz
+    package_sha256: 4879cf58816eeb9a9018cae4eeb1192b427b212354b1dc6f5b41b9dcd759d471
     assessment: pending
     licence: GPL-2.0
   - id: legacy-joomla-cms-4.4.14
@@ -40,6 +43,9 @@ repos:
     shape: distribution
     joomla: '4.4.14'
     install: git
+    tree: package
+    package_url: https://github.com/joomla/joomla-cms/releases/download/4.4.14/Joomla_4.4.14-Stable-Full_Package.tar.gz
+    package_sha256: b5f6d227cc0c2e057517c21aa7c3b4ac3350d82da0ba8954a92d3832bdf00a2c
     assessment: pending
     licence: GPL-2.0
   - id: legacy-joomla-cms-3.10.12
@@ -54,16 +60,56 @@ repos:
     repo: https://github.com/JoomShaper/helix-ultimate
     sha: 7fda9115055f5fa84eccdd4ec91e4af100fa5f73
     shape: template
-    joomla: unknown
-    install: git
+    joomla: '6.2.0'
+    install: package
+    tree: package
+    package_url: https://github.com/joomla/joomla-cms/releases/download/6.2.0/Joomla_6.2.0-Stable-Full_Package.tar.gz
+    package_sha256: f7a4c3962c4a8682f5847ea9d47d2848f6eb475109805935c9e19a5c6511829d
+    packages:
+      - name: helix-ultimate
+        element: shaper_helixultimate
+        version: 2.2.11
+        url: https://github.com/JoomShaper/helix-ultimate/releases/download/v2.2.11/helixultimate_template_v2.2.11.zip
+        sha256: 14806351a14ed9cde3f726538a662feb18e9c4987fc6a039b78ab6991ff793a4
     assessment: pending
     licence: unknown
   - id: gantry5-framework
     repo: https://github.com/gantry/gantry5
     sha: 68ea512c01bdb8369c639bc2765e69e2295a66d6
     shape: template
-    joomla: '5 (JED compatibility field J5)'
-    install: git
+    joomla: '6.2.0'
+    install: package
+    tree: package
+    package_url: https://github.com/joomla/joomla-cms/releases/download/6.2.0/Joomla_6.2.0-Stable-Full_Package.tar.gz
+    package_sha256: f7a4c3962c4a8682f5847ea9d47d2848f6eb475109805935c9e19a5c6511829d
+    packages:
+      - name: gantry5
+        element: com_gantry5
+        version: 5.6.10
+        url: https://github.com/gantry/gantry5/releases/download/5.6.10/joomla-pkg_gantry5_v5.6.10.zip
+        sha256: 949f61f23f0caed250d76e349377fc4aa597a2b6ae5adf6d283219d08ed7681f
+    assessment: pending
+    licence: unknown
+  - id: helium
+    repo: https://github.com/gantry/gantry5
+    sha: 68ea512c01bdb8369c639bc2765e69e2295a66d6
+    shape: template
+    joomla: '6.2.0'
+    install: package
+    tree: package
+    package_url: https://github.com/joomla/joomla-cms/releases/download/6.2.0/Joomla_6.2.0-Stable-Full_Package.tar.gz
+    package_sha256: f7a4c3962c4a8682f5847ea9d47d2848f6eb475109805935c9e19a5c6511829d
+    packages:
+      - name: gantry5
+        element: com_gantry5
+        version: 5.6.10
+        url: https://github.com/gantry/gantry5/releases/download/5.6.10/joomla-pkg_gantry5_v5.6.10.zip
+        sha256: 949f61f23f0caed250d76e349377fc4aa597a2b6ae5adf6d283219d08ed7681f
+      - name: helium
+        element: g5_helium
+        version: 5.6.10
+        url: https://github.com/gantry/gantry5/releases/download/5.6.10/joomla-tpl_g5_helium_v5.6.10.zip
+        sha256: a880328ebea950236ccbcc9a1f6043113015ea327bae9ff06a8bfbe1124962e1
     assessment: pending
     licence: unknown
   - id: extly-extension-skeleton-for-joomla
@@ -86,16 +132,34 @@ repos:
     repo: https://github.com/PhocaCz/PhocaGallery
     sha: 5465c0b1e060d91face3fd31d97b7c608651ee94
     shape: extension
-    joomla: '5 and 6 (JED text; repo version not read)'
-    install: git
+    joomla: '6.2.0'
+    install: package
+    tree: package
+    package_url: https://github.com/joomla/joomla-cms/releases/download/6.2.0/Joomla_6.2.0-Stable-Full_Package.tar.gz
+    package_sha256: f7a4c3962c4a8682f5847ea9d47d2848f6eb475109805935c9e19a5c6511829d
+    packages:
+      - name: phoca-gallery
+        element: com_phocagallery
+        version: 6.1.9
+        url: https://github.com/PhocaCz/PhocaGallery/releases/download/6.1.9/com_phocagallery_v6.1.9.zip
+        sha256: 5608325f378bcf4e8d221f6eb94ac72a68bd6c8d223b6a9b7de2629e50ca851c
     assessment: pending
     licence: GPL-2.0
   - id: kunena-forum-k7.1
     repo: https://github.com/Kunena/Kunena-Forum
     sha: 88f06adb90db57a8ce205c16d24950d61e4397cf
     shape: extension
-    joomla: '6.x and 5.x (repo description)'
-    install: git
+    joomla: '6.2.0'
+    install: package
+    tree: package
+    package_url: https://github.com/joomla/joomla-cms/releases/download/6.2.0/Joomla_6.2.0-Stable-Full_Package.tar.gz
+    package_sha256: f7a4c3962c4a8682f5847ea9d47d2848f6eb475109805935c9e19a5c6511829d
+    packages:
+      - name: kunena-forum-k7.1
+        element: com_kunena
+        version: 7.1.3
+        url: https://github.com/Kunena/Kunena-Forum/releases/download/7.1.3/pkg_kunena_v7.1.3_2026-12-21.zip
+        sha256: 163bc165fd9c9e624cdfb2b6db204bdf43713a73e5cde5c75dbb41c5f2505e33
     assessment: pending
     licence: GPL-3.0
   - id: dpcalendar-free
@@ -120,5 +184,79 @@ repos:
     shape: extension
     joomla: 'J3 to J6 (JED compatibility field)'
     install: git
+    assessment: pending
+    licence: unknown
+  - id: j3-com-jea
+    repo: https://github.com/JoomlaEstateAgency/com_jea
+    sha: a0b96480d7dee6a526eeec9e5eff7cc023cc9e03
+    shape: extension
+    joomla: '6.2.0'
+    install: package
+    tree: package
+    package_url: https://github.com/joomla/joomla-cms/releases/download/6.2.0/Joomla_6.2.0-Stable-Full_Package.tar.gz
+    package_sha256: f7a4c3962c4a8682f5847ea9d47d2848f6eb475109805935c9e19a5c6511829d
+    packages:
+      - name: com_jea
+        element: com_jea
+        title: Joomla Estate Agency
+        version: 4.0.8
+        url: file:///mnt/ssd/work/drupflare/je-1226/je3/pkgs/com_jea.zip
+        sha256: 586c61de67e76076b64f7345a2e44bb5ce2fb27ee448a5c118159fb904aedc00
+        probe: true
+    assessment: pending
+    licence: unknown
+  - id: j3-com-testimonials
+    repo: https://github.com/joomplace/joomla-testimonials
+    sha: 969486274ae500a99bcd771d40bb82e41f468a1c
+    shape: extension
+    joomla: '6.2.0'
+    install: package
+    tree: package
+    package_url: https://github.com/joomla/joomla-cms/releases/download/6.2.0/Joomla_6.2.0-Stable-Full_Package.tar.gz
+    package_sha256: f7a4c3962c4a8682f5847ea9d47d2848f6eb475109805935c9e19a5c6511829d
+    packages:
+      - name: com_testimonials
+        element: com_testimonials
+        version: 1.7.9
+        url: file:///mnt/ssd/work/drupflare/je-1226/je3/pkgs/com_testimonials.zip
+        sha256: d28a97a99f60b3526cbc7060197e6eda8d81565bc18e1a9cc8539e667f4db0d7
+        probe: true
+    assessment: pending
+    licence: unknown
+  - id: j3-com-k2
+    repo: https://github.com/getk2/k2
+    sha: 90726aa48d9aca0a2a705fc7796be92f826500a5
+    shape: extension
+    joomla: '6.2.0'
+    install: package
+    tree: package
+    package_url: https://github.com/joomla/joomla-cms/releases/download/6.2.0/Joomla_6.2.0-Stable-Full_Package.tar.gz
+    package_sha256: f7a4c3962c4a8682f5847ea9d47d2848f6eb475109805935c9e19a5c6511829d
+    packages:
+      - name: com_k2
+        element: com_k2
+        version: '2.28'
+        url: file:///mnt/ssd/work/drupflare/je-1226/je3/pkgs/com_k2.zip
+        sha256: 93cdb3bc854900fab944aa21373eb4a6ea91572953287ea28e78a6e5f94325a5
+        probe: true
+        view: itemlist
+    assessment: pending
+    licence: unknown
+  - id: j3-com-weblinks
+    repo: https://github.com/joomla-extensions/weblinks
+    sha: 0ec12bf0d73060d06b2cbafb5d88d6d069b05b68
+    shape: extension
+    joomla: '6.2.0'
+    install: package
+    tree: package
+    package_url: https://github.com/joomla/joomla-cms/releases/download/6.2.0/Joomla_6.2.0-Stable-Full_Package.tar.gz
+    package_sha256: f7a4c3962c4a8682f5847ea9d47d2848f6eb475109805935c9e19a5c6511829d
+    packages:
+      - name: com_weblinks
+        element: com_weblinks
+        version: 3.6.0
+        url: file:///mnt/ssd/work/drupflare/je-1226/je3/pkgs/com_weblinks.zip
+        sha256: e56ebc997344e4cbdb66905248677b0a533c810e1b4a0b001b6793b42c3a7191
+        probe: true
     assessment: pending
     licence: unknown

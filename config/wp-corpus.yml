@@ -23,6 +23,7 @@ repos:
     shape: project
     wordpress: '7.1.5'
     install: composer
+    tree: project
     assessment: pending
     licence: MIT
   - id: pantheon-wordpress-composer
@@ -31,6 +32,7 @@ repos:
     shape: project
     wordpress: '7.1.5'
     install: composer
+    tree: project
     assessment: pending
     licence: NOASSERTION
   - id: underscores
@@ -63,6 +65,8 @@ repos:
     shape: project
     wordpress: '~7.1.3'
     install: composer
+    tree: project
+    theme: obel
     assessment: pending
     licence: MIT
   - id: bedwind
@@ -127,5 +131,33 @@ repos:
     shape: project
     wordpress: '7.1.4'
     install: composer
+    tree: project
+    theme: univers-sensoriel
     assessment: pending
     licence: MIT
+  - id: stock-wordpress-default
+    repo: pack
+    sha: pack
+    shape: pack
+    wordpress: '7.1.4'
+    install: pack
+    tree: default
+    assessment: pending
+    licence: GPL-2.0-or-later
+    notes:
+      install: >-
+        the WordPress 7.1.4 tree from config/wordpress.lock.json (the tarball's bundled hello plugin and fifteen themes),
+        packed with assets:wordpress; the site publishes browser files for twentytwentyfive only
+  - id: stock-wordpress-bare
+    repo: pack
+    sha: pack
+    shape: pack
+    wordpress: '7.1.4'
+    install: pack
+    tree: bare
+    assessment: pending
+    licence: GPL-2.0-or-later
+    notes:
+      install: >-
+        the same WordPress 7.1.4 tree with its hello plugin and every theme but twentytwentyfive removed, packed
+        with assets:wordpress and restored after the run

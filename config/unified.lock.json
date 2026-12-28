@@ -16,8 +16,8 @@
 	},
 	"glueSource": {
 		"path": ".interp/php8.5-worker.tuned.mjs",
-		"bytes": 434292,
-		"sha256": "c1450a6c309c572a2a11ff577f4eeae1f71ba7415a8c8714d87e7df68a44bc91"
+		"bytes": 434346,
+		"sha256": "48cdeecc0e2ac0580a508a6db60a15e4e6104cecbf89f7a325048f95e8bee4ec"
 	},
 	"pass": {
 		"files": [
@@ -39,8 +39,8 @@
 	},
 	"glue": {
 		"path": ".interp/php8.5-worker.unified.mjs",
-		"bytes": 435016,
-		"sha256": "bac9063d70219dedef6eec43fbddcab7c35714c02c546fe771d152dc468e6e0a"
+		"bytes": 435070,
+		"sha256": "2725b4fdb24da25a5a3b4e5abd76e34ebdfbd5c5e190dc91eb5303345a5ba56e"
 	},
 	"layout": {
 		"path": ".interp/php8.5.unified.json",

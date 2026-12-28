@@ -1,25 +1,14 @@
 import { cloudflareTest } from '@cloudflare/vitest-pool-workers';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { availableParallelism, totalmem } from 'node:os';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
 
-import { UNIFIED_OUT } from './scripts/build/unified.ts';
-import {
-	TUNED_GLUE,
-	emitTunedGlue,
-	glueFor,
-	tunedGlueFor,
-	type Abi
-} from './scripts/measure/growth/glue.js';
-import {
-	MINIMUM_PAGES,
-	PRISTINE_WASM,
-	TUNED_WASM,
-	emitTunedWasm,
-	importsMemory,
-	readMemorySection
-} from './scripts/measure/initial/memory.js';
+// the unified build `bun run hydrate` leaves, which is what ships
+const UNIFIED_OUT = {
+	wasm: '.interp/php8.5.unified.wasm',
+	glue: '.interp/php8.5-worker.unified.mjs'
+} as const;
 
 const SHIPPING_CODE = [
 	'src/site.ts',
@@ -33,56 +22,15 @@ const SHIPPING_CODE = [
 	'src/ops/**'
 ];
 
-const DEFAULT_SEAM = 'vendor/static-free-v1/php8.3-worker.mjs';
-const PRISTINE_GLUE = '.interp/php8.5-worker.mjs';
-const PRISTINE_WASM_PATH = PRISTINE_WASM;
-
-/**
- * The TUNED binary, which the unified module is translated from. The seam imports the unified one.
- *
- * Emitted here when it is missing for the same reason as the glue below: INITIAL_MEMORY lives in the
- * module's memory section, so a gate running the pristine 96 MiB while production runs 80 is a lane
- * divergence at the one seam this project has already had one at.
- */
-const SHIPPING_WASM = TUNED_WASM;
-// and when it predates the imported memory or the page count, since the host builds the memory it imports
-const shippingStale = (bytes: Uint8Array) =>
-	!importsMemory(bytes) || readMemorySection(bytes).minPages !== MINIMUM_PAGES;
-if (
-	existsSync(PRISTINE_WASM_PATH) &&
-	(!existsSync(SHIPPING_WASM) || shippingStale(new Uint8Array(readFileSync(SHIPPING_WASM))))
-) {
-	emitTunedWasm(process.cwd());
-}
-
-/**
- * The TUNED glue, which the unified glue is patched from.
- *
- * Emitted here when it is missing so the gate cannot run a different heap-growth policy from
- * production. That divergence has happened before at this exact seam -- CLAUDE.md records the whole
- * life of the project running PHP 8.3 in the test lane and 8.5 on the edge, because a wrangler
- * alias applied to one and not the other.
- */
-const SHIPPING_GLUE = TUNED_GLUE;
-if (!existsSync(SHIPPING_GLUE) && existsSync(PRISTINE_GLUE)) {
-	emitTunedGlue(process.cwd());
-}
-
-/**
- * The packed Drupal tree and the migration chunks, which a clean checkout cannot build.
- *
- * `bun run assets:drupal:pack` needs a native-PHP Drupal bake plus `assets/drupal/site.sqlite`, whose trim
- * recipe is written down nowhere -- so unlike the interpreter these cannot be restored from the CDN
- * either. They arrive only in a published release payload, via `bun run hydrate`.
- */
+/** The packed Drupal tree and the migration chunks, which `bun run hydrate` writes. */
 const PACK_INDEX = 'assets/drupal-pf/core.pf.json';
 
 /**
  * The browser-fetchable core tree, which `tests/unit/runtime/assets-ignore.spec.ts` fetches through
  * the real ASSETS binding.
  *
- * Its own lane boundary: `bun run assets:drupal:static` copies it out of `drupal-src`, which a clean
- * checkout does not have either, so it arrives with the pack rather than with `bun install`.
+ * Its own lane boundary: `bun run build:local -- --cms=drupal` copies it out of `drupal-src`, which a
+ * clean checkout does not have either, so it arrives with the pack rather than with `bun install`.
  */
 const STATIC_TREE = 'assets/core/misc/drupal.js';
 
@@ -95,60 +43,8 @@ import { GATE_WAIT_MS } from './tests/e2e/helpers/endpoint.ts';
 // checkout rather than of this machine; collection only imports, and nothing here reads at module scope
 const listAll = process.env.DRUPFLARE_LIST_ALL === '1';
 
-/**
- * A heap-growth arm, selected by env so the ladder runs the SAME binary at a different policy.
- *
- * `scripts/measure/growth/glue.ts` writes the variant; emscripten's growth step lives in the glue
- * rather than in the wasm, so an arm costs a file rewrite instead of a phasm rebuild. Unset is the
- * shipping 0.20.
- */
-const growthStep = process.env.DRUPFLARE_GROWTH_STEP;
-const growthGlue = growthStep
-	? `.interp/php8.5-worker.growth-${growthStep.replace('.', 'p')}.mjs`
-	: null;
-
-if (growthGlue && !existsSync(growthGlue)) {
-	throw new Error(
-		`DRUPFLARE_GROWTH_STEP=${growthStep} but ${growthGlue} is absent; ` +
-			`run \`bun scripts/measure/growth/glue.ts ${growthStep}\` first`
-	);
-}
-
-/**
- * A pointer-ABI arm, selected by env so wasm64 is scored against the SAME specs as wasm32.
- *
- * `DRUPFLARE_ABI=wasm64` points the seam at `.interp/php8.5-wasm64.{wasm,-worker.mjs}`, which
- * `phasm` builds from `src/rc/wasm64.rc.pending` -- the control rc with the ABI changed and nothing
- * else, so pointer width is the only variable. Unset is the shipping wasm32.
- *
- * It overrides the growth arm rather than composing with it: each ABI is tuned from its OWN glue,
- * so pairing one with the other's module would run mismatched pointer widths.
- *
- * **The arm runs the TUNED wasm64 glue.** Emscripten emits 0.20 and the built artifact carries it,
- * which reads 138.44 MiB on the install and auth arms and does not fit; the shipping 0.05 reads
- * 123.00 MiB. Substituting that by hand is how the gate and production come to run different growth
- * policies, which has happened at this exact seam before.
- */
-const abi = process.env.DRUPFLARE_ABI as Abi | undefined;
-const ABI_ARMS = ['wasm64', 'long64', 'emmalloc', 'bulkmem', 'impmem', 'zendalloc'];
-if (abi !== undefined && !ABI_ARMS.includes(abi)) {
-	throw new Error(`DRUPFLARE_ABI must be one of ${ABI_ARMS.join(', ')} when set; got ${abi}`);
-}
-const abiWasm = abi ? `.interp/php8.5-${abi}.wasm` : null;
-const abiPristine = abi ? glueFor(abi) : null;
-if (abiWasm && abiPristine && !(existsSync(abiWasm) && existsSync(abiPristine))) {
-	throw new Error(
-		`DRUPFLARE_ABI=${abi} but ${abiWasm} or ${abiPristine} is absent; build the variant in phasm ` +
-			'and copy both files into .interp/'
-	);
-}
-const abiGlue = abi ? tunedGlueFor(abi) : null;
-if (abiGlue && !existsSync(abiGlue)) emitTunedGlue(process.cwd(), abi as Abi);
-
-const activeWasm = abiWasm ?? UNIFIED_OUT.wasm;
-const activeGlue = abiGlue ?? growthGlue ?? UNIFIED_OUT.glue;
-const haveShipping = existsSync(activeWasm) && existsSync(activeGlue);
-const haveBinary = haveShipping || existsSync(DEFAULT_SEAM);
+const haveShipping = existsSync(UNIFIED_OUT.wasm) && existsSync(UNIFIED_OUT.glue);
+const haveBinary = haveShipping;
 
 const havePack = existsSync(PACK_INDEX);
 const haveStatic = existsSync(STATIC_TREE);
@@ -175,15 +71,7 @@ const excludedSpecs = [...(haveArtifacts || listAll ? [] : ARTIFACT_SPECS), ...m
 
 // stderr, not stdout: `vitest list --json` is parsed by the metrics collector, and a banner on
 // stdout made every run answer `JSON Parse error: Unexpected identifier "vitest"`
-if (haveShipping && abi) {
-	console.error(`[vitest] PHP 8.5 on the ${abi} pointer ABI from .interp/`);
-} else if (haveShipping && growthGlue) {
-	console.error(`[vitest] PHP 8.5 with the heap-growth step forced to ${growthStep}`);
-} else if (haveShipping) {
-	console.error('[vitest] running the SHIPPING PHP 8.5 interpreter from .interp/');
-} else if (haveBinary) {
-	console.error(`[vitest] no ${UNIFIED_OUT.wasm}: falling back to PHP 8.3 from ${DEFAULT_SEAM}.`);
-}
+if (haveShipping) console.error('[vitest] running the SHIPPING PHP 8.5 interpreter from .interp/');
 
 // never a silent reduction in coverage: the lane says what it dropped and how to get it back
 if (!haveArtifacts && !listAll) {
@@ -191,9 +79,7 @@ if (!haveArtifacts && !listAll) {
 		`[vitest] SKIPPING ${ARTIFACT_SPECS.length} spec files that need a build artifact ` +
 			`(${haveBinary ? 'have' : 'no'} interpreter, ${havePack ? 'have' : 'no'} pack, ` +
 			`${haveStatic ? 'have' : 'no'} static tree).\n` +
-			'         `bun install` restores the interpreter; the pack needs `bun run hydrate`,\n' +
-			'         which needs a published release payload. The static tree ships in that\n' +
-			'         payload too, or comes from `bun run assets:drupal:static` against a fetched tree.'
+			'         `bun run hydrate` writes all three.'
 	);
 }
 
@@ -222,10 +108,6 @@ const seamAlias = (from: string, to: string) => ({
  * Cloudflare removed the compressed bundle limit on 2026-09-04, so the interpreter now ships as a
  * raw `CompiledWasm` import: pre-compiled by the platform, no inflate, no codegen anywhere. Both
  * lanes can therefore resolve the same module, and this alias is the same one wrangler applies.
- *
- * The arm aliases repoint the seam's two imports at the arm's own files, so `DRUPFLARE_ABI` and
- * `DRUPFLARE_GROWTH_STEP` run that arm unpaged: an arm has no unified build. With no arm selected
- * they resolve to the files the seam already names and the substitution is a no-op.
  */
 const SHIPPING_SEAM = 'src/runtime/php-binary-raw.ts';
 const shippingSeamAlias = {
@@ -236,17 +118,13 @@ const shippingSeamAlias = {
 const binaryAlias = haveShipping
 	? [
 			shippingSeamAlias,
-			seamAlias(UNIFIED_OUT.wasm, activeWasm),
-			seamAlias(UNIFIED_OUT.glue, activeGlue),
-			seamAlias(`${DEFAULT_SEAM}.wasm`, activeWasm),
-			seamAlias(DEFAULT_SEAM, activeGlue)
+			seamAlias(UNIFIED_OUT.wasm, UNIFIED_OUT.wasm),
+			seamAlias(UNIFIED_OUT.glue, UNIFIED_OUT.glue)
 		]
-	: haveBinary
-		? []
-		: [
-				seamAlias(`${DEFAULT_SEAM}.wasm`, 'tests/helpers/php-wasm-absent.ts'),
-				seamAlias(DEFAULT_SEAM, 'tests/helpers/php-binary-absent.ts')
-			];
+	: [
+			seamAlias(UNIFIED_OUT.wasm, 'tests/helpers/php-wasm-absent.ts'),
+			seamAlias(UNIFIED_OUT.glue, 'tests/helpers/php-binary-absent.ts')
+		];
 
 /**
  * How many workerd isolates the `workers` project may run at once.
@@ -413,9 +291,8 @@ export default defineConfig({
 				// config did -- an env-gated `skipIf` inside the isolate is always true and the
 				// spec silently never runs. Injecting it is the only way the two sides agree.
 				// workerd has no `process.env`, so `builtFromSource()` cannot be read inside the
-				// isolate the way the node project reads it -- see the ABI note above
+				// isolate the way the node project reads it
 				define: {
-					__DRUPFLARE_ABI__: JSON.stringify(abi ?? ''),
 					__DRUPFLARE_PACK_FROM_SOURCE__: JSON.stringify(
 						process.env.PACK_FROM_SOURCE === '1'
 					),
@@ -508,7 +385,6 @@ export default defineConfig({
 				],
 				resolve: { alias: binaryAlias },
 				define: {
-					__DRUPFLARE_ABI__: JSON.stringify(abi ?? ''),
 					__DRUPFLARE_PACK_FROM_SOURCE__: JSON.stringify(
 						process.env.PACK_FROM_SOURCE === '1'
 					),
@@ -529,7 +405,7 @@ export default defineConfig({
 			reporter: ['text', 'json', 'lcov', 'clover'],
 			reportsDirectory: './coverage',
 			include: SHIPPING_CODE,
-			exclude: ['src/probes/**', 'tests/**', '**/*.d.ts'],
+			exclude: ['tests/**', '**/*.d.ts'],
 			// KEYED ON `haveArtifacts`, the same flag that decides whether `ARTIFACT_SPECS` run at
 			// all, because a threshold has to describe the scope that produced it. The widened set
 			// read 90.19 stmts / 79.58 branch / 94.4 funcs / 91.61 lines; the narrowed one read

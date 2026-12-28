@@ -5,6 +5,7 @@ vendor/
 .composer
 node_modules/
 package-lock.json
+archive/
 
 # the Drupal tree the packers, the PHP suites and phpstan all read: the Drupal tarball from
 # ftp.drupal.org plus the four pinned contrib modules. One command rebuilds it:
@@ -15,21 +16,25 @@ wordpress-src
 # no producer; read only by src/probes/min.ts and scripts/stage-edge-assets.sh
 drupal-min-src
 
-# the module repositories assets:drupal:driver packs, cloned here when they are not checked out beside this
-# one. CI writes the same three paths; scripts/build/local.ts is what clones them locally
+# the module repositories a build reads, where CI checks them out
 .siblings/
 
+# source modules Buildsmith writes from the assets, during `bun run hydrate`
+src/ops/driver-digest.ts
+src/ops/container-digest.ts
+src/ops/generated/core-pack.ts
+src/ops/generated/shipped-anachron.ts
+src/joomla/driver-digest.ts
+src/wordpress/generated/layout.ts
+src/site/generated/assets.ts
+src/ops/generated/modules.ts
+src/wordpress/generated/packages.ts
+
+# everything else under assets/ is written by a build or a release payload
 assets/*
 !assets/.assetsignore
 !assets/robots.txt
 !assets/_headers
-!assets/spool-sw.js
-!assets/.spool/
-# built from the sibling checkouts at the versions composer.lock pins, so the repository can
-# produce it and is authoritative for it. Tracked because the DEPLOY build has no siblings and no
-# composer, so without this the only copy it can reach is whatever a published payload happens to
-# carry -- and a sibling fix then needs a payload republish to reach a site.
-!assets/driver.json
 !assets/drupal/
 assets/drupal/*
 !assets/drupal/site.sqlite

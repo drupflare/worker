@@ -168,6 +168,7 @@
 	},
 	"host": {
 		"cfwArgon2": { "class": "compute" },
+		"cfwBcrypt": { "class": "compute" },
 		"cfwBrotli": { "class": "compute" },
 		"cfwCanSuspend": { "class": "compute", "note": "a flag the service provider probes" },
 		"cfwFetch": { "class": "policy", "note": "reads the fetch cache; a miss queues a request" },

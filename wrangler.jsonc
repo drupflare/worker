@@ -10,7 +10,6 @@
 		"LAZY_MOUNT": "1",
 		"LAZY_FS_BUDGET_BYTES": "4194304",
 		"GEN_BUCKET_MS": "5000",
-		"PLAN": "free",
 		"ASSET_AGGREGATES": "1",
 		"SITE_ID_PORTS": "strip"
 	},
@@ -35,7 +34,9 @@
 	"durable_objects": {
 		"bindings": [
 			{ "name": "SITE", "class_name": "SitePhpDurableObject" },
-			{ "name": "RENDER_LANES", "class_name": "RenderLane" }
+			{ "name": "RENDER_LANES", "class_name": "RenderLane" },
+			{ "name": "PRERENDER_LANES", "class_name": "PrerenderLane" },
+			{ "name": "FENCE", "class_name": "FenceObject" }
 		]
 	},
 	"kv_namespaces": [{ "binding": "CONFIG_KV" }, { "binding": "PAGE_KV" }],
@@ -43,7 +44,9 @@
 	"version_metadata": { "binding": "CF_VERSION_METADATA" },
 	"migrations": [
 		{ "tag": "v1", "new_sqlite_classes": ["SitePhpDurableObject"] },
-		{ "tag": "v2", "new_sqlite_classes": ["RenderLane"] }
+		{ "tag": "v2", "new_sqlite_classes": ["RenderLane"] },
+		{ "tag": "v3", "new_sqlite_classes": ["PrerenderLane"] },
+		{ "tag": "v4", "new_sqlite_classes": ["FenceObject"] }
 	],
 	"assets": {
 		"directory": "./assets",
